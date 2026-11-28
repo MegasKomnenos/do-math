@@ -142,9 +142,10 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
         parts += ['You continue a task on which earlier sessions of your role worked. Each of them ended because '
                   'its conversation was nearly full while its work was not done. `continues` in the assignment '
                   'above lists their session folders, oldest first. The state in which the last of them left the '
-                  f'work is in its report, {report}, as far as that session came to write it; start there. '
-                  '"Handing a task over to a new session" in context/reference/retained-work.md describes what '
-                  'you are given and what your own report is to hold.', '']
+                  f'work is in its report, {report}, as far as that session came to write it; start there, and '
+                  'search the canon for what it says comes next before you take that up. "Handing a task over to '
+                  'a new session" in context/reference/retained-work.md describes what you are given, why the '
+                  'canon comes first here as well, and what your own report is to hold.', '']
     for name in documents:
         source = context / name
         body = source.read_text(encoding='utf-8-sig')
@@ -161,10 +162,13 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
                   'This is the top of the index of the canon as it stood at your launch: every folder that lies '
                   'directly under the library, with its description and with the number of modules and elements '
                   'beneath it, and the modules that lie directly under the library. Nothing below this level is in '
-                  'your context. You reach it by descent with `commands.canon`: `index <folder>` lists the folders '
-                  'and the modules inside a folder with their descriptions, `index <module>` lists the elements of a '
-                  'module, each with its self-description, and `view <element>` shows one element; `commands.search` '
-                  'searches the index by meaning.\n\n'
+                  'your context. To find what the canon holds on something you are about to work on, give '
+                  '`commands.search` the matter in your own words: it reads the whole index by meaning, and with it '
+                  'the work of other sessions that is with a peer or a review. You reach any part of the index by '
+                  'descent with '
+                  '`commands.canon`: `index <folder>` lists the folders and the modules inside a folder with their '
+                  'descriptions, `index <module>` lists the elements of a module, each with its self-description, '
+                  'and `view <element>` shows one element.\n\n'
                   + (folders.read_text(encoding='utf-8-sig') if folders.is_file() else
                      'The runner has not rendered this view yet. The command `index` of `commands.canon` prints '
                      'the folder level as it is now.\n'))
