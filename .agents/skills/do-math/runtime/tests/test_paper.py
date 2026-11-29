@@ -6,6 +6,7 @@ the tests give is the same file. Its head says what a session writes for the `sc
 scenario, when the sessions that `together.json` names wait for each other, and what the TeX command
 reports.
 """
+import ast
 import copy
 import hashlib
 import json
@@ -852,6 +853,8 @@ class ManuscriptTests(PaperCase):
         for name, first, last in spans:
             self.assertEqual('\n'.join(lines[first - 1:last]), PARTS[name].strip('\n'))
         self.assertIn('\\documentclass{amsart}', lines[0])
+        # An entry of the bibliography may give an address with \url, which amsart does not define.
+        self.assertEqual(lines[1], '\\usepackage{amssymb,url}')
         self.assertIn('\\section{Preliminaries}\\label{sec:tools}', lines)
         # What the script adds to the parts carries no formal statement and no remark on formal verification.
         for word in ('Small.', 'Lean', 'verification'):
@@ -1155,6 +1158,9 @@ class CollectionTests(PaperCase):
 
     def test_a_missing_paper_is_fetched_once_and_the_command_stops_when_it_stays_missing(self):
         (self.exemplars / 'gamma.tex').unlink()
+        # After its first line the stand-in prints a line for each of twenty papers, as fetch.py does for its papers.
+        with (self.exemplars / 'fetch.py').open('a', encoding='utf-8') as stream:
+            stream.write("for number in range(20):\n    print('paper %d: FAILED' % number)\n")
         write_json(self.scenario / 'script.json', good())
         with patch('command_sessions.worker_command', side_effect=self.command), patch('builtins.print'):
             with self.assertRaises(paper.Stop) as stopped:
@@ -1163,7 +1169,9 @@ class CollectionTests(PaperCase):
         message = str(stopped.exception)
         self.assertIn('after fetch.py ran (exit code 0): gamma.', message)
         self.assertIn(f'"{sys.executable}" "{self.exemplars / "fetch.py"}" --only gamma', message)
-        self.assertIn('stand-in fetch: é', message)  # as it was printed, whatever encoding the locale gives a pipe
+        # Every line that fetch.py printed, from the first, as it was printed, whatever encoding the locale gives a pipe.
+        printed = ['stand-in fetch: é'] + [f'paper {number}: FAILED' for number in range(20)]
+        self.assertIn('\n'.join(printed), message)
         # Nothing was launched and nothing was written.
         self.assertFalse((self.scenario / 'calls.json').exists())
         self.assertFalse(self.out.exists())
@@ -1172,9 +1180,14 @@ class CollectionTests(PaperCase):
         (self.exemplars / 'stash').mkdir()
         shutil.copyfile(self.exemplars / 'beta.tex', self.exemplars / 'stash' / 'beta.tex')
         (self.exemplars / 'beta.tex').write_text(exemplar('beta') + 'An edit.\n', encoding='utf-8', newline='\n')
+        # The stand-in prints several thousand characters after its first line.
+        with (self.exemplars / 'fetch.py').open('a', encoding='utf-8') as stream:
+            stream.write("print('x' * 5000)\n")
         manifest, papers, fetched = paper.load_collection()
         self.assertEqual(self.runs(), ['run '])
         self.assertEqual((fetched['missing_or_different'], fetched['exit_code']), (['beta'], 0))
+        # The record of the run holds everything that fetch.py printed, from its first line.
+        self.assertEqual(fetched['output'], 'stand-in fetch: é\n' + 'x' * 5000 + '\n')
         self.assertEqual(papers['beta'], exemplar('beta'))
         self.assertEqual([entry['key'] for entry in manifest], KEYS)
         # A collection that agrees with its manifest is used as it is.
@@ -1348,12 +1361,20 @@ class MethodTests(unittest.TestCase):
         # it, so every title that is named in this form is held to the headings of the document.
         method = paper.read_file(paper.METHOD)
         headings = {line[3:] for line in method.splitlines() if line.startswith('## ')}
-        texts = {name: value for name, value in vars(paper).items() if name.isupper() and isinstance(value, str)}
-        named = {(name, title) for name, text in {**texts, 'paper-method.md': method}.items()
+        # A function of the script writes some of what a session is told: the reasons with which a plan or a part
+        # goes back, and the note on a main result that was chosen. So the texts are all those of the script's
+        # source, less the description at its head, which names a section of the operator's manual.
+        source = ast.parse(paper.read_file(paper.__file__))
+        texts = [(f'paper.py, line {node.lineno}', node.value) for statement in source.body[1:]
+                 for node in ast.walk(statement) if isinstance(node, ast.Constant) and isinstance(node.value, str)]
+        named = {(name, title) for name, text in [*texts, ('paper-method.md', method)]
                  for title in re.findall(r'\bsections? "([^"{}]+)"', text)}
         self.assertEqual(sorted(item for item in named if item[1] not in headings), [])
-        # The prompts and the method do name sections in this form, so the comparison above is made on something.
-        self.assertIn('The LaTeX of a part', {title for name, title in named if name != 'paper-method.md'})
+        # The script and the method do name sections in this form, so the comparison above is made on something.
+        # The second title is named by functions alone: by the checks of the plan and of the manuscript.
+        of_script = {title for name, title in named if name != 'paper-method.md'}
+        self.assertIn('The LaTeX of a part', of_script)
+        self.assertIn('The implementation does not show', of_script)
         self.assertIn(('paper-method.md', 'The reader'), named)
 
 
@@ -2219,9 +2240,12 @@ class RunTests(PaperCase):
     def test_changes_that_do_not_pass_the_checks_without_an_undone_one_are_all_undone(self):
         script = good()
         script['read'] = [{'output/reading.json': json.dumps({**CLEAN, 'findings': [EXPANSION, GAIN]})}]
-        # The change for the second finding displays a formula with a label, and the change for the first refers to it.
-        gain = 'The gain is \\begin{equation}\\label{eq:tools-gain} S_{n+1} - S_n = 2n + 1. \\end{equation}'
-        expansion = 'Expand the right-hand side as in \\eqref{eq:tools-gain}.'
+        # The change for the second finding displays a formula with nine labels, and the change for the first refers
+        # to each of them, so that the machine checks find nine problems and the reason they leave is several lines long.
+        labels = ['eq:tools-gain'] + [f'eq:tools-gain-{n}' for n in range(1, 9)]
+        gain = ('The gain is \\begin{equation}' + ''.join(f'\\label{{{label}}}' for label in labels)
+                + ' S_{n+1} - S_n = 2n + 1. \\end{equation}')
+        expansion = 'Expand the right-hand side as in ' + ', '.join(f'\\eqref{{{label}}}' for label in labels) + '.'
         script['repair:narrow-reading-tools'] = [{
             'output/tools.tex': TOOLS.replace('The sum $S_{n+1}$ exceeds $S_n$ by $2n + 1$.', gain)
             .replace('Expand the right-hand side.', expansion), 'output/response.json': answers('revised', 'revised')}]
@@ -2243,7 +2267,9 @@ class RunTests(PaperCase):
         self.assertEqual([item['finding']['where'] for item in end['kept']], ['Lemma 2.2', 'Lemma 2.1'])
         for item in end['kept']:
             self.assertTrue(item['finding']['open_because'].startswith(paper.FAILING))
-            self.assertIn('eq:tools-gain', item['finding']['open_because'])
+            # The reason carries every problem that the machine checks found, also where they come to several lines.
+            for label in labels:
+                self.assertIn(f'\\ref{{{label}}} points to a label', item['finding']['open_because'])
         self.assertTrue((self.out / 'paper.pdf').is_file())
 
     def test_what_a_reading_after_those_repairs_finds_is_repaired_and_read_again(self):
@@ -3381,6 +3407,18 @@ class OpenFindingsTests(PaperCase):
         self.assertEqual(len(self.calls()), launched)
 
 
+class TerminationTests(unittest.TestCase):
+    def test_a_request_to_end_the_command_interrupts_it_as_ctrl_c_does(self):
+        import signal
+        # A handler that passes the signal over stands first, so that a command which no longer set its own would
+        # fail this test and not end the process that runs the tests.
+        previous = signal.signal(signal.SIGTERM, lambda number, frame: None)
+        self.addCleanup(signal.signal, signal.SIGTERM, previous or signal.SIG_DFL)
+        command_sessions.interrupt_on_termination()
+        with self.assertRaises(KeyboardInterrupt):
+            signal.raise_signal(signal.SIGTERM)
+
+
 class SessionsTests(PaperCase):
     """The class that launches sessions, used by itself as another command of the skill uses it."""
 
@@ -3478,7 +3516,7 @@ class SessionsTests(PaperCase):
         # The gate was taken for each run of the CLI and given back before the wait for the limit.
         self.assertEqual(seen, [('process', 1), ('limit', 0), ('process', 1), ('limit', 0)])
         self.assertEqual(Gate.calls, ['acquire', 'release'] * 2)
-        self.assertEqual([(e['refused'], e['usage_limit_until'] is None) for e in sessions.log],
+        self.assertEqual([(e['refused'], e['refused_until'] is None) for e in sessions.log],
                          [('usage_limit', False), (None, True)])
         self.assertEqual(len(self.calls()), 2)
         # A semaphore is free again after a session, and a run of the paper command holds the gate it is given.
@@ -3504,8 +3542,8 @@ class SessionsTests(PaperCase):
         self.assertEqual([path.name for path in (folder / 'output').iterdir()], ['done.txt'])
         # The one session ran twice in its folder with its model, and the log says for what the command waited.
         model = sessions.writer['model']
-        self.assertEqual([(e['folder'], e['model'], e['refused'], e['usage_limit_until']) for e in sessions.log],
-                         [('sessions/01-probe', model, 'model_capacity', None), ('sessions/01-probe', model, None, None)])
+        self.assertEqual([(e['folder'], e['model'], e['refused']) for e in sessions.log],
+                         [('sessions/01-probe', model, 'model_capacity'), ('sessions/01-probe', model, None)])
         self.assertEqual([e['refused_until'] is None for e in sessions.log], [False, True])
         # A provider that still refuses when the waits are used up stops the command, which names the reason.
         write_json(self.scenario / 'script.json', {'probe': [{'@refused': ''}]})
@@ -3532,6 +3570,46 @@ class SessionsTests(PaperCase):
         # The process was ended as soon as it existed: the session did nothing, and none is left running.
         self.assertFalse((self.scenario / 'calls.json').exists())
         self.assertEqual(sessions.running, set())
+
+    def test_an_interrupt_reaches_the_thread_that_waits_for_a_session_or_for_a_provider(self):
+        import _thread
+        import signal
+        # The interrupt comes as Ctrl-C does: as a KeyboardInterrupt in the thread of the command, which here launched
+        # the session itself and waits for it. On Windows it is raised only when a wait of that thread has ended.
+        previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+        self.addCleanup(signal.signal, signal.SIGINT, previous or signal.SIG_DFL)
+        write_json(self.scenario / 'script.json', {'probe': [{'output/done.txt': 'done'}]})
+        # The session waits for a session that never starts; left alone, it then records its call and ends.
+        write_json(self.scenario / 'together.json', [['probe:None', 'probe:never']])
+        running = self.scenario / 'present-probe-None'
+        over = threading.Event()
+        self.addCleanup(over.set)
+
+        def interrupt():
+            while not over.wait(0.05):
+                if running.exists():
+                    return _thread.interrupt_main()
+
+        sessions = paper.Sessions(self.read_from, self.root / 'work')
+        threading.Thread(target=interrupt, daemon=True).start()
+        with patch('command_sessions.worker_command', side_effect=self.command), self.assertRaises(KeyboardInterrupt):
+            sessions.launch('probe', 'Wait.', {}, sessions.writer)
+        # The session was ended while it waited: it recorded no call, and none is left running.
+        self.assertFalse((self.scenario / 'calls.json').exists())
+        self.assertEqual(sessions.running, set())
+        # The wait for a provider that refused the session ends with the interrupt as well, long before its time.
+        write_json(self.scenario / 'together.json', [])
+
+        def limit(*arguments, **options):
+            threading.Timer(0.2, _thread.interrupt_main).start()
+            return {'reason': 'usage_limit', 'until': time.time() + 60}
+
+        begun = time.time()
+        with patch('command_sessions.worker_command', side_effect=self.command), \
+                patch('command_sessions.refusal', side_effect=limit), self.assertRaises(KeyboardInterrupt):
+            sessions.launch('probe', 'Wait.', {}, sessions.writer)
+        self.assertLess(time.time() - begun, 30)
+        self.assertEqual(len(self.calls()), 1)
 
 
 class TitlePageTests(unittest.TestCase):
@@ -5235,6 +5313,13 @@ class SafeguardTests(PaperCase):
                       {'type': 'assistant', 'is_error': True, 'stop_reason': 'refusal'}):
             stream.write_text(json.dumps(other) + '\n', encoding='utf-8')
             self.assertFalse(command_sessions.stopped_by_safeguard(folder, 'claude'), other)
+        # Neither is a session whose call went on after such a result: a command it had left in the background
+        # ended, the CLI started it again, and the model answered it. A stop after that answer is one again.
+        answer = {'type': 'assistant', 'message': {'model': 'claude-model', 'role': 'assistant', 'content': []}}
+        stream.write_text('\n'.join(map(json.dumps, refused + [answer])) + '\n', encoding='utf-8')
+        self.assertFalse(command_sessions.stopped_by_safeguard(folder, 'claude'))
+        stream.write_text('\n'.join(map(json.dumps, refused + [answer] + refused)) + '\n', encoding='utf-8')
+        self.assertTrue(command_sessions.stopped_by_safeguard(folder, 'claude'))
 
     def test_a_stopped_session_is_started_again_with_the_same_prompt_and_no_word_of_the_stop(self):
         script = good()

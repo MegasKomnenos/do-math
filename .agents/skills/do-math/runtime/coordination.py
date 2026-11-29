@@ -265,6 +265,7 @@ def wait(session, name, timeout=None, kind=ELEMENT_LEASES):
     sid = inp['session']
     deadline = None if timeout is None else time.monotonic() + timeout
     stamp = model = state = None
+    looked = False
     while True:
         with claims_lock(instance):
             # The canon's index and the runner's state grow to megabytes in a long run, and this loop looks
@@ -289,6 +290,16 @@ def wait(session, name, timeout=None, kind=ELEMENT_LEASES):
                 return {'leased': False, 'reason': reason, **kind.view(name, table, rows)}
             entry = table.setdefault(name, {'holders': [], 'queue': []})
             joined = not any(x['session'] == sid for x in entry['holders'] + entry['queue'])
+            if joined and looked:
+                # The place this wait took is gone. For a session still at work, a later command of its own did
+                # that: a release, or a lease or a wait elsewhere, which ends every other place of the session
+                # (leave). Such a command can come while this one still waits, because a shell tool returns to
+                # its session and leaves the command running. Joining again would undo the release, or end the
+                # place that command took, so the wait ends here and leaves the table as that command wrote it.
+                return {'leased': False,
+                        'reason': f'A later command of your session gave up its place on this {kind.noun}.',
+                        **kind.view(name, table, rows)}
+            looked = True
             if joined:
                 leave(table, sid, keep=name)
                 entry['queue'].append({'session': sid, 'since': time.time()})
@@ -520,10 +531,27 @@ def updates(session):
         snapshot = (retain_snapshot(session, availability_view(
             model, rows, state['attempt_availability_epoch']))
             if inp['role'] == 'attempt' else None)
+    # A message is sent to a session, and a section goes on naming the session that registered it after that
+    # session has ended and another holds its work. What other sessions sent to the sessions that held this
+    # session's work before it is therefore returned with its own inbox, each message with the session it was
+    # sent to under `to`: the sessions that handed the task over (`continues` in the task of the pipeline's
+    # producing job), the producer whose work a peer took over, and the earlier peers. The notices of
+    # publications in their inboxes told those sessions that the canon had changed, and are left out. A review
+    # holds none of that work and is given its own inbox alone.
+    inboxes = [(session / 'inbox', None)]
+    if inp.get('pipeline') and inp['role'] != 'review':
+        held = state['pipelines'][inp['pipeline']]
+        handed = state['jobs'][inp['pipeline'] + ':producer']['task'].get('continues', [])
+        before = [*(Path(folder).name for folder in handed), held['producer'], *held['previous_peers'], held['peer']]
+        inboxes += [(instance / 'sessions' / sid / 'inbox', sid)
+                    for sid in dict.fromkeys(before) if sid and sid != inp['session']]
     # In the order of arrival. The name of a file is the random ID of a message or the ID of a publication, so
     # in the order of the names a correction can stand before the message it corrects.
-    received = [read_json(p) for p in sorted((session / 'inbox').glob('*.json'),
-                                             key=lambda p: (p.stat().st_mtime_ns, p.name))]
+    arrived = sorted(((path, to) for folder, to in inboxes for path in folder.glob('*.json')),
+                     key=lambda item: (item[0].stat().st_mtime_ns, item[0].name))
+    received = [entry if to is None else {**entry, 'to': to}
+                for entry, to in ((read_json(path), to) for path, to in arrived)
+                if to is None or 'from' in entry]
     availability = question_availability(instance, state, model, rows)
     # Who holds each question, and whether it is free. What a question asks is not sent again with every call:
     # the frontier lists the open questions with their statements, and the canon commands print any question.
@@ -570,7 +598,9 @@ def main():
         if name.startswith('question-'):
             p.add_argument('question')
         if name in ('wait', 'question-wait'):
-            p.add_argument('--timeout', type=float, default=50.0)
+            # Without --timeout the command waits until the lease is its session's, the wait is refused, or a
+            # later command of the session gives the place up (wait).
+            p.add_argument('--timeout', type=float, default=None)
         if name == 'section':
             p.add_argument('--file', required=True, type=Path)
         if name == 'message':

@@ -6,6 +6,8 @@ stages use them: the research as Git has it, the take of step 1, the checks of a
 of records, the views, the build files and the registry's files of the freeze, the knowledge archive
 and the ledger of the history, and the documents with the stand-alone check of the package.
 """
+import bz2
+import gzip
 import hashlib
 import io
 import json
@@ -18,6 +20,7 @@ import subprocess
 import tarfile
 import time
 import unicodedata
+import zlib
 
 import canon
 from canon import (BIB_ENTRY, CanonError, IMPORT_LINE, declaration_text, header_scan, library_modules, module_file,
@@ -226,9 +229,9 @@ def carries_attribute(text):
         rest = rest[rest.find('-/') + 2:].lstrip()
     if rest.startswith('@['):
         return True
-    for word in re.findall(r"[A-Za-z_][A-Za-z_0-9']*", rest[:400]):
-        if word not in MODIFIERS:
-            return word == 'instance'
+    for found in re.finditer(r"[A-Za-z_][A-Za-z_0-9']*", rest):
+        if found[0] not in MODIFIERS:
+            return found[0] == 'instance'
     return False
 
 
@@ -1355,20 +1358,82 @@ def without_account(data, named):
     return (data if changed == wide else data[:2] + changed.decode('utf-8').encode(UTF16[data[:2]])), True
 
 
+def gzip_stream(content):
+    """A content as one gzip stream that holds nothing of the run that writes it: the time 0 and no file name."""
+    out = io.BytesIO()
+    with gzip.GzipFile(fileobj=out, mode='wb', mtime=0) as stream:
+        stream.write(content)
+    return out.getvalue()
+
+
+def unpacked(data):
+    """The content of a file that is one compressed stream, with the function that packs a content in the same form.
+
+    The forms are gzip, bz2 and xz, each known by the bytes that a file of it begins with. A file is one
+    stream when one decoder reads it to the end of the stream and no byte follows. Any other file gives
+    (None, None): a file of another form, one that begins like a stream and breaks off or is damaged, and one
+    that holds more than the one stream. A file that holds several files, as a zip or a tar file does, is not
+    opened, and neither is the content of a stream, which can itself be compressed.
+
+    What is packed again is the same for the same content, so that the same commit gives the same archive
+    (knowledge_archive): a gzip stream is written with the time 0 and without a file name (gzip_stream), and a
+    bz2 and an xz stream hold neither. The whole content is held in memory, as the bytes of the file are."""
+    if data[:2] == b'\x1f\x8b':
+        decoder, pack = zlib.decompressobj(wbits=zlib.MAX_WBITS | 16), gzip_stream
+    elif data[:3] == b'BZh':
+        decoder, pack = bz2.BZ2Decompressor(), bz2.compress
+    elif data[:6] == b'\xfd7zXZ\x00':
+        decoder, pack = lzma.LZMADecompressor(lzma.FORMAT_XZ), lambda content: lzma.compress(content, lzma.FORMAT_XZ)
+    else:
+        return None, None
+    try:
+        content = decoder.decompress(data)
+    except (OSError, zlib.error, lzma.LZMAError):
+        return None, None  # it begins like a stream and is none
+    return (content, pack) if decoder.eof and not decoder.unused_data else (None, None)
+
+
+def member_without_account(data, named):
+    """A member of the archive with each name of the account replaced, whether as a text, and whether packed again.
+
+    A member that is one compressed stream (unpacked) is read in its content first. Where a name stands
+    there, it is replaced as in any file (without_account), and the member is that content packed again in
+    the same form; the second value then says whether the content was changed as a text. Such a member
+    differs from the commit's in every byte. The content comes first because a stream can hold its content as
+    it is, without compressing it: a name replaced in those bytes would leave a stream whose check sum no
+    longer holds. Every other member, and a stream whose content holds no name, is read by the bytes it has."""
+    content, pack = unpacked(data)
+    if content is not None:
+        changed, as_text = without_account(content, named)
+        if changed != content:
+            return pack(changed), as_text, True
+    return (*without_account(data, named), False)
+
+
 def account_place(data, named):
     """Where a file holds a name of the account inside a path of a home folder (`named`), in words; None if nowhere.
 
     The place is the line in a text, UTF-8 or UTF-16 (utf16_text), and the offset of the byte in any other
-    file. The words do not repeat the name: the name can stand there in a form in which its owner does not
-    know it at once, as a short name of Windows or as escapes, and the place leads to it."""
-    wide = utf16_text(data)
-    read = data if wide is None else wide
-    found = named.search(read)
-    if not found:
-        return None
-    if wide is None and not is_text_file(data):
-        return f'at byte offset {found.start()}'
-    return 'in line ' + str(read.count(b'\n', 0, found.start()) + 1)
+    file. A file that is one compressed stream (unpacked) and holds no name in its own bytes is read in its
+    content, as the archive reads a member (member_without_account), and a place there is given as a place of
+    that content. The words do not repeat the name: the name can stand there in a form in which its owner
+    does not know it at once, as a short name of Windows or as escapes, and the place leads to it."""
+    def place(data):
+        wide = utf16_text(data)
+        read = data if wide is None else wide
+        found = named.search(read)
+        if not found:
+            return None
+        if wide is None and not is_text_file(data):
+            return f'at byte offset {found.start()}'
+        return 'in line ' + str(read.count(b'\n', 0, found.start()) + 1)
+
+    stored = place(data)
+    if stored:
+        return stored
+    content = unpacked(data)[0]
+    inside = None if content is None else place(content)
+    return inside and inside + ' of the content that it unpacks to'
 
 
 def knowledge_archive(repository, commit, folder, name, names):
@@ -1377,22 +1442,25 @@ def knowledge_archive(repository, commit, folder, name, names):
     One change is made to the members: in a member's bytes each of `names`, the account name and the name
     of the account's home folder, is replaced wherever it stands inside a path of a home folder
     (account_pattern), by `<account>` in a text and by asterisks of its length in any other file
-    (without_account). MANIFEST.md lists the members that were changed, since a hash that the research
-    stated of such a member no longer holds for it. A member's own path is a path inside the research's
-    repository and is kept.
-    The archive is the same for the same commit: members in Git's order, the commit's time on each, no owner."""
+    (without_account). A member that is one gzip, bz2 or xz stream is read in the content it unpacks to, and
+    where a name is replaced there the member is that content packed again (member_without_account). No
+    other compressed content is unpacked. MANIFEST.md says how far the files were read and lists the members
+    that were changed, since a hash that the research stated of such a member no longer holds for it. A
+    member's own path is a path inside the research's repository and is kept.
+    The archive is the same for the same commit: members in Git's order, the commit's time on each, no owner,
+    and a member that is packed again the same for the same content (unpacked)."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     archive = folder / f'{name}-knowledge.tar.xz'
     stamp = commit_time(repository, commit)
     named = account_pattern(names) if names else None
     count = size = 0
-    touched = []  # the members that were changed, each with whether it was changed as a text
+    touched = []  # the members that were changed, each with whether as a text and whether it was packed again
     with lzma.open(archive, 'wb', preset=6) as packed, tarfile.open(fileobj=packed, mode='w|', format=tarfile.PAX_FORMAT) as out:
         for path, data in git_members(repository, commit, ['canon', 'knowledge']):
-            changed, as_text = without_account(data, named) if named else (data, True)
+            changed, as_text, again = member_without_account(data, named) if named else (data, True, False)
             if changed != data:
-                touched.append((path, as_text))
+                touched.append((path, as_text, again))
             info = tarfile.TarInfo(path)
             info.size, info.mtime, info.mode = len(changed), stamp, 0o644
             out.addfile(info, io.BytesIO(changed))
@@ -1400,6 +1468,14 @@ def knowledge_archive(repository, commit, folder, name, names):
             size += len(changed)
     digest = sha256_file(archive)
     date = time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime(stamp))
+    # How far the files were read for the name. The manifest says it in either form, since what it says of the
+    # files, that no such path was found or that these were changed, holds as far as the files were read.
+    reading = ('The name was looked for in the bytes of each file as the commit has them, and in a file that is one '
+               'gzip, bz2 or xz stream also in the content that the file unpacks to. No other compressed content was '
+               'unpacked: where a file is compressed in another form, is not one such stream from its first byte to '
+               'its last, as a file of several streams one after another is not, holds files that are compressed '
+               'inside it, as a zip file can, or unpacks to something that is itself compressed, a name inside that '
+               'compressed content was not found and stands there as it was.')
     write_text(folder / 'MANIFEST.md', '\n'.join([
         '# The knowledge archive', '',
         f'`{archive.name}` holds the folders `canon/` and `knowledge/` of the research as its Git repository had them '
@@ -1412,15 +1488,17 @@ def knowledge_archive(repository, commit, folder, name, names):
         (f'One change was made to the files. Where a file gave a path of a home folder with the name of the account '
          f"under which this package was made, or of that account's home folder, that name is replaced by `{ACCOUNT}`. "
          + ('In a file that is not a text in UTF-8 or UTF-16, an asterisk stands for each byte of the name instead, so '
-            'that the file keeps its length. ' if not all(as_text for _, as_text in touched) else '')
+            'that the file keeps its length. ' if not all(as_text for _, as_text, _ in touched) else '')
+         + ('A file that is one gzip, bz2 or xz stream was changed in the content that it unpacks to, and that content '
+            'was compressed again in the same form. ' if any(again for _, _, again in touched) else '')
          + f"This changed {counted(len(touched), 'file')}, which the last section of this document "
          f"{'names' if len(touched) == 1 else 'lists'}. Other paths of the machine on which the research ran stand in "
-         'its own records as they were written.'
+         'its own records as they were written. ' + reading
          if touched
-         else 'No file of the archive gives a path of a home folder with the name of the account under which this '
-              "package was made, or of that account's home folder, so the files are in the archive as the commit has "
-              'them. Where a record in the archive mentions a file path of the machine on which the research ran, the '
-              'path is kept as it was written; it is not a path of this package.'), '',
+         else 'No path of a home folder with the name of the account under which this package was made, or of that '
+              "account's home folder, was found in the files of the archive, so the files are in the archive as the "
+              'commit has them. ' + reading + ' Where a record in the archive mentions a file path of the machine on '
+              'which the research ran, the path is kept as it was written; it is not a path of this package.'), '',
         '## Verifying and unpacking', '',
         '```text', f'sha256sum {archive.name}', f'tar -xJf {archive.name}', '```', '',
         'The first command prints the SHA-256 above. The second writes `canon/` and `knowledge/` into the current folder.',
@@ -1428,8 +1506,10 @@ def knowledge_archive(repository, commit, folder, name, names):
            'A file of the archive can state a hash of another: `canon/index.json` states the SHA-256 of each Lean file '
            'and of the text of each declaration. Such a hash is of the file as the commit has it, so it does not hold '
            'for a file that was changed:', '',
-           *(f'- `{path}`' + ('' if as_text else ' (not a text; asterisks stand for the name)')
-             for path, as_text in touched)] if touched else []),
+           *(f'- `{path}`' + (' (compressed; ' + ('the name was replaced' if as_text else 'asterisks stand for the name')
+                              + ' in its content, which was compressed again)' if again
+                              else '' if as_text else ' (not a text; asterisks stand for the name)')
+             for path, as_text, again in touched)] if touched else []),
         '']))
     return {'archive': archive.name, 'commit': commit, 'date': date, 'files': count, 'bytes': size,
             'archive_bytes': archive.stat().st_size, 'sha256': digest, 'touched': len(touched)}
@@ -1916,10 +1996,12 @@ def standalone_problems(package, work, names, freeze):
 
     Every relative link of its Markdown and HTML resolves inside it; no file and no member of the
     archive holds one of `names`, the account name and the name of the account's home folder, inside a
-    path of a home folder (account_pattern), and a problem of this kind says where (account_place); no
-    document the pipeline wrote holds a drive path or the work folder's path; every text file ends its
-    lines with LF; `lean/` and `records/` have the hashes of the freeze; every line of `MANIFEST.sha256`
-    holds and every other file has a line.
+    path of a home folder (account_pattern), and a problem of this kind says where (account_place). A
+    file or a member is read for this by its bytes, and one that is a gzip, bz2 or xz stream in the
+    content it unpacks to as well, as the archive reads a member; no other compressed content is
+    unpacked. No document the pipeline wrote holds a drive path or the work folder's path; every text
+    file ends its lines with LF; `lean/` and `records/` have the hashes of the freeze; every line of
+    `MANIFEST.sha256` holds and every other file has a line.
 
     A text file is a file that is UTF-8 and holds no NUL byte. The archive and the typeset paper are
     not, so the members of the archive, which are the research's own bytes, are not read for this."""
@@ -1956,7 +2038,10 @@ def standalone_problems(package, work, names, freeze):
         escaping = relative.endswith(('.md', '.tex', '.bib', '.json', '.yaml', '.lean'))
         found = (DRIVE_PATH_IN_MARKUP if escaping else DRIVE_PATH).search(text)
         if found:
-            problems.append(f'{relative} holds a drive path: {text[found.start():found.start() + 40]!r}')
+            # The line, and the path with what follows it on that line: the user reads there what wrote the path.
+            line = text.count('\n', 0, found.start()) + 1
+            rest = text[found.start():].split('\n', 1)[0]
+            problems.append(f'{relative} holds a drive path in line {line}: {rest!r}')
         if any(place in text for place in places):
             problems.append(f"{relative} holds the work folder's path")
     now = freeze_hashes(package)
@@ -1988,14 +2073,17 @@ def account_words(package, names):
     The names are the account name and the name of the account's home folder (account_names). The final
     check does not stop for these files, because such a word need not be the name (account_pattern); the
     user judges each. The word is a name with no letter and no digit beside it, so `pat` is not found in
-    "path". The archive is read by its members, and a member is given after the archive."""
+    "path". The archive is read by its members, and a member is given after the archive. A file or a member
+    that is one gzip, bz2 or xz stream is read in the content it unpacks to as well (unpacked), as the final
+    check reads it."""
     word = re.compile(rb'(?<![A-Za-z0-9])(?:' + b'|'.join(re.escape(name.encode('utf-8')) for name in names)
                       + rb')(?![A-Za-z0-9])')
+    holds = lambda data: word.search(data) or word.search(unpacked(data)[0] or b'')
     found = []
     for relative, path in files_under(package).items():
         if relative.endswith('-knowledge.tar.xz'):
-            found += [f'{relative}, member {name}' for name, data in archive_members(path).items() if word.search(data)]
-        elif word.search(path.read_bytes()):
+            found += [f'{relative}, member {name}' for name, data in archive_members(path).items() if holds(data)]
+        elif holds(path.read_bytes()):
             found.append(relative)
     return found
 

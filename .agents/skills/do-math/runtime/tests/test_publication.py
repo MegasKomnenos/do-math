@@ -381,9 +381,10 @@ class PublicationTests(PublicationCase):
             self.assertFalse([p for p in canon.lean.rglob('*.lean') if 'have step' in p.read_text(encoding='utf-8')])
 
     def test_a_settled_statement_is_derived_from_a_statement_that_supersedes_it_once_that_one_is_settled(self):
-        # The order the rule asks for (design record, sections 5 and 10.3): the settled statement S keeps its
-        # proof while the better statement S' is published and settled, and only then does the one-line
-        # derivation of S from S' take the place of the old proof.
+        # A supersession made in two changes (design record, sections 5 and 10.3): the settled statement S keeps
+        # its proof while the better statement S' is published and settled, and a later candidate puts the
+        # one-line derivation of S from S' in the place of the old proof. One candidate can bring both as well,
+        # where S' comes with a proof that review accepts (TransportCheckTests).
         description = SETTLED['pair'][1]
         old = theorem('pair', SETTLED['pair'][0], doc=description)
         first = self.candidate(modules={'Small/Pair.lean': module_text(old)},
@@ -720,11 +721,16 @@ class PublicationTests(PublicationCase):
         # A later change carries the approach further and replaces the understanding. Each text holds the
         # assessment of the change that wrote it, and what the new text removed is in the history.
         second = self.candidate(approaches={'Small/root/induction.md': FURTHER}, understanding={'q0.md': UNDERSTOOD})
-        assessment = {**self.verdicts(second), 'contribution': 'Closed the arithmetic of the inductive step.'}
+        # The assessment of this change has several parts and a heading of its own, as a review may write one that
+        # speaks of a statement and of a question. Everything after `## Review` is review's text, so the entry is
+        # still read as an approach tried on the root.
+        closed = 'Closed the arithmetic of the inductive step.\n\n## On the question\n\nEach step is now a gnomon.'
+        assessment = {**self.verdicts(second), 'contribution': closed}
         two, _ = self.publish(second, assessment, role='explore', question='q0', engine=engine)
-        stamp = f'\n## Review\n\nChange {two} (revision 2): Closed the arithmetic of the inductive step.\n'
+        stamp = f'\n## Review\n\nChange {two} (revision 2): {closed}\n'
         self.assertEqual((canon.questions / 'q0.md').read_text(encoding='utf-8'), UNDERSTOOD + stamp)
         self.assertEqual((canon.approaches / 'Small/root/induction.md').read_text(encoding='utf-8'), FURTHER + stamp)
+        self.assertEqual(replay(self.instance)['elements']['Small.root']['approaches'], ['induction'])
         left = (canon.history / 'questions/q0/000002.md').read_text(encoding='utf-8')
         self.assertIn(two, left)
         self.assertIn('+The sum grows by one odd number at a time. What is not understood is why each step', left)
@@ -1920,6 +1926,24 @@ class TransportCheckTests(PublicationCase):
         write_json(self.engine.session_dir('sauthor') / 'declaration.json',
                    {'sections': [{**WHOLE_ROOT['sections'][0], 'element': element}], 'at': 1})
 
+    @staticmethod
+    def sharpened(name='pair', step='rfl', sharp='sorry', written=True, uses=(), imports=('Small.Defs',)):
+        """The parts of a candidate that adds `sharpStep` and `sharp`, whose proof names `sharpStep`, and puts in
+        the place of the proof of the settled statement `name` one that is complete in Lean and names `sharp`.
+
+        `step` and `sharp` are the last lines of the two added proofs, `uses` is what the proof of `sharpStep`
+        names of the canon and `imports` the modules its file reads, and `written` says whether the record of
+        `sharp` carries a proof."""
+        added = 'Passing from n + 2 to n + 3 adds the odd number 2n + 5.'
+        body = '\n\n'.join([theorem('sharpStep', '(n : Nat) : oddSum (n + 3) = oddSum (n + 2) + (2 * n + 5)', uses, step,
+                                    doc=added),
+                            theorem('sharp', SHARP[0], ['sharpStep'], sharp, doc=SHARP[1])])
+        return {'modules': {'Small/Sharp.lean': module_text(body, imports=imports)},
+                'records': {'Small/sharpStep.md': record_text(added),
+                            'Small/sharp.md': sharp_record() if written else record_text(SHARP[1], weight='unit')},
+                'replace': {'Small.' + name: settled_text(name, ['sharp'])},
+                'imports': {'Small.' + name: ['Small.Sharp']}}
+
     def test_the_proof_that_alone_settles_a_statement_is_replaced_only_by_one_under_which_it_stays_settled(self):
         self.settled_canon()
         with self.subTest('what a settled statement has through the proof of one declaration alone'):
@@ -1932,7 +1956,12 @@ class TransportCheckTests(PublicationCase):
             self.assertEqual(self.peer_errors(replace={'Small.pair': settled_text('pair', ['low'])}), [])
             # The new proof of a formal statement names only a definition and so stays formal.
             self.assertEqual(self.peer_errors(replace={'Small.base': settled_text('base', proof='simp [oddSum]')}), [])
+        with self.subTest('a proof that rests on theorems of its own candidate, each with a proof, is carried'):
+            # Both added theorems are complete in Lean here, so Lean reports no axiom beyond the allowed ones for
+            # the new proof of the formal statement. Whether review accepts them is asked of the assessment.
+            self.assertEqual(self.peer_errors(**self.sharpened('base', sharp='rfl')), [])
         incomplete = {'replace': {'Small.pair': settled_text('pair', ['low'], 'sorry')}}
+        rests = 'Small.pair is settled, and the new proof of Small.pair rests on '
         cases = (
             ('Small.pair is settled through the proof of Small.pair; that proof is replaced only by a proof that is '
              'complete in Lean and names settled statements', incomplete),
@@ -1940,13 +1969,15 @@ class TransportCheckTests(PublicationCase):
              {'replace': {'Small.pair': settled_text('pair', ['open3'])}}),
             ('Small.pair is settled, and the new proof of Small.pair names Small.heldS, which is not settled',
              {'replace': {'Small.pair': settled_text('pair', ['heldS'])}}),
-            ('Small.pair is settled, and the new proof of Small.pair names Small.sharp, which this candidate adds and '
-             'which is not settled yet. Publish the new statement first',
-             {'modules': {'Small/Sharp.lean': sharp_module()}, 'records': {'Small/sharp.md': sharp_record()},
-              'replace': {'Small.pair': settled_text('pair', proof='simpa using sharp 0')},
-              'imports': {'Small.pair': ['Small.Sharp']}}),
+            (rests + 'Small.sharp, which this candidate adds without a proof', self.sharpened(written=False)),
+            # `sharpStep` is reached through `sharp`, and what its proof names of the canon is held to the same.
+            (rests + 'Small.sharpStep, which this candidate adds without a proof', self.sharpened(step='sorry')),
+            (rests + 'Small.sharpStep, which this candidate adds and whose proof names Small.root, which is not settled',
+             self.sharpened(uses=['root'], imports=('Small.Root',))),
             ('Small.base has a formal proof, and the new proof of Small.base names Small.low, which has none',
              {'replace': {'Small.base': settled_text('base', ['low'])}}),
+            ('Small.base has a formal proof, and the new proof of Small.base rests on Small.sharp, which this candidate '
+             'adds and which is not proved in Lean from the allowed axioms', self.sharpened('base')),
         )
         for message, options in cases:
             with self.subTest(message=message):
@@ -2195,6 +2226,50 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
                 # Small.twin stays settled through Small.twinAlt, so its new proof may take the place of the old one
                 # under any verdict.
                 self.assertEqual(self.review_errors(session, self.judged(good, 'Small.twin', replaces=True, **verdict)), [])
+
+    def test_a_new_proof_that_rests_on_theorems_of_its_candidate_takes_the_place_only_when_review_accepts_them(self):
+        self.settled_canon()
+        # The candidate adds Small.sharpStep, proved in Lean, and Small.sharp, whose written proof names it, and
+        # derives Small.pair, which is settled through its own proof alone, from Small.sharp in Lean.
+        self.assertEqual(self.peer_errors(**self.sharpened()), [])
+        folder = self.candidate(**self.sharpened())
+        task = {'kind': 'candidate', 'candidate': str(folder), 'candidate_hashes': runtime.tree_hashes(folder)}
+        session = self.install('sreview', 'review', task)
+        (session / 'output/feedback.md').write_text('Independent assessment.', encoding='utf-8')
+        good = self.verdicts(folder)
+        self.assertEqual([(row['element'], row['correct'], row['accepted'], row.get('replaces')) for row in good['elements']],
+                         [('Small.sharp', 'confirmed', True, None), ('Small.sharpStep', 'confirmed', True, None),
+                          ('Small.pair', 'confirmed', True, True)])
+        # A theorem the new proof rests on that review holds back or does not confirm is not settled, and the
+        # statement would rest on it: the refusal names it, also where the new proof reaches it through another.
+        for name, verdict in (('Small.sharp', {'accepted': False}),
+                              ('Small.sharpStep', {'correct': 'not_confirmed', 'accepted': False})):
+            with self.subTest(name=name):
+                self.assert_refused(self.review_errors(session, self.judged(good, name, **verdict)),
+                                    'Small.pair holds the proof through which a settled statement is settled, and its '
+                                    f'new proof rests on {name}, which this candidate adds')
+        # Leaving the old proof in place is open. The candidate is then published without the replacement: the
+        # added theorems enter with their verdicts, and the statement stays settled through the proof it had.
+        held = self.judged(self.judged(good, 'Small.sharp', accepted=False), 'Small.pair', replaces=False)
+        self.publish(folder, held, engine=self.engine)
+        elements = replay(self.instance)['elements']
+        self.assertEqual({name: (elements['Small.' + name]['standing'], elements['Small.' + name]['settled'])
+                          for name in ('sharp', 'sharpStep')}, {'sharp': ('held', False), 'sharpStep': ('accepted', True)})
+        pair = elements['Small.pair']
+        self.assertEqual((pair['lean_proof'], pair['uses'], pair['statement_settled']), ('sorry', [], True))
+        # Where review confirms and accepts the added theorem with the new proof, both are settled afterwards.
+        wide = ('(n : Nat) : oddSum (n + 1) = (n + 1) * (n + 1)',
+                'The sum of the first n + 1 odd numbers is the square of n + 1.')
+        second = self.candidate(
+            modules={'Small/Wide.lean': module_text(theorem('wide', wide[0], doc=wide[1]))},
+            records={'Small/wide.md': record_text(wide[1], weight='unit', proof='By induction on $n$.')},
+            replace={'Small.low': settled_text('low', ['wide'])}, imports={'Small.low': ['Small.Wide']})
+        self.publish(second, engine=self.engine)
+        elements = replay(self.instance)['elements']
+        self.assertEqual([(elements[name]['standing'], elements[name]['settled'], elements[name]['lean_proof'])
+                          for name in ('Small.wide', 'Small.low')],
+                         [('accepted', True, 'sorry'), ('accepted', True, 'complete')])
+        self.assertEqual(elements['Small.low']['uses'], ['Small.wide'])
 
     def test_review_s_concerns_and_findings_name_what_exists(self):
         # The verdicts on question proposals and resolutions are checked with the questions

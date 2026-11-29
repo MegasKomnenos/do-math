@@ -101,7 +101,7 @@ CLOSED = [{'kind': 'removed', 'where': 'the abstract', 'section': 'abstract',
 
 
 # A finding of a reading that the paper command answered with a reason and kept, in the form in which the `end` event
-# of its log carries one. The passage runs past 300 characters and the problem past 700.
+# of its log carries one. The passage and the problem are long: the decisions have each whole, and a cut would show.
 KEPT = {'where': 'the introduction', 'quote': 'We prove that the odd numbers sum to squares. ' * 8,
         'problem': 'The introduction names no earlier work. ' + 'A reader looks there for the place of the result. ' * 16}
 
@@ -278,7 +278,8 @@ class FinalizeCase(InstanceCase):
                                                       if self.disagreements else []))
             return self.paper_code
         failed = {'event': 'end', 'status': 'open_findings', 'kept': [], 'open': [
-            {'check': paper.TYPESETTING, 'after_repairs': 3, 'problems': ['TeX stopped at line 12.']}]}
+            {'check': paper.TYPESETTING, 'after_repairs': 3,
+             'problems': ['TeX stopped at line 12.', 'The log ends: ' + 'Overfull hbox. ' * 60]}]}
         if self.failing is True:
             write_json(out / 'log.json', [session, failed])
             return 2
@@ -460,10 +461,13 @@ class TakeTests(FinalizeCase):
     def test_an_instance_is_kept_though_no_proof_names_it(self):
         # Lean finds an instance by its type, so no proof names it. Here the declaration that the root does not rest
         # on is an instance behind a modifier, and the index has the hash of that source, as an extraction gives it.
+        # Lean passes over the white space between the modifier and the keyword, however much of it there is, so
+        # the keyword counts wherever it stands in the source.
         target = self.root / 'lean'
         shutil.copytree(self.lean, target)
         path = target / 'Small' / 'Helper.lean'
-        text = path.read_text(encoding='utf-8').replace('theorem unused_two', 'noncomputable instance unused_two')
+        text = path.read_text(encoding='utf-8').replace('theorem unused_two',
+                                                        'noncomputable' + ' ' * 500 + 'instance unused_two')
         path.write_text(text, encoding='utf-8', newline='\n')
         entry = self.index['entries']['Small.unused_two']
         entry['source_sha'] = canon.sha256_text(canon.declaration_text(text, entry['span']))
@@ -1081,6 +1085,11 @@ class ArchiveTests(FinalizeCase):
         self.assertEqual(again['sha256'], info['sha256'])
         # A name that stands in the research only as a word by itself is replaced nowhere: `Small` is the library.
         self.assertEqual(package.knowledge_archive(self.instance, commit, self.root / 'word', 'odd', ['Small'])['touched'], 0)
+        # The manifest of an archive in which nothing was changed says how far the files were read for the name.
+        unchanged = (self.root / 'word' / 'MANIFEST.md').read_text(encoding='utf-8')
+        self.assertIn('was found in the files of the archive, so the files are in the archive as the commit has them. '
+                      'The name was looked for in the bytes of each file', unchanged)
+        self.assertIn('No other compressed content was unpacked', unchanged)
         # A home folder that lies neither under `Users` nor under `home` is known by its own path.
         with patch.object(Path, 'home', return_value=Path('D:/srv/pat')):
             package.knowledge_archive(self.instance, commit, self.root / 'elsewhere', 'odd', ['pat'])
@@ -1354,6 +1363,73 @@ class ArchiveTests(FinalizeCase):
         members = package.archive_members(self.root / 'knowledge' / 'odd-knowledge.tar.xz')
         self.assertEqual(members['canon/lean/Small/Defs.lean'], stored)
 
+    def test_a_member_that_is_one_compressed_stream_has_the_name_replaced_in_the_content_it_unpacks_to(self):
+        import bz2
+        import gzip
+        import lzma
+        # The research kept the log of a run compressed, once in each of the three forms that the archive unpacks: a
+        # text that holds a path of the home folder of the account `pat`, and that name as a word by itself. Beside
+        # them stand a stream that holds no such path, and a file that begins as a gzip stream and breaks off before
+        # its end. That one was written without compression, so the path stands in its bytes as it stands in the text.
+        # The last file is the gzip stream of the text twice, one after the other, as a log is to which a later run
+        # was added: a file of two streams, and not the one stream that the archive unpacks.
+        text = b'Step done.\n' * 9 + b'Ran in /home/pat/work, by pat.\n'
+        streams = {'log.gz': gzip.compress(text), 'log.bz2': bz2.compress(text), 'log.xz': lzma.compress(text)}
+        clean, cut = gzip.compress(b'Nothing of the machine.\n'), gzip.compress(text, compresslevel=0)[:-8]
+        twice = streams['log.gz'] * 2
+        folder = self.instance / 'canon' / 'evidence' / 'run'
+        folder.mkdir(parents=True)
+        for name, data in {**streams, 'clean.gz': clean, 'cut.gz': cut, 'twice.gz': twice}.items():
+            (folder / name).write_bytes(data)
+        git(self.instance, '-c', 'core.autocrlf=false', 'add', '-f', '--', 'canon/evidence/run')
+        git(self.instance, '-c', 'core.autocrlf=false', 'commit', '-m', 'the logs of a run', '--', 'canon/evidence/run')
+        commit = package.head_commit(self.instance)
+        info = package.knowledge_archive(self.instance, commit, self.root / 'packed', 'odd', ['pat'])
+        run = 'canon/evidence/run/'
+        members = package.archive_members(self.root / 'packed' / 'odd-knowledge.tar.xz', lambda name: name.startswith(run))
+        # Each of the three is still one stream of its form, and it unpacks to the text with the name replaced in
+        # the path.
+        replaced = text.replace(b'/home/pat/', b'/home/<account>/')
+        unpack = {'log.gz': gzip.decompress, 'log.bz2': bz2.decompress,
+                  'log.xz': functools.partial(lzma.decompress, format=lzma.FORMAT_XZ)}
+        self.assertEqual({name: unpack[name](members[run + name]) for name in streams}, dict.fromkeys(streams, replaced))
+        # A stream whose content holds no such path is in the archive with the bytes of the commit. The file that
+        # does not unpack is read by its bytes, as any file that is no text: asterisks stand for the name.
+        self.assertEqual(members[run + 'clean.gz'], clean)
+        self.assertEqual(members[run + 'cut.gz'], cut.replace(b'/home/pat/', b'/home/***/'))
+        # The file of two streams is read by its bytes as well. Both streams are compressed, so the name stands in
+        # neither, and the file is in the archive as the commit has it. Unpacked as one stream, it would be packed
+        # again as the content of its first stream alone, and what the second holds would be gone from the archive.
+        self.assertEqual(members[run + 'twice.gz'], twice)
+        self.assertEqual(info['touched'], 4)
+        # The manifest says that such files were compressed again, and names each among the changed files.
+        manifest = (self.root / 'packed' / 'MANIFEST.md').read_text(encoding='utf-8')
+        self.assertIn('A file that is one gzip, bz2 or xz stream was changed in the content that it unpacks to, and that '
+                      'content was compressed again in the same form. This changed 4 files, which the last section of '
+                      'this document lists.', manifest)
+        self.assertIn('No other compressed content was unpacked', manifest)
+        again = ' (compressed; the name was replaced in its content, which was compressed again)'
+        self.assertTrue(manifest.endswith(
+            f'for a file that was changed:\n\n- `{run}cut.gz` (not a text; asterisks stand for the name)\n'
+            + ''.join(f'- `{run}{name}`{again}\n' for name in sorted(streams))), manifest)
+        # The same commit gives the same archive, also where members were compressed again: the gzip stream is
+        # written with the time 0, which is the field after the first four bytes of its header.
+        second = package.knowledge_archive(self.instance, commit, self.root / 'second', 'odd', ['pat'])
+        self.assertEqual((second['sha256'], members[run + 'log.gz'][4:8]), (info['sha256'], bytes(4)))
+        # The final check reads a file as the archive does. In the bytes of the commit it finds the name inside the
+        # content of each of the three streams, and says that the place is one of that content; in the file that
+        # does not unpack it finds the name in the bytes. In the members of the archive it finds none.
+        named = package.account_pattern(['pat'])
+        self.assertEqual({name: package.account_place(data, named) for name, data in streams.items()},
+                         dict.fromkeys(streams, 'in line 10 of the content that it unpacks to'))
+        self.assertEqual((package.account_place(clean, named), package.account_place(cut, named)),
+                         (None, 'at byte offset ' + str(cut.index(b'home'))))
+        self.assertEqual({package.account_place(data, named) for data in members.values()}, {None})
+        # The list of the files that hold the name as a word by itself reads such a member unpacked as well.
+        words = package.account_words(self.root / 'packed', ['pat'])
+        self.assertLessEqual({f'odd-knowledge.tar.xz, member {run}{name}' for name in streams}, set(words))
+        self.assertNotIn(f'odd-knowledge.tar.xz, member {run}clean.gz', words)
+
 
 class DocumentTests(FinalizeCase):
     def packed(self):
@@ -1436,7 +1512,9 @@ class DocumentTests(FinalizeCase):
         # Those bytes begin with the signature of the format, which holds `7zXZ`, and no member has that word.
         self.assertEqual(package.account_words(folder, ['7zXZ']), [])
         # In a document a colon before a backslash is a formula, so a drive path is found there by its form with a slash.
-        faulty('README.md', 'Built in C:/Users/someone/lean.\n', 'README.md holds a drive path')
+        # The problem gives the line, and the path with what follows it on that line, however long that is.
+        deep = 'C:/Users/someone/' + 'folder/' * 8 + 'lean, where the log is.'
+        faulty('README.md', '# Title\n\nBuilt in ' + deep + '\n', f'README.md holds a drive path in line 3: {deep!r}')
         faulty('lean/lakefile.toml', "path = 'C:\\Users\\someone\\lean'\n", 'lean/lakefile.toml holds a drive path')
         faulty('lean/lakefile.toml', f'path = "{work.as_posix()}/stage"\n', "holds the work folder's path")
         # The work folder's path is found in a document in the form in which the system writes it. On Windows that
@@ -2283,7 +2361,8 @@ class RunTests(FinalizeCase):
         helper = self.work / 'lib' / '1-taken' / 'lean' / 'Small' / 'Helper.lean'
         original = helper.read_bytes()
         helper.write_bytes(original + b'-- repaired by hand\n')
-        self.assertEqual(self.run_command(script(), config=self.config()), 2)
+        # This start is given another bound on sessions. No product holds that bound, so the run is continued.
+        self.assertEqual(self.run_command(script(), config=self.config(parallel=3)), 2)
         report = (self.work / 'report.md').read_text(encoding='utf-8')
         self.assertIn('The run stopped at the step `2.2-review`', report)
         self.assertIn('the product lib/1-taken is not what the step that wrote it left', report)
@@ -2291,8 +2370,8 @@ class RunTests(FinalizeCase):
         self.assertEqual(len(self.calls('review')), 2)
         helper.write_bytes(original)
 
-        # A run of other arguments is not continued.
-        self.assertEqual(self.run_command(script(), config=self.config(parallel=3)), 1)
+        # A run is not continued with a configuration that differs in what its products hold, as the human review does.
+        self.assertEqual(self.run_command(script(), config=self.config(human_review={'status': 'self-assessed'})), 1)
         self.assertIn('differs from this one in: configuration', self.said)
 
         # Started again with the same arguments, the run continues at the review and comes to its end.
@@ -2498,6 +2577,8 @@ class RunTests(FinalizeCase):
         report = (self.work / 'report.md').read_text(encoding='utf-8')
         self.assertIn('The run stopped at the step `4-paper`', report)
         self.assertIn('- typesetting, after 3 repairs: TeX stopped at line 12.\n', report)
+        # A problem is given whole, however long it is: the operator reads in it what TeX lacks.
+        self.assertIn('- typesetting, after 3 repairs: The log ends: ' + ('Overfull hbox. ' * 60).strip() + '\n', report)
         # The report says what the user does, and prints no JSON.
         self.assertIn('## What to do\n\nRead the problems.', report)
         self.assertIn('Started again, the command writes the paper anew from the draft', report)

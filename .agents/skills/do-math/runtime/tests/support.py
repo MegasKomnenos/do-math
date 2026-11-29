@@ -515,11 +515,11 @@ class InstanceCase(unittest.TestCase):
                                            'pipeline': None, 'task': {}, 'user_inputs': []})
         return folder
 
-    def command_line(self, *argv):
-        """The exit code and the output of canon_tool for one command line."""
+    def command_line(self, *argv, program=canon_tool_main):
+        """The exit code and the output of one command line of canon_tool, or of the program whose `main` is given."""
         stream = io.TextIOWrapper(io.BytesIO(), encoding='utf-8', newline='\n')
         with patch('sys.stdout', stream):
-            returned = canon_tool_main([str(argument) for argument in argv])
+            returned = program([str(argument) for argument in argv])
         stream.flush()
         return returned, stream.buffer.getvalue().decode('utf-8')
 

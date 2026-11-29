@@ -232,10 +232,10 @@ class EndingTests(InstanceCase):
                 self.assertEqual(state['authorization']['basis'], 'no_way_forward')
                 self.assertEqual(state['resumptions'], 1)
                 self.assertEqual(pack, (directory / 'pack.md').read_bytes())
-                # The CLI of the first turn had the pack itself on its standard input, below the opening lines of
-                # the first prompt (context.assemble): the host hands over the prompt as the runner wrote it.
+                # The CLI of the first turn had the pack itself on its standard input: the pack is the first prompt
+                # (context.assemble), and the host hands over pack.md as the runner wrote it.
                 first = json.loads((directory / 'work/turns.jsonl').read_text().splitlines()[0])
-                self.assertTrue(first['prompt'].endswith('\n\n' + pack.decode('utf-8')))
+                self.assertEqual(first['prompt'], pack.decode('utf-8'))
                 self.assertEqual(declaration, declaration_path.read_bytes() if declaration_path.exists() else None)
                 # The resumed turn was given the text of its role for a resumed turn and, as a role that ends on
                 # a decision is, the ID of the request that its decision answers.
@@ -1175,7 +1175,7 @@ while time.monotonic() < deadline and not list(Path('messages').glob('*.json')):
         """Run one turn under the host, which keeps `state` as its record of the session; returns the
         messages that wait for the session when the turn has ended."""
         import json
-        (folder / 'prompt.txt').write_bytes(b'')
+        (session / 'pack.md' if folder == session else folder / 'prompt.txt').write_bytes(b'')
         command = {'argv': [sys.executable, '-c', self.CLI, json.dumps(requests), str(seconds)],
                    'cwd': str(session)}
         self.assertEqual(run_turn(session, folder, command, state)['exit_code'], 0)
@@ -1298,7 +1298,7 @@ class CancellationTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
-            (folder / 'prompt.txt').write_bytes(b'')
+            (folder / 'pack.md').write_bytes(b'')
             (folder / 'CANCEL').write_bytes(b'')
             command = {'argv': [sys.executable, '-c', 'import time; time.sleep(120)'], 'cwd': str(folder)}
             with patch.object(runtime_support.WIN, 'TerminateProcess', side_effect=already_ending) as asked:
@@ -1317,7 +1317,7 @@ class CancellationTests(unittest.TestCase):
         state = {'request': None, 'resumptions': 0}
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
-            (folder / 'prompt.txt').write_bytes(b'')
+            (folder / 'pack.md').write_bytes(b'')
             missing = {'argv': [str(folder / 'no-such-cli')], 'cwd': str(folder)}
             self.assertIn('launch_error', run_turn(folder, folder, missing, state))
             started = []
@@ -1346,7 +1346,7 @@ class SessionGateTests(unittest.TestCase):
             'argv': [sys.executable, '-c', "open('started', 'w').close()"], 'cwd': str(folder)},
             'end_check': {'maximum': 0, 'role': 'attempt', 'provider': 'codex', 'model': 'stand-in',
                           'retry_seconds': 60}})
-        (folder / 'prompt.txt').write_bytes(b'')
+        (folder / 'pack.md').write_bytes(b'')
 
     def test_host_without_go_exits_on_cancel_or_dead_runner_without_starting_a_cli(self):
         # A failed dispatch, or a restarted runner finding no GO, writes CANCEL (runner.dispatch, Runner.collect).

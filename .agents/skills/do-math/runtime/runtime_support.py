@@ -1,6 +1,6 @@
 """Durable files and process supervision shared by the fresh-instance runtime."""
 
-import copy, ctypes, gc, hashlib, json, os, shutil, signal, stat, subprocess, tarfile, time, uuid
+import copy, ctypes, errno, gc, hashlib, json, os, shutil, signal, stat, subprocess, tarfile, time, uuid
 from contextlib import AbstractContextManager
 from pathlib import Path
 
@@ -39,7 +39,16 @@ def available_memory():
 
 
 class EmergencyMemory:
-    """Committed headroom for the runner, released before a failed save retry."""
+    """Committed headroom for the runner, released before a failed save retry.
+
+    What the 64 MiB have to cover is that retry (Runner.save): the state is encoded whole, as one text,
+    before it is written (write_json_compact), and Python holds such a text at two bytes a character once
+    a character of it lies outside Latin-1. Measured on 29 November 2026 on a research of 349 publications
+    and 1,127 sessions: runner/state.json held 5.98 million characters, about 12 MB as that text, and the
+    reserve is some five times that. The state grows with the number of sessions the instance has had, so
+    a research several times that size calls for the number to be measured again. A reserve that is too
+    small does not end the runner: the retry fails for lack of memory as well, the pass is given up, and
+    the runner waits for memory and reads its state again (Runner.run)."""
     def __init__(self, size=64 * 1024 * 1024):
         self.size = size
         self.buffer = bytearray(size)
@@ -166,27 +175,40 @@ def write_text(path, content):
 def append_lines(path, data):
     """Append whole lines to a file that its writers only ever append to, in one write.
 
-    `data` holds the lines as bytes, each with its line end. A process that was ended inside such a write,
-    or a write that the system cut short, leaves a last line without its line end, and the first line
-    appended after it would stand on that line and be lost with it. So where the file is there and does
-    not end in a line end, the write begins with one. The cut line is then a line by itself, which the
-    readers of such a file leave out, and every line appended is whole.
+    `data` holds the lines as bytes, each with its line end. The system can take a part of what a write
+    is given and return, as it does where the volume fills inside the write; what it did not take is then
+    written on, and where nothing more fits the system's error is raised. A process that was ended inside
+    such a write, or a write that failed after a part of it was taken, leaves a last line without its line
+    end, and the first line appended after it would stand on that line and be lost with it. So where the
+    file is there and does not end in a line end, the write begins with one. The cut line is then a line
+    by itself, which the readers of such a file leave out, and every line appended is whole.
+
+    One writer appends at a time, under the lock `<name>.lock` beside the file. The threads of one search
+    and the processes of several append to the ledger of the searches at the same moment (search.record),
+    and a file opened for appending is written on Windows in two steps, a move to its end and the write:
+    of two writers that moved to the same end, the later wrote its line over the earlier one. A writer
+    holds the lock for the one write, and the system frees the lock of a process that ends, so a writer
+    waits for it without a limit.
 
     The lines are on the disk when this returns. The runner keeps the reports of a review here and then
     saves, through to the disk, the state that closes the review, after which nothing keeps them again
     (Runner.keep_reports). After a loss of power that state must not stand there without the lines."""
     path = Path(path)
-    cut = False
-    try:
-        with path.open('rb') as stream:
-            if stream.seek(0, os.SEEK_END):
-                stream.seek(-1, os.SEEK_END)
-                cut = stream.read(1) != b'\n'
-    except FileNotFoundError:
-        pass
-    with path.open('ab', buffering=0) as stream:
-        stream.write((b'\n' if cut else b'') + data)
-        os.fsync(stream.fileno())
+    with InstanceLock(path.with_name(path.name + '.lock'), wait=float('inf')):
+        cut = False
+        try:
+            with path.open('rb') as stream:
+                if stream.seek(0, os.SEEK_END):
+                    stream.seek(-1, os.SEEK_END)
+                    cut = stream.read(1) != b'\n'
+        except FileNotFoundError:
+            pass
+        with path.open('ab', buffering=0) as stream:
+            rest = (b'\n' if cut else b'') + data
+            while rest:
+                # The system returns how many bytes it took, which can be fewer than it was given.
+                rest = rest[os.write(stream.fileno(), rest):]
+            os.fsync(stream.fileno())
 
 
 
@@ -296,7 +318,8 @@ class InstanceLock(AbstractContextManager):
     """OS lock, released by process death; the lock file itself stays in place.
 
     `wait` is the number of seconds for which the lock is asked for again while another process holds
-    it; with none the lock is refused at once. `refusal` is what the RuntimeError of a refusal says."""
+    it; with none the lock is refused at once. `refusal` is what the RuntimeError of a refusal says.
+    An error of the lock call that names no holder is raised as it is."""
     def __init__(self, path, holder="runner", wait=0.0, refusal=None):
         self.path = Path(path)
         # The refusal names the holder, so a broker log does not blame the runner.
@@ -321,6 +344,13 @@ class InstanceLock(AbstractContextManager):
                     fcntl.flock(self.stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 return self
             except OSError as exc:
+                # Another holder is what msvcrt.locking answers with EACCES and flock with EAGAIN, and only that is
+                # waited on or told as a refusal. Any other error is the file system's own, as on a volume that
+                # keeps no locks: taken for a holder, it would be waited on without an end (append_lines) or
+                # reported as a running process that does not exist.
+                if exc.errno not in (errno.EACCES, errno.EAGAIN):
+                    self.stream.close()
+                    raise
                 if time.monotonic() >= deadline:
                     self.stream.close()
                     raise RuntimeError(self.refusal) from exc
@@ -621,7 +651,7 @@ def _digest(stream):
 
 def _tree_entries(session, folder):
     """The folder `folder` of a session, a path below the session folder, and everything in it: archive name ->
-    SHA-256 of each file, None for each directory. Links are refused."""
+    SHA-256 of each file, None for each directory. Links are refused, and so is a file that is no regular file."""
     def scan_error(error):
         raise error
     entries = {folder: None}
@@ -633,6 +663,10 @@ def _tree_entries(session, folder):
                 raise ValueError(f"{folder}/ contains a link; left unarchived: {path}")
             arcname = Path(path).relative_to(session).as_posix()
             if name in files:
+                # A file that is no regular file, as a named pipe that a script of the session left, has no content
+                # to archive, and opening a pipe that nobody writes to waits without an end.
+                if not stat.S_ISREG(os.lstat(path).st_mode):
+                    raise ValueError(f"{folder}/ contains a file that is no regular file; left unarchived: {path}")
                 with open(path, "rb") as stream:
                     entries[arcname] = _digest(stream)
             else:

@@ -200,6 +200,39 @@ class ArchiveTests(unittest.TestCase):
                              b'A conversation of the session')
             self.assertEqual((agents / 'subagents/agent-a1.jsonl').read_bytes(), b'A conversation outside the session')
 
+    @unittest.skipUnless(hasattr(os, 'mkfifo'), 'a named pipe in a folder is a file of POSIX')
+    def test_work_that_holds_a_named_pipe_is_refused_and_left_in_place(self):
+        # A script of a session can leave a named pipe in work/. A pipe has no content to archive, and opening
+        # one that nobody writes to waits without an end: the archiver would stand still under its lock, and no
+        # later pass would archive any session (runner.archive_finished). The pipe is real. The archiving runs
+        # in a thread, so that a wait at the pipe fails the test; a writer that comes and goes then ends that wait.
+        import threading
+        with tempfile.TemporaryDirectory() as tmp:
+            session = Path(tmp)
+            (session / 'work').mkdir()
+            (session / 'work/notes.md').write_bytes(b'Original mathematics')
+            os.mkfifo(session / 'work/pipe')
+            raised = []
+
+            def archive():
+                try:
+                    archive_work(session)
+                except Exception as exc:
+                    raised.append(exc)
+
+            thread = threading.Thread(target=archive, daemon=True)
+            thread.start()
+            thread.join(10)
+            if thread.is_alive():
+                os.close(os.open(session / 'work/pipe', os.O_WRONLY))
+                thread.join(10)
+                self.fail('the archiver waited at the named pipe')
+            self.assertEqual([type(exc) for exc in raised], [ValueError])
+            self.assertIn('no regular file', str(raised[0]))
+            self.assertEqual((session / 'work/notes.md').read_bytes(), b'Original mathematics')
+            self.assertFalse((session / 'work.tar.xz').exists())
+            self.assertFalse((session / 'work.tar.xz.part').exists())
+
     def test_the_raw_conversation_is_replaced_by_its_archive_and_everything_else_stays(self):
         # The raw conversation is the CLI stream of each turn and the copied transcript file. What a reader
         # opens first stays in the folder: the readable conversation, the receipt that names the raw files,
@@ -455,10 +488,12 @@ class RetentionTests(unittest.TestCase):
             self.assertEqual(body.count('Left out here: lines'), 3)
 
     def test_the_pack_that_a_first_prompt_carries_is_left_out_of_the_readable_conversation(self):
-        # The first prompt of a session carries its pack below a few opening lines (context.assemble), and pack.md
-        # beside the conversation holds the same text. The first form is the one in which the Claude CLI records
-        # a prompt, a string with every character it was given. The second is a list of text blocks, from a CLI
-        # that drops the newline at the end of a prompt.
+        # A message that carries the whole text of the pack.md beside the conversation shows one line in its place,
+        # and what the message holds besides stays. A session launched by an earlier version of this code was
+        # given its pack below a few opening lines that its pack.md does not hold; the pack of a session launched
+        # now is its first prompt whole (context.assemble). The first form is the one in which the Claude CLI
+        # records a prompt, a string with every character it was given. The second is a list of text blocks, from
+        # a CLI that drops the newline at the end of a prompt.
         pack = '# Your do-math session\n\nTHE GUIDES OF THE PACK\n\n# Executable commands\n'
         opening = 'You are a do-math attempt session.\n\n'
         prompts = {'string': {'type': 'user', 'message': {'role': 'user', 'content': opening + pack}},
@@ -552,6 +587,13 @@ class RetentionTests(unittest.TestCase):
                                 'type': 'hook_additional_context', 'hookEvent': 'PostToolBatch', 'content': [handed]}},
                             {'type': 'attachment', 'attachment': {'type': 'deferred_tools_record',
                                                                   'entries': ['CLI_RECORD_ONLY']}},
+                            # Two thinking blocks as the CLI records them: one of which it kept the signature
+                            # alone, which holds nothing to read, and one whose text it kept.
+                            {'type': 'assistant', 'message': {'role': 'assistant', 'content': [
+                                {'type': 'thinking', 'thinking': '', 'signature': 'SIGNATURE_ALONE'}]}},
+                            {'type': 'assistant', 'message': {'role': 'assistant', 'content': [
+                                {'type': 'thinking', 'thinking': 'The bound needs n at least 2 here.',
+                                 'signature': 'SIGNATURE_BESIDE_TEXT'}]}},
                         ]
                         stream_item = {'type': 'assistant', 'message': {'content': 'TRANSPORT_ONLY'}}
                     native.parent.mkdir(parents=True)
@@ -568,7 +610,7 @@ class RetentionTests(unittest.TestCase):
                     self.assertEqual((session / copied).read_bytes(), raw)
                     self.assertTrue(receipt['cli_activity'])
                     self.assertIsNone(receipt['limitation'])
-                    self.assertEqual(receipt['conversation_items'], 4 if provider == 'claude' else 2)
+                    self.assertEqual(receipt['conversation_items'], 5 if provider == 'claude' else 2)
                     body = (session / receipt['conversation']).read_text(encoding='utf-8')
                     self.assertIn(message, body)
                     self.assertIn(tool_output, body)
@@ -581,6 +623,9 @@ class RetentionTests(unittest.TestCase):
                         self.assertIn(handed, body)
                         self.assertNotIn('HOOK_OUTPUT_ONLY', body)
                         self.assertNotIn('CLI_RECORD_ONLY', body)
+                        # A thinking block without text is no item of the conversation; one with text is.
+                        self.assertEqual(body.count('type:\nthinking\n'), 1)
+                        self.assertIn('The bound needs n at least 2 here.', body)
 
     def test_output_limit_is_read_from_the_claude_stream_only(self):
         message = "API Error: Claude's response exceeded the 64000 output token maximum."
@@ -624,6 +669,18 @@ class RetentionTests(unittest.TestCase):
             self.assertIsNone(refusal(folder, 'codex', 'codex/gpt-6.1-sol', None, 60))
             stream.write_text('\n'.join(map(json.dumps, spoken)), encoding='utf-8')
             self.assertIsNone(refusal(folder, 'claude', 'claude/opus', None, 60))
+            # The call does not end with that result while a command or an agent of the session is still at work
+            # in the background: when that work ends, the CLI starts the session again in the same call, and the
+            # stream goes on with a response of the model and a second result. The refusal did not end such a call.
+            answer = {'type': 'assistant', 'parent_tool_use_id': None,
+                      'message': {'model': 'claude-model', 'role': 'assistant',
+                                  'content': [{'type': 'text', 'text': 'A step.'}]}}
+            went_on = refused + [answer, spoken[0]]
+            stream.write_text('\n'.join(map(json.dumps, went_on)), encoding='utf-8')
+            self.assertIsNone(refusal(folder, 'claude', 'claude/opus', None, 60))
+            # A refusal after the last response to the session did end the call.
+            stream.write_text('\n'.join(map(json.dumps, went_on + refused[1:])), encoding='utf-8')
+            self.assertEqual(refusal(folder, 'claude', 'claude/opus', None, 60)['reason'], 'model_refusal')
 
     def test_a_notice_of_usage_credits_that_a_response_to_the_session_follows_did_not_end_the_turn(self):
         # The CLI writes the notice into the stream where it occurs, also when an agent the session delegated to met

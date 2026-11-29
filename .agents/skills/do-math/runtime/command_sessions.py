@@ -4,11 +4,12 @@ from contextlib import contextmanager
 import json
 from pathlib import Path
 import re
+import signal
 import subprocess
 import threading
 import time
 
-from cli_adapter import provider_for_model
+from cli_adapter import claude_answer, provider_for_model
 from launch import worker_command, worker_environment
 from retention import events, model_refused, refusal
 from runtime_support import InstanceLock, popen_options, read_json, write_json, write_text
@@ -120,6 +121,19 @@ def alone(folder):
             pass  # a command that is starting has the file open at this moment; a later command removes it
 
 
+def interrupt_on_termination():
+    """Have a request to end the command, SIGTERM, interrupt it as Ctrl-C does. The command's process calls this once.
+
+    A session's CLI is started apart from the command's process group (popen_options), and what ends it with the
+    command is the command itself: an interrupt ends the sessions that run (launch, interrupt), and the caller then
+    ends its compile service. The system does the same by itself on Windows alone, through the job of
+    runtime_support.contain_session_processes. Elsewhere a command that SIGTERM ends without this handler leaves
+    every session it had started at work to its end, on the account's usage and with nothing left to read what it
+    writes. SIGTERM is what `kill` sends, and it is what remains for a command that a shell started in the
+    background, where the shell can have set SIGINT to be ignored."""
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
+
+
 def is_text(value):
     return isinstance(value, str) and bool(value.strip())
 
@@ -138,11 +152,20 @@ def stopped_by_safeguard(folder, provider):
 
     The sign is in what the CLI wrote to its standard output, cli.stdout.jsonl: the result of a turn
     that a refusal of the model ended (retention.model_refused, by which the research's runner knows
-    such a refusal as well). The sign is known for the Claude CLI only; a session of another provider
-    is never taken to be stopped in this way. The exit code does not tell such a session from another
-    that failed, and its folder `output` can hold files that the session wrote before it was stopped,
-    so nothing of it is read."""
-    return provider == 'claude' and any(model_refused(event) for event in events(Path(folder) / 'cli.stdout.jsonl'))
+    such a refusal as well), with no response of a model to the session after it (cli_adapter.claude_answer).
+    A call goes on after such a result when a command or an agent that the session left at work in the
+    background ends: the CLI starts the session again, and a session that was answered again was not
+    ended by the stop, so its output is read as any other. The sign is known for the Claude CLI only; a
+    session of another provider is never taken to be stopped in this way. The exit code does not tell
+    such a session from another that failed, and its folder `output` can hold files that the session
+    wrote before it was stopped, so nothing of it is read."""
+    stopped = False
+    for event in events(Path(folder) / 'cli.stdout.jsonl'):
+        if model_refused(event):
+            stopped = True
+        elif claude_answer(event):
+            stopped = False
+    return provider == 'claude' and stopped
 
 
 class Sessions:
@@ -238,7 +261,15 @@ class Sessions:
                             if self.stopping.is_set():  # the interrupt came before this process existed
                                 process.kill()
                         try:
-                            code = process.wait()
+                            # A wait with an end, made again until the process has ended. On Windows an interrupt
+                            # does not end a wait of this thread; it is raised when the wait has ended, which for a
+                            # wait without an end is when the session has come to its end by itself.
+                            while True:
+                                try:
+                                    code = process.wait(timeout=0.5)
+                                    break
+                                except subprocess.TimeoutExpired:
+                                    pass
                         except BaseException:  # the command is interrupted while this thread waits: the session ends with it
                             process.kill()
                             process.wait()
@@ -261,13 +292,17 @@ class Sessions:
             until = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(refused['until'])) if refused else None
             self.event('session', folder=folder.relative_to(self.out).as_posix(), kind=kind, section=section, **choice,
                        exit_code=code, seconds=round(time.time() - started, 1),
-                       usage_limit_until=until if refused and refused['reason'] == 'usage_limit' else None,
                        refused=refused['reason'] if refused else None, refused_until=until)
             if refused is None:
                 return folder
-            # The same session is started again when the wait ends. After the last start nothing is waited for.
-            if waits < LIMIT_WAITS and self.stopping.wait(max(0.0, refused['until'] - time.time())):
-                raise Stop('the command was interrupted')
+            # The same session is started again when the wait ends. After the last start nothing is waited for. The
+            # wait is made in pieces, each with an end, so that an interrupt reaches this thread, as above.
+            while waits < LIMIT_WAITS:
+                left = refused['until'] - time.time()
+                if self.stopping.wait(max(0.0, min(left, 0.5))):
+                    raise Stop('the command was interrupted')
+                if left <= 0:
+                    break
         raise Refused(f'the provider refused the {kind} session' + (f' of {section}' if section else '')
                       + f" with the model {choice['model']} each of the {LIMIT_WAITS + 1} times it was started, the last "
                       f"time for this reason: {refused['reason']} ({folder.relative_to(self.out).as_posix()} holds what "

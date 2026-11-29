@@ -186,7 +186,16 @@ def conversation(source, destination, native, *, append=False, label=None, note=
                 # counts). The role and the content are what was said; the rest stays in the raw source.
                 payload = {key: payload[key] for key in ('role', 'content') if key in payload}
                 if isinstance(payload['content'], list):
-                    payload['content'] = [shown(block, pack, reads) for block in payload['content']]
+                    # Where the CLI keeps no text of a thinking block, it records the block with its signature
+                    # alone, and `readable` leaves a signature out. Such a block holds nothing to read, so it is
+                    # no part of the conversation, and a message that held nothing else is no item, as a
+                    # reasoning item of Codex that has neither a summary nor content is none above.
+                    blocks = [block for block in payload['content']
+                              if not (isinstance(block, dict) and block.get('type') == 'thinking'
+                                      and not str(block.get('thinking') or '').strip())]
+                    if payload['content'] and not blocks:
+                        continue
+                    payload['content'] = [shown(block, pack, reads) for block in blocks]
             body = readable(payload)
             if whole:
                 body = body.replace(whole, PACK_WHOLE)
@@ -227,7 +236,12 @@ def model_refused(event):
     """Whether a Claude CLI stream event says that a refusal of the model ended the turn.
 
     The model refused a request and the CLI had no other model to give it to, so the turn ended there:
-    the result of the turn, the last event of the call, is an error with the stop reason "refusal".
+    its result is an error with the stop reason "refusal". The call of the CLI ends with that result
+    unless the session had left a command or an agent at work in the background. When that work ends,
+    the CLI starts the session again within the same call, and the stream goes on with responses of the
+    model and a further result: in one research a session worked on for an hour after such a result and
+    ended its call with a success. `refusal` below therefore counts the event only where no response to
+    the session follows it.
     refusal below and the sessions of the paper and finalize commands (command_sessions.stopped_by_safeguard) both
     read this rule here, so a change of the CLI is one edit."""
     return event.get('type') == 'result' and event.get('is_error') is True and event.get('stop_reason') == 'refusal'
@@ -423,11 +437,12 @@ def refusal(folder, provider, model, started, retry_seconds):
     `folder` is the folder of that turn, which holds its cli.stdout.jsonl and cli.stderr.log: the session
     folder for a first turn and the turn's own folder for a resumed one (ending.turn_directory).
 
-    Claude's notice that a model requires usage credits counts on the condition on which a refusal of the
-    provider counts (cli_adapter.detect_usage_limit): no response of a model to the session itself follows it
-    in the stream. The CLI writes the notice into the stream where it occurs, also when an agent the session
-    delegated to met it under another model, and a response that follows shows that the turn went on under the
-    session's model."""
+    A refusal of the model, and Claude's notice that a model requires usage credits, count on the condition on
+    which a refusal of the provider counts (cli_adapter.detect_usage_limit): no response of a model to the
+    session itself follows it in the stream. The CLI writes the notice into the stream where it occurs, also
+    when an agent the session delegated to met it under another model, and a call can go on after the result
+    of a turn that the model refused (model_refused). A response that follows shows that the turn went on
+    under the session's model."""
     folder = Path(folder)
     try:
         limit = detect_usage_limit(provider, folder / 'cli.stdout.jsonl', folder / 'cli.stderr.log',
@@ -446,8 +461,8 @@ def refusal(folder, provider, model, started, retry_seconds):
                 notice = {'key': 'model:' + model, 'until': time.time() + retry_seconds,
                           'reason': 'model_requires_usage_credits', 'source': 'backoff'}
         if provider == 'claude' and model_refused(event):
-            return {'key': 'model:' + model, 'until': time.time() + retry_seconds,
-                    'reason': 'model_refusal', 'source': 'backoff'}
+            notice = {'key': 'model:' + model, 'until': time.time() + retry_seconds,
+                      'reason': 'model_refusal', 'source': 'backoff'}
         if provider == 'codex':
             message = codex_error_message(event)
             if isinstance(message, str) and message.startswith('Selected model is at capacity'):

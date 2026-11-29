@@ -58,13 +58,13 @@ The command compiles the named files and every module under the root that they i
 
 A build has succeeded when its own `status` is `finished` and the `exit_code` of every module is 0; a module reported as `cached` counts as compiled. A module with another exit code was rejected by Lean, and its messages say why. A module that is `failed` with another module named as the reason was never compiled, because a module it imports was rejected. A build that is `failed` and lists no module was refused before any compile, and its `reason` says why, as when the imports form a cycle or a file imports a module of the library whose file is not under the module root. A build that is `failed` or `cancelled` in another way without such a rejection, or an exit code that is negative or very large, means that a compile did not run to its end. That says nothing about the source: build again.
 
-A build can outlast your shell tool. With `--no-wait` the command prints a build ID at once and returns, and the following collects the result, as often as needed; exit code 124 means that the build is still running.
+A build of many modules can take longer than your shell tool waits by default. The command's own wait has no limit, so give it to the tool with the longest time limit that the tool lets you set. Where the tool stops waiting before the build has ended, by returning or by moving the command to the background, the build goes on in the service, and you do not start it again. The following then waits for it and prints its result as `build` would have, as often as needed; give it to the tool in the same way. `build` prints the build ID in a line that begins `lean-broker:` before it starts to wait, and with `--no-wait` it prints the ID and returns at once.
 
 ```text
-"{{python}}" "{{skill}}/runtime/lean_broker.py" wait "{{work}}" <build ID> --timeout 50
+"{{python}}" "{{skill}}/runtime/lean_broker.py" wait "{{work}}" <build ID>
 ```
 
-`result` in the place of `wait`, without the timeout, prints the build's record, which names the job of each module; Lean's messages for a module you did not name as a target are in `{{work}}/runner/lean/jobs/<job>/stdout.log` and `stderr.log`. If the command reports that no broker is alive, the program is restarting the service; give the same command again a little later.
+`result` in the place of `wait` prints the build's record, which names the job of each module; Lean's messages for a module you did not name as a target are in `{{work}}/runner/lean/jobs/<job>/stdout.log` and `stderr.log`. If the command reports that no broker is alive, the program is restarting the service; give the same command again a little later.
 
 A compile mostly costs waiting for its turn. Build when a coherent group of edits is complete, not after each line, and do not edit a file while a build that reads it is running, because the service then fails that module for having changed. What has not changed since it last compiled needs no new build, and a build of the whole library after your last edit costs only the modules that changed and those that import them.
 

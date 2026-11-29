@@ -496,8 +496,8 @@ class CanonToolTests(ScenarioCase):
         index['entries']['Small.colA']['library'] = names
         write_json(canon.index, index)
         self.assertIn('library       Nat.lemma_00, Nat.lemma_01', self.tool('view', 'Small.unitG').splitlines())
-        # The first twelve, and the number of the rest.
-        self.assertIn('library       ' + ', '.join(names[:12]) + ' and 2 more', self.tool('view', 'Small.colA').splitlines())
+        # Every one of them: no other command lists them, so the line leaves none out.
+        self.assertIn('library       ' + ', '.join(names), self.tool('view', 'Small.colA').splitlines())
 
     def test_view_names_the_first_forty_users_of_an_element_and_counts_the_rest(self):
         # The scenario has no element that many proofs name, so the index is given further declarations that name one.
@@ -855,6 +855,8 @@ class CanonToolTests(ScenarioCase):
         last = self.tool('log', '--last', '1')
         self.assertIn(second, last)
         self.assertNotIn(first, last)
+        # The list says first that it does not begin with the first change, and which number prints every change.
+        self.assertEqual(last.splitlines()[:2], ['1 earlier change not printed; --last 2 prints every change.', ''])
         # A number below 1 names no recent changes; read as a slice it would print every change.
         self.assertEqual(json.loads(self.tool('log', '--last', '0', code=1)),
                          {'error': '--last takes the number of recent changes to print, 1 or more'})

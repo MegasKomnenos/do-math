@@ -221,7 +221,7 @@ The decisions of this document hold where the papers do otherwise. What receives
 
 The manuscript is one file in the `amsart` class of the American Mathematical Society, which is what a journal in mathematics expects. The script writes everything that the parts have in common, so that the parts fit together whoever wrote them. It supplies:
 
-- the preamble: the class, the package `amssymb`, and the environments. `amsart` itself brings the mathematics of `amsmath` and the `proof` environment;
+- the preamble: the class, the packages `amssymb` and `url`, and the environments. `amsart` itself brings the mathematics of `amsmath` and the `proof` environment;
 - the environments `theorem`, `proposition`, `lemma`, `corollary` and `definition`, which share one counter within each section, so that a reader finds "Lemma 3.4" by its number alone; and the unnumbered environment `remark`;
 - equation numbers within sections;
 - the title from the plan; after it the author line, with `\author`, `\address` and `\email` for each author; the subject classification, with `\subjclass`, from the codes that whoever runs the command gives, and the key words of the plan, with `\keywords`, each only when it is given; the `abstract` environment around the text of the abstract; `\maketitle`; and the running head, which carries the short title of the plan, or the title when the plan gives none; a head that is too long for its line is left out, and the pages then carry their numbers alone;

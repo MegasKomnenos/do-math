@@ -21,17 +21,22 @@ request is given, by one of
     "refuse": <reason>    the provider or the model refuses: usage_limit, model_requires_usage_credits, model_refusal
     "exit": <code>        the CLI ends at once with this exit code and reports no result
     "error": <text>       the CLI reports an error that is no refusal
-and it may carry "hold": <file name>, for which the request waits under the scenario folder before anything
-is done with it. A rule with "deaf": <file name> instead is read once, when the CLI starts with stream-json
-input: where its `system` occurs in the system prompt, the CLI reads nothing of its input until that file is
+    "error_subtype": <subtype>   the CLI reports an error by a result of that subtype, which carries no text
+and it may carry "hold": <file name>: the request is recorded (below) and then waits, before the CLI writes
+anything for it, until that file is there under the scenario folder (up to a minute), so a test finds the
+record of a request that is being held. A rule with "deaf": <file name> instead is read once, when the CLI
+starts with stream-json input: where its `system` occurs in the system prompt, the CLI reads nothing of its
+input until that file is
 there (up to a minute), as a CLI that hangs before it reads, and then goes on as without the rule. A request that no rule applies to is answered with an empty list of hits. Without
 stream-json input the CLI ends after its one request, with exit code 1 after a refusal or an error; with it,
 the CLI goes on to the next line of its input, unless the rule was `exit`.
 
-Each request leaves <scenario>/calls/<number>.json: the arguments, the working folder, the system prompt, the
-request, the rule that applied, `beside`, the number of stand-ins that were running when the process
-started, itself included, `pid`, the process, and `turn`, the number of the request in that process, from
-1. The tests read the limit on light sessions off `beside`, and which light session answered off `pid`.
+Each request leaves <scenario>/calls/<time>-<pid>-<turn>.json, named so that the records sort by the time at
+which they were written: the arguments, the working folder, the system prompt, the request, the rule that
+applied, `beside`, the number of stand-ins that were running when the process started, itself included, `pid`,
+the process, `turn`, the number of the request in that process, from 1, and `output_tokens`, what the
+environment gave as CLAUDE_CODE_MAX_OUTPUT_TOKENS. The tests read the limit on light sessions off `beside`,
+which light session answered off `pid`, and the cap on what a light session may write off `output_tokens`.
 """
 import json
 import os
@@ -99,6 +104,11 @@ def answer(scenario, argv, system, request, beside, number):
         return True, rule['exit']
     if 'error' in rule:
         emit(result(rule['error'], number, error=True))
+        return False, 1
+    if 'error_subtype' in rule:
+        event = result(None, number, error=True, subtype=rule['error_subtype'])
+        del event['result']  # the CLI gives a result of such a subtype no text
+        emit(event)
         return False, 1
     if rule.get('refuse') == 'usage_limit':
         emit({'type': 'assistant', 'is_api_error_message': True, 'api_error': 'usage_limit_reached',

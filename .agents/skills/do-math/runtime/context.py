@@ -24,6 +24,9 @@ ROLE_REFERENCES = {
     'review': RESEARCH_CONTEXT + ['literature.md', 'records.md', 'change-format.md', 'review-output.md'],
     'organizer': RESEARCH_CONTEXT + ['records.md', 'change-format.md', 'organizer-output.md'],
 }
+# The operator's guide and the method of the paper command are read by the operator and by the sessions of the paper
+# command. A research session's folder gets no copy of them (assemble).
+OPERATOR_REFERENCES = ('operations.md', 'paper-method.md')
 
 
 def root_in_lean(instance):
@@ -59,12 +62,13 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
     (context / 'reference').mkdir(parents=True)
     (context / 'roles').mkdir()
     # References are snapshots too: editing installed guidance does not change a
-    # running session's instructions when it follows a reference later.
+    # running session's instructions when it follows a reference later. The guides written for the operator are
+    # not copied: no guide of a session names or links to them and no program reads a copy of them, and together
+    # with SKILL.md they were two fifths of what this folder held in every session.
     for source in (skill / 'reference').glob('*.md'):
-        shutil.copyfile(source, context / 'reference' / source.name)
+        if source.name not in OPERATOR_REFERENCES:
+            shutil.copyfile(source, context / 'reference' / source.name)
     shutil.copyfile(skill / 'roles' / (role + '.md'), context / 'roles' / (role + '.md'))
-    # reference/operations.md links to ../SKILL.md; this copy keeps that link inside the snapshot.
-    shutil.copyfile(skill / 'SKILL.md', context / 'SKILL.md')
     inputs = []
     for path in sorted((instance / 'control/inputs').glob('*.txt')):
         inputs.append({'id': path.name, 'text': path.read_text(encoding='utf-8-sig')})
@@ -75,11 +79,11 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
         'prepare': [sys.executable, str(runtime / 'canon_tool.py'), 'prepare', str(session)],
         'verify': [sys.executable, str(runtime / 'canon_tool.py'), 'verify', str(session)],
         'lease': [sys.executable, str(runtime / 'coordination.py'), 'lease', str(session), '<element>'],
-        'wait': [sys.executable, str(runtime / 'coordination.py'), 'wait', str(session), '<element>', '--timeout', '50'],
+        'wait': [sys.executable, str(runtime / 'coordination.py'), 'wait', str(session), '<element>'],
         'section': [sys.executable, str(runtime / 'coordination.py'), 'section', str(session), '<element>', '--file', '<file>'],
         'release': [sys.executable, str(runtime / 'coordination.py'), 'release', str(session), '<element>'],
         'question_lease': [sys.executable, str(runtime / 'coordination.py'), 'question-lease', str(session), '<question>'],
-        'question_wait': [sys.executable, str(runtime / 'coordination.py'), 'question-wait', str(session), '<question>', '--timeout', '50'],
+        'question_wait': [sys.executable, str(runtime / 'coordination.py'), 'question-wait', str(session), '<question>'],
         'question_take': [sys.executable, str(runtime / 'coordination.py'), 'question-take', str(session), '<question>'],
         'question_release': [sys.executable, str(runtime / 'coordination.py'), 'question-release', str(session), '<question>'],
         'message': [sys.executable, str(runtime / 'coordination.py'), 'message', str(session), '<recipient>', '--file', '<file>'],
@@ -192,19 +196,18 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
               'of this pack, and its `task`, `user_inputs` and `settings` are the assignment, the user-condition '
               'snapshot and the settings that this pack shows.', '',
               '```json', json.dumps({'commands': commands}, ensure_ascii=False, indent=2), '```', '']
-    pack = '\n'.join(parts)
-    write_text(session / 'pack.md', pack)
-    # The first prompt carries the pack itself, and the session host gives the prompt to the CLI on its standard
-    # input (ending.run_turn). A pack holds hundreds of thousands of bytes: read from pack.md, it takes a dozen
-    # calls of a reading tool, and each of them is a request that reads again from the cache what the calls
-    # before it returned. pack.md holds the same text for those who read it later: a peer and a review that
-    # examine this session, and the session itself once a compaction has replaced its first prompt.
-    write_text(session / 'prompt.txt',
-               f'You are a do-math {role} session. Your working directory is {session}.\n'
-               'Your pack stands below, after the blank line, and runs to the end of this message: it is your '
-               f'whole starting context, and it describes the role you are to carry out. {session / "pack.md"} '
-               'holds the same text, so you have no need to read that file now.\n'
+    # The pack is the session's first prompt: the session host gives pack.md to the CLI of the first turn on its
+    # standard input (ending.run_turn). A pack holds hundreds of thousands of bytes: read from the file, it takes
+    # a dozen calls of a reading tool, and each of them is a request that reads again from the cache what the
+    # calls before it returned. The one file serves the first turn and those who read the pack later: a peer and
+    # a review that examine this session, and the session itself once a compaction has replaced its first
+    # prompt. A second file with the same text would add the size of a pack to every session folder. So the
+    # opening lines are the first lines of the pack, and they say what holds whenever they are read.
+    opening = (f'You are a do-math {role} session. Your working directory is {session}.\n'
+               'This text is your pack, and it reaches you as your first message: it is your whole starting '
+               f'context, and it describes the role you are to carry out. {session / "pack.md"} holds the same '
+               'text, so you have no need to read that file at your launch.\n'
                'The pack shows your assignment, the user conditions, the settings and the commands. '
-               f'{session / "input.json"} holds these four as data for the programs you call.\n'
-               '\n' + pack)
+               f'{session / "input.json"} holds these four as data for the programs you call.\n')
+    write_text(session / 'pack.md', opening + '\n' + '\n'.join(parts))
     return inp

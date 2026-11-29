@@ -31,7 +31,7 @@ import traceback
 
 import canon
 from canon import CanonError, module_file, name_path, parse_record
-from command_sessions import Held, Sessions, Stop, Unmade, Unusable, alone, collapsed, is_text
+from command_sessions import Held, Sessions, Stop, Unmade, Unusable, alone, collapsed, interrupt_on_termination, is_text
 import depmap
 import knowledge
 # At the head like the others: a run holds for hours the modules it loaded at its start, and one first loaded
@@ -588,7 +588,12 @@ class Run:
             # The check of the registry's files at the freeze reads formalization.yaml back with it.
             raise Refusal('this Python has no PyYAML (the module `yaml`), with which the freeze reads '
                           'formalization.yaml back; install it and start again')
-        identity = hashlib.sha256(json.dumps(self.config, sort_keys=True).encode('utf-8')).hexdigest()
+        # A continued run has to have the configuration it began with where the package holds it: the authors, the
+        # licence and the human review stand in the files of the freeze, on the title page of the paper, in the README
+        # and in the licence file. The bound on sessions and the TeX command stand in no product, so a continued run
+        # takes them as this start gives them.
+        made_with = {key: value for key, value in self.config.items() if key not in ('parallel', 'tex')}
+        identity = hashlib.sha256(json.dumps(made_with, sort_keys=True).encode('utf-8')).hexdigest()
         if (self.work / 'state.json').is_file():
             self.state = read_json(self.work / 'state.json')
             run = self.state['run']
@@ -2203,7 +2208,7 @@ class Run:
                           'want to keep it.')
             raise Stop('the manuscript of the paper does not pass, after the repairs that the paper command makes:\n'
                        + '\n'.join(f"- {item['check']}, after {item['after_repairs']} repairs: "
-                                   + paper.shortened(collapsed(str(problem)), 600)
+                                   + collapsed(str(problem))
                                    for item in failing for problem in item['problems'])
                        + f"\nThe last `end` event of {out / 'log.json'} has these problems in full.",
                        todo='Read the problems. Where they name the TeX command, or something it lacks, put that right '
@@ -2493,7 +2498,9 @@ class Run:
             '- The history: every entry points to a member of the archive and was read by a session that had only the '
             'entries and those records; the archive has the SHA-256 its manifest states.',
             '- The final check: every relative link resolves inside the package; no file and no member of the archive '
-            'holds the name of the account or of its home folder inside a path of a home folder; no document the '
+            'holds the name of the account or of its home folder inside a path of a home folder, each read by its '
+            'bytes and one that is a gzip, bz2 or xz stream also in its unpacked content, with no other compressed '
+            'content unpacked, as `knowledge/MANIFEST.md` of the package describes; no document the '
             'pipeline wrote holds a drive path; every text file ends its lines with LF; `lean/` and `records/` have '
             'the hashes of the freeze; every line of `MANIFEST.sha256` holds.', '',
             '## What was not verified', '',
@@ -2707,4 +2714,5 @@ def main(argv=None):
 
 if __name__ == '__main__':
     contain_session_processes()  # whatever a session or the compile service starts ends with this command
+    interrupt_on_termination()  # where the system has no such job, a command that is ended still ends them
     raise SystemExit(main())

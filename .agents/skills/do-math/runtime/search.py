@@ -39,6 +39,7 @@ and the message of a search goes into the messages/ folder of the session that a
     <key>/worker.lock, worker.log the process that does the work holds the lock while it lives
     ledger.jsonl                  one line for each light session, with what it used, and one line for each run
                                   of that process in which a light session ran, with what was read (record)
+    ledger.jsonl.lock             held by the one writer that appends a line to the ledger at a time (append_lines)
     joint/<sha>/<key>-<n>.json    a search that waits for a reading of the part whose text has that identity,
                                   with its questions (read_search_parts)
     joint/<sha>.lock              held by the process that reads that part for every search waiting for it
@@ -87,11 +88,10 @@ PART_CHARS = 360_000
 # stands and remembers no earlier cut. So the fraction does not hold a folder in its part: when the
 # folders of a part outgrow the fraction, the last of them moves to the next part.
 PART_FILL = 0.8
-# The longest question, and the most characters of questions that one light session is given together. The
-# questions are sent with a part, and a part (PART_CHARS), the questions and what the session may write
-# (light.OUTPUT_TOKENS) together stay within the window of the reading model: at 2.5 characters a token,
-# 20,000 characters are 8,000 tokens. Questions of several searches that wait for the same part at the same
-# time are read together up to this size, and those beyond it in further light sessions (read_joint).
+# The longest question. A question is sent with a part, and a part (PART_CHARS), the question and what the
+# session may write (light.OUTPUT_TOKENS) together stay within the window of the reading model: at 2.5
+# characters a token, 20,000 characters are 8,000 tokens. How many questions one light session answers, each
+# in a turn of its own, follows from the room its window has left and not from this number (light.run_turns).
 REQUEST_CHARS = 20_000
 # Light sessions for one part before the part counts as not read: a CLI that died, a session that a
 # safeguard stopped and an answer that is not in the form asked for are each tried once more.
@@ -256,7 +256,7 @@ Give one row for each request and each approach that matches it. With no match: 
 Copy each name and each key character for character. An approach that is not one of those given is discarded.
 ''',
 }
-# The user message of a light session of a search: the requests it answers, each under its number (requests_text).
+# The user message of one turn of a light session of a search: the request it answers, as request 1 (request_text).
 REQUEST = '''The requests stand between the two lines below, each under its number. {count}
 
 BEGIN REQUESTS
@@ -315,13 +315,15 @@ TRIED = (('direct', 'Direct: these tried what the request describes or asks for,
                     'or the same statement, on this statement or on another.'),
          ('related', 'Related: neighbouring ideas, obstacles at which an approach stopped that the request is likely '
                      'to meet, and what an approach established that the request would use.'))
-# For so long the process that does a search waits for a publication whose event is already written to be put
-# in place, asking again at each pause (current_research). The runner writes the event, then the records and
-# the descriptions of the publication and the summary of the descriptions, then the index and directly after
-# it the summary of the records, and then marks the publication as installed (Runner.publish); on a canon of
+# How often the process that does a search asks again whether a publication whose event is already written
+# has been put in place (current_research). The runner writes the event, then the records and the
+# descriptions of the publication and the summary of the descriptions, then the index and directly after it
+# the summary of the records, and then marks the publication as installed (Runner.publish); on a canon of
 # several thousand elements that takes seconds. A search with --history waits on, to the end of the
 # publication: for the approaches that the publication sets aside into the history, the views and the commit.
-INDEX_WAIT_SECONDS = 120
+# In one research that end came 68 seconds after the event at the median of 120 publications and 293 seconds
+# after it at the most. The wait has no number of seconds of its own: it lasts while a runner of the instance
+# lives, since a runner carries a publication from its event to its end within one pass (runner_at_work).
 INDEX_POLL_SECONDS = 2
 # The lines that stand above the two groups of hits of a section, in the order they are printed (section).
 GROUPS = (('direct', 'Direct: these state or decide what the request asks for, in this or another formulation, more '
@@ -623,12 +625,6 @@ def history_units(instance, model, modules):
     return units
 
 
-def clipped(text, limit):
-    """A text on one line, cut after `limit` characters with "…" where it was cut."""
-    text = canon_index.one_line(text)
-    return text if len(text) <= limit else text[:limit].rstrip() + '…'
-
-
 def approach_units(instance, model, modules):
     """The approaches tried on the elements of the modules, one unit for each element that has any: each entry
     under canon/approaches as its key and title, then each of its sections whole, on one line each, in the order
@@ -747,28 +743,17 @@ def said(value):
     return canon_index.one_line(value) if isinstance(value, str) else ''
 
 
-def hits_of(kind, count=1):
+def hits_of(kind):
     """How the answer to a part of a search is read: the rows that have the form asked for, or None for an
     answer that is no such object. A row without a name says nothing and is left out. `match` is "direct"
     where the row says so and "related" otherwise, also where the row has no such key: a hit is put among
     those that state what was asked only on the light session's word.
 
-    The light session answered `count` requests, numbered from 1, and each row carries the number of the
-    request it answers as `question`. With one request every row answers that one, also one without a number,
-    as the answer of a light session given the instructions of an earlier installation is. With several, a row
-    whose number is not one of the requests has `question` None: it cannot be put under a request, and the
-    answer counts it (render)."""
+    A light session is asked one request in each turn (read_joint), so every row answers that request,
+    whatever number it carries and also without one, as the answer of a light session given the instructions
+    of an earlier installation is. Each row has `question` 1, and read_joint gives it the number that its
+    question has in its own search."""
     key, name = ('unpublished', 'session') if kind == 'unpublished' else ('hits', 'name')
-
-    def number(row):
-        given = row.get('request', row.get('question'))
-        if type(given) is str and given.strip().isdigit():
-            given = int(given.strip())
-        if count == 1:
-            return 1  # one request was asked: every row answers it, whatever number it carries
-        if type(given) is int and 1 <= given <= count:
-            return given
-        return None
 
     def parse(text):
         rows = next((data[key] for data in reversed(json_objects(text)) if isinstance(data.get(key), list)), None)
@@ -780,7 +765,7 @@ def hits_of(kind, count=1):
                 continue  # an approach is named by its element and its key
             if isinstance(row, dict) and isinstance(row.get(name), str):
                 match = row.get('match')
-                found.append({'question': number(row), name: row[name].strip().strip('`'),
+                found.append({'question': 1, name: row[name].strip().strip('`'),
                               'match': 'direct' if isinstance(match, str) and match.strip().lower() == 'direct' else 'related',
                               'why': said(row.get('why')),
                               **({'where': said(row.get('where'))} if kind == 'unpublished' else {}),
@@ -812,7 +797,7 @@ def until_text(moment):
     return time.strftime('%Y-%m-%d %H:%M', time.localtime(moment))
 
 
-def read_part(base, text, parse, request, home, refused, held=False):
+def read_part(base, text, parse, request, home, refused):
     """Have light sessions read one part until one answers in the form asked for: the part's outcome.
 
     `base` is the folder of the part, which holds system.txt; each light session gets a folder run-<k>
@@ -821,11 +806,7 @@ def read_part(base, text, parse, request, home, refused, held=False):
     after such a refusal no further session is started, here or for the other parts of the same work
     (`refused`, which the parts share), and the outcome carries `unavailable`. A session that a safeguard
     of the model stopped is tried again like one that died; when the last try ends so, the outcome
-    carries `unavailable` too.
-
-    `held` says that the caller holds a slot for these light sessions (read_joint), so that light.run takes
-    none. `request['for']`, where the caller gives it, names the searches a joint reading answers, and goes
-    into the ledger with each light session."""
+    carries `unavailable` too."""
     runs, reason, unavailable = [], None, None
     for _ in range(LIGHT_TRIES):
         if refused:
@@ -835,7 +816,7 @@ def read_part(base, text, parse, request, home, refused, held=False):
             break
         folder = base / f"run-{1 + sum(1 for path in base.iterdir() if path.name.startswith('run-'))}"
         outcome = light.run(folder, base / 'system.txt', text, executable=request['cli'], model=request['model'],
-                            effort=request['effort'], slots=None if held else home, parallel=request['parallel'],
+                            effort=request['effort'], slots=home, parallel=request['parallel'],
                             retry_seconds=request['retry_seconds'])
         # Into the ledger at once, and not when the work ends: the process that does the work can be ended
         # before that, as it is with the session that started it, and a later run reads only what was not read.
@@ -911,14 +892,10 @@ def questions_of(request):
     return [request['text']] if isinstance(request['text'], str) else list(request['text'])
 
 
-def requests_text(questions):
-    """The user message of a light session that answers `questions`, numbered from 1 (REQUEST)."""
-    count = ('There is one request.' if len(questions) == 1 else
-             f'There are {len(questions)} requests, numbered 1 to {len(questions)}. They are separate: take them one '
-             'at a time, and for each go through the whole part again and name every match for it, as fully as you '
-             'would if it were the only request.')
-    return REQUEST.format(count=count, text='\n\n'.join(f'Request {number}\n{text}'
-                                                        for number, text in enumerate(questions, 1)))
+def request_text(question):
+    """The user message of one turn of a light session of a search: the question it answers, as request 1
+    (REQUEST)."""
+    return REQUEST.format(count='There is one request.', text='Request 1\n' + question)
 
 
 def part_sha(text, request):
@@ -1033,7 +1010,7 @@ def read_joint(home, sha, base, kind, request, refused):
             return  # the caller's file is gone or cannot be read now: the caller looks again
         reader = {**request, 'for': sorted({entry['key'] for entry in entries})}
         asked = [(entry, number, text) for entry in entries for number, text in enumerate(entry['questions'], 1)]
-        outcomes = read_turns(base, [requests_text([text]) for _, _, text in asked], hits_of(kind, 1), reader, home,
+        outcomes = read_turns(base, [request_text(text) for _, _, text in asked], hits_of(kind), reader, home,
                               refused)
         for entry in entries:
             mine_ = [(number, outcome) for (owner, number, _), outcome in zip(asked, outcomes) if owner is entry]
@@ -1140,10 +1117,11 @@ def record(home, request, usage=None, read=None):
     stands in it by its line of what was read.
 
     Every line names the search or the test by its `key`, so that each is counted once however many lines
-    it has (runner.search_usage). A line is written by one call, in a file opened for appending, which the
-    operating system does not mix with the line of another thread or process. Where an earlier write was
-    cut inside a line, as when the machine went down, the write begins with a line end, so that this line
-    does not stand on the cut one and get lost with it (runtime_support.append_lines)."""
+    it has (runner.search_usage). A line is written by one call, under a lock that lets one writer append
+    at a time: the threads of one search and the processes of several write here at the same moment, and
+    on Windows, without the lock, one line was written over another. Where an earlier write was cut inside
+    a line, as when the machine went down, the write begins with a line end, so that this line does not
+    stand on the cut one and get lost with it (runtime_support.append_lines)."""
     line = {'at': time.time(), 'kind': request['kind'], 'key': request['key'], 'session': request['caller'],
             'model': request['model'], 'effort': request['effort'],
             # The searches that a joint reading answered, the reading search among them (read_joint).
@@ -1269,7 +1247,7 @@ def render(request, corpus, outcomes, model, whole=None):
     # texts of it was read.
     read_history, missed_history, read_tried, missed_tried = set(), set(), set(), set()
     approaches = {}  # the approach entries of the elements named in approach hits, read once
-    not_read, discarded = [], 0
+    not_read = []
     for index, (part, outcome) in enumerate(zip(parts, outcomes)):
         kind = part['kind']
         if not outcome['ok']:
@@ -1287,7 +1265,6 @@ def render(request, corpus, outcomes, model, whole=None):
                 what = f"the replaced texts of {plural(len(part['elements']), 'element')}, {listed(part['elements'])}"
             not_read.append(f"{what}: {outcome['reason']}")
             continue
-        discarded += outcome.get('discarded') or 0
         if kind == 'canon':
             read_elements += sum(part['modules'].values())
             read_modules |= set(part['modules'])
@@ -1301,9 +1278,6 @@ def render(request, corpus, outcomes, model, whole=None):
         for hit in outcome['answer']:
             # An outcome written by the program of an earlier installation has no question: it answered one.
             asked = hit.get('question') or 1
-            if not 1 <= asked <= len(questions):
-                discarded += 1
-                continue
             rank = ranks[asked] = ranks.get(asked, -1) + 1
             hit = {**hit, 'question': asked, 'rank': rank, 'part': index}
             if kind == 'unpublished':
@@ -1438,9 +1412,6 @@ def render(request, corpus, outcomes, model, whole=None):
                  + (': ' + listed(whole_sessions) if whole_sessions else ''))
     if request['history']:
         later.append(f"- the replaced texts of {plural(whole_history, 'element')}")
-    if discarded:
-        later.append(f"- {plural(discarded, 'hit')} that a reader gave under no question it was asked: they could "
-                     'not be put under a question and are not shown')
     later.append('Not read:')
     later += ['- ' + item for item in not_read]
     if empty:
@@ -1488,6 +1459,17 @@ def publication_under_way(instance, history=False):
             recorded and (history or not installed))
 
 
+def runner_at_work(instance):
+    """Whether a runner of the instance lives: the process that the start record of its latest runner names
+    (Runner.run), as `status` tells it. A runner carries a publication from its event to the save that ends
+    it within one pass (Runner.publish), so a publication that is being put in place while a runner lives is
+    put in place, and one that no runner carries stays as it is until a runner is started."""
+    try:
+        return alive(read_json(Path(instance) / 'runner' / 'process.json')['process'])
+    except (OSError, ValueError, KeyError, TypeError):
+        return False  # no runner was ever started in this instance, or its record cannot be read
+
+
 def current_research(instance, published, history=False):
     """The research of an instance as it stands after its `published` publications, with the runner's state
     as it stood at the same time: (model, state). `history` says that the search also reads the history
@@ -1504,9 +1486,12 @@ def current_research(instance, published, history=False):
     So the research is read only while no publication is being put in place (publication_under_way), and
     it is taken only when the runner's state says the same before the reading and after it: what was read
     is then the index, the records and the descriptions of the canon as one publication left them, whole.
-    Otherwise the reading is made again, for a bounded time, and a search that still finds the canon
-    behind ends with an error and reads nothing: the command says so, and the next command starts the
-    search again.
+    Otherwise the search asks again after a pause, for as long as a runner of the instance lives
+    (runner_at_work): a living runner carries the publication to its end, so the wait ends, and no number
+    of seconds bounds it. While a publication is being put in place the research is not read, since such a
+    reading would not be taken. Where no runner lives, the publication stays as it is until one is started,
+    and the search ends with an error and reads nothing: the command says so, and the next command starts
+    the search again.
 
     The index, the records and the descriptions are whole from the moment the state marks the publication
     as installed, and a search that does not read the history is given the research from then on. The
@@ -1515,27 +1500,29 @@ def current_research(instance, published, history=False):
     once more, in which only the list of each element's approaches differs, which no search prints. A
     search that read the history in between would be kept as the answer for the canon after the
     publication without those approaches. So with `history` the research is given only when the state
-    names no publication, and the search waits for the views and the commit of the publication as well,
-    within the same bounded time.
+    names no publication, and the search waits for the views and the commit of the publication as well.
 
     The state that is returned is the one read after the model. A publication that it marks as installed
     is in the model (unpublished_work); with `history` it names no publication whose event is written."""
-    deadline = time.monotonic() + INDEX_WAIT_SECONDS
     while True:
         _, before, busy = publication_under_way(instance, history)
-        model = replay(instance, Canon(instance).load_index())
-        state, after, still = publication_under_way(instance, history)
-        if model['sequence'] >= published and not busy and not still and before == after:
-            return model, state
-        if time.monotonic() >= deadline:
+        behind = None
+        if not busy:
+            model = replay(instance, Canon(instance).load_index())
+            state, after, still = publication_under_way(instance, history)
+            if model['sequence'] >= published and not still and before == after:
+                return model, state
             if model['sequence'] < published:
+                behind = model['sequence']
+        if not runner_at_work(instance):
+            if behind is not None:
                 raise CanonError(f"the canon is being published to: publication {published} is recorded and its "
-                                 f"index was not in place after {INDEX_WAIT_SECONDS} seconds, so the canon read as "
-                                 f"revision {model['sequence']}. A search reads the canon as its latest publication "
-                                 'leaves it')
-            raise CanonError(f"the canon is being published to: after {INDEX_WAIT_SECONDS} seconds a publication "
-                             'was still being put in place. A search reads the canon as its latest publication '
-                             'leaves it')
+                                 f"index is not in place, so the canon read as revision {behind}, and no runner of "
+                                 'the instance is at work to put it there. A search reads the canon as its latest '
+                                 'publication leaves it')
+            raise CanonError('the canon is being published to: a publication is being put in place and no runner '
+                             'of the instance is at work to end it. A search reads the canon as its latest '
+                             'publication leaves it')
         time.sleep(INDEX_POLL_SECONDS)
 
 
@@ -1714,8 +1701,10 @@ def search_command(session, file, folders=(), history=False, timeout=None, model
 
     The command waits until the answer is there, however long the search takes. `timeout` is accepted so that
     the command lines of sessions launched with an earlier installation, which give --timeout, still run; it
-    no longer ends the wait. The command ends without an answer only when the process that does the search has
-    ended without one (submit), and says so. A command that is ended while it waits, as by an interruption,
+    no longer ends the wait. The command ends without an answer in two cases: when the process that does the
+    search has ended without one (submit), which it says, and when nobody reads what it prints any more
+    (listener), on which it prints that the search continues and returns 124. A command that is ended while it
+    waits, as by an interruption,
     leaves the search at work: a session that receives messages asks for a message before its command waits
     (ask_notice), and the message is sent when the search has ended unless a command of the session prints the
     answer or still waits for it (tell)."""
@@ -1752,7 +1741,7 @@ def search_command(session, file, folders=(), history=False, timeout=None, model
         if told:
             # Asked for before the wait: a command that is ended while it waits has then asked as well.
             ask_notice(folder, told, request['file'])
-        result = submit(folder, request, None, listening)
+        result = submit(folder, request, listening)
         if told and result is not None:
             # Taken back while the lock is still held, so that the worker's message, which waits for the lock to
             # be free (tell), does not go out to a session to which this command prints the answer.
@@ -2159,7 +2148,7 @@ def descent_work(folder, request):
             without.append(level['level'])
         for number, item in enumerate(level['purposes'], 1):
             if outcome['ok']:
-                # The names of the level in the order the reader gave them, each once, and no more than was asked for.
+                # The names of the level in the order the reader gave them, each once.
                 opened = list(dict.fromkeys(name for name in outcome['answer'][str(number)]
                                             if name in level['items']))
             for tested in item['tested']:
@@ -2230,8 +2219,11 @@ def descent_test_command(session, timeout=None, folder=None, model=None, effort=
              'model': config['model'], 'effort': config['effort'], 'caller': inp['session']}
     request = {'kind': 'descent-test', 'key': key_of('t', asked), 'instance': str(instance), 'caller': inp['session'],
                'revision': replayed['sequence'], 'levels': levels, **config}
+    # The research is let go before the wait, as a search lets it go before its parts are read (search_work):
+    # the levels and the revision were taken from it above, and the wait below takes minutes.
+    del replayed
     # The command waits for the result, as a search's does; `timeout` no longer ends the wait (search_command).
-    result = submit(home_of(instance, out) / request['key'], request, None)
+    result = submit(home_of(instance, out) / request['key'], request)
     if result.get('error'):
         raise CanonError(f"the test ended with an error: {result['error']}. Run the same command again")
     # Written here, by the command the session gave, and not by the process that took the test: that process
@@ -2282,16 +2274,17 @@ def start(folder):
                                 **popen_options(detached=True))
 
 
-def submit(folder, request, timeout=None, listening=None):
-    """Have the work of a request done in `folder` and wait for it: its result. With `timeout`, a number of
-    seconds, the wait ends then and None says that the work is not done; with None it ends only with the
-    result, or with an error when no process is at work on it any more.
+def submit(folder, request, listening=None):
+    """Have the work of a request done in `folder` and wait for it: its result. The wait ends only with the
+    result, with an error when no process is at work on it any more, or, where `listening` is given, with None
+    once nobody reads what the command prints any more.
 
     A process is at work on the folder while it holds worker.lock, which the system frees when the process
     ends or dies. A command that waits looks at the result and at that lock in turn, so it neither waits for a
-    process that has died nor ends while one is at work: the process that does a search waits only for locks
-    that live processes hold, each for a bounded time (a turn while a research is read, the reading of a part,
-    a slot while a light session runs, which light.LIMIT_SECONDS ends), so it ends, and the command with it.
+    process that has died nor ends while one is at work: the process that does a search waits only for what
+    live processes hold or carry out, each for a bounded time (a turn while a research is read, a publication
+    that a living runner is putting in place, the reading of a part, a slot while a light session runs, which
+    light.LIMIT_SECONDS ends), so it ends, and the command with it.
 
     The folder of the work is named by the request's key. A result that is complete is final: every later
     command with the same request is given it, and nothing is read again. A result that is not complete, one
@@ -2313,6 +2306,12 @@ def submit(folder, request, timeout=None, listening=None):
         return found
     process = None
     if not working(folder):
+        # The process that did the work may have written its result and ended between the look above and this
+        # one. That result is given, as the first look gives one; removed here, it would be made a second time,
+        # and a command that still waits for it would find neither a result nor a process at work.
+        found = taken(folder)
+        if found is not None:
+            return found
         result.unlink(missing_ok=True)
         delivered.unlink(missing_ok=True)
         try:
@@ -2325,7 +2324,6 @@ def submit(folder, request, timeout=None, listening=None):
             request = {**request, 'published': began['published']}
         write_json(folder / 'request.json', request)
         process = start(folder)
-    deadline = None if timeout is None else time.monotonic() + timeout
     looked = time.monotonic()
     while True:
         found = stored()
@@ -2333,7 +2331,7 @@ def submit(folder, request, timeout=None, listening=None):
             delivered.touch()
             return found
         # `listening` says whether anyone still reads what this command prints (search_command); once nobody
-        # does, the wait ends as at a timeout, and the work goes on.
+        # does, the wait ends without a result, and the work goes on.
         if listening is not None and time.monotonic() - looked >= LISTENING_SECONDS:
             looked = time.monotonic()
             if not listening():
@@ -2344,8 +2342,6 @@ def submit(folder, request, timeout=None, listening=None):
             raise CanonError(f"the process that did this work ended before it had finished; what it wrote is in "
                              f"{folder / 'worker.log'}. Run the same command again: it starts the work again and "
                              'keeps what was read')
-        if deadline is not None and time.monotonic() >= deadline:
-            return None
         time.sleep(WAIT_POLL_SECONDS)
 
 

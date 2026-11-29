@@ -21,13 +21,9 @@ import settings
 from canon import Canon, CanonError, load_change
 from check import check_session, tree_hashes
 from runner import Runner, main, search_usage, status, uid
-from runtime_support import InstanceLock, git, read_json, write_json
+from runtime_support import git, read_json, write_json
 from support import POPEN, InstanceCase, module_text, record_text, session_record, theorem
 
-# The kinds of event that the replay knew before the index had descriptions. A session host keeps the code it
-# loaded at its start and replays the instance in its own process when it checks the output of a review or an
-# organizer, so no publication may leave an event of another kind while such a host can still be alive.
-KINDS_BEFORE = ('change', 'review', 'organization', 'questions')
 
 ZERO_LINE = 'The value of the sum of odd numbers at zero terms, as a statement with its proof in Lean.\n'
 TWO_LINE = 'The sum of the first two odd numbers, stated for use where a small case is checked by hand.\n'
@@ -873,6 +869,9 @@ class OperatorDescriptionTests(IndexCase):
                 code, answer = self.describe(files, reason)
                 self.assertEqual(code, 1)
                 self.assertIn(said, answer['error'])
+        # Without its folder the command says what it needs.
+        code, answer = self.operator('describe', str(self.instance), '--reason', 'R.')
+        self.assertEqual((code, answer['error']), (1, 'describe needs --folder and --reason'))
         self.assertEqual(list((self.instance / 'control/requests').iterdir()), [])
 
     def test_the_runner_publishes_the_descriptions_without_a_build_and_without_a_notice_to_sessions(self):
@@ -906,10 +905,9 @@ class OperatorDescriptionTests(IndexCase):
                          {'source': 'operator', 'reason': 'The canon as it stands at the switch.', 'revision': 1,
                           'modules': ['Small.Defs', 'Small.Sums.Zero'], 'folders': ['Small.Sums'],
                           'skipped': ['Small.Gone']})
-        # What a replay reads of the event, with the code of today and with the code a host loaded earlier.
+        # What a replay reads of the event.
         self.assertEqual(read_json(published / 'organization.json'), {'batch': [], 'merge_questions': []})
         self.assertEqual(read_json(published / 'applied.json'), {'added': [], 'replaced': [], 'records': [], 'retired': []})
-        self.assertTrue(all(item['kind'] in KINDS_BEFORE for item in self.events()))
         self.assertEqual(self.summary(), {
             'modules': {'Small.Defs': {'text': DEFS_LINE.rstrip('\n'), 'revision': 1, 'published': 2, 'tested': True},
                         'Small.Sums.Zero': {'text': ZERO_LINE.rstrip('\n'), 'revision': 1, 'published': 2, 'tested': True}},
@@ -1029,81 +1027,6 @@ class OperatorDescriptionTests(IndexCase):
         self.assertEqual(self.summary()['folders']['Small.Sums']['revision'], 1)
         self.assertTrue((self.instance / 'canon/history/descriptions/folders/Small/Sums/000003.md').is_file())
 
-    def withdraw(self):
-        code, answer = self.operator('describe', str(self.instance), '--withdraw')
-        self.assertEqual((code, answer.pop('instance')), (0, str(self.instance)), answer)
-        return answer
-
-    def assert_nothing_left(self):
-        """The state holds nothing of a publication of descriptions that is not done, and a second call does nothing."""
-        state = read_json(self.instance / 'runner/state.json')
-        self.assertTrue(state['publication'] is None or not state['publication'].get('descriptions'))
-        self.assertEqual([item for item in state['publish_queue'] if item['kind'] == 'descriptions'], [])
-        requests = [path.name for path in (self.instance / 'control/requests').glob('*.json')]
-        self.assertEqual(sorted(set(requests) - set(state['seen_requests'])), [])
-        self.assertEqual(self.withdraw(), {'completed': None, 'removed_from_queue': [], 'marked_collected': []})
-
-    def test_withdraw_marks_a_request_that_was_not_collected_and_it_is_not_published(self):
-        self.filed()
-        request = Path(self.describe(DESCRIBED)[1]['request'])
-        self.assertEqual(self.withdraw(), {'completed': None, 'removed_from_queue': [], 'marked_collected': [request.name]})
-        self.assert_nothing_left()
-        self.collect()
-        self.assertEqual(len(self.events()), 1)
-        self.assertFalse((self.instance / 'canon/descriptions.json').exists())
-
-    def test_withdraw_takes_a_request_out_of_the_publication_queue(self):
-        self.filed()
-        request = Path(self.describe(DESCRIBED)[1]['request'])
-        # Collected, and its turn has not come: another publication is under way.
-        with patch.object(Runner, 'publish'):
-            Runner(self.instance, self.skill).ingest_inputs()
-        queued = read_json(self.instance / 'runner/state.json')['publish_queue']
-        self.assertEqual([(item['kind'], item['request']) for item in queued], [('descriptions', request.name)])
-        self.assertEqual(self.withdraw(), {'completed': None, 'removed_from_queue': [request.name], 'marked_collected': []})
-        self.assert_nothing_left()
-        self.collect()
-        self.assertEqual(len(self.events()), 1)
-
-    def test_withdraw_completes_a_publication_of_descriptions_that_is_under_way_and_starts_no_other(self):
-        self.filed()
-        self.describe(DESCRIBED)
-        first = Runner(self.instance, self.skill)
-        with patch('canon_index.put', side_effect=RuntimeError('simulated end of the runner')), \
-                self.assertRaisesRegex(RuntimeError, 'simulated end of the runner'):
-            first.ingest_inputs()
-        before = read_json(self.instance / 'runner/state.json')
-        under_way = before['publication']
-        self.assertEqual((under_way['event']['sequence'], bool(under_way.get('installed'))), (2, False))
-        # A second request, which no runner has collected.
-        waiting = Path(self.describe({'descriptions/modules/Small/Sums/Two.md': TWO_LINE})[1]['request'])
-        # While a runner is alive the command refuses, and it is given alone.
-        with InstanceLock(self.instance / 'runner/lock'):
-            code, answer = self.operator('describe', str(self.instance), '--withdraw')
-        self.assertEqual((code, answer['error']), (1, 'the runner of this instance is alive; describe --withdraw is for '
-                                                      'an instance whose runner has ended'))
-        code, answer = self.operator('describe', str(self.instance), '--withdraw', '--reason', 'R.')
-        self.assertEqual((code, answer['error']),
-                         (1, 'describe --withdraw is given alone, without --folder, --reason and --revision'))
-        code, answer = self.operator('describe', str(self.instance), '--reason', 'R.')
-        self.assertEqual((code, answer['error']),
-                         (1, 'describe needs --folder and --reason; describe --withdraw is given alone'))
-        done = self.withdraw()
-        # The publication under way was completed, and nothing else was begun: no session and no job came into
-        # the state. The request that had not been collected was not published.
-        after = read_json(self.instance / 'runner/state.json')
-        self.assertEqual((sorted(after['sessions']), sorted(after['jobs'])), (sorted(before['sessions']), sorted(before['jobs'])))
-        self.assertEqual(done, {'completed': under_way['event']['id'], 'removed_from_queue': [],
-                                'marked_collected': [waiting.name]})
-        self.assertEqual([event['id'] for event in self.events()][1:], [under_way['event']['id']])
-        self.assertEqual(sorted(self.summary()['modules']), ['Small.Defs', 'Small.Sums.Zero'])
-        self.assertEqual(git(self.instance, 'log', '--format=%s').count('Publish ' + under_way['event']['id']), 1)
-        self.assertEqual(git(self.instance, 'status', '--porcelain', '--', 'knowledge', 'canon'), '')
-        self.assert_nothing_left()
-        # The runner that starts afterwards finds nothing to publish.
-        self.collect()
-        self.assertEqual(len(self.events()), 2)
-
     def test_a_request_whose_copy_is_damaged_is_refused_and_the_runner_goes_on(self):
         self.filed()
         code, answer = self.describe(DESCRIBED)
@@ -1162,8 +1085,6 @@ class ReportTests(IndexCase):
         self.filed()
         mine, theirs = MINE, THEIRS
         output = self.reporting()
-        # The manifest has the keys it had before the index had descriptions.
-        self.assertEqual(sorted(read_json(output / 'change.json')), ['description', 'questions', 'replace', 'resolutions', 'title'])
         assessment = {**self.verdicts(output), 'index_reports': [theirs]}
         # The check of the assessment reads the form of the reports and whether what they name exists.
         review = self.root / 'review-output'

@@ -447,10 +447,7 @@ def load_change(candidate):
     candidate without that folder, as every candidate was before the index had descriptions, gives two
     empty lists and no report.
 
-    change.json has the keys it had before the index had descriptions and no other. The programs from
-    before that time refuse a manifest with a key they do not know, wherever they load a candidate, and
-    they read nothing under descriptions/: so everything this code adds to a candidate stands there, and
-    a candidate made under this code is one those programs still read."""
+    change.json has no key for what stands under descriptions/, and a key it does not have is refused."""
     # Loaded here and not with this module: canon_index imports this module.
     from canon_index import REPORTS, candidate_descriptions, candidate_reports
     candidate = Path(candidate)
@@ -1599,13 +1596,21 @@ def read_record(canon, name):
 
 
 def read_approaches(canon, name):
-    """The approach entries of an element, by entry ID, in file order."""
+    """The approach entries of an element, by entry ID, in file order.
+
+    An entry of the canon ends in the Review section that publication appended (with_review), and it is read as
+    publication cuts it (split_review): what stands before that heading is the entry, and everything after it
+    is review's text, in which a line that begins with `## ` opens no section of the entry."""
     folder = canon.approaches / name_path(name)
     entries = {}
     if folder.is_dir():
         for path in sorted(folder.glob('*.md')):
+            body, review = split_review(path.read_text(encoding='utf-8-sig'))
             try:
-                entries[path.stem] = parse_approach(path.read_text(encoding='utf-8-sig'), path.name)
+                entry = parse_approach(body, path.name)
             except CanonError:
                 continue
+            if review:
+                entry['sections'][REVIEW_SECTION] = review
+            entries[path.stem] = entry
     return entries

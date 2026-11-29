@@ -306,7 +306,9 @@ def run_turn(session, folder, command, state):
     started = time.time()
     result = {'exit_code': None, 'invocation_started_at': started}
     follow, rest = receives_messages(session) and 'context' not in (state['request'] or {}), b''
-    with (folder / 'prompt.txt').open('rb') as inp, \
+    # The first turn is given the pack, which is the session's first prompt (context.assemble); a resumed turn
+    # is given the prompt that the host wrote into the turn's folder (supervise).
+    with (session / 'pack.md' if folder == session else folder / 'prompt.txt').open('rb') as inp, \
             (folder / 'cli.stdout.jsonl').open('wb') as out, \
             (folder / 'cli.stderr.log').open('wb') as err, \
             (folder / 'cli.stdout.jsonl').open('rb') as seen:

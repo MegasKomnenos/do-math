@@ -800,6 +800,10 @@ class CoordinationTests(ScenarioCase):
         deadline = time.monotonic() + 60
         while not all(mark.exists() for mark in imported) and time.monotonic() < deadline:
             time.sleep(0.02)
+        # The sixty seconds keep the test from hanging on a process that never comes to its import. When they
+        # end the wait, the processes are let go all the same, so that each of them ends, and the test fails
+        # below: they did not ask at the same instant.
+        together = all(mark.exists() for mark in imported)
         go.touch()
         results = []
         for process in processes:
@@ -807,6 +811,7 @@ class CoordinationTests(ScenarioCase):
             out, err = process.communicate(timeout=60)
             self.assertTrue(out.strip(), err.decode('utf-8', 'replace'))
             results.append((process.returncode, json.loads(out.decode('utf-8'))))
+        self.assertTrue(together, 'not every process had imported when the wait of sixty seconds ended')
         self.assertEqual(sorted(code for code, _ in results), [0, 1, 1, 1, 1, 1], results)
         holders = lease_table(self.instance)['Small.root']['holders']
         self.assertEqual(len(holders), 1)
@@ -896,6 +901,29 @@ class CoordinationTests(ScenarioCase):
         self.assertFalse(refused['leased'])
         self.assertIn('holds this whole element', refused['reason'])
         self.assertEqual(lease_table(self.instance), {})
+
+    def test_a_wait_that_still_runs_ends_when_a_later_command_of_its_session_gives_the_place_up(self):
+        # A shell tool can return to its session while a waiting command goes on. The session then takes another
+        # lease, which ends its place here. The waiting command does not join the queue again, which would end
+        # that other lease in turn: its next look ends it, and both elements stay as the later command left them.
+        from types import SimpleNamespace
+        self.split()
+        runner = self.runner()
+        holder, mover = (self.session(runner, sid) for sid in ('sholder', 'smover'))
+        self.assertTrue(lease(holder, 'Small.sumZero')['leased'])
+        pauses = []
+
+        def pause(seconds):
+            pauses.append(seconds)
+            self.assertLess(len(pauses), 3, 'the waiting command joined the queue again')
+            if len(pauses) == 1:
+                self.assertTrue(lease(mover, 'Small.sumSucc')['leased'])
+
+        with patch('coordination.time', SimpleNamespace(time=time.time, monotonic=time.monotonic, sleep=pause)):
+            ended = wait(mover, 'Small.sumZero', timeout=60)
+        self.assertEqual((ended['leased'], ended.get('timeout'), len(pauses)), (False, None, 1))
+        self.assertIn('gave up its place', ended['reason'])
+        self.assertEqual(self.table(), {'Small.sumZero': (['sholder'], []), 'Small.sumSucc': (['smover'], [])})
 
     def test_a_waiting_command_reads_the_research_again_only_when_the_runner_has_saved_its_state(self):
         # A waiting command looks once a second, and in a long run the canon's index and the runner's state
@@ -1203,6 +1231,37 @@ class CoordinationTests(ScenarioCase):
         self.assertEqual(received[0]['text'], 'Our sections meet at n = 7; I leave that case to you.')
         self.assertEqual([(m['event'], m['kind'], m['revision']) for m in updates(sender)['messages']],
                          [('c9', 'change', 1), ('c1', 'review', 2)])
+
+    def test_a_message_to_a_session_that_held_the_work_before_reaches_the_session_that_holds_it_now(self):
+        # A section goes on naming the session that registered it, so a message about its work is sent to that
+        # session also after it has ended. The session that holds the work now is given the message by updates,
+        # with the session it was sent to: first one that continues the task after a hand-over, then the peer.
+        runner = self.runner()
+        sender, producer = (self.session(runner, sid) for sid in ('ssender', 'sproducer'))
+        note = sender / 'note.md'
+        note.write_text('Our sections meet at n = 7; I leave that case to you.', encoding='utf-8')
+        message(sender, 'sproducer', note)
+        # The notice of a publication told the producer that the canon had changed. It is not passed on.
+        runner.notify({'id': 'c1', 'kind': 'change', 'sequence': 1})
+        own = updates(producer)['messages']
+        self.assertCountEqual([m.get('from') or m.get('event') for m in own], ['ssender', 'c1'])
+        self.assertFalse([m for m in own if 'to' in m])
+        passed_on = [('ssender', 'sproducer', 'Our sections meet at n = 7; I leave that case to you.')]
+        job = runner.state['jobs'][runner.state['sessions']['sproducer']['job']]
+        runner.hand_over(job, runner.state['sessions']['sproducer'])
+        later = runner.session_dir('slater')
+        later.mkdir()
+        write_json(later / 'input.json', {'instance': str(self.instance), 'session': 'slater', 'role': 'attempt',
+                                          'pipeline': job['pipeline'], 'task': job['task'], 'user_inputs': []})
+        runner.state['pipelines'][job['pipeline']]['producer'] = 'slater'
+        runner.state['sessions']['slater'] = session_record('slater', 'attempt', job['id'])
+        job.update(status='running', session='slater')
+        runner.save()
+        self.assertEqual([(m['from'], m['to'], m['text']) for m in updates(later)['messages']], passed_on)
+        peer = self.peer_session(runner, 'slater', 'speer')
+        self.assertEqual([(m['from'], m['to'], m['text']) for m in updates(peer)['messages']], passed_on)
+        # A session of another pipeline is given nothing of it.
+        self.assertEqual([m.get('from') or m.get('event') for m in updates(sender)['messages']], ['c1'])
 
     def test_updates_report_the_board_the_leases_and_the_work_that_remains(self):
         self.split()
@@ -2786,6 +2845,30 @@ class RunnerTests(ScenarioCase):
         restarted = self.runner()
         restarted.ingest_inputs()
         self.assertEqual(len(restarted.state['jobs']), len(runner.state['jobs']))
+
+    def test_requests_that_waited_together_are_collected_in_the_order_in_which_they_were_made(self):
+        # A request made while no runner is alive waits until `start` (reference/operations.md, Commands),
+        # so several can wait together, and the name of a request file is random. Two requests, each made
+        # by the real command, place a question under one ID. The request made first is published, and the
+        # one made second is refused, because the ID is taken by then. The two files are given names of
+        # which the second sorts first, as chance can give them, and times a second apart, as requests
+        # made a second apart have them, so the test waits for nothing.
+        requests, start = self.instance / 'control/requests', time.time()
+        made = (('request-b.json', 'Why does each step complete a square?'),
+                ('request-a.json', 'What does the square of n count?'))
+        with patch('builtins.print') as shown:
+            for number, (name, statement) in enumerate(made):
+                source = self.root / name
+                write_json(source, {'reason': 'Placed by the operator.', 'questions': [
+                    {'id': 'op-square', 'statement': statement,
+                     'grounds': 'The proof uses the identity without saying what it shows.'}]})
+                self.assertEqual(main(['questions', str(self.instance), '--file', str(source)]), 0)
+                Path(json.loads(shown.call_args.args[0])['request']).rename(requests / name)
+                os.utime(requests / name, (start + number, start + number))
+        runner = self.runner()
+        runner.ingest_inputs()
+        self.assertEqual(runner.model['questions']['op-square']['statement'], made[0][1])
+        self.assertIn('questions request request-a.json refused', runner.state['last_error']['error'])
 
     def test_a_request_made_after_the_instance_finished_is_taken_up_and_the_runner_goes_on(self):
         # Once the root is formally settled and the remaining work has ended, the instance is finished and the
