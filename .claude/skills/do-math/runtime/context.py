@@ -143,9 +143,12 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
                   'its conversation was nearly full while its work was not done. `continues` in the assignment '
                   'above lists their session folders, oldest first. The state in which the last of them left the '
                   f'work is in its report, {report}, as far as that session came to write it; start there, and '
-                  'search the canon for what it says comes next before you take that up. "Handing a task over to '
-                  'a new session" in context/reference/retained-work.md describes what you are given, why the '
-                  'canon comes first here as well, and what your own report is to hold.', '']
+                  'search the canon for what it says comes next before you take that up. Of what the sessions of '
+                  'the task left, you read only the hand-over of the last of them; where `continues` lists more '
+                  'than one folder, your sub-agents check what the earlier sessions left against that hand-over '
+                  'before you take up work of your own. "Handing a task over to a new session" in '
+                  'context/reference/retained-work.md describes what you are given and read, how that check is '
+                  'made, why the canon comes first here as well, and what your own report is to hold.', '']
     for name in documents:
         source = context / name
         body = source.read_text(encoding='utf-8-sig')

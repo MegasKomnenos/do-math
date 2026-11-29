@@ -71,7 +71,7 @@ if number in config.get('context_at', []):
     (session / 'work/compaction-off').write_text(os.environ.get('DISABLE_AUTO_COMPACT', ''), encoding='utf-8')
     print(json.dumps({'type': 'assistant', 'session_id': identity, 'parent_tool_use_id': None, 'message': {
         'role': 'assistant', 'content': [], 'usage': {
-            'input_tokens': 5, 'cache_creation_input_tokens': 1000, 'cache_read_input_tokens': 811_340}}}),
+            'input_tokens': 5, 'cache_creation_input_tokens': 1000, 'cache_read_input_tokens': 851_340}}}),
           flush=True)
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline and not list((session / 'messages').glob('*.json')):
@@ -851,7 +851,7 @@ class EndingTests(InstanceCase):
         state = read_json(directory / 'end-check.json')
         self.assertEqual((state['authorization']['source'], state['authorization']['basis'], state['resumptions']),
                          ('worker', 'handed_over', 0))
-        self.assertEqual(state['request']['context'], 812_345)
+        self.assertEqual(state['request']['context'], 852_345)
         (message,) = (directory / 'messages').glob('*.json')
         self.assertIn('Its request ID is ' + state['request']['id'], read_json(message)['text'])
         # The CLI of a session that is told when its context is nearly full runs with compaction off.
@@ -1191,12 +1191,12 @@ while time.monotonic() < deadline and not list(Path('messages').glob('*.json')):
             state = {'request': None, 'resumptions': 0}
             # A request of a sub-agent above the size and a request of the session just below it send
             # nothing. The message is sent for the session's own request and states the size of that one.
-            waiting = self.turn(session, session, [[900_000, 'toolu_1'], [799_999, None], [812_345, None]], 30,
+            waiting = self.turn(session, session, [[900_000, 'toolu_1'], [839_999, None], [852_345, None]], 30,
                                 state)
             self.assertEqual(len(waiting), 1)
             message = read_json(waiting[0])
             self.assertEqual(message['from'], 'runner')
-            self.assertIn('about 812,345 tokens', message['text'])
+            self.assertIn('about 852,345 tokens', message['text'])
             self.assertIn('holds 1,000,000', message['text'])
             # The session measures what it still does against the room that is left, so the message states
             # how much one response can add to the conversation: the cap its CLI is launched with.
@@ -1205,7 +1205,7 @@ while time.monotonic() < deadline and not list(Path('messages').glob('*.json')):
             # in the message and in end-request.json, and the request allows the basis that hands the task over.
             request = read_json(session / 'end-request.json')
             self.assertEqual(request, state['request'])
-            self.assertEqual(request['context'], 812_345)
+            self.assertEqual(request['context'], 852_345)
             self.assertEqual(read_json(session / 'end-check.json')['request'], request)
             self.assertIn('Its request ID is ' + request['id'], message['text'])
             self.assertIn('"request_id": "' + request['id'] + '", "decision": "end", "basis": "handed_over"',
@@ -1219,20 +1219,25 @@ while time.monotonic() < deadline and not list(Path('messages').glob('*.json')):
             # names that folder, and it is the folder the same guide gives the notebook.
             self.assertIn('your own file under output/notebook/', message['text'])
             self.assertIn('the folder `output/notebook/`', guide.read_text(encoding='utf-8'))
+            # The new session reads the hand-over of the session before it and not the files of the sessions
+            # before that one, whose check the same guide gives. The message tells the session that hands over.
+            self.assertIn('and not the reports and the notebook files of the sessions before you', message['text'])
+            self.assertIn('\n### Checking the hand-over against the earlier sessions\n',
+                          guide.read_text(encoding='utf-8'))
             # Once in the life of the session. The hook has handed the message over, and a later turn with
             # a larger context stays a second for a message that must not come.
             waiting[0].rename(session / 'messages/delivered' / waiting[0].name)
-            self.assertEqual(self.turn(session, session / 'turns/0001', [[850_000, None]], 1, state), [])
+            self.assertEqual(self.turn(session, session / 'turns/0001', [[870_000, None]], 1, state), [])
             # A resumed turn was started with a request. The message opens no second one and carries its ID.
             resumed = Path(tmp) / 'resumed'
             resumed.mkdir()
             open_messages(resumed)
             state = {'request': {'id': 'asked-at-the-resumption', 'round': 1, 'previous_error': None},
                      'resumptions': 1}
-            (waiting,) = self.turn(resumed, resumed, [[805_000, None]], 30, state)
+            (waiting,) = self.turn(resumed, resumed, [[845_000, None]], 30, state)
             self.assertIn('Its request ID is asked-at-the-resumption.', read_json(waiting)['text'])
             self.assertEqual(state['request'], {'id': 'asked-at-the-resumption', 'round': 1,
-                                                'previous_error': None, 'context': 805_000})
+                                                'previous_error': None, 'context': 845_000})
 
     def test_the_message_reaches_the_session_whole(self):
         # The CLI passes on what the hook returns whole only up to message_hook.WHOLE characters; of a longer
@@ -1266,9 +1271,9 @@ while time.monotonic() < deadline and not list(Path('messages').glob('*.json')):
                 raise OSError('the message could not be written')
 
             with patch('ending.send_message', side_effect=not_written):
-                waiting = self.turn(session, session, [[812_345, None]], 30, state)
+                waiting = self.turn(session, session, [[852_345, None]], 30, state)
             self.assertEqual([path.name for path in waiting], ['not-written.json'])
-            self.assertEqual(state['request']['context'], 812_345)
+            self.assertEqual(state['request']['context'], 852_345)
             self.assertEqual(read_json(session / 'end-request.json'), state['request'])
 
 

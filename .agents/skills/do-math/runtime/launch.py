@@ -16,8 +16,11 @@ CONTEXT_WINDOW = 1_000_000
 # worker, and a Claude session that is sent no message (worker_environment).
 AUTO_COMPACT_TOKENS = 950_000
 # The size of a session's context, in tokens, at which its host sends it the message that asks it to decide
-# its ending and, where its work is to go on, to hand its task over to a new session (ending.run_turn).
-CONTEXT_MESSAGE_TOKENS = 800_000
+# its ending and, where its work is to go on, to hand its task over to a new session (ending.run_turn). Such a
+# session runs with compaction off, so the room it has for that is the rest of CONTEXT_WINDOW. In the running
+# research the context of the 186 sessions that were sent the present text grew by at most 133,196 tokens from
+# 800,000 to their end, so 840,000 would have left each of them at least 26,804 tokens of the window.
+CONTEXT_MESSAGE_TOKENS = 840_000
 # Twice the Claude CLI's default cap: a long reasoning response must not end the turn.
 MAX_OUTPUT_TOKENS = 128_000
 # Milliseconds the Claude CLI waits for an MCP server to start before beginning the turn without it.
