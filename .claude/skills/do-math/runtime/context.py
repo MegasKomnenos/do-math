@@ -24,6 +24,9 @@ ROLE_REFERENCES = {
     'review': RESEARCH_CONTEXT + ['literature.md', 'records.md', 'change-format.md', 'review-output.md'],
     'organizer': RESEARCH_CONTEXT + ['records.md', 'change-format.md', 'organizer-output.md'],
 }
+# The operator's guide and the method of the paper command are read by the operator and by the sessions of the paper
+# command. A research session's folder gets no copy of them (assemble).
+OPERATOR_REFERENCES = ('operations.md', 'paper-method.md')
 
 
 def root_in_lean(instance):
@@ -59,12 +62,13 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
     (context / 'reference').mkdir(parents=True)
     (context / 'roles').mkdir()
     # References are snapshots too: editing installed guidance does not change a
-    # running session's instructions when it follows a reference later.
+    # running session's instructions when it follows a reference later. The guides written for the operator are
+    # not copied: no guide of a session names or links to them and no program reads a copy of them, and together
+    # with SKILL.md they were two fifths of what this folder held in every session.
     for source in (skill / 'reference').glob('*.md'):
-        shutil.copyfile(source, context / 'reference' / source.name)
+        if source.name not in OPERATOR_REFERENCES:
+            shutil.copyfile(source, context / 'reference' / source.name)
     shutil.copyfile(skill / 'roles' / (role + '.md'), context / 'roles' / (role + '.md'))
-    # reference/operations.md links to ../SKILL.md; this copy keeps that link inside the snapshot.
-    shutil.copyfile(skill / 'SKILL.md', context / 'SKILL.md')
     inputs = []
     for path in sorted((instance / 'control/inputs').glob('*.txt')):
         inputs.append({'id': path.name, 'text': path.read_text(encoding='utf-8-sig')})

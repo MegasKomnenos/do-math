@@ -792,11 +792,13 @@ class ContextTests(InstanceCase):
                 self.assertLess(previous_end, body.index('\n# Frontier at launch\n', previous_end))
                 self.assertEqual([p.name for p in (folder / 'context/roles').iterdir()],
                                  [role + '.md'])
-                # The snapshot holds every reference, so a link from a guide to another one leads to a copy.
+                # The snapshot holds every reference a guide of a session can lead to, so a link from a guide to
+                # another one leads to a copy. The two guides written for the operator and the operator's entry
+                # point are not copied: no session guide names them.
                 self.assertEqual(sorted(p.name for p in (folder / 'context/reference').iterdir()),
-                                 sorted(p.name for p in (self.skill / 'reference').glob('*.md')))
-                # It holds the operator's entry point as well, which reference/operations.md links to.
-                self.assertEqual((folder / 'context/SKILL.md').read_bytes(), (self.skill / 'SKILL.md').read_bytes())
+                                 sorted(p.name for p in (self.skill / 'reference').glob('*.md')
+                                        if p.name not in ('operations.md', 'paper-method.md')))
+                self.assertFalse((folder / 'context/SKILL.md').exists())
 
     def test_the_account_guide_goes_only_to_the_peer_and_the_review_of_the_text_of_q0(self):
         account = 'reference/q0-account.md'

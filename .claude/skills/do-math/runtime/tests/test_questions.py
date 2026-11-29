@@ -318,10 +318,11 @@ class QuestionKnowledgeTests(QuestionCase):
         for pattern, data in cases:
             with self.subTest(pattern=pattern, data=data), self.assertRaisesRegex(Invalid, pattern):
                 organization_check(data, output, model, [])
-        # An organizer's own change holds Lean modules, replacements and records, not questions or accounts.
+        # An organizer's own change holds Lean modules, replacements, records and descriptions, not questions or accounts.
         for extra in ({'questions': [question('o-new')]}, {'understanding': {'op-a.md': ACCOUNT}},
                       {'understanding': {'op-a.md': ACCOUNT}, 'resolutions': [resolution('res', 'op-a')]}):
-            with self.subTest(extra=sorted(extra)), self.assertRaisesRegex(Invalid, 'Lean modules, replacements and records only'):
+            with (self.subTest(extra=sorted(extra)),
+                  self.assertRaisesRegex(Invalid, 'Lean modules, replacements, records and descriptions only')):
                 organization_check({'batch': [], 'merge_questions': [merge]}, self.candidate(**extra), model, [])
         oid = self.organize([merge])
         event = read_json(self.instance / 'knowledge/events' / (oid + '.json'))
