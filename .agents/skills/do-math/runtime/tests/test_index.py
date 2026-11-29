@@ -1819,7 +1819,7 @@ class ReportTests(IndexCase):
 
 class SettingsUsageAndContextTests(IndexCase):
     def test_the_search_settings_are_a_default_in_code_and_no_key_is_written_into_an_instance(self):
-        self.assertEqual(settings.defaults()['search'], {'model': 'claude/sonnet', 'effort': 'medium', 'parallel': 2})
+        self.assertEqual(settings.defaults()['search'], {'model': 'claude/sonnet', 'effort': 'medium', 'parallel': 4})
         # An instance from before the search: its settings.json has no such key.
         raw = read_json(self.instance / 'settings.json')
         del raw['search']
@@ -1828,11 +1828,11 @@ class SettingsUsageAndContextTests(IndexCase):
         self.assertEqual(settings.load_settings(self.instance)['search'], settings.defaults()['search'])
         engine = Runner(self.instance, self.skill)
         engine.refresh()
-        self.assertEqual(engine.settings['search']['parallel'], 2)
+        self.assertEqual(engine.settings['search']['parallel'], 4)
         self.assertEqual((self.instance / 'settings.json').read_bytes(), held)
         # A key given is merged over the default, and what cannot be run is refused.
-        self.assertEqual(settings.validate({**raw, 'search': {'parallel': 4}})['search'],
-                         {'model': 'claude/sonnet', 'effort': 'medium', 'parallel': 4})
+        self.assertEqual(settings.validate({**raw, 'search': {'parallel': 3}})['search'],
+                         {'model': 'claude/sonnet', 'effort': 'medium', 'parallel': 3})
         for given, said in (({'model': 'codex/gpt-6.1-sol'}, 'search.model must be a Claude model'),
                             ({'effort': 'extreme'}, 'Unsupported Claude effort'),
                             ({'parallel': 0}, 'search.parallel must be a positive integer'),

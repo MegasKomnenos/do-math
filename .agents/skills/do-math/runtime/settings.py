@@ -44,8 +44,12 @@ def defaults():
             # The light sessions that read the index of the canon for a search or a blind descent test
             # (search.py): their model, which is a Claude model, their effort, and how many of them run at one
             # time in the instance. A default in code: an instance whose settings.json has no `search` runs on
-            # these values, and nothing writes the key into the file of an instance that exists.
-            'search': {'model': 'claude/sonnet', 'effort': 'medium', 'parallel': 2},
+            # these values, and nothing writes the key into the file of an instance that exists. `parallel` bounds
+            # both the searches at work and their light sessions. At 2, with searches asked at the start of a
+            # session's work and throughout it, one research had its light sessions busy 41 % of an hour, and
+            # the wait for a search's first light session grew from a median of 8 seconds to 24 and at worst to
+            # 910; a light session is a call that waits on the provider, about 10 seconds for a part.
+            'search': {'model': 'claude/sonnet', 'effort': 'medium', 'parallel': 4},
             'lean': {**LEAN_DEFAULTS, 'command': ['lean'],
                      'version_command': ['lean', '--version'], 'cwd': None,
                      'env': {}, 'cache_epoch': 'initial', 'allowed_axioms': list(AXIOMS)}}
