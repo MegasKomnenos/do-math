@@ -19,7 +19,7 @@ import time
 
 from cli_adapter import Command, provider_for_model
 from launch import worker_command, worker_environment
-from retention import USAGE_REPORTS, events, refusal
+from retention import events, refusal, report_totals
 from runtime_support import InstanceLock, popen_options, write_text
 
 # The most tokens a light session may write, its reasoning included. A worker of the research may write
@@ -126,20 +126,14 @@ def result_event(folder):
 def usage_of(event, seconds):
     """What a `result` event says the call used: tokens by kind, `cost_usd` and `seconds`.
 
-    The kinds of tokens and the cost are those that the totals of a research session count
-    (retention.usage), under the same names, so that the two can be added up side by side. The cost is the
-    CLI's own estimate. `seconds` is the CLI's `duration_ms`, and the time measured around the process
-    where the event has none or there is no event."""
-    _, _, counted = USAGE_REPORTS['claude']
+    The kinds of tokens and the cost are those that the totals of a research session count, and one
+    function reads them from a report for both (retention.report_totals), so that the two can be added up
+    side by side. The cost is the CLI's own estimate. `seconds` is the CLI's `duration_ms`, and the time
+    measured around the process where the event has none or there is no event."""
     event = event or {}
-    tokens = {}
-    by_model = event.get('modelUsage')
-    for table in by_model.values() if isinstance(by_model, dict) else ():
-        for key in counted:
-            if isinstance(table, dict) and type(table.get(key)) is int:
-                tokens[key] = tokens.get(key, 0) + table[key]
-    cost, duration = event.get('total_cost_usd'), event.get('duration_ms')
-    return {'tokens': tokens, 'cost_usd': cost if type(cost) in (int, float) else None,
+    tokens, cost = report_totals(event, 'claude')
+    duration = event.get('duration_ms')
+    return {'tokens': tokens, 'cost_usd': cost,
             'seconds': round(duration / 1000, 1) if type(duration) in (int, float) else round(seconds, 1)}
 
 

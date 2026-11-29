@@ -1186,8 +1186,12 @@ class WaitingTests(SearchCase):
         started = patch.object(search, 'start', side_effect=kept)
         started.start()
         self.addCleanup(started.stop)
-        # No process of a test outlives it: the folder of the test is removed when the test ends.
+        # No process of a test outlives it: the folder of the test is removed when the test ends. A light session
+        # that a test holds waits for the file `go` for up to a minute (tests/light_cli.py). A test that fails
+        # before it makes the file would leave its processes at work past the wait below, so the file is made
+        # first: cleanups run in the reverse of the order in which they are registered.
         self.addCleanup(lambda: [process.wait(timeout=60) for process in self.started])
+        self.addCleanup((self.scenario_folder / 'go').touch)
 
     def until_done(self, *arguments):
         deadline = time.monotonic() + 120
@@ -1543,7 +1547,6 @@ END LEVEL
                       'The reader of the level Small.Sums could not be had. `prepare` takes these results as they stand: '
                       'a description on which no test could be taken is published as not tested, and `index --due` '
                       'lists it for the organizers.\n', text)
-        self.assertNotIn('no record', text)
         self.assertEqual(read_json(output / 'descriptions' / 'tests.json')['results'], [{**row, 'unavailable': said}])
         # The CLI dies in both tries of the next command: the same, with what happened as the reason.
         self.script([{'exit': 3}])

@@ -2,8 +2,6 @@
 
 Your work leaves `output/organization.json` and, when you add elements, rearrange modules or write descriptions, a change of your own in the same folder. `organization.json` says which published changes this session answers for and which questions ask the same thing. The change carries the Lean: elements stating that two definitions or two statements agree, each with a proof that is complete in Lean, and modules rearranged so that a proof can stand under its statement's own name. It also carries the descriptions you write for the index of the canon: the descriptions of folders and the lines of modules.
 
-Nothing you submit goes through review. For the merging of questions the research relies on your judgment. For the Lean of the change it relies on Lean: the runner publishes what compiles and passes the checks a machine can decide, and what you add enters as accepted. That is why an agreement you cannot prove in Lean is not yours to establish, and why a rearrangement may move a proof and may not change one. For a description it relies on your judgment and on the blind descent test that you have taken on it, which is the one check a description of yours gets before sessions read the canon through it.
-
 ## `organization.json`
 
 | Field | Content |
@@ -66,15 +64,13 @@ A file under `rewrite/lean/` replaces the whole module, so every declaration in 
 
 ### Descriptions
 
-A description is a file under `descriptions/`, at the path the name of its folder or module gives: the description of the folder `Parking.Columns` is `descriptions/folders/Parking/Columns.md`, and the line of the module `Parking.Columns.Basic` is `descriptions/modules/Parking/Columns/Basic.md`. [The written texts of the canon](records.md) gives the form of both texts, the standard they are written to, the `Boundary:` paragraph and the blind descent test, under "The module line and the folder description". Your role guide says which descriptions are yours to write and how you find them.
+[The written texts of the canon](records.md) gives the form of a folder description and of a module line, with the path of each file, the standard they are written to, the `Boundary:` paragraph and the blind descent test, under "The module line and the folder description". Your role guide says which descriptions are yours to write and how you find them.
 
 You may carry the description of any folder and the line of any module that exist in the canon as it is after your change. A file is the complete text that is to stand; the canon keeps the difference from the text it replaces in its history. A description that you have read again and found sufficient as it stands can be carried with its text unchanged: it is then confirmed, and the canon records it as written against the present revision, so that `index --due` no longer lists its folder as behind. Every module your change creates, under `lean/` or under `rewrite/lean/` at a path the canon does not have, needs its line in the same change.
 
 Descriptions take effect only as part of a change. A change that holds descriptions and nothing else still has `change.json`, with `title` and `description`, and is prepared; it changes no Lean file, so nothing is built for it. The transport check refuses descriptions that stand in `output/` without `change.json`.
 
 Each description you carry is tested with the `descent-test` command before you prepare, as [The candidate change](change-format.md) describes under "The blind descent test". `descriptions/purposes.json` names each description by the name of its folder or module in `target`. The line of a module needs one purpose, and the description of a folder needs at least three different ones. The level of a folder is the listing in which the folder stands: the folders and the modules beside it in the folder above, or the folder level for a folder directly under the library. The reader is given that level with your texts in the place of the canon's, with the modules your change creates and without the modules it deletes.
-
-A report that a description did not lead a session to an element is not something your change carries. Where you find such a description, you rewrite it in this change.
 
 ### Preparing the change
 

@@ -149,7 +149,7 @@ It follows that the size of a folder does not decide the length of its descripti
 
 The words of a description matter as much as its content, because the reader comes without the canon's vocabulary. A session that is looking for a fact has its own words for it, and it meets the names that earlier sessions coined only when it opens the element. A description that says what a folder holds by the Lean names of its definitions tells such a reader nothing. Say what each thing is in the ordinary language of the mathematics, and add the canon's name where a reader who does know it would look for it.
 
-A module line is held to the same standard at a smaller scale. It says what the declarations of the module establish and about which objects, so that a session which needs any one of them recognises that it is there. The reader of a line is choosing among the modules of one folder, so the line has to tell its module apart from the modules beside it: what this module holds that they do not.
+The reader of a module line is choosing among the modules of one folder, so the line also has to tell its module apart from the modules beside it: what this module holds that they do not.
 
 ### A folder that does not follow a natural boundary
 

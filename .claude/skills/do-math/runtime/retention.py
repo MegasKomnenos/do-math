@@ -170,6 +170,27 @@ USAGE_REPORTS = {
 }
 
 
+def report_totals(report, provider):
+    """The tokens by kind and the cost that one report of a CLI's use states: (tokens, cost).
+
+    `report` is the stream event that carries the report, or what `usage` below kept of it. Of either, only
+    the keys that USAGE_REPORTS keeps for the provider are read. Claude gives the counts for each model, and
+    they are added up over the models; Codex gives one table. A count that is no integer is left out, and a
+    cost that is no number is None. The totals of a research session (usage) and the use of a light session
+    (light.usage_of) both read this rule here, so the two count the same kinds under the same names."""
+    _, kept, counted = USAGE_REPORTS[provider]
+    report = {key: report[key] for key in kept if key in report}
+    by_model = report.get('modelUsage')
+    tables = list(by_model.values()) if isinstance(by_model, dict) else [report.get('usage')]
+    tokens = {}
+    for table in tables:
+        for key in counted:
+            if isinstance(table, dict) and type(table.get(key)) is int:
+                tokens[key] = tokens.get(key, 0) + table[key]
+    cost = report.get('total_cost_usd')
+    return tokens, cost if type(cost) in (int, float) else None
+
+
 def usage(session, provider):
     """Write usage.json, what the session's CLI reported of its use, and return the session's totals.
 
@@ -183,7 +204,7 @@ def usage(session, provider):
     it has not been observed. A turn that its CLI did not end itself, as when its host was ended, has
     no report."""
     session = Path(session)
-    kind, kept, counted = USAGE_REPORTS[provider]
+    kind, kept, _ = USAGE_REPORTS[provider]
     turns = []
     for stream in turn_streams(session):
         report = None
@@ -192,15 +213,8 @@ def usage(session, provider):
                 report = {key: event[key] for key in kept if key in event}
         turns.append({'stream': stream.relative_to(session).as_posix(), 'report': report})
     last = next((turn['report'] for turn in reversed(turns) if turn['report'] is not None), {})
-    by_model = last.get('modelUsage')
-    tables = list(by_model.values()) if isinstance(by_model, dict) else [last.get('usage')]
-    tokens = {}
-    for table in tables:
-        for key in counted:
-            if isinstance(table, dict) and type(table.get(key)) is int:
-                tokens[key] = tokens.get(key, 0) + table[key]
-    cost = last.get('total_cost_usd')
-    totals = {'tokens': tokens, 'cost_usd': cost if type(cost) in (int, float) else None, 'turns': len(turns),
+    tokens, cost = report_totals(last, provider)
+    totals = {'tokens': tokens, 'cost_usd': cost, 'turns': len(turns),
               'turns_without_report': sum(turn['report'] is None for turn in turns)}
     write_json(session / 'usage.json', {'provider': provider, 'turns': turns, 'totals': totals})
     return totals

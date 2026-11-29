@@ -3,7 +3,9 @@
 Run as `paper_cli.py session <scenario folder>` this file reads session.json in its working folder, writes
 the files the scenario scripts for that kind of session, and records what the session was given. Run
 as `paper_cli.py tex paper.tex` it is the TeX command: it fails on `\\undefinedmacro` and otherwise
-leaves paper.pdf and paper.log. In the log, a line of the manuscript with `% wide` is reported as set
+leaves paper.log and a paper.pdf that carries the SHA-256 of the manuscript it was given, so that a
+test can tell the PDF of one text from that of another. In the log, a line of the manuscript with
+`% wide` is reported as set
 69pt wider than the text block and one with `% nearly` as 2.5pt wider, in the words of TeX. A line with
 `% tight` is reported as 12.5pt too wide only when the manuscript carries the lines with which the paper
 command measures the room of the displays.
@@ -25,6 +27,7 @@ waits, before it writes anything, until a session of every key of the group has 
 call records under "met" whether they all did. Sessions that the command runs one after another
 never meet.
 """
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -113,7 +116,9 @@ def stand_in_tex(arguments):
         if '% tight' in line and '\\paper@equation' in text:
             log += [f'Overfull \\hbox (12.5pt too wide) detected at line {number}', '[]']
     Path('paper.log').write_text('\n'.join(log) + '\n', encoding='utf-8')
-    Path('paper.pdf').write_bytes(b'%PDF-1.4 stand-in\n')
+    # The PDF carries the digest of the text it was made from, as the PDF that TeX makes depends on the manuscript.
+    digest = hashlib.sha256(text.encode('utf-8')).hexdigest()
+    Path('paper.pdf').write_bytes(f'%PDF-1.4 stand-in for the text {digest}\n'.encode('ascii'))
     return 0
 
 

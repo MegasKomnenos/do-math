@@ -169,9 +169,7 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
                   '`commands.canon`: `index <folder>` lists the folders and the modules inside a folder with their '
                   'descriptions, `index <module>` lists the elements of a module, each with its self-description, '
                   'and `view <element>` shows one element.\n\n'
-                  + (folders.read_text(encoding='utf-8-sig') if folders.is_file() else
-                     'The runner has not rendered this view yet. The command `index` of `commands.canon` prints '
-                     'the folder level as it is now.\n'))
+                  + folders.read_text(encoding='utf-8-sig'))
     parts += view('Board at launch', instance / 'knowledge/board.md')
     parts += ['# User conditions supplied at launch', '',
               'The following inputs apply in listed order. Later conditions override earlier conditions on the same matter. '

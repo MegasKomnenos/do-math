@@ -390,21 +390,12 @@ def assessment_check(data, root, candidate, model, instance, sid):
     known = set(model['elements']) | set(receipt['added'])
     concerns_check(data.get('concerns', []), known)
     findings_check(data.get('findings', []), model, known)
-    # What review itself found of the index: a description that did not lead it to an element. The key is
-    # optional, and an assessment written before the index had descriptions has none.
-    try:
-        reports = check_reports(data.get('index_reports', []), '"index_reports" in assessment.json')
-    except CanonError as exc:
-        raise Invalid(str(exc)) from None
     # A report names a description of the canon or one that the candidate brings: the line of a module the
     # candidate adds is the one this review was asked to judge, and the folders such a module opens come
     # with it, as the elements a report may name hold those the candidate adds.
-    modules = set(model['modules']) | {relative[:-len('.lean')].replace('/', '.') for relative in change['modules']}
-    described = modules | set(folders_of(modules))
-    for report in reports:
-        need(report['description'] in described,
-             'index_reports names no folder or module of the canon or of this candidate: ' + report['description'])
-        need(report['element'] in known, 'index_reports names an unknown element: ' + report['element'])
+    index_reports_check(data, set(model['modules']) | {relative[:-len('.lean')].replace('/', '.')
+                                                        for relative in change['modules']},
+                        known, 'of the canon or of this candidate')
     if not data['publish']:
         need(not any(v == 'admitted' for v in verdicts.values()) and not any(resolved.values())
              and not data.get('concerns') and not data.get('findings'),
@@ -415,10 +406,29 @@ def assessment_check(data, root, candidate, model, instance, sid):
              'reserved for publication attachments')
 
 
+def index_reports_check(data, modules, known, where):
+    """What a review itself found of the index, under `index_reports` of its assessment: a description that did
+    not lead it to an element. The key is optional, and an assessment written before the index had descriptions
+    has none. A report names one of `modules` or a folder above one of them, and an element of `known`; `where`
+    says, in the refusal, where such a module or folder was looked for."""
+    try:
+        reports = check_reports(data.get('index_reports', []), '"index_reports" in assessment.json')
+    except CanonError as exc:
+        raise Invalid(str(exc)) from None
+    described = modules | set(folders_of(modules))
+    for report in reports:
+        need(report['description'] in described,
+             f'index_reports names no folder or module {where}: ' + report['description'])
+        need(report['element'] in known, 'index_reports names an unknown element: ' + report['element'])
+
+
 def comprehensive_check(data, root, model):
     file(root, data.get('feedback'))
     findings_check(data.get('findings'), model, set(model['elements']))
     concerns_check(data.get('concerns', []), set(model['elements']))
+    # A comprehensive review assesses no candidate, so its reports name descriptions and elements of the canon.
+    # They are published with the assessment and listed as those of a change are (knowledge.assessment_event).
+    index_reports_check(data, set(model['modules']), set(model['elements']), 'of the canon')
 
 
 def organization_check(data, root, model, batch):

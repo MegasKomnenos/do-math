@@ -752,6 +752,10 @@ class RegistryTests(FinalizeCase):
         fails = package.challenge_measure('module\n\nimport Elsewhere.Thing\n' + 'x\n' * 1001)['fails']
         self.assertEqual(len(fails), 2)
         self.assertTrue(any('1004 lines' in fail for fail in fails) and any('Elsewhere.Thing' in fail for fail in fails))
+        # The size of the file is measured as well: the registry accepts 100 KiB, and one long comment is more.
+        large = package.challenge_measure('module\n\n-- ' + 'x' * (100 * 1024) + '\n')['fails']
+        self.assertEqual(len(large), 1, large)
+        self.assertIn('102412 bytes', large[0])
 
     def test_the_challenge_keeps_outside_imports_once_and_joins_the_definition_modules_in_import_order(self):
         # A research on an imported library, as one on Mathlib is: its definition modules import from outside the
@@ -1423,6 +1427,9 @@ class DocumentTests(FinalizeCase):
         faulty('README.md', 'Built in C:/Users/someone/lean.\n', 'README.md holds a drive path')
         faulty('lean/lakefile.toml', "path = 'C:\\Users\\someone\\lean'\n", 'lean/lakefile.toml holds a drive path')
         faulty('lean/lakefile.toml', f'path = "{work.as_posix()}/stage"\n', "holds the work folder's path")
+        # The work folder's path is found in a document in the form in which the system writes it. On Windows that
+        # form has backslashes, which the search for a drive path passes over in a document.
+        faulty('README.md', f'Made in {work.resolve()}.\n', "README.md holds the work folder's path")
         faulty('lean/Small/Defs.lean', DEFS + '-- changed after the freeze\n', 'lean/ is not what the freeze hashed: lean/Small/Defs.lean')
         faulty('records/Small/new.md', 'A record added after the freeze.\n', 'records/ is not what the freeze hashed')
         faulty('history/timeline.md', '# Another history\n', 'MANIFEST.sha256 does not hold for history/timeline.md', manifest=False)
@@ -2280,8 +2287,10 @@ class RunTests(FinalizeCase):
         self.assertEqual((self.scenario / 'lake-calls.txt').read_text(encoding='utf-8').split('\n')[:5],
                          ['build', 'build', 'env lean DoMathExtract.lean', 'env lean Check.lean', ''])
         self.assertIn('#print axioms Small.sq_step', (self.solved / 'lean' / 'Check.lean').read_text(encoding='utf-8'))
-        # No author was configured: none is named, and the report says what the user fills in.
-        self.assertNotIn('A. Author', (self.solved / 'README.md').read_text(encoding='utf-8'))
+        # No author was configured: no line stands between the title and the result, the README says that
+        # `lean/formalization.yaml` names none, and the report says what the user fills in.
+        self.assertTrue((self.solved / 'README.md').read_text(encoding='utf-8').startswith(
+            '# Odd numbers sum to squares\n\n## The result\n'))
         self.assertIn('names no author and no responsible maintainer', (self.solved / 'README.md').read_text(encoding='utf-8'))
         # No review by a person was configured either, and the README says so.
         self.assertIn('No person reviewed the proof, and no person read the Lean statement against the proposition '
@@ -2950,10 +2959,11 @@ class RunTests(FinalizeCase):
                                                  'quote': 'The stand-in words of the work at that place.'}]}])
         plan = script()
         answer = {'declaration': 'Small.helper_zero', 'found': False, 'key': None, 'note': 'No work has the empty sum alone.'}
-        # The first session reports the theorem without saying how the statement follows from it.
+        # The first session reports the theorem without saying how the statement follows from it. In the same record
+        # it also cites the work that step 5 verified, and keeps no words of that work for the new sentence.
         plan['sources:6-search'] = [
             {'output/bibliography.bib': self.EULER, 'output/sources.json': entered,
-             'output/records/Small/helper_zero.md': literature,
+             'output/records/Small/helper_zero.md': literature + 'Compare [gauss1801, Section 1].\n',
              'output/requests.json': json.dumps([{**answer, 'instance': self.STRONGER}])},
             {'output/bibliography.bib': self.EULER, 'output/sources.json': entered,
              'output/records/Small/helper_zero.md': literature,
@@ -2961,6 +2971,8 @@ class RunTests(FinalizeCase):
         self.assertEqual(self.run_command(plan, config=self.config()), 0, self.said)
         search = [call for call in self.calls('sources') if call['section'] == '6-search']
         self.assertIn('"instance" of Small.helper_zero goes with "found": false', search[1]['prompt'])
+        self.assertIn('"attributions" of gauss1801 has no entry for the citations [gauss1801, Section 1] in the record '
+                      'of Small.helper_zero', search[1]['prompt'])
         # Nothing is asked of the library for it, and the paper is given the theorem with the specialisation.
         self.assertEqual([call['section'] for call in self.calls('sources')], ['5', '6-search', '6-search'])
         drafted = self.produced[-1]['drafted']
@@ -2979,11 +2991,15 @@ class RunTests(FinalizeCase):
                       'library proves the result by an argument of its own. No work has the empty sum alone.', self.decisions())
         self.assertIn('Each statement that the paper proves by specialising a general theorem of the literature, which it '
                       'cites, is named here: `Small.helper_zero`.', (self.solved / 'README.md').read_text(encoding='utf-8'))
-        # The session opened parts of that work, and no header names it: the paper proves the result and cites the
-        # work for the theorem. So the work is not among those that the report lists as not opened in full.
-        self.assertIn('the full text of these works: gauss1801 (opened: parts of it). A record names each',
-                      (self.work / 'report.md').read_text(encoding='utf-8'))
-        self.assertNotIn('euler1748 (opened', self.decisions())
+        # The session opened parts of that work, and no header names it: the paper proves the result from the theorem
+        # and cites the work for it. So the decisions name the work with the result, and the report lists it in a
+        # line of its own, apart from the works that a header names.
+        self.assertIn('## Step 6: general theorems whose work was not opened in full\n\n', self.decisions())
+        self.assertIn('\n- euler1748 (opened: parts of it): `Small.helper_zero`\n', self.decisions())
+        report = (self.work / 'report.md').read_text(encoding='utf-8')
+        self.assertIn('the full text of these works: gauss1801 (opened: parts of it). A record names each', report)
+        self.assertIn('the full text of these works: euler1748 (opened: parts of it). Each states a general theorem',
+                      report)
 
     def test_a_record_that_loses_its_source_is_written_from_the_lean_and_compared_after_the_check_of_the_sources(self):
         # The research's record of the step names a work in its header and has no proof in words. The record that is

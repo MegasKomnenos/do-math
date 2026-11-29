@@ -87,7 +87,8 @@ import subprocess
 import sys
 import tempfile
 
-from canon import BIB_ENTRY, Canon, declaration_text, read_question_account, read_record, sha256_text
+from canon import BIB_ENTRY, Canon, read_question_account, read_record, sha256_text
+from canon_tool import lean_text
 from cli_adapter import build_command, provider_for_model
 from command_sessions import PARALLEL, Sessions, Stop, Unusable, alone, collapsed, is_text, read_file
 import depmap
@@ -518,8 +519,12 @@ def extract(instance, model, further=(), main=None):
         if statement:
             item.update(standing=element['standing'], settled=element['settled'], formal=element['formal'])
         else:
-            text = (canon.lean / index[name]['file']).read_text(encoding='utf-8').replace('\r\n', '\n')
-            item['definition_text'] = declaration_text(text, index[name]['span'])
+            # A run can begin while a runner still publishes, and the runner puts the modules of a publication
+            # into the canon before its index (Runner.install_canon). Where the file of the definition's module
+            # is ahead of the index read above, the place the index gives is a place in the earlier file. The
+            # text is therefore taken only where it is the one the index was made from (canon_tool.lean_text);
+            # otherwise the command stops, and it is given again.
+            item['definition_text'] = lean_text(canon, index[name])
         if name not in rested:
             item['outside'] = True
         if name == settles != main:
@@ -1516,6 +1521,12 @@ def render_section_records(materials, plan, section, layout=None):
     return '\n'.join(lines).rstrip('\n') + '\n'
 
 
+def part_homes(plan):
+    """The section that each part goes with, by the name of the part: a section goes with itself, and the abstract
+    with the first section, whose sessions write, repair and compare it."""
+    return {'abstract': plan['sections'][0]['id'], **{section['id']: section['id'] for section in plan['sections']}}
+
+
 def running_text(plan, parts, spans):
     """What of each part the comparison of the running text is made on, by the id of the section it belongs to.
 
@@ -1527,7 +1538,7 @@ def running_text(plan, parts, spans):
     The abstract is running text throughout, and it goes with the first section, as in a repair."""
     texts = {name: '\n'.join(part_lines(parts[name])) for name, _, _ in spans}
     first = {name: start for name, start, _ in spans}
-    home = {'abstract': plan['sections'][0]['id'], **{section['id']: section['id'] for section in plan['sections']}}
+    home = part_homes(plan)
     found = {section['id']: [] for section in plan['sections']}
 
     def span(a, b):
@@ -1664,7 +1675,7 @@ def assemble(plan, parts, authors=(), codes=()):
     spans = []
 
     def add(name):
-        body = parts[name].strip('\n').split('\n')
+        body = part_lines(parts[name])
         spans.append((name, len(lines) + 1, len(lines) + len(body)))
         lines.extend(body)
 
@@ -4083,7 +4094,7 @@ class Paper(Sessions):
             tex, spans, _ = self.assemble()
         sections = self.plan['sections']
         items = findings['findings'] if kind == 'reading' else findings
-        home = {'abstract': sections[0]['id'], **{section['id']: section['id'] for section in sections}}
+        home = part_homes(self.plan)
         where = [home.get(part) for part in where]
         groups = [(section, [n for n, sid in enumerate(where) if sid == section['id']]) for section in sections]
         groups = [(section, numbers) for section, numbers in groups if numbers]
@@ -4828,9 +4839,8 @@ class Paper(Sessions):
         them what is reported now, an empty list where nothing is; narrow_end puts that in the place
         of what was open in those sections. A section whose comparison was not made (session) is not
         among them, so what the repair left open in it stays open."""
-        sections = self.plan['sections']
         before = {name: read_file(self.out / 'narrow' / 'before' / (name + '.tex')) for name in self.parts}
-        home = {'abstract': sections[0]['id'], **{section['id']: section['id'] for section in sections}}
+        home = part_homes(self.plan)
         changed = {home[name] for name in self.parts if self.parts[name] != before[name]}
         if not changed:
             return {}
@@ -4851,8 +4861,7 @@ class Paper(Sessions):
         the first `closing` event, unless a later `coverage` event names the section. A run that had
         no closing pass launches nothing here."""
         begun = next((number for number, event in enumerate(self.log) if event['event'] == 'closing'), len(self.log))
-        sections = self.plan['sections']
-        home = {'abstract': sections[0]['id'], **{section['id']: section['id'] for section in sections}}
+        home = part_homes(self.plan)
         due = set()
         for event in self.log[begun:]:
             if event['event'] == 'repair':
@@ -5280,16 +5289,15 @@ class Paper(Sessions):
                     for position, problem in enumerate(item['problems'])
                     if (item['check'], position) not in taken or taken[item['check'], position] in left]
         if covered:
-            def home(problem):
-                part = named_part(self.plan, problem.get('section'))
-                return self.plan['sections'][0]['id'] if part == 'abstract' else part
+            home = part_homes(self.plan)
 
             item = next((item for item in self.open if item['check'] == COVERAGE), None)
             # The reason with which each passage is open now: the one this repair left it with, and for a finding
             # that this repair did not take up the one it carried before.
             reasons = {problem.get('quote'): problem['open_because'] for problem in (item['problems'] if item else [])
                        if 'open_because' in problem}
-            problems = [problem for problem in (item['problems'] if item else []) if home(problem) not in covered] \
+            problems = [problem for problem in (item['problems'] if item else [])
+                        if home.get(named_part(self.plan, problem.get('section'))) not in covered] \
                 + [{**finding, 'open_because': reasons.get(finding['quote'], COVERED_AGAIN)}
                    for findings in covered.values() for finding in findings]
             self.open = [other for other in self.open if other['check'] != COVERAGE]

@@ -10,6 +10,7 @@ import copy
 import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -593,6 +594,16 @@ class MaterialsTests(PaperCase):
         self.assertIn('Small.alt_helper', by_name)
         self.assertIn('another proof of the statement `Small.sq_step`', paper.render_materials(materials))
 
+    def test_a_definition_is_not_cut_from_a_file_that_is_ahead_of_the_index(self):
+        # A run of the command can begin while a runner still publishes, and the runner puts the modules of a
+        # publication into the canon before its index (Runner.install_canon). Here the file of the one
+        # definition among the materials has gained a line that the index was not taken from, as the file of a
+        # module does when a publication adds an import to it.
+        source = self.instance / 'canon/lean/Small/Defs.lean'
+        source.write_bytes(b'-- A line that the index was not taken from.\n' + source.read_bytes())
+        with self.assertRaisesRegex(ValueError, 'Small.oddSum.*run the command again'):
+            self.materials()
+
 
 class PlanTests(PaperCase):
     def setUp(self):
@@ -989,6 +1000,7 @@ class TypesettingTests(unittest.TestCase):
             # The display that the manuscript's own log reports is left to wide_lines; the other one is found here.
             self.assertEqual(paper.wide_lines(folder / 'paper.log'),
                              ['paper.tex, line 4: TeX set a line 69pt wider than the text block'])
+            made = (folder / 'paper.pdf').read_bytes()
             found = paper.tight_displays(folder, recipe)
             self.assertEqual(len(found), 1)
             self.assertRegex(found[0], r'^paper\.tex, line 3: the displayed formula that ends here is 12pt wider than '
@@ -998,7 +1010,7 @@ class TypesettingTests(unittest.TestCase):
             measured = (folder / 'displays' / 'paper.tex').read_text(encoding='utf-8')
             self.assertEqual(measured, text.replace('\\begin{document}', paper.DISPLAY_ROOM + '\\begin{document}'))
             self.assertEqual(len(measured.splitlines()), len(text.splitlines()))
-            self.assertTrue((folder / 'paper.pdf').is_file())
+            self.assertEqual((folder / 'paper.pdf').read_bytes(), made)
             # A second typesetting that fails reports nothing.
             (folder / 'paper.tex').write_text(text.replace('A sentence.', '\\undefinedmacro'), encoding='utf-8')
             self.assertEqual(paper.tight_displays(folder, recipe), [])
@@ -1325,6 +1337,25 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(slept, [self.fetch.WAIT_SECONDS])
 
 
+class MethodTests(unittest.TestCase):
+    """The titles by which the prompts and the method document name sections of the method document."""
+
+    def test_a_section_of_the_method_that_a_prompt_or_the_method_names_is_a_heading_of_the_method(self):
+        # A prompt sends its session to a section of the method by the title of that section, as in
+        # `the method's section "The LaTeX of a part"`, and the method names its own sections in the same form. A
+        # session cannot ask where a section went whose heading was given other words, and nothing stops a run for
+        # it, so every title that is named in this form is held to the headings of the document.
+        method = paper.read_file(paper.METHOD)
+        headings = {line[3:] for line in method.splitlines() if line.startswith('## ')}
+        texts = {name: value for name, value in vars(paper).items() if name.isupper() and isinstance(value, str)}
+        named = {(name, title) for name, text in {**texts, 'paper-method.md': method}.items()
+                 for title in re.findall(r'\bsections? "([^"{}]+)"', text)}
+        self.assertEqual(sorted(item for item in named if item[1] not in headings), [])
+        # The prompts and the method do name sections in this form, so the comparison above is made on something.
+        self.assertIn('The LaTeX of a part', {title for name, title in named if name != 'paper-method.md'})
+        self.assertIn(('paper-method.md', 'The reader'), named)
+
+
 class LikenessShapeTests(unittest.TestCase):
     """A report of a reading beside papers is checked for its shape, and for nothing that carries meaning."""
 
@@ -1568,8 +1599,11 @@ class RunTests(PaperCase):
         self.assertEqual(checks[:6], [('machine checks of the manuscript', False), ('typesetting', False), (paper.WIDE, True),
                                       ('machine checks of the manuscript', False), ('typesetting', False), (paper.WIDE, False)])
         self.assertEqual(self.events('end')[0]['open'], [])
-        # The PDF beside the manuscript is that of the manuscript, not that of the measuring.
+        # The PDF beside the manuscript is that of the manuscript, not that of the measuring: the stand-in for TeX
+        # writes the digest of its text into the PDF, and the measured text has lines that the manuscript lacks.
         self.assertEqual((self.out / 'paper.pdf').read_bytes(), (self.out / 'typeset' / 'paper.pdf').read_bytes())
+        self.assertNotEqual((self.out / 'paper.pdf').read_bytes(),
+                            (self.out / 'typeset' / 'displays' / 'paper.pdf').read_bytes())
         self.assertNotIn('\\paper@equation', paper.read_file(self.out / 'typeset' / 'paper.tex'))
 
     def test_a_wide_line_that_stays_is_reported_and_the_paper_is_typeset_with_it(self):
@@ -5300,6 +5334,34 @@ class SafeguardTests(PaperCase):
             'text with the elements; the changes stay in the paper as the repair left them'])
         self.assertEqual(self.events('end')[-1]['status'], 'complete')
 
+    def test_a_reading_beside_real_papers_and_a_check_of_the_places_that_are_not_made_are_recorded_and_the_run_goes_on(self):
+        script = good()
+        # The first reading beside real papers finds a departure, and its repair rewrites the introduction. The one
+        # reading that the bound then still allows is stopped in each of its attempts, and so is the session that
+        # looks for the elements without a number in the text that the repair left.
+        script['likeness'] = [{'output/likeness.json': json.dumps(departed('The abstract says more than theirs.'))},
+                              *self.STOPPED]
+        script['repair:likeness'] = [{'output/intro.tex': INTRO + 'Version 0 of the introduction.\n',
+                                      'output/response.json': answered('The opening is rewritten.')}]
+        script['resolve'] = keeps(1)
+        script['place'] = self.STOPPED
+        with patch('paper.LIKENESS_ROUNDS', 2):
+            self.assertEqual(self.run_paper(script, choice=self.CLAUDE), 0)
+        self.assertEqual(self.kinds(4), [('read', None), ('likeness', None), ('repair', 'likeness'), ('likeness', None),
+                                         ('likeness', None), ('read', None), *COMPARED, ('resolve', None), *COVERED,
+                                         ('place', None), ('place', None)])
+        # The reading that was not made confirmed nothing. The departure went on to the resolving session as one
+        # whose repair no reading confirmed, and it is listed with the reason of that session.
+        self.assertEqual([event['round'] for event in self.events('likeness')], [1])
+        end = self.events('end')[-1]
+        self.assertEqual((end['status'], end['open'], end['kept']), ('complete', [], kept_by_resolve(paper.LIKENESS, {
+            **departure('The abstract says more than theirs.'), 'open_because': paper.NOT_CONFIRMED})))
+        # Both checks are recorded as not made, and the correspondence file says of no element where the text has it.
+        self.assertEqual([(entry['kind'], entry['section']) for entry in end['not_done']],
+                         [('likeness', None), ('place', None)])
+        self.assertEqual(self.events('placement'), [])
+        self.assertFalse(any('in_text' in item for item in read_json(self.out / 'correspondence.json')['others']))
+
     def test_a_session_that_makes_what_the_run_needs_and_is_stopped_every_time_stops_the_run(self):
         script = good()
         script['write:tools'] = self.STOPPED
@@ -5319,6 +5381,24 @@ class SafeguardTests(PaperCase):
         launched = len(self.calls())
         self.assertEqual(self.run_paper(good(), resume=True, choice=self.CLAUDE), 0)
         self.assertEqual(self.kinds(launched)[:2], [('write', 'tools'), ('write', 'proof')])
+
+    def test_a_comparison_of_a_sketch_that_is_not_made_leaves_the_section_as_it_was_sketched(self):
+        script = drafting()
+        script['compare:tools'] = self.STOPPED
+        self.assertEqual(self.run_paper(script, draft=True, choice=self.CLAUDE), 0)
+        self.assertEqual(self.kinds(1), [('sketch', 'intro'), ('sketch', 'tools'), ('sketch', 'proof'), ('compare', 'intro'),
+                                         ('compare', 'tools'), ('compare', 'tools')])
+        # No verdict was given for the section. Its first lemma, which the sketch states weaker than its element
+        # without declaring a gap, stands as it was sketched, and the gap that the sketch declared stays.
+        draft = read_json(self.out / 'draft.json')
+        self.assertEqual([(entry['label'], entry['text'], entry['gap']) for entry in draft['statements']],
+                         [('thm:main', MAIN_TEXT, None), ('lem:increasing', WEAK, None), ('lem:square', REAL, 'g1')])
+        self.assertEqual(self.events('draft')[0]['slips'], [])
+        # The comparison is recorded as not made, and no list of verdicts is kept for the section.
+        end = self.events('end')[-1]
+        self.assertEqual((end['status'], [(entry['kind'], entry['section']) for entry in end['not_done']]),
+                         ('draft', [('compare', 'tools')]))
+        self.assertFalse((self.out / 'sketch' / 'tools.compared.json').exists())
 
     def test_a_session_of_another_provider_that_leaves_nothing_is_told_so_as_before(self):
         self.assertEqual(provider_for_model(read_json(self.read_from / 'settings.json')['models'][0]['model']), 'codex')

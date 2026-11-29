@@ -193,13 +193,12 @@ class EarlierFilesTests(ScenarioCase):
     """Settings, an index and a runner state that an earlier version of this code wrote."""
 
     def test_a_settings_file_that_names_a_judge_is_accepted_and_the_key_has_no_effect(self):
-        for value in ('auto', None, {'export': ['leanexport'], 'compare': ['lake', 'comparator']}):
-            with self.subTest(value=value):
-                self.configure(lean={'judge': value})
-                self.assertIn('judge', read_json(self.instance / 'settings.json')['lean'])
-                self.assertNotIn('judge', load_settings(self.instance)['lean'])
-                runtime.Runner(self.instance, self.skill)
-                self.assertEqual(runtime.status(self.instance)['root_state'], 'unresolved')
+        # The key is taken out by its name before the settings are checked (settings.RETIRED), whatever value it has.
+        self.configure(lean={'judge': {'export': ['leanexport'], 'compare': ['lake', 'comparator']}})
+        self.assertIn('judge', read_json(self.instance / 'settings.json')['lean'])
+        self.assertNotIn('judge', load_settings(self.instance)['lean'])
+        runtime.Runner(self.instance, self.skill)
+        self.assertEqual(runtime.status(self.instance)['root_state'], 'unresolved')
         # Another unknown key is still a mistake.
         with self.assertRaisesRegex(ValueError, 'unknown setting: lean.jugde'):
             validate({**fixture_settings(), 'lean': {**fixture_settings()['lean'], 'jugde': None}})

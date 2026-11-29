@@ -262,7 +262,8 @@ def open_reports(model, summary, kept=()):
     [{'from', 'description', 'element', 'purpose', 'needs', 'has'}].
 
     A report says that a description did not lead a session to an element. The reports of the published
-    changes are in the model (knowledge.change_event), and `kept` are those of the candidates that were
+    changes and of the published comprehensive reviews are in the model (knowledge.change_event,
+    knowledge.assessment_event), and `kept` are those of the candidates that were
     not published (kept_reports). A report is answered by the description it names once that description
     was written or confirmed against a canon that showed the report: the session that prepared it could
     read the report in `index --due`, and `prepare` named it (canon_tool.build_candidate). What says so is
@@ -270,8 +271,8 @@ def open_reports(model, summary, kept=()):
     operator gave (apply_descriptions). The sequence of its publication does not say it: a description can
     be published after a report and have been written before the report existed.
 
-    - A report of a published change, whose sequence is s, is answered by a description of revision s or
-      later: the canon at revision s holds that change.
+    - A report of a published change or comprehensive review, whose sequence is s, is answered by a
+      description of revision s or later: the canon at revision s holds that publication.
     - A report that the runner kept, at a time when the canon had revision q, is answered by a
       description of a revision later than q. One prepared at q may have been prepared before the report
       was kept, since keeping a report publishes nothing and leaves the revision as it is. Such a report
@@ -282,10 +283,13 @@ def open_reports(model, summary, kept=()):
     description now, None where there is none yet. A name that is both a module and a folder has two
     descriptions, and the report stays until both answer it; `has` is then the earlier of the two. A
     report whose module or folder is no longer in the canon is not listed. `from` says where the report
-    came from: the published change or the candidate, the revision of the canon then, and whether the
-    peer or the review made it."""
+    came from: the published change, the published comprehensive review or the candidate, the revision of
+    the canon then, and whether the peer or the review made it."""
     existing = {'modules': set(model['modules']), 'folders': set(folders_of(model['modules']))}
-    sources = ([(f"published change {report['change']}", report['sequence'], report) for report in model['index_reports']]
+    # A report of a change names the change, and one of a comprehensive review the review's publication.
+    sources = ([(f"published change {report['change']}" if 'change' in report
+                 else f"published comprehensive review {report['review']}", report['sequence'], report)
+                for report in model['index_reports']]
                + [(KEPT[report['origin']].format(review=report['review']), report['sequence'] + 1, report)
                   for report in kept])
     found = []
@@ -667,9 +671,10 @@ def due_text(model, summary, kept=()):
     publication that carried that description: an organizer's change that brings a module into a folder
     and carries the folder's description wrote the description with that module before it. A module that
     was moved into the folder by another publication counts, and so does one that another change
-    published while the description was being written. Where the summary has no entry for a module, as in
-    a summary gathered before it kept the map, the module has the sequence of the publication that added
-    its first element (model['module_since']).
+    published while the description was being written. Where the summary has no entry for a module, the
+    module has the sequence of the publication that added its first element (model['module_since']). That
+    is so while a publication that takes the module out of the index is being put in place, because the
+    summary is written before the index (Runner.publish), and in an instance that has no description yet.
 
     A report says that a description did not lead a session to an element. `kept` are the reports of the
     candidates that were not published (kept_reports). Each report is listed, with where it came from,

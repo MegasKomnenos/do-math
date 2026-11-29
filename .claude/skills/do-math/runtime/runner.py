@@ -1439,7 +1439,7 @@ class Runner:
                 (session / 'CANCEL').touch()
             data = read_json_cached(session / 'process.json')
             if data is not None and s.get('cli') != data['process']:
-                s.update(cli=data['process'], cli_started_at=data['started_at'])
+                s['cli'] = data['process']
                 self.save()
             if alive(s.get('host')) or alive(s.get('cli')):
                 continue
@@ -1818,10 +1818,6 @@ class Runner:
             if request['kind'] == 'descriptions':
                 try:
                     operator_descriptions(request['folder'])
-                    if type(request.get('revision')) is not int:
-                        # A request that the describe command wrote before it recorded the revision.
-                        raise ValueError('the request does not say against which revision of the canon the texts '
-                                         'were written; give the describe command again')
                 except ValueError as exc:
                     # As for questions below: the refusal is left in status for the operator.
                     self.state['last_error'] = {'at': time.time(),

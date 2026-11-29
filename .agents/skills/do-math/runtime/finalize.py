@@ -63,7 +63,7 @@ FINDING_KINDS = ('hypothesis', 'conclusion', 'comment', 'other')
 # sentence, the place in the work, and the words of the work at that place as they were read.
 ATTRIBUTION = ('declaration', 'sentence', 'place', 'quote')
 # How much of a cited work was opened where that was less than the full text, as decisions.md and report.md say it
-# (records_again). The entry of the work gives it under "opened": `parts` or `abstract`.
+# (records_again, compare_draft). The entry of the work gives it under "opened": `parts` or `abstract`.
 PARTLY_OPENED = {'parts': 'parts of it', 'abstract': 'the abstract only'}
 KEPT_AT_END = ('report.md', 'decisions.md', 'log.json')
 # Why a record is written again although its declaration did not change (records_again).
@@ -213,7 +213,7 @@ class Run:
         A step that has an entry in state.json has passed its exit check and is not made again. `work`
         returns when the exit check has passed and raises otherwise. Where it returns values of the
         state (the main theorem, after the selection and after the arrangement, and what the records of
-        step 6 and the final check collected for the report), they are entered
+        step 6, the comparison of the draft and the final check collected for the report), they are entered
         together with the step: a state that another thread saves while the step is under way does not
         hold them, so a step that is entered again starts from the state it started from. `keep` names
         the products that are not cleared when the step is entered again, for a step that continues
@@ -1353,6 +1353,9 @@ class Run:
         still = [row for row in earlier if row.get('status') == 'verified'
                  and row['key'] in {item['key'] for item in every} - {item['key'] for item in cited}]
         settled = {row['key'] for row in still}
+        kept = {}  # the words that the entries of those steps hold of each such work
+        for row in still:
+            kept.setdefault(row['key'], []).extend(row.get('attributions') or [])
         sources, answers = list(still), []
         if cited or requests:
             given = {'bibliography.bib': bibliography.read_bytes(), 'cited.json': as_json(cited),
@@ -1402,14 +1405,16 @@ class Run:
                 # holds, for each record that cites it, the sentence, the place and the words of the work there.
                 for item in package.cited_in(texts, keys | known):
                     key, row = item['key'], rows.get(item['key'], {})
-                    if key in settled and key in keys:
-                        continue
+                    # A work that an earlier step verified and that is not checked again needs no entry of this
+                    # session. Its entry of that step holds the words for the sentences that stood then, and a
+                    # sentence that this session wrote about it needs its words like any other.
+                    earlier_one = key in settled and key in keys
                     names = ', '.join(record['declaration'] for record in item['records'])
-                    if key not in keys or row.get('status') != 'verified':
+                    if not earlier_one and (key not in keys or row.get('status') != 'verified'):
                         problems.append(f'the records of {names} cite {key}, which is not a verified entry of the '
                                         'returned bibliography')
                         continue
-                    if row.get('opened') == 'none':
+                    if not earlier_one and row.get('opened') == 'none':
                         problems.append(f'{key} could not be opened, and the records of {names} still cite it. A record '
                                         'says of a work only what was read in it: let each sentence cite a work that was '
                                         'opened and states the same, or take the citation and what it attributed to '
@@ -1417,7 +1422,7 @@ class Run:
                         continue
                     if key in unformed:
                         continue
-                    held = row.get('attributions', [])
+                    held = (kept[key] if earlier_one else []) + row.get('attributions', [])
                     for record in item['records']:
                         mine = [entry for entry in held if entry['declaration'] == record['declaration']
                                 and collapsed(entry['sentence']) in collapsed(record['text'])]
@@ -1905,6 +1910,26 @@ class Run:
             self.decide('Step 6: the draft brought to the library', 'Cut from the draft, because no declaration states '
                         'it: ' + (', '.join(cut) or 'nothing') + '. Restated as the declaration says it: '
                         + (', '.join(rewritten) or 'nothing') + '.')
+        # A proof of the paper also rests on the work of a general theorem from which the paper proves a result by a
+        # specialisation, and no header names such a work (records_again names the works that a header names). The
+        # instances that go to the paper are fixed above. How much of a work was opened stands in sources.json alone,
+        # which goes with the work folder. So the works of these theorems of which no entry says that the full text
+        # was opened are named in the decisions with their results, and the state keeps them for the report.
+        in_full = {row['key'] for row in sources if row.get('opened') == 'full'}
+        opened = {row['key']: row.get('opened') for row in sources}
+        partly = {}
+        for entry in draft['instances']:
+            if entry['key'] not in in_full:
+                how = PARTLY_OPENED.get(opened[entry['key']], 'not recorded')
+                partly.setdefault(f"{entry['key']} (opened: {how})", []).append(f"`{entry['element']}`")
+        if partly:
+            self.decide('Step 6: general theorems whose work was not opened in full', '\n'.join([
+                'The paper proves each of these results from a general theorem of a work by a specialisation, and '
+                'cites the work for the theorem. No session that checked the sources reported that it opened the full '
+                'text of these works, so the theorem as the paper cites it, and what the records say of the work, '
+                'were held against no more than what was opened of it.', '',
+                *[f'- {work}: ' + ', '.join(names) for work, names in sorted(partly.items())]]))
+        return {'partly_opened_theorems': sorted(partly)}
 
     # -- stage 2, step 7: the freeze --------------------------------------------------------------------
 
@@ -2418,7 +2443,7 @@ class Run:
         uncorrected = [f for f in (read_json(found) if found.is_file() else []) if not f.get('in_prose')]
         words, names = self.state.get('account_words', []), self.account_names
         which = 'either name' if names[1:] else 'that name'
-        partly = self.state.get('partly_opened', [])
+        partly, theorems = self.state.get('partly_opened', []), self.state.get('partly_opened_theorems', [])
         self.stop_broker()
         write_text(self.work / 'report.md', '\n'.join([
             f'# Report of the run: {self.name}', '',
@@ -2467,6 +2492,10 @@ class Run:
                + ', '.join(partly) + '. A record names each as the source of its result, and where the paper states '
                'such a result it cites the work in the place of a proof; `decisions.md` names the records.']
               if partly else []),
+            *(['- No session that checked the sources reported that it opened the full text of these works: '
+               + ', '.join(theorems) + '. Each states a general theorem from which the paper proves a result by a '
+               'specialisation, and the paper cites the work for the theorem; `decisions.md` names the results.']
+              if theorems else []),
             *[f"- In the paper, {entry['number']} was restated as the declaration `{entry['element']}` says it, and the "
               'restated text was not compared with the declaration.'
               if entry['kind'] == 'restated' and entry['verdict'] == 'not compared' else

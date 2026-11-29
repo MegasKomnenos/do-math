@@ -206,17 +206,6 @@ The first line gives the revision, which is the number of the latest publication
 
 The name of the library, given to `index`, prints the folder level. A name that is neither a folder nor a module, the name of an element included, is an error.
 
-`index --due` prints six lists, each with its count in the heading and each complete; an empty list keeps its heading with `(0)`.
-
-| List | What it holds |
-|---|---|
-| `Modules without a line` | Each module that has no line, with its number of elements. |
-| `Folders without a description` | Each folder, at any depth, that has no description, with its counts. |
-| `Folders that received modules after their description was last written or confirmed` | Each folder whose description is older than a module beneath it, at any depth: the revision the description was written or confirmed against, and each module that came to the folder after it, with the revision at which it came and its line. A module that a rearrangement moved into the folder counts as having come then. A module that was published by the same change as the description does not count, since that description was written for the folder with the module in it. |
-| `Descriptions published without a blind descent test` | Each line or description that was published while the reader of the test could not be had, with its revision. |
-| `Reports that a description did not lead a session to an element, each listed until its description is written or confirmed against a revision of the canon that showed the report` | Each report that a peer entered with its candidate or a review in its assessment, about a folder or a module the canon has, on three lines. The first line says where the report came from, which is a published change, a candidate that its review excluded, or a candidate that its review accepted and whose publication failed; the revision of the report, which is that of its change or, for a candidate that was not published, the one the canon had when the runner kept the report; who entered it; the description and the element. The second line gives the purpose. The third says from which revision on a description answers the report and which revision the description has now. |
-| `Folders whose description ends in a Boundary paragraph` | Each folder whose description says that the folder does not follow a natural boundary, with that paragraph. |
-
 ## Searching the canon by meaning
 
 The search reads the index of the canon on your behalf and returns the elements that bear on a need you state in your own words. The common introduction says under "Reading the canon" why your reading of the canon usually begins with it and what its answer does and does not assure. This section gives the command, what it reads, the form of its answer and what it costs.
@@ -288,7 +277,7 @@ Not read:
 A search can miss: that it found nothing is no evidence that the canon holds nothing on the matter. The descent returns the whole of a scope: `index`, then `index <folder>` and `index <module>`.
 ```
 
-The answer has a section for the canon, one for the unpublished work unless the search was narrowed, and with `--history` one for the replaced texts. In each section the **direct** hits come first: those that, in the reader's judgment, state or decide what you asked for, whether in your formulation or another, as a more general statement, as a special case, or by contradicting it. The **related** hits follow: definitions, lemmas, steps and neighbouring statements that your work would use. A group without hits is not printed, and a section without any hit keeps its heading with `(0)`.
+The answer has a section for the canon, one for the unpublished work unless the search was narrowed, and with `--history` one for the replaced texts. In each section the **direct** hits come first and the **related** hits follow, each group under the sentence that says what it holds, as the example shows. A group without hits is not printed, and a section without any hit keeps its heading with `(0)`.
 
 Of a hit in the canon the program takes only the name from the light session, and only when it is the name of an element that stood in the part that session read. A search narrowed with `--folder` therefore prints no hit from outside the named scope. The line of the element, with its kind, weight, standing and self-description, and the module after `filed in` come from the canon. The sentence after `why:` is the reader's own account of how the element bears on your request, and whether a hit is direct or related is the reader's judgment as well; read the element before you rely on either. `view <element>` shows it, and `index <module>` with the module it is filed in shows what stands beside it.
 

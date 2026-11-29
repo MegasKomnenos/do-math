@@ -278,9 +278,23 @@ def organization_event(model, event, folder):
 
 
 def assessment_event(model, event, folder):
+    """A comprehensive review: its concerns and findings, and what it reported of the index."""
     assessment = read_json(folder / 'assessment.json')
     add_concerns(model, assessment.get('concerns', []), event['id'])
     apply_findings(model, assessment['findings'], event['id'], followup=False)
+    # What the review reported of the index, kept as the reports of a change are (change_event) and listed
+    # until the description is written or confirmed against a revision that held this review
+    # (canon_index.open_reports). The check of the review's output reads the form of the entries
+    # (check.comprehensive_check). The runner and a session host keep the check they loaded at their start,
+    # so a review collected by a runner that was started before that check read the key was published
+    # without it: an entry of another form is left out.
+    reports = assessment.get('index_reports', [])
+    for report in reports if isinstance(reports, list) else []:
+        if isinstance(report, dict) and all(isinstance(report.get(key), str)
+                                            for key in ('description', 'element', 'purpose')):
+            model['index_reports'].append({'review': event['id'], 'by': 'review', 'sequence': event['sequence'],
+                                           'description': report['description'], 'element': report['element'],
+                                           'purpose': report['purpose']})
 
 
 def questions_event(model, event, folder):

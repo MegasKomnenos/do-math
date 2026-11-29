@@ -1,4 +1,4 @@
-"""The stand-in that tests/test_search.py launches in place of the Claude CLI of a light session.
+"""The stand-in that tests/test_search.py and tests/test_pipeline.py launch in place of the Claude CLI of a light session.
 
 Run as `light_cli.py <scenario folder> <the options a light session's CLI is given>` it reads the system
 prompt from the file that --system-prompt-file names and the request from its standard input, finds in

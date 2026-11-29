@@ -46,7 +46,7 @@ import traceback
 
 import canon_index
 from canon import Canon, CanonError, name_path, parse_record, path_name
-from canon_tool import context, head
+from canon_tool import context, head, module_names
 from cli_adapter import build_command, provider_for_model
 from knowledge import replay
 import light
@@ -770,9 +770,8 @@ def section(title, hits, entry, preface=()):
     The heading is `title` with how many hits are direct and how many related; a section without hits keeps
     the title alone. The direct hits come first and the related ones after them, each group in the order of
     the parts and under a line that says what the group is; a group without hits is not printed. `entry`
-    gives the lines of one hit, and `preface` stands under the heading of a section that has hits. A hit
-    read before the light sessions gave the kind, from an outcome an earlier run left, counts as related."""
-    groups = {kind: [hit for hit in hits if (hit.get('match') == 'direct') == (kind == 'direct')] for kind, _ in GROUPS}
+    gives the lines of one hit, and `preface` stands under the heading of a section that has hits."""
+    groups = {kind: [hit for hit in hits if (hit['match'] == 'direct') == (kind == 'direct')] for kind, _ in GROUPS}
     lines = [title + (f": {len(groups['direct'])} direct, {len(groups['related'])} related" if hits else ''), '']
     if hits:
         lines += list(preface)
@@ -1064,16 +1063,6 @@ def read_purposes(candidate):
     return [{'target': item['target'].strip(), 'purpose': canon_index.one_line(item['purpose'])} for item in purposes]
 
 
-def new_modules(candidate):
-    """The modules whose files a candidate carries, by the paths of those files: a peer's under lean/, an
-    organizer's also under rewrite/lean/."""
-    found = set()
-    for root in (candidate / 'lean', candidate / 'rewrite' / 'lean'):
-        for path in root.rglob('*.lean') if root.is_dir() else ():
-            found.add('.'.join(path.relative_to(root).with_suffix('').parts))
-    return found
-
-
 def deleted_modules(candidate):
     """The modules that an organizer's change deletes, `delete` of its organization.json; none for a candidate
     without that file, as a peer's is. A file that cannot be read as its form names none here: the check of
@@ -1133,7 +1122,9 @@ def levels_of(instance, candidate, model):
     summary = canon_index.read_summary(instance)
     overlay = canon_index.candidate_descriptions(candidate)
     deleted = deleted_modules(candidate)
-    names = (set(model['modules']) | new_modules(candidate)) - deleted
+    # The modules whose files the candidate carries: a peer's under lean/, an organizer's also under rewrite/lean/.
+    names = (set(model['modules']) | set(module_names(candidate / 'lean'))
+             | set(module_names(candidate / 'rewrite/lean'))) - deleted
     present = {'module': names, 'folder': set(canon_index.folders_of(names))}
     levels = {}
     for number, item in enumerate(read_purposes(candidate), 1):

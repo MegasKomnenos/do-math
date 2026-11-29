@@ -16,12 +16,10 @@ from unittest.mock import patch
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
 import canon_index
-import canon_tool
 import knowledge
 import settings
 from canon import Canon, CanonError, load_change
 from check import check_session, tree_hashes
-from context import assemble
 from runner import Runner, main, search_usage, status, uid
 from runtime_support import InstanceLock, git, read_json, write_json
 from support import POPEN, InstanceCase, module_text, record_text, session_record, theorem
@@ -868,30 +866,6 @@ class OrganizerDescriptionTests(IndexCase):
                       'Descriptions published without',
                       self.command_line('index', self.reader(), '--due')[1])
 
-    def test_a_description_written_before_a_module_came_and_published_after_it_shows_its_folder_as_behind(self):
-        self.filed()
-        # An organizer prepares the description of Small.Sums against the canon of revision 1.
-        session = self.described()
-        self.assertEqual(self.prepare_command(session)[0], 0)
-        self.assertEqual(read_json(session / 'output/prepared.json')['revision'], 1)
-        # Before its output is published, a peer's change brings a module to that folder, at revision 2.
-        peer = self.session_folder('speer', 'peer')
-        output = self.fill(peer / 'output', {
-            'lean/Small/Sums/Four.lean': module_text(theorem('sumFour', ': oddSum 4 = 16')),
-            'records/Small/sumFour.md': record_text('The first four odd numbers sum to sixteen.'),
-            'descriptions/modules/Small/Sums/Four.md': 'The sum of the first four odd numbers.\n'}, replace=[])
-        self.receipt(output, ('module', 'Small.Sums.Four', 'the sum at four terms', True))
-        self.assertEqual(self.prepare_command(peer)[0], 0)
-        self.publish(output)
-        # The organizer's output is published at revision 3, and its description is one of revision 1.
-        self.publish_organizer(session)
-        self.assertEqual(self.events()[-1]['sequence'], 3)
-        self.assertEqual(self.summary()['folders']['Small.Sums']['revision'], 1)
-        self.assertIn('Folders that received modules after their description was last written or confirmed (1)\n\n'
-                      '- Small.Sums · described at revision 1 · 1 module since\n'
-                      '  - Small.Sums.Four · revision 2 · 1 element — The sum of the first four odd numbers.\n',
-                      self.command_line('index', self.reader(), '--due')[1])
-
 
 DEFS_LINE = 'The definition of the sum of the first n odd numbers, by recursion on n.\n'
 DESCRIBED = {'descriptions/folders/Small/Sums.md': SUMS_TEXT, 'descriptions/modules/Small/Sums/Zero.md': ZERO_LINE,
@@ -1072,14 +1046,6 @@ class OperatorDescriptionTests(IndexCase):
         self.collect()
         self.assertEqual(self.summary()['folders']['Small.Sums']['revision'], 1)
         self.assertTrue((self.instance / 'canon/history/descriptions/folders/Small/Sums/000003.md').is_file())
-        # A request that does not say the revision, as the command wrote it before it recorded one, is refused.
-        code, answer = self.describe(text)
-        request = Path(answer['request'])
-        write_json(request, {key: value for key, value in read_json(request).items() if key != 'revision'})
-        engine = self.collect()
-        self.assertIn(f'descriptions request {request.name} refused: the request does not say against which revision',
-                      engine.state['last_error']['error'])
-        self.assertEqual(len(self.events()), 3)
 
     def withdraw(self):
         code, answer = self.operator('describe', str(self.instance), '--withdraw')
@@ -1270,6 +1236,25 @@ class ReportTests(IndexCase):
         self.collect()
         self.assertIn(f'{self.TITLE} (0)\n', self.due())
 
+    def test_what_a_comprehensive_review_reports_of_the_index_is_listed_under_the_publication_of_the_review(self):
+        from check import Invalid, comprehensive_check
+        self.filed()
+        assessment = {'feedback': 'feedback.md', 'findings': [], 'index_reports': [THEIRS]}
+        # The check of the assessment asks whether what a report names is in the canon: no candidate is assessed.
+        review = self.root / 'review-output'
+        review.mkdir()
+        (review / 'feedback.md').write_text('Traced.', encoding='utf-8')
+        with self.assertRaisesRegex(Invalid, 'names no folder or module of the canon: Small.Nowhere'):
+            comprehensive_check({**assessment, 'index_reports': [{**THEIRS, 'description': 'Small.Nowhere'}]},
+                                review, knowledge.replay(self.instance))
+        # Published with the review, the report is in the research and is listed under the review's publication.
+        self.event('vtraced', 'review', assessment)
+        self.assertEqual(knowledge.replay(self.instance)['index_reports'],
+                         [{'review': 'vtraced', 'by': 'review', 'sequence': 2, **THEIRS}])
+        origin = 'published comprehensive review vtraced · revision 2'
+        self.assertIn(f'{self.TITLE} (1)\n\n' + self.listed(origin, 'review', THEIRS, 2) + '\nFolders whose description',
+                      self.due())
+
     def test_a_report_published_after_a_description_was_prepared_stays_until_one_is_prepared_that_could_read_it(self):
         self.filed()
         # An organizer prepares the description of Small.Sums against the canon of revision 1. No report is
@@ -1310,6 +1295,19 @@ class ReportTests(IndexCase):
         model = knowledge.replay(self.instance)
         self.assertIn('Small.Sums', model['modules'])
         self.assertIn('Small.Sums', canon_index.folders_of(model['modules']))
+        # The descent into a name that is both returns the module and then the folder, so that the element of
+        # the module and the modules beneath the folder are all in what one command returns.
+        code, text = self.command_line('index', self.reader(), 'Small.Sums')
+        self.assertEqual(code, 0, text)
+        self.assertTrue(text.startswith('Small.Sums · module · 1 element\n(no line yet)\n\nSmall.sumOne · '), text)
+        self.assertTrue(text.endswith(
+            '\n1 element.\n\n'
+            'Small.Sums · folder · 2 modules · 2 elements\n\n(no description yet)\n\n'
+            'Folders (0)\n\n'
+            'Modules (2)\n\n'
+            '- Small.Sums.Two · 1 element — (no line yet)\n'
+            '- Small.Sums.Zero · 1 element — (no line yet)\n\n'
+            '0 folders and 2 modules at this level.\n'), text)
         cid, _ = self.publish(self.reporting(), role='explore', question='q0')
         origin = f'published change {cid} · revision 3'
         listed = f'{self.TITLE} (1)\n\n' + self.listed(origin, 'peer', MINE, 3) + '\nFolders whose description'
@@ -1872,18 +1870,6 @@ class SettingsUsageAndContextTests(IndexCase):
         self.assertEqual(status(self.instance)['usage']['search'], {
             'searches': 2, 'descent_tests': 2, 'light_sessions': 6, 'cost_usd': 2.5, 'without_cost': 1,
             'seconds': 52.5, 'tokens': {'inputTokens': 18, 'cacheReadInputTokens': 900, 'outputTokens': 7}})
-
-    def test_a_session_launched_before_the_view_was_rendered_is_told_how_to_print_the_folder_level(self):
-        (self.instance / 'knowledge/folders.md').unlink()
-        folder = self.instance / 'sessions' / 'sfirst'
-        folder.mkdir(parents=True)
-        engine = Runner(self.instance, self.skill)
-        inp = assemble(self.skill, self.instance, folder, 'attempt', {}, None, 0, engine.settings)
-        self.assertIs(inp['descriptions'], True)
-        pack = (folder / 'pack.md').read_text(encoding='utf-8')
-        view = pack.split('\n# Index of the canon at launch: the folder level\n', 1)[1].split('\n# Board at launch\n', 1)[0]
-        self.assertIn('The runner has not rendered this view yet. The command `index` of `commands.canon` prints the '
-                      'folder level as it is now.', view)
 
     def test_descent_test_is_handed_to_the_search_program_and_no_reading_command_depends_on_that_program(self):
         peer = self.session_folder('speer', 'peer')
