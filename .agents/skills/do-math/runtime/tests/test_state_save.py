@@ -101,12 +101,6 @@ class BrokerSavesItsState(BrokerFixture):
         self.start_broker()
         self.assertEqual(self.broker.state["jobs"][job_id]["status"], "finished")
         self.assertEqual(self.broker.state["jobs"][job_id]["exit_code"], saved["jobs"][job_id]["exit_code"])
-        # A broker of an earlier version left this file indented. The next broker reads it and saves it compactly.
-        runtime_support.write_json(self.paths.state, runtime_support.read_json(self.paths.state))
-        self.assertGreater(self.paths.state.read_text(encoding="utf-8").count("\n"), 1)
-        self.start_broker()
-        self.assertEqual(self.broker.state["jobs"][job_id]["status"], "finished")
-        self.assertEqual(self.paths.state.read_text(encoding="utf-8").count("\n"), 1)
 
 
 class WhenTheStateIsWritten(BrokerFixture):

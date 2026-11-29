@@ -1643,8 +1643,9 @@ class Broker:
                 if self.estimate_baseline(job):
                     job["waiting_for"] = None
                     continue
-                # Only the external imports are calibrated: a local module's .olean exists in no
-                # calibration, and its cost is small beside the library's and is measured as excess.
+                # Only the external imports written in the file are calibrated: a local module's .olean exists in no
+                # calibration. What loading the local modules costs is measured as excess, and that takes in the
+                # library that they import in turn (reference/lean-broker.md).
                 calibration = self.calibration_job(job["closure"], job["external"], job.get("reads", "full"))
                 pending_calibration[job["closure"]] = calibration["id"]
                 created.append(calibration)

@@ -1268,6 +1268,13 @@ class Layout:
         entry = self.symbols.get(name)
         return [f"The paper writes {entry['symbol'].strip()} for it: {entry['meaning'].strip().rstrip('.')}."] if entry else []
 
+    def by_statement(self, name):
+        """An element under its name by what it says, as lines of a text that leaves its explanation and its proof to
+        its file: where the paper has it, the notation of the plan for it, the file of its record, and its summary."""
+        return [f'### `{name}`', '',
+                ' '.join([f'In the paper: {self.placement(name)}.'] + self.known_as(name)
+                         + [f'Full record: `{self.files[name]}`.']), '', *summary_lines(self.elements[name], users=False)]
+
     def assignment(self, sid):
         """What the plan puts into one section, as lines for the session that writes it."""
         lines = []
@@ -1467,9 +1474,7 @@ def render_brief(materials, plan, section, layout=None, draft=None):
     else:
         lines += ['The elements above name no element of another section.', '']
     for name in cited:
-        lines += [f'### `{name}`', '',
-                  ' '.join([f'In the paper: {layout.placement(name)}.'] + layout.known_as(name)
-                           + [f'Full record: `{layout.files[name]}`.']), '', *summary_lines(elements[name], users=False)]
+        lines += layout.by_statement(name)
     return '\n'.join(lines).rstrip('\n') + '\n'
 
 
@@ -1491,9 +1496,7 @@ def render_records(materials, names, layout):
     else:
         lines += ['Their statements mention no other element.', '']
     for name in mentioned:
-        lines += [f'### `{name}`', '',
-                  ' '.join([f'In the paper: {layout.placement(name)}.'] + layout.known_as(name)
-                           + [f'Full record: `{layout.files[name]}`.']), '', *summary_lines(elements[name], users=False)]
+        lines += layout.by_statement(name)
     return '\n'.join(lines).rstrip('\n') + '\n'
 
 
@@ -1513,9 +1516,7 @@ def render_section_records(materials, section, layout):
               'one, the symbol or name under which the paper knows it. The full record of each is in the file named '
               'with it.', '']
     for name in rest:
-        lines += [f'### `{name}`', '',
-                  ' '.join([f'In the paper: {layout.placement(name)}.'] + layout.known_as(name)
-                           + [f'Full record: `{layout.files[name]}`.']), '', *summary_lines(elements[name], users=False)]
+        lines += layout.by_statement(name)
     return '\n'.join(lines).rstrip('\n') + '\n'
 
 
@@ -3324,7 +3325,7 @@ def chosen_numbers(text, count):
     return sorted(numbers)
 
 
-def size(files, wanted=lambda name: True):
+def size(files, wanted):
     """The bytes of the files of a session whose names `wanted` accepts."""
     return sum(len(text if isinstance(text, bytes) else text.encode('utf-8')) for name, text in files.items() if wanted(name))
 
@@ -3585,6 +3586,20 @@ class Paper(Sessions):
             files.update({f'exemplars/{key}.tex': self.papers[key] for key in self.section_papers(section)})
         return files
 
+    def whole_kit(self):
+        """What a session that may change every part is given besides the manuscript and its findings, and what its
+        prompt says of the papers: the method, the writing preferences, the plan and the records, and, when there is
+        a collection, the account of the chosen papers with the papers the plan names for the sections (REPAIR_PAPERS)."""
+        files = {'paper-method.md': method_before_checks(), 'user-writing-preferences.md': read_file(PREFERENCES),
+                 'plan.json': self.plan_text(), **self.records()}
+        if self.collection is None:
+            return files, ''
+        papers = {section['id']: self.section_papers(section) for section in self.plan['sections']}
+        files['study.md'] = self.study
+        files.update({f'exemplars/{key}.tex': self.papers[key] for keys in papers.values() for key in keys})
+        return files, REPAIR_PAPERS.format(papers='; '.join(
+            f"section `{sid}`, " + ' and '.join(f'`exemplars/{key}.tex`' for key in keys) for sid, keys in papers.items()))
+
     def research_note(self, section=None):
         """What the prompt says of root.md and of elements/, for the session of one section or of the whole."""
         if section is None:
@@ -3601,7 +3616,7 @@ class Paper(Sessions):
         """The keys of the collection, from which a plan chooses its papers."""
         return [entry['key'] for entry in self.collection]
 
-    def make_plan(self, draft=False):
+    def make_plan(self, draft):
         """The planning session. For a draft it is also asked for the results the paper would cite (PLAN_CITATIONS)."""
         def read(output):
             plan = self.load(output / 'plan.json')
@@ -4123,7 +4138,7 @@ class Paper(Sessions):
         self.event('repair', of=kind, **({'narrow': True} if narrow else {}), **report)
         return report
 
-    def repair_session(self, kind, section, items, report, tex, spans, narrow=False):
+    def repair_session(self, kind, section, items, report, tex, spans, narrow):
         """One repair session, for one section or, without `section`, for the whole; the parts it changed and its answers."""
         sections = self.plan['sections']
         first = section is sections[0]
@@ -4164,18 +4179,10 @@ class Paper(Sessions):
                 + (NARROW_AGAIN if any('open_because' in item for item in items) else '')) if narrow \
             else (WHOLE_KINDS if section is None else SECTION_KINDS)[kind]
         if section is None:
-            papers = {s['id']: self.section_papers(s) for s in sections}
-            files = {'paper-method.md': method_before_checks(), 'user-writing-preferences.md': read_file(PREFERENCES),
-                     'plan.json': self.plan_text(), **self.records(), **given}
-            if self.collection is not None:
-                files['study.md'] = self.study
-                files.update({f'exemplars/{key}.tex': self.papers[key] for keys in papers.values() for key in keys})
-            prompt = REPAIR_PROMPT.format(
-                kind=told, response=told_response if answers else '', spans='Its ' + lines + '.',
-                papers=REPAIR_PAPERS.format(papers='; '.join(
-                    f"section `{sid}`, " + ' and '.join(f'`exemplars/{key}.tex`' for key in keys)
-                    for sid, keys in papers.items())) if self.collection is not None else '',
-                **self.research_note())
+            files, papers = self.whole_kit()
+            files.update(given)
+            prompt = REPAIR_PROMPT.format(kind=told, response=told_response if answers else '', spans='Its ' + lines + '.',
+                                          papers=papers, **self.research_note())
         else:
             papers = self.section_papers(section)
             files = {**self.kit(section), **given}
@@ -4634,7 +4641,6 @@ class Paper(Sessions):
 
     def resolve_session(self, findings):
         """The session that resolves the open findings of the readings: the plan, every part as it now is, its answers."""
-        sections = self.plan['sections']
         tex, spans, _ = self.assemble()
         understanding = next((event['understanding'] for event in reversed(self.log) if event['event'] == 'reading'), None)
 
@@ -4673,21 +4679,14 @@ class Paper(Sessions):
             return plan, parts, [{'finding': number, 'action': r['action'], 'note': r['note'].strip()}
                                  for number, r in enumerate(response, 1)]
 
-        papers = {section['id']: self.section_papers(section) for section in sections}
-        files = {'paper-method.md': method_before_checks(), 'user-writing-preferences.md': read_file(PREFERENCES),
-                 'plan.json': self.plan_text(), **self.records(), 'paper.tex': tex,
-                 'findings.json': json.dumps({'understanding': understanding, 'findings': findings},
-                                             ensure_ascii=False, indent=2) + '\n',
-                 **{f'parts/{name}.tex': text for name, text in self.parts.items()}}
-        if self.collection is not None:
-            files['study.md'] = self.study
-            files.update({f'exemplars/{key}.tex': self.papers[key] for keys in papers.values() for key in keys})
+        files, papers = self.whole_kit()
+        files.update({'paper.tex': tex,
+                      'findings.json': json.dumps({'understanding': understanding, 'findings': findings},
+                                                  ensure_ascii=False, indent=2) + '\n',
+                      **{f'parts/{name}.tex': text for name, text in self.parts.items()}})
         prompt = RESOLVE_PROMPT.format(
             spans='Its ' + '; '.join(f'lines {a} to {b} are `parts/{name}.tex`' for name, a, b in spans) + '.',
-            papers=REPAIR_PAPERS.format(papers='; '.join(
-                f"section `{sid}`, " + ' and '.join(f'`exemplars/{key}.tex`' for key in keys)
-                for sid, keys in papers.items())) if self.collection is not None else '',
-            titles=RESOLVE_TITLES[self.keep_title], title_kept=RESOLVE_TITLE_KEPT if self.keep_title else '',
+            papers=papers, titles=RESOLVE_TITLES[self.keep_title], title_kept=RESOLVE_TITLE_KEPT if self.keep_title else '',
             plan_keys=PLAN_KEYS + PLAN_ACCEPTS + main_note(self.materials), **self.research_note())
         return self.session('resolve', prompt, files, read, self.writer)
 

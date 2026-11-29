@@ -18,8 +18,6 @@ Working paths can be absolute when invoking tools. What a later reader needs has
 
 ## Current research and coordination
 
-The views in your starting context tell you what the research held when you launched: the frontier, the understanding so far of `q0`, the folder level of the index of the canon and the board. To see what has changed since, use the reading commands of [The canon](canon.md) for the canon and `commands.updates` for the work underway.
-
 `commands.updates` returns the current revision and the state of the root; the live board, with each pipeline's sections and the question each exploration holds; the element and question leases; the current questions with their state and holder; the concerns; the comprehensive review assignments; and the messages in your inbox. The user inputs it returns are your original launch snapshot. Publications, sections, questions and leases remain live.
 
 ### Messages

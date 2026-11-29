@@ -1769,7 +1769,8 @@ def readme_text(facts, root_words, root_statement, main_statement, outline, obta
               '- The research, the library, the records, the paper and this document were produced by AI sessions run '
               f"by do-math. The sessions that made this package from the research ran on {facts['models']}. do-math is "
               'a program that conducts mathematical research in Lean: its sessions state and prove in Lean, other '
-              'sessions review each publication, and what the reviews accept becomes the library with its records. '
+              'sessions review each publication, and what is published enters the library with its records, each '
+              'proof with the judgment of its review, whether or not that review confirmed the proof. '
               f'{human}',
               '- Not checked: the files under `lean/` that are prepared for a formal-proof registry, which the last '
               "section of this document describes. That registry's verifier was not run on them, and the "

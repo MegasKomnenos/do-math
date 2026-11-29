@@ -372,9 +372,10 @@ class PaperCase(InstanceCase):
     def run_paper(self, script, tex=TEX, only=False, parallel=1, resume=False, open_findings=None, **options):
         """One run of the command. Sessions run one at a time unless `parallel` says otherwise, so that the
         order of the calls is the order of the work. `open_findings` is what --open-findings is given, and
-        `options` are draft, from_draft and title_page as `produce` takes them."""
+        `options` are further arguments of `produce`, or with `only` of `typeset_only`, given by name; a pass over
+        open findings takes none of them."""
         write_json(self.scenario / 'script.json', script)
-        with patch('command_sessions.worker_command', side_effect=self.command), patch('builtins.print'):
+        with patch('command_sessions.worker_command', autospec=True, side_effect=self.command), patch('builtins.print'):
             if only:
                 return paper.typeset_only(self.read_from, self.out, tex, **options)
             if open_findings is not None:
@@ -384,7 +385,7 @@ class PaperCase(InstanceCase):
     def close(self, script):
         """The pass that closes what a finished run left open, as a caller with nobody to ask makes it."""
         write_json(self.scenario / 'script.json', script)
-        with patch('command_sessions.worker_command', side_effect=self.command), patch('builtins.print'):
+        with patch('command_sessions.worker_command', autospec=True, side_effect=self.command), patch('builtins.print'):
             return paper.close_open(self.read_from, self.out, TEX, parallel=1)
 
     def taken_up(self, name, run):
@@ -430,7 +431,7 @@ class PaperCase(InstanceCase):
 
     def said(self, arguments):
         """What the command prints last when it is run with these arguments after the instance, and its exit code."""
-        with patch('command_sessions.worker_command', side_effect=self.command), patch('builtins.print') as shown:
+        with patch('command_sessions.worker_command', autospec=True, side_effect=self.command), patch('builtins.print') as shown:
             code = paper.main([str(self.read_from), '--out', str(self.out), *arguments])
         return code, shown.call_args.args[0]
 

@@ -24,13 +24,13 @@ a search goes into the messages/ folder of the session that asked for it.
 
     <key>/request.json            what was asked, with the configuration the work runs under. The key of a
                                   search is s-<16 hex digits>-r<publications at its start>, with -<k> after it
-                                  where that name was taken; the program of an earlier installation named a
-                                  search s-<16 hex digits> (earlier_search)
+                                  where that name was taken (search_folder)
     <key>/parts.json              a search: the parts the scope was cut into, and what each holds
     <key>/parts/<n>/system.txt    the system prompt of the part's light sessions: the instructions and the text.
                                   It is removed once the part has been read, and kept for the next command
                                   while it has not (read_parts)
-    <key>/parts/<n>/run-<k>/      one light session: request.txt and the CLI's streams (light.run)
+    <key>/parts/<n>/run-<k>/      one light session: request.txt and the CLI's streams (light.run). Removed
+                                  with system.txt once the part has been read (read_parts)
     <key>/parts/<n>/outcome.json  what the part gave, once a light session has read it or the tries are spent
     <key>/answer.txt              a search: the whole answer, which the printed answer names (render)
     <key>/result.json             what the command prints; `complete` is false while a part was not read
@@ -47,6 +47,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -847,7 +848,14 @@ def read_parts(folder, texts, parses, request):
     system.txt of a part holds the whole text of the part, and a search of the whole canon has millions of
     characters of them. Once a part has been read, nothing reads the file again, and parts.json says what
     the part held; so the file is removed when the reading has ended. A part that was not read keeps it,
-    for the next command to read the same text."""
+    for the next command to read the same text.
+
+    The folders run-<k> of a part go at the same time and on the same condition. Each holds what one light
+    session was started with and the streams of its CLI (light.run), and a search has one for every light
+    session it started. Once the part has been read, nothing reads them again: outcome.json holds what the
+    part gave and what each of its light sessions used, and the ledger has a line for each of them (record).
+    A part that was not read keeps them, as it keeps its text: the reason given for it can name the folder
+    of a light session, whose streams say what happened there (light.run)."""
     home = folder.parent
     bases = [folder / 'parts' / f'{number:02d}' for number in range(1, len(texts) + 1)]
     kept = [read_json(base / 'outcome.json') if (base / 'outcome.json').is_file() else None for base in bases]
@@ -868,6 +876,8 @@ def read_parts(folder, texts, parses, request):
                 (base / 'system.txt').unlink(missing_ok=True)
             except OSError:  # held open by another program for a moment: a copy that stays does no harm
                 pass
+            for tried in list(base.glob('run-*')):
+                shutil.rmtree(tried, ignore_errors=True)  # what another program holds stays, as the text does
     return kept, [run for number in todo for run in kept[number]['runs']]
 
 
@@ -1333,12 +1343,10 @@ def search_command(session, file, folders=(), history=False, timeout=50.0, model
     asked = {'text': text, 'folders': folders, 'history': bool(history), 'model': config['model'],
              'effort': config['effort'], 'own': own}
     home = home_of(instance, out)
-    folder = earlier_search(home, asked, published) or search_folder(home, key_of('s', asked), published)
+    folder = search_folder(home, key_of('s', asked), published)
     request = {'kind': 'search', 'key': folder.name, 'instance': str(instance), 'caller': caller,
                'file': str(Path(file).resolve()), **asked, 'published': published, **config}
-    # Only the worker of this program sends the message; the earlier program's worker sends none (earlier_search).
-    told = (session if inp['role'] != 'operator' and not out and receives_messages(session)
-            and '-r' in folder.name else None)
+    told = session if inp['role'] != 'operator' and not out and receives_messages(session) else None
     with waiting_on(folder, told):
         if told:
             # Asked for before the wait and not when it ends without the answer: a command that is ended while
@@ -1394,22 +1402,6 @@ def search_folder(home, request_key, published):
         number += 1
         name = f'{request_key}-r{published}-{number}'
     return home / name
-
-
-def earlier_search(home, asked, published):
-    """The folder in which the program of the earlier installation keeps the same search, when it holds an
-    answer or a process is at work in it; None otherwise.
-
-    That program named a search by what was asked together with the number of publications, without the
-    asking session's pipeline. A session that was told before the installation to come back for its answer
-    gives the same command to this program, which finds that folder by the same key and delivers what is
-    there, so that a search under way at the installation is not made a second time."""
-    earlier = {key: asked[key] for key in ('text', 'folders', 'history', 'model', 'effort')}
-    folder = home / key_of('s', {**earlier, 'published': published})
-    if folder.is_dir() and (working(folder) or ((folder / 'result.json').is_file()
-                                                 and time.time() - made_at(folder) < REUSE_SECONDS)):
-        return folder
-    return None
 
 
 def reused(folder, published):
@@ -1492,7 +1484,8 @@ def command_waiting(folder, session):
 
 
 def taken(folder):
-    """The result of the folder for a command that looks once more, as submit gives it; None while there is none."""
+    """The result of the folder that a command may be given now: a complete one, or an incomplete one that no
+    command or message has given before (submit, tell); None while there is none to give."""
     result, delivered = folder / 'result.json', folder / 'delivered'
     try:
         found = read_json(result)
@@ -1524,7 +1517,9 @@ def notice(result, entry, answer, text=''):
 
     lines.append(f"Revision {read['revision']}. In the canon: {counted(hits['canon'])}. Among the approaches tried: "
                  f"{counted(hits.get('approaches', []))}."
-                 + ('' if read.get('folders') else f" In work not yet published: {counted(hits['unpublished'])}."))
+                 + ('' if read.get('folders') else f" In work not yet published: {counted(hits['unpublished'])}.")
+                 + (f" In the replaced texts: {counted(hits['history'])}."
+                    if hits['history'] or read.get('history_elements') else ''))
     direct = [row['name'] for row in hits['canon'] if row['match'] == 'direct']
     if direct:
         lines.append('Direct in the canon: ' + ', '.join(f'`{name}`' for name in direct[:12])
@@ -1885,9 +1880,8 @@ def submit(folder, request, timeout):
         except FileNotFoundError:  # none yet, or another command has just taken an incomplete one away
             return None
 
-    found = stored()
-    if found is not None and (found.get('complete') or not delivered.exists()):
-        delivered.touch()
+    found = taken(folder)
+    if found is not None:
         return found
     process = None
     if not working(folder):

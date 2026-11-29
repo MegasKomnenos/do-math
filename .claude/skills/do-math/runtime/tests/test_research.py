@@ -2726,6 +2726,24 @@ class RunnerTests(ScenarioCase):
         write_json(self.instance / 'runner/process.json', {**record, 'process': {'pid': 2 ** 22, 'birth': 'gone'}})
         self.assertFalse(status(self.instance)['runner_alive'])
 
+    def test_a_runner_works_from_the_state_and_the_research_as_they_stand_once_it_holds_the_lock(self):
+        # A runner is built before it asks for the instance lock (runner.main), and until it holds the lock
+        # another runner can still publish, save its state and end. So Runner.run reads the state and the
+        # research again once it holds the lock. Here another runner publishes a note between the two, through
+        # the real publication path. Only the pass is stood in for; it records what the runner then works from.
+        runner = self.runner()
+        built_at = runner.model['sequence']
+        _, other = self.note('The sum grows by one odd number at a time.')
+        seen = []
+
+        def tick():
+            seen.append((runner.model['sequence'], sorted(runner.state['sessions'])))
+            return True
+
+        with patch.object(runner, 'tick', side_effect=tick), patch('builtins.print'):
+            runner.run()
+        self.assertEqual(seen, [(built_at + 1, sorted(other.state['sessions']))])
+
     def test_a_runner_does_not_start_in_a_folder_whose_init_ended_before_its_first_commit(self):
         # init makes the first commit as its last step (runner.initialize). The lock on the definition modules, the
         # check of a settled root and the commit of every publication read from it, so a runner without it ends

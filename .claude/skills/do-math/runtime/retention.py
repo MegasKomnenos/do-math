@@ -11,7 +11,10 @@ from runtime_support import copy_to_disk, turn_streams, write_json
 
 
 def readable(value):
-    """Expose complete readable content; opaque encrypted transport stays in the raw log."""
+    """Expose complete readable content; opaque encrypted transport stays in the raw log. So do the bytes of a
+    file that a block carries as base64, as the Claude CLI records an image or a PDF that the Read tool
+    returned: no reader of text can use them, and those of one image run to a hundred thousand characters
+    and more. BYTES_OUT stands in their place."""
     if isinstance(value, str):
         return value
     if isinstance(value, list):
@@ -19,6 +22,8 @@ def readable(value):
     if isinstance(value, dict):
         if value.get('type') in ('text', 'input_text', 'output_text') and isinstance(value.get('text'), str):
             return value['text']
+        if value.get('type') == 'base64' and isinstance(value.get('data'), str):
+            return BYTES_OUT.format(kind=value.get('media_type') or 'not named', size=len(value['data']))
         return '\n'.join(str(k) + ':\n' + readable(v) for k, v in value.items()
                          if k not in ('encrypted_content', 'signature', 'internal_chat_message_metadata_passthrough'))
     return json.dumps(value, ensure_ascii=False)
@@ -28,6 +33,8 @@ PACK_READ = 'Left out here: what this call read of pack.md, which stands in this
 PACK_WHOLE = 'Left out here: the whole text of pack.md, which stands in this folder.'
 OUTPUT_READ = ('Left out here: lines {first} to {last} of {path}. The file held them as this call returned them '
                'when this conversation was written, and its SHA-256 was then {digest}.')
+BYTES_OUT = ('Left out here: the bytes of a file (type {kind}), {size:,} characters of base64, which a reader of '
+             'text cannot use. The raw record holds them.')
 
 
 def output_read(path, returned, session):
@@ -49,7 +56,7 @@ def output_read(path, returned, session):
     under `output/` that its session changed after the call no longer holds what the call returned. And a
     result is compared only in the form in which the Claude CLI returns the lines of a text file, each as its
     number, a tab and its text, with the carriage returns of the file taken off: an error, an image, or the
-    lines as another CLI would write them, are shown."""
+    lines as another CLI would write them, are shown, and of an image `readable` leaves out the bytes."""
     start = re.match(r'(\d+)\t', returned) if isinstance(returned, str) else None
     if not start:
         return None
@@ -101,8 +108,9 @@ def shown(block, pack, reads):
 
 def conversation(source, destination, native, *, append=False, label=None, note=None):
     """Retain all canonical messages and tool contents without truncating their middles, except the text of the
-    pack.md that stands beside the destination and what a Claude session read of a file that an ended session
-    left under its `output/`. The first prompt of a session carries the text of the pack whole
+    pack.md that stands beside the destination, what a Claude session read of a file that an ended session
+    left under its `output/`, and the bytes of a file that a block carries as base64 (readable). The first
+    prompt of a session carries the text of the pack whole
     (context.assemble): hundreds of thousands of bytes, which a peer or a review that reads this conversation
     from beginning to end finds in pack.md. A message or a tool result that carries the whole pack therefore
     shows PACK_WHOLE in its place. What a Claude session read of the file is left out as `shown` describes,
@@ -127,7 +135,10 @@ def conversation(source, destination, native, *, append=False, label=None, note=
                       'ended, where that file held the same lines when this conversation was written. A '
                       "session's output/ is not written to once the session has ended, so the lines are read "
                       'there: the result names the file and the lines, and gives the SHA-256 that the file had, '
-                      'by which a reader can tell whether the file is still the same. Raw transport, which '
+                      'by which a reader can tell whether the file is still the same. The bytes of an image or '
+                      'of another file that a tool returned as base64 are left out as well, since no reader of '
+                      'text can use them: a line in their place gives the type of the file and the size, and '
+                      'where the Read tool returned them, its call names the file. Raw transport, which '
                       'holds what is left out here, is in the '
                       'named source files. They stand in this folder until the work of the session has finished '
                       'processing, and from then on inside raw.tar.xz in this folder, under the same paths.\n\n')
@@ -264,11 +275,17 @@ def usage(session, provider):
     prices, and a report without a cost, as every report of Codex is, leaves the cost None. The reports
     of Codex are taken as Claude's are; whether the report of a resumed call includes the calls before
     it has not been observed. A turn that its CLI did not end itself, as when its host was ended, has
-    no report."""
+    no report. A stream that is missing or empty is no turn. The stream of the first turn is named
+    whether or not it is there (turn_streams), and the host makes the file of a turn before it starts
+    the CLI (ending.run_turn): a session whose host started no turn has no stream, and a turn whose
+    CLI could not be started has an empty one. No CLI wrote anything there, so the totals lack nothing
+    for it, and it is not counted among the turns without a report."""
     session = Path(session)
     kind, kept, _ = USAGE_REPORTS[provider]
     turns = []
     for stream in turn_streams(session):
+        if not (stream.is_file() and stream.stat().st_size):
+            continue
         report = None
         for event in events(stream):
             if event.get('type') == kind:

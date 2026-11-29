@@ -1942,7 +1942,11 @@ class Runner:
 
     def run(self, token=None):
         with InstanceLock(self.instance / 'runner/lock'):
+            # This runner was built before it asked for the lock (main), and until it holds the lock another
+            # runner can still publish and save its state. The state and the research are read again here, so
+            # that the runner works from what the instance holds once no other runner can change it.
             self.state = read_json(self.state_path)
+            self.model = replay(self.instance)
             self.reserve = EmergencyMemory()
             self.archive_due = True
             write_json(self.instance / 'runner/process.json', {'process': self.identity, 'token': token, 'at': time.time()})

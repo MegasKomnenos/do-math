@@ -569,9 +569,10 @@ class MemoryReserveTests(InstanceCase):
         # No pass ran while free memory was below 512 MiB; the next one held the reserve again.
         self.assertEqual([call.args[0] for call in sleep.call_args_list], [0.25, 5])
         self.assertEqual([held for held, _ in passes], [True, True])
-        # The state and the published research were read again, so the failed pass's change is gone.
+        # The state and the published research were read again, so the failed pass's change is gone. The
+        # research was read twice in all: once when the runner took the instance lock, and once here.
         self.assertFalse(passes[1][1]['explore_requested'])
-        self.assertEqual(reload.call_count, 1)
+        self.assertEqual(reload.call_count, 2)
         self.assertIsNone(support.read_json(engine.state_path)['last_error'])
 
     def test_a_save_that_fails_for_lack_of_memory_is_made_again_once_the_reserve_is_released(self):
@@ -625,6 +626,11 @@ class LaunchFailureTests(InstanceCase):
         self.assertTrue(session['launch_error'])
         self.assertEqual(job['last_error'], session['launch_error'])
         self.assertEqual(support.read_json(engine.session_dir(sid) / 'termination.json')['cause'], 'launch_error')
+        # The host made the stream of the turn before it tried to start the CLI, and nothing was written into
+        # it. No CLI ran, so the session's record of use counts no turn, and status does not count the session
+        # among those whose totals lack what a turn used (retention.usage, runner.run_usage).
+        self.assertEqual((engine.session_dir(sid) / 'cli.stdout.jsonl').read_bytes(), b'')
+        self.assertEqual(session['usage'], {'tokens': {}, 'cost_usd': None, 'turns': 0, 'turns_without_report': 0})
         self.assertEqual(engine.state['blocks']['model:codex/gpt-6.1-sol']['source'], 'retry')
         # The block lasts retry_seconds, one second in the fixture, so the choice is read at an instant within it.
         block = engine.state['blocks']['model:codex/gpt-6.1-sol']
@@ -649,6 +655,9 @@ class LaunchFailureTests(InstanceCase):
         self.assertEqual((session['status'], job['status'], job['last_error']),
                          ('failed', 'pending', 'injected host start failure'))
         self.assertEqual(support.read_json(folder / 'termination.json')['cause'], 'launch_error')
+        # No host ran, so the folder holds no stream of a turn, and the session's record of use counts none.
+        self.assertFalse((folder / 'cli.stdout.jsonl').exists())
+        self.assertEqual(session['usage'], {'tokens': {}, 'cost_usd': None, 'turns': 0, 'turns_without_report': 0})
         block = engine.state['blocks']['model:codex/gpt-6.1-sol']
         self.assertEqual(block['source'], 'retry')
         with patch('runner.time.time', return_value=block['until'] - 0.5):

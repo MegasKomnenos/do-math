@@ -1625,9 +1625,13 @@ class Run:
                   'kind': gap['kind'],
                   'detail': f"{gap['reason']} What the library has: {gap['has']}", 'wanted': gap['wanted']}
                  for gap in draft['gaps']]
+        # What the writers of the records found before this step: in step 5, and in the search for sources, where a
+        # record that lost its header key `source` was written again from the Lean (bring_records).
+        found = [finding for name in ('5-records', '6-sources')
+                 for finding in read_json(self.work / 'lib' / name / 'findings.json')]
         items += [{'id': f'r{number}', 'from': 'records', 'declaration': finding['declaration'], 'kind': finding['kind'],
                    'detail': finding['detail']}
-                  for number, finding in enumerate(read_json(self.work / 'lib' / '5-records' / 'findings.json'), 1)]
+                  for number, finding in enumerate(found, 1)]
         by_part, outcome = {}, []
         for item in items:
             entry = entries.get(item['declaration'])

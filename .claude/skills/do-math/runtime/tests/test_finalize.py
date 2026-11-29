@@ -2167,8 +2167,9 @@ class RunTests(FinalizeCase):
         self.assertIn('It compares: Small.root, Small.sq_step.', readme)
         # The configuration of this run states a review by a person. The README states it as it was given, where
         # the README of a run without one says that no person reviewed the proof.
-        self.assertIn('what the reviews accept becomes the library with its records. Review by a person: '
-                      'self-assessed, by R. Reader. The Lean statement was read against the proposition.\n', readme)
+        self.assertIn('each proof with the judgment of its review, whether or not that review confirmed the proof. '
+                      'Review by a person: self-assessed, by R. Reader. The Lean statement was read against the '
+                      'proposition.\n', readme)
         self.assertNotIn('No person reviewed the proof', readme)
         self.assertIn('### Where the result comes from\n\nThe identity is classical; the records name nobody who posed it.\n\n'
                       'In `lean/formalization.yaml`, the file that describes the package for a formal-proof registry, the '
@@ -2902,6 +2903,38 @@ class RunTests(FinalizeCase):
         decisions = self.decisions()
         self.assertIn('g1 (draft, `Small.sq_step`): closed by `Small.sq_step_strict`', decisions)
         self.assertIn('r1 (records, `Small.added_six`): closed. Nothing used the lemma, so it is removed.', decisions)
+
+    def test_a_finding_of_a_record_written_again_in_the_search_for_sources_is_an_item_of_the_fold_back(self):
+        # The search takes the header key out of the record of the step, so that record is written again from the
+        # Lean before the fold-back. What its writer finds in the library is folded back with the findings of step 5.
+        self.from_the_records()
+        plan = self.not_closed(self.asking_to_cite())
+        said = 'The work has the step for $n \\ge 1$ only [gauss1801, Section 1].'
+        unsourced = (record_text('Passing from n to n + 1 adds the odd number 2n + 1.', weight='unit',
+                                 statement='For every $n$, $s(n+1) = s(n) + 2n + 1$.')
+                     + '## Literature\n\n' + said + '\n')
+        search = plan['sources:6-search'][0]
+        search['output/records/Small/sq_step.md'] = unsourced
+        search['output/sources.json'] = json.dumps(json.loads(self.VERIFIED) + [{
+            'key': 'gauss1801', 'status': 'verified', 'identifier': 'isbn:1', 'opened': 'parts', 'note': '',
+            'attributions': [{'declaration': 'Small.sq_step', 'sentence': said, 'place': 'Section 1',
+                              'quote': 'The stand-in words of the work at that place.'}]}])
+        proved = unsourced.replace('## Literature', '## Proof\n\nBoth sides unfold to the same sum.\n\n## Literature')
+        plan['records-write:6-search-unsourced-01'] = [{
+            'output/records/Small/sq_step.md': proved,
+            'output/findings.json': json.dumps([{'declaration': 'Small.sq_step', 'kind': 'comment',
+                                                 'detail': 'Its doc comment names no step.'}])}]
+        plan['records-compare:6-search-unsourced-01'] = [{'output/verdicts.json': json.dumps([
+            {'declaration': 'Small.sq_step', 'verdict': 'agrees', 'difference': ''}])}]
+        report = json.loads(plan['foldback'][0]['output/report.json'])
+        report['items'].append({'id': 'r2', 'closed': False, 'declarations': [], 'note': 'The comment stays.'})
+        plan['foldback'][0]['output/report.json'] = json.dumps(report)
+        with patch('finalize.Run.records_again', side_effect=paper.Stop('halted for the test')):
+            self.assertEqual(self.run_command(plan, config=self.config()), 2, self.said)
+        items = self.session_file(self.calls('foldback')[0], 'items.json')
+        found = [(item['id'], item['declaration'], item['detail']) for item in items if item['from'] == 'records']
+        self.assertEqual(found, [('r1', 'Small.added_six', 'Nothing uses it.'),
+                                 ('r2', 'Small.sq_step', 'Its doc comment names no step.')])
 
     def test_a_report_of_a_stronger_form_names_a_verified_entry_and_what_the_source_states(self):
         self.from_the_records()

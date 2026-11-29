@@ -366,6 +366,32 @@ class RetentionTests(unittest.TestCase):
             self.assertNotIn('THE GUIDES OF THE PACK', body)
             self.assertIn('The bound holds for every n up to 7.', body)
 
+    def test_the_bytes_of_a_file_that_a_tool_returned_as_base64_are_left_out_of_the_readable_conversation(self):
+        # The Claude CLI records an image or a PDF that the Read tool returned as a block that carries the bytes
+        # of the file as base64: those of one scanned page are more than a hundred thousand characters, and no
+        # reader of the conversation can use them. A line with the type and the size stands in their place.
+        # The call, which names the file, and the text that a result carries beside the bytes are retained.
+        with tempfile.TemporaryDirectory() as tmp:
+            session = Path(tmp)
+            page, paper = 'UEFHRUJZVEVT' * 100, 'UERGQllURVM=' * 100
+            rows = (self.read('call1', session / 'work/page.png', [
+                        {'type': 'image', 'source': {'type': 'base64', 'data': page, 'media_type': 'image/png'}}])
+                    + self.read('call2', session / 'work/paper.pdf', [
+                        {'type': 'text', 'text': 'PDF file read: paper.pdf (95.9KB)'},
+                        {'type': 'document', 'source': {'type': 'base64', 'media_type': 'application/pdf',
+                                                        'data': paper}}]))
+            source = session / 'transcript.jsonl'
+            source.write_text('\n'.join(json.dumps(row) for row in rows), encoding='utf-8')
+            self.assertEqual(conversation(source, session / 'conversation.md', True), 4)
+            body = (session / 'conversation.md').read_text(encoding='utf-8')
+            self.assertNotIn(page, body)
+            self.assertNotIn(paper, body)
+            for kind in ('image/png', 'application/pdf'):
+                self.assertIn(f'source:\nLeft out here: the bytes of a file (type {kind}), 1,200 characters of '
+                              'base64, which a reader of text cannot use. The raw record holds them.', body)
+            self.assertIn('file_path:\n' + str(session / 'work/page.png'), body)
+            self.assertIn('PDF file read: paper.pdf (95.9KB)', body)
+
     def test_what_a_claude_session_read_under_the_output_of_an_ended_session_is_left_out_where_the_file_holds_it(self):
         with tempfile.TemporaryDirectory() as tmp:
             sessions = Path(tmp) / 'sessions'
