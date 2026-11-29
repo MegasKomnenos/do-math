@@ -245,13 +245,25 @@ class ImportClosureTests(unittest.TestCase):
             path.write_text("/- a block\ncomment -/\n-- a line comment\nprelude\nimport B.Two\n"
                             "import A.One\nimport B.Two\n\ntheorem t : 1 = 1 := rfl\nimport C.Late\n",
                             encoding="utf-8")
-            self.assertEqual(lean_broker.read_imports(path), ["A.One", "B.Two"])
+            self.assertEqual(lean_broker.read_header(path.read_bytes())["imports"], ["A.One", "B.Two"])
             path.write_text("theorem t : 1 = 1 := rfl\n", encoding="utf-8")
-            self.assertEqual(lean_broker.read_imports(path), [])
+            self.assertEqual(lean_broker.read_header(path.read_bytes())["imports"], [])
         same = lean_broker.closure_key("Lean 4.1", ["A.One", "B.Two"])
         self.assertEqual(same, lean_broker.closure_key("Lean 4.1", ["A.One", "B.Two"]))
         self.assertNotEqual(same, lean_broker.closure_key("Lean 4.2", ["A.One", "B.Two"]))
         self.assertNotEqual(same, lean_broker.closure_key("Lean 4.1", ["A.One"]))
+
+    def test_a_closure_is_keyed_by_how_its_compiles_read_their_imports_and_full_keeps_the_key_it_had(self):
+        # A `module` file loads less of its imports than a plain file, so the key names how the compile reads them,
+        # as it names the launch mode. Nothing is added for `full`. The two keys written out here are the ones that
+        # a table holds for baselines measured with plain files while one baseline served both ways; a `full`
+        # compile finds those baselines only under these keys.
+        key, imports = lean_broker.closure_key, ["A.One", "B.Two"]
+        full = (key("Lean 4.1", imports), key("Lean 4.1", imports, True))
+        self.assertEqual(full, ("90edf739a5c196c1", "05621f6fbcb8ade2"))
+        self.assertEqual(full, (key("Lean 4.1", imports, False, "full"), key("Lean 4.1", imports, True, "full")))
+        public = (key("Lean 4.1", imports, False, "public"), key("Lean 4.1", imports, True, "public"))
+        self.assertEqual(len({*full, *public}), 4)
 
     def test_module_header_import_modifiers_preserve_local_dependencies(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -263,7 +275,7 @@ class ImportClosureTests(unittest.TestCase):
                               "import all AllDep\npublic meta import BothDep\n"
                               "theorem t : True := by trivial\nimport Late\n", encoding="utf-8")
             expected = ["AllDep", "BothDep", "MetaDep", "PublicDep"]
-            self.assertEqual(lean_broker.read_imports(target), expected)
+            self.assertEqual(lean_broker.read_header(target.read_bytes())["imports"], expected)
             modules = lean_broker.discover_modules(root, [target])
             self.assertEqual([name for name, _ in modules], expected + ["Target"])
             self.assertEqual(modules[-1][1]["local"], expected)
@@ -639,6 +651,82 @@ class BrokerTests(BrokerFixture):
         # untaken stays a zombie on POSIX, and an open handle on Windows, for as long as the broker lives. Three
         # hosts have run here; the last ends just after it has written its exit, so a later poll takes it.
         self.until(lambda: not self.broker.hosts)
+
+    def calibrations(self):
+        return [job for job in self.broker.state["jobs"].values() if job["kind"] == "calibration"]
+
+    def test_a_module_file_and_a_plain_file_with_the_same_imports_have_baselines_of_their_own(self):
+        # A `module` file reads only the public part of what it imports and loads less of it than a plain file
+        # (reference/lean-broker.md). Reserved with a baseline that was measured with a plain file, it would hold
+        # memory that it never takes. So each way of reading has a key of its own, a calibration compile of its
+        # own, whose file is of that kind, and an entry of its own. A `module` file with an `import all` reads
+        # private data and goes with the plain files.
+        self.start_broker()
+        plain = self.compiled(self.session_file("s1", "Plain.lean"))
+        module = self.compiled(self.session_file("s1", "Module.lean", module=True))
+        prying = self.compiled(self.session_file("s1", "Prying.lean", imports=("all Mathlib.Data.Nat.Basic",), module=True))
+        self.assertEqual([job["reads"] for job in (plain, module, prying)], ["full", "public", "full"])
+        environment, imports = self.broker.environment_identity(), ["Mathlib.Data.Nat.Basic"]
+        keys = {"full": lean_broker.closure_key(environment, imports),
+                "public": lean_broker.closure_key(environment, imports, False, "public")}
+        self.assertEqual([job["closure"] for job in (plain, module, prying)], [keys["full"], keys["public"], keys["full"]])
+        self.assertEqual(sorted((job["closure"], job["reads"], Path(job["source"]).read_text(encoding="utf-8"))
+                                for job in self.calibrations()),
+                         sorted([(keys["full"], "full", "import Mathlib.Data.Nat.Basic\n"),
+                                 (keys["public"], "public", "module\nimport Mathlib.Data.Nat.Basic\n")]))
+        # The table names the way in each entry, for a session that looks for the baseline of its own file.
+        table = runtime_support.read_json(self.paths.calibration)["entries"]
+        self.assertEqual({key: (entry["reads"], entry["imports"], entry["estimated"]) for key, entry in table.items()},
+                         {keys["full"]: ("full", imports, False), keys["public"]: ("public", imports, False)})
+        # A later compile is measured against the baseline of its own way and reserved with it. The stand-in takes
+        # the same memory for both kinds of file, so the two baselines are set apart by hand.
+        self.broker.calibration.entry(keys["full"])["baseline_mb"] = 23.0
+        self.broker.calibration.entry(keys["public"])["baseline_mb"] = 11.0
+        later = [self.compiled(self.session_file("s1", name, module=written_as_module))
+                 for name, written_as_module in (("LaterPlain.lean", False), ("LaterModule.lean", True))]
+        self.assertEqual([job["measured"]["baseline_mb"] for job in later], [23.0, 11.0])
+        self.assertEqual([self.broker.reserve({**job, "status": "queued"})[0] for job in later], [23.0, 11.0])
+        self.assertEqual(len(self.calibrations()), 2)
+
+    def test_what_a_broker_that_kept_one_baseline_left_is_read_as_measured_with_plain_files(self):
+        # A broker that kept one baseline for both ways of reading measured it with a plain file. What it left
+        # names no way: the entries of its table, a compile it had registered, a calibration it had queued. The
+        # broker that follows it reads each of them as `full`. So no set that was measured is measured again, and
+        # what was queued runs under the key it was registered with. A `module` file is then the first compile
+        # of the other way, and its imports are measured with a file of its kind.
+        self.start_broker()
+        measured = self.compiled(self.session_file("s1", "Measured.lean"))
+        with patch.object(lean_broker, "available_memory", return_value=0):  # the machine gate holds every start
+            waiting = self.submit(self.session_file("s1", "Waiting.lean", imports=("Mathlib.Order.Basic",)), expect_mb=40)
+            self.broker.tick()
+        queued = self.broker.state["jobs"][waiting]
+        self.assertEqual((queued["status"], self.broker.state["jobs"][queued["waiting_for"]]["status"]), ("queued", "queued"))
+        self.broker.dirty = True
+        self.broker.save(now=True)
+        # The two files as that broker wrote them: no job and no entry says how the imports are read.
+        state, table = self.on_disk(), runtime_support.read_json(self.paths.calibration)
+        for record in [*state["jobs"].values(), *table["entries"].values()]:
+            del record["reads"]
+        runtime_support.write_json(self.paths.state, state)
+        runtime_support.write_json(self.paths.calibration, table)
+        self.start_broker()
+        self.until(lambda: self.finished(waiting))
+        job = self.broker.state["jobs"][waiting]
+        self.assertEqual((job["exit_code"], job["closure"]), (0, queued["closure"]))
+        self.assertEqual(job["closure"], lean_broker.closure_key(self.broker.environment_identity(), ["Mathlib.Order.Basic"]))
+        self.assertEqual([Path(c["source"]).read_text(encoding="utf-8") for c in self.calibrations()],
+                         ["import Mathlib.Data.Nat.Basic\n", "import Mathlib.Order.Basic\n"])
+        table = runtime_support.read_json(self.paths.calibration)["entries"]
+        self.assertEqual({key: entry["reads"] for key, entry in table.items()},
+                         {measured["closure"]: "full", job["closure"]: "full"})
+        again = self.compiled(self.session_file("s1", "Again.lean"))
+        self.assertEqual((again["closure"], again["measured"]["baseline_mb"]),
+                         (measured["closure"], measured["measured"]["baseline_mb"]))
+        self.assertEqual(len(self.calibrations()), 2)
+        module = self.compiled(self.session_file("s1", "Module.lean", module=True))
+        self.assertEqual(self.broker.calibration.entry(module["closure"])["reads"], "public")
+        self.assertEqual([c["reads"] for c in self.calibrations() if c["closure"] == module["closure"]], ["public"])
+        self.assertEqual(len(self.calibrations()), 3)
 
     def test_memory_budget_pools_spreads_and_queues_the_rest(self):
         self.start_broker()
@@ -1372,6 +1460,28 @@ class BuildTests(BrokerFixture):
         modules = self.build_record(fourth)["modules"]
         self.assertEqual({n: (m["status"], m["exit_code"]) for n, m in modules.items()},
                          {n: ("finished", 0) for n in "ABCD"})
+
+    def test_a_module_of_a_build_is_calibrated_by_how_it_reads_its_imports(self):
+        # The modules of a canon are `module` files, and nearly every compile of an instance is the compile of
+        # one. A build finds in each module's header how it reads what it imports (discover_modules), and the
+        # module's compile is keyed for its baseline by that and by its external imports. Here a `module` file
+        # and a plain file import the same library module: it is measured once for each, with a file of that kind.
+        self.start_broker()
+        root = self.instance / "sessions/s1/work/lean"
+        source(root / "Basis.lean", module=True)
+        record = self.built(root, [source(root / "Plain.lean", imports=("Basis", "Mathlib.Data.Nat.Basic"))])
+        self.assertEqual(record["status"], "finished", record)
+        basis, plain = (self.module_job(record["id"], name) for name in ("Basis", "Plain"))
+        environment, imports = self.broker.environment_identity(), ["Mathlib.Data.Nat.Basic"]
+        self.assertEqual((basis["reads"], basis["closure"]),
+                         ("public", lean_broker.closure_key(environment, imports, False, "public")))
+        self.assertEqual((plain["reads"], plain["closure"]), ("full", lean_broker.closure_key(environment, imports)))
+        calibrations = {job["closure"]: Path(job["source"]).read_text(encoding="utf-8")
+                        for job in self.broker.state["jobs"].values() if job["kind"] == "calibration"}
+        self.assertEqual(calibrations, {basis["closure"]: "module\nimport Mathlib.Data.Nat.Basic\n",
+                                        plain["closure"]: "import Mathlib.Data.Nat.Basic\n"})
+        self.assertEqual({key: self.broker.calibration.entry(key)["reads"] for key in calibrations},
+                         {basis["closure"]: "public", plain["closure"]: "full"})
 
     def test_a_broker_started_under_another_lean_reuses_neither_modules_nor_baselines(self):
         # The Lean version is read when a broker starts, and every module key and calibration key is made from it

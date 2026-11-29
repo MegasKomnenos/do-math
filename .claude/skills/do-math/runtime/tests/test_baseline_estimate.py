@@ -6,7 +6,8 @@ a third of all compile time, and most sets were used once or twice. The baseline
 disk of the modules the imports load, each counted once, closely enough that a line through the
 measured sets predicts the next within about 2%. So the broker measures a set only until it has
 ESTIMATE_BASIS measured sets and whenever a set is smaller or larger than every measured one, and
-estimates the others.
+estimates the others. It does so for each way of reading the imports by itself (lean_broker.closure_key),
+since a `module` file loads less of a set than a plain file.
 
 The first class fixes how the size is read from a compiled library; a small library is written into a
 temporary folder for it. The second fixes when the broker estimates and when it measures; there the
@@ -132,9 +133,10 @@ class EstimatedBaselines(BrokerFixture):
         self.start_broker()
 
     def measured(self, name, size, baseline, **changed):
-        """Enter a set as if it had been measured: its baseline and, unless `size` is None, its size."""
+        """Enter a set as if it had been measured: its baseline and, unless `size` is None, its size. `changed`
+        replaces what the entry says of the measurement, which is otherwise one made here with a plain file."""
         identity = {"imports": [name], "version": self.broker.state["version"],
-                    "environment_key": self.broker.state["environment_key"], "direct": False, **changed}
+                    "environment_key": self.broker.state["environment_key"], "direct": False, "reads": "full", **changed}
         key = lean_broker.closure_key(self.broker.environment_identity(), [name], False) + ("x" if changed else "")
         self.broker.calibration.record_baseline(key, identity, baseline, 10.0, size)
         return key
@@ -203,11 +205,12 @@ class EstimatedBaselines(BrokerFixture):
         _, entry = self.run_job("Mathlib.Then", 150.0)
         self.assertTrue(entry["estimated"])
 
-    def test_only_sets_measured_in_this_environment_and_launch_mode_are_fitted_to(self):
+    def test_only_sets_measured_in_this_environment_launch_mode_and_way_of_reading_are_fitted_to(self):
         self.line(count=3)
         self.measured("Mathlib.OtherEnvironment", 400.0, 900.0, environment_key="another")
         self.measured("Mathlib.OtherMode", 450.0, 1000.0, direct=True)
         self.measured("Mathlib.OtherVersion", 480.0, 1060.0, version="Lean (version 0)")
+        self.measured("Mathlib.OtherWay", 460.0, 1020.0, reads="public")  # measured with a `module` file
         _, first = self.run_job("Mathlib.One", 250.0)   # three measured sets here: measured, the fourth
         self.assertFalse(first["estimated"])
         _, second = self.run_job("Mathlib.Two", 150.0)  # four: measured, the fifth
@@ -215,6 +218,29 @@ class EstimatedBaselines(BrokerFixture):
         _, third = self.run_job("Mathlib.Three", 200.0)
         self.assertTrue(third["estimated"])
         self.assertEqual(third["measured_sets"], 5)
+
+    def test_a_module_file_is_estimated_from_the_sets_measured_with_module_files(self):
+        # A `module` file loads less of the same imports than a plain file, so each of the two ways of reading
+        # has baselines of its own, and a baseline is estimated from the sets measured for its own way. Here the
+        # sets measured with plain files lie on the line 100 + 2 * size and the ones measured with `module` files
+        # on 50 + 1.5 * size.
+        self.line(count=6)  # with plain files: sizes 100 to 600
+        for n in range(1, 6):  # with `module` files: sizes 100 to 500
+            self.measured(f"Mathlib.P{n}", 100.0 * n, 50.0 + 150.0 * n, reads="public")
+        _, module = self.run_job("Mathlib.New", 300.0, module=True)
+        _, plain = self.run_job("Mathlib.New", 300.0)
+        self.assertEqual(self.calibrations(), [])
+        self.assertEqual((module["reads"], module["estimated"], module["measured_sets"]), ("public", True, 5))
+        self.assertAlmostEqual(module["baseline_mb"], 500.0, places=1)
+        self.assertEqual((plain["reads"], plain["estimated"], plain["measured_sets"]), ("full", True, 6))
+        self.assertAlmostEqual(plain["baseline_mb"], 700.0, places=1)
+        # A size that only the sets measured with plain files surround. They say nothing of a `module` file: its
+        # set is measured, with a `module` file, and widens the range of its own way.
+        _, beyond = self.run_job("Mathlib.Beyond", 550.0, module=True)
+        self.assertEqual((beyond["reads"], beyond["estimated"], beyond["closure_mb"]), ("public", False, 550.0))
+        [calibration] = self.calibrations()
+        self.assertEqual((calibration["reads"], Path(calibration["source"]).read_text(encoding="utf-8")),
+                         ("public", "module\nimport Mathlib.Beyond\n"))
 
     def test_estimated_baselines_are_never_fitted_to(self):
         self.line()

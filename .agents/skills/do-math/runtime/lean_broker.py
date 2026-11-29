@@ -123,18 +123,35 @@ def read_header(data):
     return {"imports": sorted(imports), "module": module, "all": private}
 
 
-def read_imports(path):
-    """The imports of a source's header; see read_header."""
-    return read_header(Path(path).read_bytes())["imports"]
+def reads_of(header):
+    """How much a file with this header (read_header) reads of the modules it imports: `public` or `full`.
+
+    A `module` file reads the public output of what it imports. A plain file reads the private
+    data too, and so does a module with an `import all`. A module's cache key is made from the
+    matching identity of each local module it reads (module_key), and the baselines of the two
+    are kept apart (closure_key)."""
+    return "public" if header["module"] and not header["all"] else "full"
 
 
-def closure_key(environment, imports, direct=False):
-    """One key per (environment identity, import set, launch mode); a new Lean or a changed
-    environment_key makes old baselines invisible. `environment` is Broker.environment_identity().
+def closure_key(environment, imports, direct=False, reads="full"):
+    """One key per (environment identity, import set, launch mode, way of reading the imports); a new
+    Lean or a changed environment_key makes old baselines invisible. `environment` is
+    Broker.environment_identity().
 
     A compile launched directly, without `lake env` in front of it, costs about a gigabyte
-    less on this machine, so its baselines are kept apart from those measured through lake."""
-    text = environment + "\n" + "\n".join(imports) + ("\ndirect" if direct else "")
+    less on this machine, so its baselines are kept apart from those measured through lake.
+
+    `reads` is what reads_of gives for the compiled file. A compile that reads only the public
+    output of its imports loads less of them: in one instance with Lean 4.36.0 and Mathlib, the
+    compiles of `module` files that imported nothing but the library peaked at 0.87 of the baseline
+    measured with a plain file, in the median of 196. So the baselines of the two ways are kept
+    apart as well, each measured with a file of its own kind (Broker.calibration_job). Nothing is
+    added to the key for `full`: a table that holds baselines measured with plain files alone holds
+    them under the keys by which `full` compiles look for them. A `module` file with an `import all`
+    is keyed `full`, although it reads in full only the modules it names so and loads its other
+    imports as any `module` file does, so its peak can stay below its baseline."""
+    text = (environment + "\n" + "\n".join(imports) + ("\ndirect" if direct else "")
+            + ("\npublic" if reads == "public" else ""))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
@@ -200,7 +217,7 @@ def discover_modules(root, targets):
         # data too, and so does a module with an `import all`; the full identity covers both.
         modules[name] = {"source": str(source), "source_sha256": hashlib.sha256(data).hexdigest(),
                          "imports": imports, "local": local, "external": [i for i in imports if i not in local],
-                         "needs": needs, "reads": "public" if header["module"] and not header["all"] else "full"}
+                         "needs": needs, "reads": reads_of(header)}
         order.append(name)
 
     for target in targets:
@@ -480,6 +497,12 @@ class Calibration:
         self.path = Path(path)
         self.data = read_json(self.path) if self.path.exists() else {"entries": {}}
         self.dirty = False
+        # Every entry names how the compiles it stands for read their imports (closure_key). An entry
+        # without that name was measured with a plain file, when one baseline served both ways.
+        for entry in self.data["entries"].values():
+            if "reads" not in entry:
+                entry["reads"] = "full"
+                self.dirty = True
 
     def entry(self, key):
         return self.data["entries"].get(key)
@@ -493,7 +516,7 @@ class Calibration:
         return self.entry(key) is not None
 
     def record_baseline(self, key, identity, baseline_mb, import_seconds, closure_mb=None):
-        """`identity` is what the key hashes, in readable form: imports, version, environment_key and direct.
+        """`identity` is what the key hashes, in readable form: imports, version, environment_key, direct and reads.
 
         `closure_mb` is the size on disk of everything the imports load (Library.closure_mb), kept so
         that the baselines of later sets can be estimated from this measured one."""
@@ -615,7 +638,8 @@ class Library:
 def reservation(expect_mb, baseline_mb, cv, current_mb=None):
     """(certain, mean, sd) in MiB for one job under the statistical-multiplexing rule (reference/lean-broker.md).
 
-    The baseline is certain: every compile of the closure reaches it. The estimate
+    The baseline is certain: a compile of the closure loads its imports as the compile that
+    measured it did (closure_key), and so reaches it. The estimate
     is read as the 90th percentile of the job's peak, so the elaboration excess above
     the baseline has mean m and spread cv*m with m + P90*cv*m = estimate - baseline;
     cv is the closure's measured spread or the configured default. A running job's
@@ -912,11 +936,13 @@ class Broker:
                 remove_request(path)
                 continue
             try:
-                imports = read_imports(source)
+                header = read_header(Path(source).read_bytes())
             except (OSError, ValueError) as exc:
-                imports = []
+                header = {"imports": [], "module": False, "all": False}
                 self.log(event="imports_unreadable", job=job_id, error=str(exc))
-            job = self.new_job(job_id, request, source, imports, imports, source_sha256=source_hash)
+            imports = header["imports"]
+            job = self.new_job(job_id, request, source, imports, imports, source_sha256=source_hash,
+                               reads=reads_of(header))
             self.state["jobs"][job_id] = job
             if (job_dir / "CANCEL").exists():
                 self.cancel(job, "cancelled on request")
@@ -1075,7 +1101,7 @@ class Broker:
                 continue
             job_id = "j" + uuid.uuid4().hex
             job = self.new_job(job_id, build, entry["source"], entry["imports"],
-                               [i for i in entry["imports"] if i not in entry["local"]],
+                               [i for i in entry["imports"] if i not in entry["local"]], reads=entry["reads"],
                                build=build["id"], module=name, root=build["root"], lib=build["lib"],
                                olean=entry["olean"], key=key, source_sha256=entry["source_sha256"])
             self.paths.job(job_id).mkdir(exist_ok=True)
@@ -1126,8 +1152,9 @@ class Broker:
         self.dirty = True
         self.log(event="build_" + build["status"], build=build["id"], session=build["session"], reason=build["reason"])
 
-    def new_job(self, job_id, request, source, imports, external, source_sha256, **extra):
-        """A queued compile job; `external` imports alone key its calibration closure.
+    def new_job(self, job_id, request, source, imports, external, source_sha256, reads, **extra):
+        """A queued compile job. Of its imports the `external` ones alone key its calibration closure,
+        together with `reads`, how the file reads what it imports (reads_of).
 
         `request` is a single file's submission or, for a module, its build, which carries the same
         fields. `source_sha256` is the hash of the source bytes, read by the client at submission
@@ -1138,7 +1165,8 @@ class Broker:
                 "source_sha256": source_sha256,
                 'lean_version': self.state['version'], 'environment_key': self.state['environment_key'],
                 "cwd": self.lean_cwd(session), "expect_mb": request["expect_mb"], "imports": imports,
-                "external": external, "closure": closure_key(self.environment_identity(), external, self.direct is not None),
+                "external": external, "reads": reads,
+                "closure": closure_key(self.environment_identity(), external, self.direct is not None, reads),
                 "threads": self.config["threads"], "submitted_at": request.get("submitted_at", time.time()),
                 "status": "queued", "waiting_for": None, "passed": 0, "started_at": None, "finished_at": None,
                 "host": None, "lean": None, "pid": None, "measured": None, "reserve": None,
@@ -1180,17 +1208,23 @@ class Broker:
         of what they load closely: over 112 sets measured in one instance, a line through the sets
         measured so far gave the baseline of the next one within about 2%. Measuring a set costs a
         compile of its own that loads the whole of it, and most sets are used once or twice. So once
-        ESTIMATE_BASIS sets have been measured in this environment and launch mode, a new set whose
-        size lies between two measured sizes gets its baseline from that line and no compile of its
-        own. A set smaller or larger than every measured one is measured, which widens the range, and
-        so is a set whose modules cannot all be found. Estimated baselines are never fitted to."""
+        ESTIMATE_BASIS sets have been measured in this environment and launch mode and for the job's
+        way of reading its imports (closure_key), a new set whose size lies between two of their
+        sizes gets its baseline from the line through them and no compile of its own. A set smaller
+        or larger than every measured one is measured, which widens the range, and so is a set whose
+        modules cannot all be found. Estimated baselines are never fitted to.
+
+        The 112 sets were measured with plain files. A `public` compile loads the public files alone,
+        while the size counts the private ones with them (Library.read); how closely the baselines of
+        that way follow the size has not been measured."""
         size = self.closure_mb(job["external"])
         if size is None:
             return False
-        direct = self.direct is not None
+        direct, reads = self.direct is not None, job.get("reads", "full")
         basis = []
         for entry in self.calibration.data["entries"].values():
             if (entry.get("baseline_mb") is None or entry.get("estimated") or entry.get("direct") != direct
+                    or entry.get("reads", "full") != reads
                     or entry.get("environment_key") != self.state["environment_key"]
                     or entry.get("version") != self.state["version"]):
                 continue
@@ -1209,19 +1243,24 @@ class Broker:
         slope = sum((x - mean_size) * (y - mean_baseline) for x, y in basis) / spread if spread else 0.0
         estimate = min(max(mean_baseline + slope * (size - mean_size), min(baselines)), max(baselines))
         identity = {"imports": job["external"], "version": self.state["version"],
-                    "environment_key": self.state["environment_key"], "direct": direct}
+                    "environment_key": self.state["environment_key"], "direct": direct, "reads": reads}
         self.calibration.record_estimate(job["closure"], identity, estimate, size, len(basis))
         self.log(event="baseline_estimated", closure=job["closure"], imports=job["external"], closure_mb=size,
                  baseline_mb=round(estimate, 1), measured_sets=len(basis))
         return True
 
-    def calibration_job(self, closure, imports):
-        """An imports-only compile whose peak is the closure's baseline; real jobs wait for it."""
+    def calibration_job(self, closure, imports, reads="full"):
+        """An imports-only compile whose peak is the closure's baseline; real jobs wait for it.
+
+        Its file is of the kind whose compiles the closure stands for (closure_key): a `module` file
+        for `public`, so that Lean loads of the imports what it loads for those compiles, and a plain
+        file for `full`."""
         job_id = "c" + uuid.uuid4().hex
         source = self.paths.sources / (closure + ".lean")
-        source.write_text("".join(f"import {name}\n" for name in imports) or "-- no imports\n", encoding="utf-8")
+        lines = "".join(f"import {name}\n" for name in imports) or "-- no imports\n"
+        source.write_text(("module\n" if reads == "public" else "") + lines, encoding="utf-8")
         job = {"id": job_id, "kind": "calibration", "session": BROKER_SESSION, "source": str(source),
-               "environment_key": self.state['environment_key'], "direct": self.direct is not None,
+               "environment_key": self.state['environment_key'], "direct": self.direct is not None, "reads": reads,
                "cwd": self.lean_cwd(None), "expect_mb": self.config["calibration_expect_mb"], "imports": imports,
                "closure": closure, "threads": 1, "submitted_at": time.time(), "status": "queued",
                "waiting_for": None, "passed": 0, "started_at": None, "finished_at": None, "host": None,
@@ -1319,9 +1358,11 @@ class Broker:
         if job["kind"] == "calibration":
             # What the closure key hashes, in readable form: a session matching its imports against the
             # table compares `environment_key` and `direct` with what `status` reports as environment_key
-            # and launcher.direct, since the key itself is a hash it cannot recompute.
+            # and launcher.direct, and `reads` with the kind of its own file, since the key itself is a
+            # hash it cannot recompute.
             identity = {"imports": job["imports"], "version": self.state["version"],
-                        "environment_key": job["environment_key"], "direct": job["direct"]}
+                        "environment_key": job["environment_key"], "direct": job["direct"],
+                        "reads": job.get("reads", "full")}
             if job["exit_code"] == 0 and not job.get("unmeasured"):
                 self.calibration.record_baseline(job["closure"], identity, measured["peak_mb"], measured["seconds"],
                                                  self.closure_mb(job["imports"]))
@@ -1579,8 +1620,10 @@ class Broker:
             # asks lake again (capture_environment) and can switch between lake and direct launch without
             # changing environment_key; a baseline or an excess measured in one mode must not be recorded
             # under the other mode's key. A queued calibration follows the compiles waiting for it.
+            # A job without `reads` was registered by a broker that kept one baseline for both ways of
+            # reading, under the key that is the one of `full`.
             imports = job["external"] if job["kind"] == "compile" else job["imports"]
-            closure = closure_key(self.environment_identity(), imports, direct)
+            closure = closure_key(self.environment_identity(), imports, direct, job.get("reads", "full"))
             if job["closure"] != closure:
                 job["closure"] = closure
                 if job["kind"] == "calibration":
@@ -1602,7 +1645,7 @@ class Broker:
                     continue
                 # Only the external imports are calibrated: a local module's .olean exists in no
                 # calibration, and its cost is small beside the library's and is measured as excess.
-                calibration = self.calibration_job(job["closure"], job["external"])
+                calibration = self.calibration_job(job["closure"], job["external"], job.get("reads", "full"))
                 pending_calibration[job["closure"]] = calibration["id"]
                 created.append(calibration)
             job["waiting_for"] = pending_calibration[job["closure"]]
