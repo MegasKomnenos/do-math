@@ -810,7 +810,9 @@ class Broker:
                                     stderr=subprocess.PIPE, encoding="utf-8", errors="replace", timeout=300,
                                     **popen_options())
             if result.returncode:
-                raise RuntimeError(f"exit code {result.returncode}: {result.stderr.strip()[:500]}")
+                # All that lake wrote on its error stream: this reason, which `status` shows under `launcher`, is
+                # the one place that keeps it.
+                raise RuntimeError(f"exit code {result.returncode}: {result.stderr.strip()}")
             payload = json.loads(result.stdout)
             captured = payload['env']
             executable = payload['executable']
@@ -2148,14 +2150,24 @@ def broker_status(paths):
 
 
 def version(paths):
-    ensure_broker(paths)
-    deadline = time.monotonic() + READY_SECONDS
-    while time.monotonic() < deadline:
+    """The Lean version that the instance's broker read as it started, or the error of its version command.
+
+    A broker reads the version at the end of its start, after it has asked lake for Lean's environment
+    (Broker.start), and its state holds neither until then. How long that takes is lake's to say: in one
+    instance asking lake alone took between 3.5 and 38 seconds, over 31 times. So the wait has no length of
+    its own. It lasts for as long as the broker that was found alive stays alive, and that broker ends each
+    of the two steps after 300 seconds (capture_environment, read_version). A broker that ends without
+    having read the version, as one does that starts on a rejected settings.json, ends the wait with an error."""
+    info = ensure_broker(paths)
+    while True:
+        # Looked at before the state is read: what a broker that has ended wrote last is then what is read.
+        live = alive(info.get("process"))
         state = read_json(paths.state) if paths.state.exists() else {}
         if "version" in state and (state["version"] is not None or state.get("version_error")):
             return {"version": state["version"], "error": state.get("version_error")}
+        if not live:
+            raise RuntimeError(f"the Lean broker ended before it had read the Lean version; read {paths.log}")
         time.sleep(POLL)
-    raise RuntimeError("the broker has not reported a version yet")
 
 
 def main(argv=None):

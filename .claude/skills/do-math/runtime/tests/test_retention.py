@@ -624,6 +624,18 @@ class RetentionTests(unittest.TestCase):
             self.assertIsNone(refusal(folder, 'codex', 'codex/gpt-6.1-sol', None, 60))
             stream.write_text('\n'.join(map(json.dumps, spoken)), encoding='utf-8')
             self.assertIsNone(refusal(folder, 'claude', 'claude/opus', None, 60))
+            # The call does not end with that result while a command or an agent of the session is still at work
+            # in the background: when that work ends, the CLI starts the session again in the same call, and the
+            # stream goes on with a response of the model and a second result. The refusal did not end such a call.
+            answer = {'type': 'assistant', 'parent_tool_use_id': None,
+                      'message': {'model': 'claude-model', 'role': 'assistant',
+                                  'content': [{'type': 'text', 'text': 'A step.'}]}}
+            went_on = refused + [answer, spoken[0]]
+            stream.write_text('\n'.join(map(json.dumps, went_on)), encoding='utf-8')
+            self.assertIsNone(refusal(folder, 'claude', 'claude/opus', None, 60))
+            # A refusal after the last response to the session did end the call.
+            stream.write_text('\n'.join(map(json.dumps, went_on + refused[1:])), encoding='utf-8')
+            self.assertEqual(refusal(folder, 'claude', 'claude/opus', None, 60)['reason'], 'model_refusal')
 
     def test_a_notice_of_usage_credits_that_a_response_to_the_session_follows_did_not_end_the_turn(self):
         # The CLI writes the notice into the stream where it occurs, also when an agent the session delegated to met

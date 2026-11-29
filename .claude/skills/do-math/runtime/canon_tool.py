@@ -149,9 +149,9 @@ def view(instance, model, name, part=None, full=False, loaded_index=None):
     if element['mentioned_by']:
         lines.append(f"stated with   {len(element['mentioned_by'])} statements mention it (list --about {name})")
     if element['library']:
-        shown = element['library'][:12]
-        more = f" and {len(element['library']) - len(shown)} more" if len(element['library']) > len(shown) else ''
-        lines.append(f"library       {', '.join(shown)}{more}")
+        # Every name. No command lists the theorems of the imported library that a declaration uses, so a name
+        # left out of this line could be read only in the Lean source of the declaration.
+        lines.append(f"library       {', '.join(element['library'])}")
     if element['axioms']:
         lines.append(f"axioms        {', '.join(element['axioms'])}")
     verdict = element['verdict']
@@ -278,8 +278,13 @@ def log(model, last):
     if last < 1:
         # As a slice, [-0:] is the whole list and a negative number leaves out the oldest changes.
         raise CanonError('--last takes the number of recent changes to print, 1 or more')
-    changes = sorted(model['changes'].values(), key=lambda c: c['sequence'])[-last:]
-    lines = []
+    published = sorted(model['changes'].values(), key=lambda c: c['sequence'])
+    changes = published[-last:]
+    # Said before the first change printed, where the list would otherwise seem to begin: a reader that looks
+    # for one change, or for everything published since some revision, has to know that changes came before.
+    earlier = len(published) - len(changes)
+    lines = [f"{earlier} earlier change{'' if earlier == 1 else 's'} not printed; "
+             f"--last {len(published)} prints every change.", ''] if earlier else []
     for change in changes:
         lines += [f"{change['id']} · revision {change['sequence']} · {change['role']} · {change['title']}",
                   f"  {change['description']}", f"  Review: {change['contribution']}",
@@ -639,13 +644,19 @@ def main(argv=None):
             group.add_argument('--proposals', action='store_true',
                                help='the proposals review did not admit, with its reasons')
         if name == 'log':
+            # The log of a research that has run for days is longer than a session can read at once, so the most
+            # recent changes are printed and the output says how many came before them (log). The number twenty
+            # is a choice and rests on no measurement; a reader that needs more gives `--last`.
             p.add_argument('--last', type=int, default=20)
         if name == 'checkout':
             p.add_argument('target', type=Path)
         if name in ('prepare', 'verify'):
             p.add_argument('--expect-mb', type=int, default=None,
                            help='your probable peak private memory of one module compile in MiB (reference/lean.md)')
-            p.add_argument('--timeout', type=float, default=50.0)
+            # Without it the command waits until the build has ended, as a search waits for its answer
+            # (reference/change-format.md, "Preparing the candidate").
+            p.add_argument('--timeout', type=float, default=None,
+                           help='seconds after which the command returns with exit code 124 while the build goes on')
     args = parser.parse_args(argv)
     try:
         if args.command in ('prepare', 'verify', 'checkout') and (args.session / 'instance.json').is_file():

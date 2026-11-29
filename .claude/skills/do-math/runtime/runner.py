@@ -704,7 +704,9 @@ class Runner:
         of one review once.
 
         Nothing the runner does next depends on this note. Whatever goes wrong here, a file that cannot be
-        read or written, is left in status for the operator, and the runner goes on as it always did."""
+        read or written, is left in status for the operator, and the runner goes on as it always did. A lack
+        of memory alone goes up to the runner's loop, as from every other step (run): the pass is given up
+        and made again once memory has returned, and the lines are written then."""
         try:
             if assessment is None:
                 assessment = read_json(self.session_dir(sid) / 'output/assessment.json')
@@ -725,6 +727,8 @@ class Runner:
                 # earlier write was cut inside a line, the write begins with a line end, so that the first of
                 # these lines does not stand on the cut one (append_lines).
                 append_lines(self.instance / 'runner' / 'index-reports.jsonl', ''.join(lines).encode('utf-8'))
+        except MemoryError:
+            raise
         except Exception as exc:  # an optional note stops nothing
             self.state['last_error'] = {'at': time.time(), 'error': 'the reports about the index of the candidate '
                                         f'that the review {sid} judged were not kept: {exc}'}
@@ -844,10 +848,9 @@ class Runner:
         try:
             operator_questions({'reason': item['reason'], 'questions': item['questions']}, self.model)
         except ValueError as exc:
-            # A request that an earlier version of this code collected was queued without its file name.
-            name = item.get('request', 'without a recorded name')
             self.state['publish_queue'] = [queued for queued in self.state['publish_queue'] if queued is not item]
-            self.state['last_error'] = {'at': time.time(), 'error': f'questions request {name} refused: {exc}'}
+            self.state['last_error'] = {'at': time.time(),
+                                        'error': f"questions request {item['request']} refused: {exc}"}
             self.save()
             return
         eid = uid('q')
@@ -1947,8 +1950,11 @@ class Runner:
         with InstanceLock(self.instance / 'runner/lock'):
             # This runner was built before it asked for the lock (main), and until it holds the lock another
             # runner can still publish and save its state. The state and the research are read again here, so
-            # that the runner works from what the instance holds once no other runner can change it.
+            # that the runner works from what the instance holds once no other runner can change it. The model
+            # of the first reading is let go before the second is made: held through it, the runner would
+            # carry two models of the research at once.
             self.state = read_json(self.state_path)
+            self.model = None
             self.model = replay(self.instance)
             self.reserve = EmergencyMemory()
             self.archive_due = True
@@ -1957,11 +1963,25 @@ class Runner:
             while True:
                 try:
                     if self.reserve.buffer is None:
+                        # What the 512 MiB have to cover is the pass that starts again. It takes back the reserve
+                        # of 64 MiB (EmergencyMemory) and reads the state and the research again, and that
+                        # reading needs memory beyond what the waiting runner holds. Measured on 29 November 2026
+                        # under Windows, on a research of 349 publications and about 7,400 elements
+                        # (canon/index.json 22 MB), in a runner that still held the model of its earlier reading
+                        # while it read: the reading added between 150 and 272 MiB to the memory the process had
+                        # committed, so the pass needed between about 214 and 336 MiB, which 512 MiB cover one
+                        # and a half to two and a half times. What the reading adds grows with the research, so a
+                        # research several times that size calls for the number to be measured again. A threshold
+                        # that is too low does not end the runner: the pass fails for lack of memory again, the
+                        # reserve is given up again, and the runner comes back to this condition.
                         if available_memory() < 512 * 1024 * 1024:
                             time.sleep(5)
                             continue
                         self.reserve.restore()
                         self.state = read_json(self.state_path)
+                        # The model of the pass that failed is let go first, as at the start above: memory has
+                        # just run short, and the reading would otherwise hold two models at once.
+                        self.model = None
                         self.model = replay(self.instance)
                         self.last_board = None
                     if self.tick():

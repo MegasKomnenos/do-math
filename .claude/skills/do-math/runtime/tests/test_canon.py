@@ -2552,8 +2552,18 @@ class CandidateToolTests(InstanceCase):
         # of the script while the build goes on leaves it again, and the next call removes it again.
         self.assertFalse(cache.parent.exists())
         write(cache, 'The compiled form of the module, made again.')
-        # The same command comes back for that build and starts no other.
-        code, summary = self.tool('prepare', session, '--timeout', 120)
+        # The same command comes back for that build and starts no other. Given without --timeout, it asks for a
+        # wait that ends with the build alone. Only that wait is given an end here, so that a build which did not
+        # end would fail the test and not hold it.
+        waits, wait_build = [], canon_tool.wait_build
+
+        def bounded(instance, build, timeout):
+            waits.append(timeout)
+            return wait_build(instance, build, 120)
+
+        with patch('canon_tool.wait_build', side_effect=bounded):
+            code, summary = self.tool('prepare', session)
+        self.assertEqual(waits, [None])
         self.assertEqual(code, 0, summary)
         self.assertEqual(summary['build'], started)
         self.assertEqual([p.name for p in (output / 'evidence/Small/root').iterdir()], ['sums.py'])

@@ -1172,9 +1172,14 @@ class CollectionTests(PaperCase):
         (self.exemplars / 'stash').mkdir()
         shutil.copyfile(self.exemplars / 'beta.tex', self.exemplars / 'stash' / 'beta.tex')
         (self.exemplars / 'beta.tex').write_text(exemplar('beta') + 'An edit.\n', encoding='utf-8', newline='\n')
+        # The stand-in prints several thousand characters after its first line.
+        with (self.exemplars / 'fetch.py').open('a', encoding='utf-8') as stream:
+            stream.write("print('x' * 5000)\n")
         manifest, papers, fetched = paper.load_collection()
         self.assertEqual(self.runs(), ['run '])
         self.assertEqual((fetched['missing_or_different'], fetched['exit_code']), (['beta'], 0))
+        # The record of the run holds everything that fetch.py printed, from its first line.
+        self.assertEqual(fetched['output'], 'stand-in fetch: é\n' + 'x' * 5000 + '\n')
         self.assertEqual(papers['beta'], exemplar('beta'))
         self.assertEqual([entry['key'] for entry in manifest], KEYS)
         # A collection that agrees with its manifest is used as it is.
@@ -2219,9 +2224,12 @@ class RunTests(PaperCase):
     def test_changes_that_do_not_pass_the_checks_without_an_undone_one_are_all_undone(self):
         script = good()
         script['read'] = [{'output/reading.json': json.dumps({**CLEAN, 'findings': [EXPANSION, GAIN]})}]
-        # The change for the second finding displays a formula with a label, and the change for the first refers to it.
-        gain = 'The gain is \\begin{equation}\\label{eq:tools-gain} S_{n+1} - S_n = 2n + 1. \\end{equation}'
-        expansion = 'Expand the right-hand side as in \\eqref{eq:tools-gain}.'
+        # The change for the second finding displays a formula with nine labels, and the change for the first refers
+        # to each of them, so that the machine checks find nine problems and the reason they leave is several lines long.
+        labels = ['eq:tools-gain'] + [f'eq:tools-gain-{n}' for n in range(1, 9)]
+        gain = ('The gain is \\begin{equation}' + ''.join(f'\\label{{{label}}}' for label in labels)
+                + ' S_{n+1} - S_n = 2n + 1. \\end{equation}')
+        expansion = 'Expand the right-hand side as in ' + ', '.join(f'\\eqref{{{label}}}' for label in labels) + '.'
         script['repair:narrow-reading-tools'] = [{
             'output/tools.tex': TOOLS.replace('The sum $S_{n+1}$ exceeds $S_n$ by $2n + 1$.', gain)
             .replace('Expand the right-hand side.', expansion), 'output/response.json': answers('revised', 'revised')}]
@@ -2243,7 +2251,9 @@ class RunTests(PaperCase):
         self.assertEqual([item['finding']['where'] for item in end['kept']], ['Lemma 2.2', 'Lemma 2.1'])
         for item in end['kept']:
             self.assertTrue(item['finding']['open_because'].startswith(paper.FAILING))
-            self.assertIn('eq:tools-gain', item['finding']['open_because'])
+            # The reason carries every problem that the machine checks found, also where they come to several lines.
+            for label in labels:
+                self.assertIn(f'\\ref{{{label}}} points to a label', item['finding']['open_because'])
         self.assertTrue((self.out / 'paper.pdf').is_file())
 
     def test_what_a_reading_after_those_repairs_finds_is_repaired_and_read_again(self):
@@ -3478,7 +3488,7 @@ class SessionsTests(PaperCase):
         # The gate was taken for each run of the CLI and given back before the wait for the limit.
         self.assertEqual(seen, [('process', 1), ('limit', 0), ('process', 1), ('limit', 0)])
         self.assertEqual(Gate.calls, ['acquire', 'release'] * 2)
-        self.assertEqual([(e['refused'], e['usage_limit_until'] is None) for e in sessions.log],
+        self.assertEqual([(e['refused'], e['refused_until'] is None) for e in sessions.log],
                          [('usage_limit', False), (None, True)])
         self.assertEqual(len(self.calls()), 2)
         # A semaphore is free again after a session, and a run of the paper command holds the gate it is given.
@@ -3504,8 +3514,8 @@ class SessionsTests(PaperCase):
         self.assertEqual([path.name for path in (folder / 'output').iterdir()], ['done.txt'])
         # The one session ran twice in its folder with its model, and the log says for what the command waited.
         model = sessions.writer['model']
-        self.assertEqual([(e['folder'], e['model'], e['refused'], e['usage_limit_until']) for e in sessions.log],
-                         [('sessions/01-probe', model, 'model_capacity', None), ('sessions/01-probe', model, None, None)])
+        self.assertEqual([(e['folder'], e['model'], e['refused']) for e in sessions.log],
+                         [('sessions/01-probe', model, 'model_capacity'), ('sessions/01-probe', model, None)])
         self.assertEqual([e['refused_until'] is None for e in sessions.log], [False, True])
         # A provider that still refuses when the waits are used up stops the command, which names the reason.
         write_json(self.scenario / 'script.json', {'probe': [{'@refused': ''}]})
@@ -5235,6 +5245,13 @@ class SafeguardTests(PaperCase):
                       {'type': 'assistant', 'is_error': True, 'stop_reason': 'refusal'}):
             stream.write_text(json.dumps(other) + '\n', encoding='utf-8')
             self.assertFalse(command_sessions.stopped_by_safeguard(folder, 'claude'), other)
+        # Neither is a session whose call went on after such a result: a command it had left in the background
+        # ended, the CLI started it again, and the model answered it. A stop after that answer is one again.
+        answer = {'type': 'assistant', 'message': {'model': 'claude-model', 'role': 'assistant', 'content': []}}
+        stream.write_text('\n'.join(map(json.dumps, refused + [answer])) + '\n', encoding='utf-8')
+        self.assertFalse(command_sessions.stopped_by_safeguard(folder, 'claude'))
+        stream.write_text('\n'.join(map(json.dumps, refused + [answer] + refused)) + '\n', encoding='utf-8')
+        self.assertTrue(command_sessions.stopped_by_safeguard(folder, 'claude'))
 
     def test_a_stopped_session_is_started_again_with_the_same_prompt_and_no_word_of_the_stop(self):
         script = good()

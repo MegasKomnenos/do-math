@@ -39,7 +39,16 @@ def available_memory():
 
 
 class EmergencyMemory:
-    """Committed headroom for the runner, released before a failed save retry."""
+    """Committed headroom for the runner, released before a failed save retry.
+
+    What the 64 MiB have to cover is that retry (Runner.save): the state is encoded whole, as one text,
+    before it is written (write_json_compact), and Python holds such a text at two bytes a character once
+    a character of it lies outside Latin-1. Measured on 29 November 2026 on a research of 349 publications
+    and 1,127 sessions: runner/state.json held 5.98 million characters, about 12 MB as that text, and the
+    reserve is some five times that. The state grows with the number of sessions the instance has had, so
+    a research several times that size calls for the number to be measured again. A reserve that is too
+    small does not end the runner: the retry fails for lack of memory as well, the pass is given up, and
+    the runner waits for memory and reads its state again (Runner.run)."""
     def __init__(self, size=64 * 1024 * 1024):
         self.size = size
         self.buffer = bytearray(size)
@@ -172,21 +181,29 @@ def append_lines(path, data):
     not end in a line end, the write begins with one. The cut line is then a line by itself, which the
     readers of such a file leave out, and every line appended is whole.
 
+    One writer appends at a time, under the lock `<name>.lock` beside the file. The threads of one search
+    and the processes of several append to the ledger of the searches at the same moment (search.record),
+    and a file opened for appending is written on Windows in two steps, a move to its end and the write:
+    of two writers that moved to the same end, the later wrote its line over the earlier one. A writer
+    holds the lock for the one write, and the system frees the lock of a process that ends, so a writer
+    waits for it without a limit.
+
     The lines are on the disk when this returns. The runner keeps the reports of a review here and then
     saves, through to the disk, the state that closes the review, after which nothing keeps them again
     (Runner.keep_reports). After a loss of power that state must not stand there without the lines."""
     path = Path(path)
-    cut = False
-    try:
-        with path.open('rb') as stream:
-            if stream.seek(0, os.SEEK_END):
-                stream.seek(-1, os.SEEK_END)
-                cut = stream.read(1) != b'\n'
-    except FileNotFoundError:
-        pass
-    with path.open('ab', buffering=0) as stream:
-        stream.write((b'\n' if cut else b'') + data)
-        os.fsync(stream.fileno())
+    with InstanceLock(path.with_name(path.name + '.lock'), wait=float('inf')):
+        cut = False
+        try:
+            with path.open('rb') as stream:
+                if stream.seek(0, os.SEEK_END):
+                    stream.seek(-1, os.SEEK_END)
+                    cut = stream.read(1) != b'\n'
+        except FileNotFoundError:
+            pass
+        with path.open('ab', buffering=0) as stream:
+            stream.write((b'\n' if cut else b'') + data)
+            os.fsync(stream.fileno())
 
 
 

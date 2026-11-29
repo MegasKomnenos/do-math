@@ -66,16 +66,16 @@ Invocation errors belong to the broker's client and not to Lean's assessment of 
 
 ### When the shell tool will not wait
 
-The `run` command waits for the compile, and a compile can take longer than a CLI's shell tool is willing to wait: Claude's tool moves a command to the background after 120 seconds, or after 600 seconds if a `timeout` is given, and abandons it ten minutes after that; Codex's tool returns after about ten seconds and expects the session to poll. A compile that imports Mathlib, or that has to wait its turn behind other compiles, can exceed both.
+The `run` command waits for the compile, however long that takes, and a compile that imports Mathlib, or that has to wait its turn behind other compiles, can take longer than a CLI's shell tool waits for a command unless it is asked to: Claude's tool moves a command to the background after two minutes when the call gives no longer `timeout`, and Codex's tool returns after about ten seconds while the command goes on. Give the command to your shell as [The canon](canon.md) says of a search under "How the answer reaches you", which keeps the shell waiting as well, and one call brings the result back.
 
-For such compiles, submit and wait in two steps:
+A compile can also be submitted and waited for in two steps, which serves when you go on with other work while it runs, and when a shell tool has stopped waiting all the same:
 
 ```text
 python <broker> submit <instance> <file.lean> --session <session ID> --expect-mb <MiB>
-python <broker> wait <instance> <job> --timeout 50
+python <broker> wait <instance> <job>
 ```
 
-`submit` returns at once and prints the job ID. `wait` returns either the finished result, printed exactly as `run` would print it, or, if the timeout passes first, exit code 124 and a note that the job is still running. Nothing is lost between calls; `wait` can be run again and again until the result is there. If a `run` was started and its shell tool gave up, the same recovery works, because the job ID is the first thing `run` prints on standard error.
+`submit` returns at once and prints the job ID. `wait` waits until the job has ended, as `run` does, so it is given to the shell in the same way, and prints the finished result exactly as `run` would print it. With `--timeout <seconds>` it returns when that time passes first, with exit code 124 and a note that the job is still running; such a return is a turn in which you learn only that the job goes on. Nothing is lost between calls; `wait` can be run again until the result is there. If a `run` was started and its shell tool stopped waiting, the same recovery works, because the job ID is the first thing `run` prints on standard error.
 
 Submitting the same unchanged file again from the same session, while its earlier job is still queued or running in the same Lean environment and no cancellation of that job has been requested, does not start a second compile. The broker answers the new submission with the ID of the job already in progress, and waiting on either ID gives the same result. A file edited after its submission is a different source. Its new submission becomes a job of its own, and an earlier job that has not yet started fails with the reason that its source changed after submission.
 

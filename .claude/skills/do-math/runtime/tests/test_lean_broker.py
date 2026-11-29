@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -1255,33 +1256,46 @@ class BrokerTests(BrokerFixture):
 
     def test_a_replaced_broker_reports_no_version_until_it_has_read_its_own(self):
         # restart-broker returns once the new broker is alive, before that broker has run version_command.
-        # A session asking for the version meanwhile must keep waiting, not receive the predecessor's.
+        # A session asking for the version meanwhile is not given the predecessor's. It waits for as long as
+        # that broker is alive, however long the broker takes to ask lake and to run version_command, and is
+        # then given the version that broker read.
         self.start_broker()
         state = runtime_support.read_json(self.paths.state)
         state.update(version="Lean (version 3.9.9-replaced)", version_error=None)
         runtime_support.write_json(self.paths.state, state)
-        asked = []
+        live = {"process": runtime_support.process_identity(os.getpid())}  # this process stands in for the broker
+        answers, clients = [], []
         read_version = lean_broker.Broker.read_version
         def ask_before_reading(broker):
-            with patch.object(lean_broker, "ensure_broker", return_value={}), \
-                    patch.object(lean_broker, "READY_SECONDS", 0.5), \
-                    self.assertRaisesRegex(RuntimeError, "not reported a version"):
-                lean_broker.version(self.paths)
-            asked.append(broker)
+            # A daemon thread: a wait that never ended would not hold the test process at its exit.
+            client = threading.Thread(target=lambda: answers.append(lean_broker.version(self.paths)), daemon=True)
+            client.start()
+            client.join(timeout=0.5)
+            self.assertTrue(client.is_alive())  # no version yet, and the broker is alive: the client waits
+            clients.append(client)
             read_version(broker)
-        with patch.object(lean_broker.Broker, "read_version", ask_before_reading):
+        with patch.object(lean_broker, "ensure_broker", return_value=live), \
+                patch.object(lean_broker.Broker, "read_version", ask_before_reading):
             self.start_broker()
-        self.assertEqual(asked, [self.broker])
-        with patch.object(lean_broker, "ensure_broker", return_value={}):
-            self.assertIn("4.0.0-fake", lean_broker.version(self.paths)["version"])
+            clients[0].join(timeout=30)
+        self.assertFalse(clients[0].is_alive())
+        self.assertIn("4.0.0-fake", answers[0]["version"])
+        # A broker that ended before it had read the version, as one that starts on a rejected settings.json:
+        # nothing is left to wait for, and the client is told so.
+        state = self.on_disk()
+        state.update(version=None, version_error=None)
+        runtime_support.write_json(self.paths.state, state)
+        ended = {"process": {"pid": os.getpid(), "birth": "a broker that has ended"}}
+        with patch.object(lean_broker, "ensure_broker", return_value=ended), \
+                self.assertRaisesRegex(RuntimeError, "ended before it had read the Lean version"):
+            lean_broker.version(self.paths)
 
     def test_a_version_command_that_fails_is_reported_rather_than_waited_for(self):
         # A Lean whose version cannot be read leaves nothing to wait for: `version` answers with the error,
         # and `status` reports it beside the missing version.
         self.write_settings(version_command=[str(self.root / "no-such-lean"), "--version"])
         self.start_broker()
-        with patch.object(lean_broker, "ensure_broker", return_value={}), \
-                patch.object(lean_broker, "READY_SECONDS", 0.5):
+        with patch.object(lean_broker, "ensure_broker", return_value={}):
             reported = lean_broker.version(self.paths)
         self.assertIsNone(reported["version"])
         self.assertTrue(reported["error"])
@@ -2153,10 +2167,15 @@ class LauncherTests(BrokerFixture):
         self.assertTrue(lean_broker.broker_status(self.paths)["launcher"]["direct"])  # status names the mode in use
 
     def test_a_lake_that_fails_leaves_the_configured_command_in_force(self):
-        self.write_settings(command=self.LAKE + [sys.executable, "-B", str(FAKE)], env={"FAKE_LAKE_FAIL": "1"})
+        # A lake that fails can write warnings first and the line that names the cause last. The reason that
+        # `status` shows is the one place that keeps what lake wrote, so it holds all of it.
+        said = "warning: something that lake writes before its error. " * 12 + "error: the cause, which lake writes last"
+        self.write_settings(command=self.LAKE + [sys.executable, "-B", str(FAKE)], env={"FAKE_LAKE_FAIL": said})
         self.start_broker()
         self.assertFalse(self.broker.state["launcher"]["direct"])
-        self.assertIn("exit code 7", self.broker.state["launcher"]["reason"])
+        reason = self.broker.state["launcher"]["reason"]
+        self.assertTrue(reason.startswith("exit code 7: fake lake: the workspace failed to load: "), reason)
+        self.assertTrue(reason.endswith(said), reason)
         job_id = self.submit(self.session_file("s1"), expect_mb=40)
         self.until(lambda: self.finished(job_id))
         launch = runtime_support.read_json(self.paths.job(job_id) / "launch.json")

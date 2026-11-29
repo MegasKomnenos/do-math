@@ -800,6 +800,10 @@ class CoordinationTests(ScenarioCase):
         deadline = time.monotonic() + 60
         while not all(mark.exists() for mark in imported) and time.monotonic() < deadline:
             time.sleep(0.02)
+        # The sixty seconds keep the test from hanging on a process that never comes to its import. When they
+        # end the wait, the processes are let go all the same, so that each of them ends, and the test fails
+        # below: they did not ask at the same instant.
+        together = all(mark.exists() for mark in imported)
         go.touch()
         results = []
         for process in processes:
@@ -807,6 +811,7 @@ class CoordinationTests(ScenarioCase):
             out, err = process.communicate(timeout=60)
             self.assertTrue(out.strip(), err.decode('utf-8', 'replace'))
             results.append((process.returncode, json.loads(out.decode('utf-8'))))
+        self.assertTrue(together, 'not every process had imported when the wait of sixty seconds ended')
         self.assertEqual(sorted(code for code, _ in results), [0, 1, 1, 1, 1, 1], results)
         holders = lease_table(self.instance)['Small.root']['holders']
         self.assertEqual(len(holders), 1)
@@ -896,6 +901,29 @@ class CoordinationTests(ScenarioCase):
         self.assertFalse(refused['leased'])
         self.assertIn('holds this whole element', refused['reason'])
         self.assertEqual(lease_table(self.instance), {})
+
+    def test_a_wait_that_still_runs_ends_when_a_later_command_of_its_session_gives_the_place_up(self):
+        # A shell tool can return to its session while a waiting command goes on. The session then takes another
+        # lease, which ends its place here. The waiting command does not join the queue again, which would end
+        # that other lease in turn: its next look ends it, and both elements stay as the later command left them.
+        from types import SimpleNamespace
+        self.split()
+        runner = self.runner()
+        holder, mover = (self.session(runner, sid) for sid in ('sholder', 'smover'))
+        self.assertTrue(lease(holder, 'Small.sumZero')['leased'])
+        pauses = []
+
+        def pause(seconds):
+            pauses.append(seconds)
+            self.assertLess(len(pauses), 3, 'the waiting command joined the queue again')
+            if len(pauses) == 1:
+                self.assertTrue(lease(mover, 'Small.sumSucc')['leased'])
+
+        with patch('coordination.time', SimpleNamespace(time=time.time, monotonic=time.monotonic, sleep=pause)):
+            ended = wait(mover, 'Small.sumZero', timeout=60)
+        self.assertEqual((ended['leased'], ended.get('timeout'), len(pauses)), (False, None, 1))
+        self.assertIn('gave up its place', ended['reason'])
+        self.assertEqual(self.table(), {'Small.sumZero': (['sholder'], []), 'Small.sumSucc': (['smover'], [])})
 
     def test_a_waiting_command_reads_the_research_again_only_when_the_runner_has_saved_its_state(self):
         # A waiting command looks once a second, and in a long run the canon's index and the runner's state

@@ -237,6 +237,35 @@ class InstanceLockTests(unittest.TestCase):
                 if not pauses:
                     holder.__exit__(None, None, None)
 
+    def test_an_append_waits_for_the_writer_that_holds_the_file_and_then_adds_its_line_whole(self):
+        # The threads of one search and the processes of several append to the ledger of the searches at the
+        # same moment (search.record). A file opened for appending is written on Windows in two steps, a move
+        # to its end and the write, so the later of two writers that moved to the same end wrote its line over
+        # the earlier one. A writer therefore appends under the lock beside the file (append_lines). The other
+        # writer is this test, which holds that lock. Only the pause of the wait is replaced: at the first
+        # pause the holder lets the lock go.
+        with tempfile.TemporaryDirectory() as temp:
+            ledger = Path(temp) / 'ledger.jsonl'
+            support.append_lines(ledger, b'{"light_sessions": 1}\n')
+            holder = support.InstanceLock(Path(temp) / 'ledger.jsonl.lock')
+            holder.__enter__()
+            seen = []
+
+            def let_go(seconds):
+                if not seen:
+                    holder.__exit__(None, None, None)
+                seen.append(ledger.read_bytes())
+
+            try:
+                with patch('runtime_support.time.sleep', side_effect=let_go):
+                    support.append_lines(ledger, b'{"light_sessions": 2}\n')
+            finally:
+                if not seen:
+                    holder.__exit__(None, None, None)
+            # While the other writer held the lock nothing was added to the file; then the line was added whole.
+            self.assertEqual(seen, [b'{"light_sessions": 1}\n'])
+            self.assertEqual(ledger.read_bytes(), b'{"light_sessions": 1}\n{"light_sessions": 2}\n')
+
 
 class ProcessIdentityTests(unittest.TestCase):
     @unittest.skipIf(os.name == 'nt', 'the process files of Linux')
@@ -545,11 +574,13 @@ class MemoryReserveTests(InstanceCase):
         # Running out of memory does not end the runner (reference/operations.md, Restarts, runner
         # failures and installation updates). It releases its reserve and makes no pass while free memory
         # stays below 512 MiB; once free memory reaches 512 MiB it takes the reserve back, reloads its
-        # saved state and the published research, and continues without recording last_error. Runner.run
-        # is the runner's own loop; only the failing pass and the machine's free memory are injected.
+        # saved state and the published research, and continues without recording last_error. What the
+        # 512 MiB have to cover, and the measurement they answer, is said where Runner.run compares free
+        # memory with them. Runner.run is the runner's own loop; only the failing pass and the machine's
+        # free memory are injected.
         engine = runtime.Runner(self.instance, self.skill)
         free = iter([256 * 1024 * 1024, 512 * 1024 * 1024])
-        passes = []
+        passes, models, replay = [], [], runtime.replay
 
         def tick():
             passes.append((engine.reserve.buffer is not None, engine.state))
@@ -558,9 +589,13 @@ class MemoryReserveTests(InstanceCase):
                 raise MemoryError
             return True
 
+        def reading(instance):
+            models.append(engine.model)  # what the runner still holds when it begins to read the research
+            return replay(instance)
+
         with patch.object(engine, 'tick', side_effect=tick), \
                 patch('runner.available_memory', side_effect=lambda: next(free)), \
-                patch('runner.replay', wraps=runtime.replay) as reload, \
+                patch('runner.replay', side_effect=reading) as reload, \
                 patch('runner.time.sleep') as sleep, \
                 patch('runtime_support.os.write') as written, \
                 patch('builtins.print'):
@@ -573,6 +608,9 @@ class MemoryReserveTests(InstanceCase):
         # research was read twice in all: once when the runner took the instance lock, and once here.
         self.assertFalse(passes[1][1]['explore_requested'])
         self.assertEqual(reload.call_count, 2)
+        # Both times the model of the reading before was let go first, so the runner never holds two models
+        # of the research while it reads, least of all when memory has just run short.
+        self.assertEqual(models, [None, None])
         self.assertIsNone(support.read_json(engine.state_path)['last_error'])
 
     def test_a_save_that_fails_for_lack_of_memory_is_made_again_once_the_reserve_is_released(self):
@@ -600,6 +638,18 @@ class MemoryReserveTests(InstanceCase):
         with patch('runner.write_json_compact', side_effect=short_of_memory) as written, self.assertRaises(MemoryError):
             engine.save()
         self.assertEqual(written.call_count, 1)
+
+    def test_a_lack_of_memory_while_the_reports_of_a_review_are_kept_goes_up_to_the_runners_loop(self):
+        # Runner.keep_reports leaves every other failure in last_error and lets the runner go on, because
+        # nothing depends on the note. A lack of memory is no fault of the note. Left in last_error, it
+        # would let the pass go on and close the review, after which nothing keeps its reports again.
+        # Raised on, it reaches Runner.run, which gives the pass up and makes it again once memory has
+        # returned. Only the failure is injected, where the reports of the candidate are read.
+        engine = runtime.Runner(self.instance, self.skill)
+        job = {'task': {'candidate': str(self.root / 'candidate')}}
+        with patch('canon_index.candidate_reports', side_effect=MemoryError), self.assertRaises(MemoryError):
+            engine.keep_reports('excluded', 'sreview', job, {'publish': False})
+        self.assertIsNone(engine.state['last_error'])
 
 
 class LaunchFailureTests(InstanceCase):

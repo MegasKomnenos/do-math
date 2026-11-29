@@ -294,7 +294,7 @@ def load_collection():
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=FETCH_SECONDS,
                                   **popen_options())
             output = done.stdout.decode('utf-8', errors='replace').replace('\r\n', '\n')
-            fetched = {'missing_or_different': wrong, 'exit_code': done.returncode, 'output': output[-4000:]}
+            fetched = {'missing_or_different': wrong, 'exit_code': done.returncode, 'output': output}
         except subprocess.TimeoutExpired:
             fetched = {'missing_or_different': wrong, 'exit_code': None,
                        'output': f'fetch.py did not finish within {FETCH_SECONDS} seconds'}
@@ -5124,7 +5124,7 @@ class Paper(Sessions):
                 # The text that was read passed these checks. The changes are given up, and the run goes on.
                 failed = [item for item in self.open if item['check'] in (MACHINE, TYPESETTING)]
                 self.open = [item for item in self.open if item not in failed]
-                reason = FAILING + ' '.join(str(problem) for item in failed for problem in item['problems'])[:600]
+                reason = FAILING + ' '.join(str(problem) for item in failed for problem in item['problems'])
                 self.narrow_undo(before, kept + [{'number': number, 'because': reason} for number in revised])
             else:
                 narrow['step'] = 'read'
@@ -5176,7 +5176,7 @@ class Paper(Sessions):
                     # Without the changes that were undone, the others no longer pass: all of them are given up.
                     failed = [item for item in self.open if item['check'] in (MACHINE, TYPESETTING)]
                     self.open = [item for item in self.open if item not in failed]
-                    reason = FAILING + ' '.join(str(problem) for item in failed for problem in item['problems'])[:600]
+                    reason = FAILING + ' '.join(str(problem) for item in failed for problem in item['problems'])
                     back = {name: before[name] for name in changed()}
                     self.narrow_undo(back, kept + [{'number': number, 'because': reason} for number in revised])
                     self.keep(back)

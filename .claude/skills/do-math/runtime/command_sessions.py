@@ -8,7 +8,7 @@ import subprocess
 import threading
 import time
 
-from cli_adapter import provider_for_model
+from cli_adapter import claude_answer, provider_for_model
 from launch import worker_command, worker_environment
 from retention import events, model_refused, refusal
 from runtime_support import InstanceLock, popen_options, read_json, write_json, write_text
@@ -138,11 +138,20 @@ def stopped_by_safeguard(folder, provider):
 
     The sign is in what the CLI wrote to its standard output, cli.stdout.jsonl: the result of a turn
     that a refusal of the model ended (retention.model_refused, by which the research's runner knows
-    such a refusal as well). The sign is known for the Claude CLI only; a session of another provider
-    is never taken to be stopped in this way. The exit code does not tell such a session from another
-    that failed, and its folder `output` can hold files that the session wrote before it was stopped,
-    so nothing of it is read."""
-    return provider == 'claude' and any(model_refused(event) for event in events(Path(folder) / 'cli.stdout.jsonl'))
+    such a refusal as well), with no response of a model to the session after it (cli_adapter.claude_answer).
+    A call goes on after such a result when a command or an agent that the session left at work in the
+    background ends: the CLI starts the session again, and a session that was answered again was not
+    ended by the stop, so its output is read as any other. The sign is known for the Claude CLI only; a
+    session of another provider is never taken to be stopped in this way. The exit code does not tell
+    such a session from another that failed, and its folder `output` can hold files that the session
+    wrote before it was stopped, so nothing of it is read."""
+    stopped = False
+    for event in events(Path(folder) / 'cli.stdout.jsonl'):
+        if model_refused(event):
+            stopped = True
+        elif claude_answer(event):
+            stopped = False
+    return provider == 'claude' and stopped
 
 
 class Sessions:
@@ -261,7 +270,6 @@ class Sessions:
             until = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(refused['until'])) if refused else None
             self.event('session', folder=folder.relative_to(self.out).as_posix(), kind=kind, section=section, **choice,
                        exit_code=code, seconds=round(time.time() - started, 1),
-                       usage_limit_until=until if refused and refused['reason'] == 'usage_limit' else None,
                        refused=refused['reason'] if refused else None, refused_until=until)
             if refused is None:
                 return folder

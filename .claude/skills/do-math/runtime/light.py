@@ -146,14 +146,19 @@ def usage_of(event, seconds):
             'seconds': round(duration / 1000, 1) if type(duration) in (int, float) else round(seconds, 1)}
 
 
+def error_said(event):
+    """What the CLI said of the error with which it ended a call or a turn, whole and on one line: the `result` of
+    its `result` event, the `subtype` where that event has no `result`, and "(no message)" where it has neither."""
+    return ' '.join(str(event.get('result') or event.get('subtype') or '').split()) or '(no message)'
+
+
 def run(folder, system, request, *, executable, model, effort, slots, parallel, retry_seconds=1800):
     """Run one light session to its end and say what came of it.
 
     `folder` becomes the session's working folder and keeps request.txt and the CLI's streams,
     cli.stdout.jsonl and cli.stderr.log. `system` is the file with the system prompt, `request` the text
     for the standard input. `slots` is the folder of the slot files and `parallel` their number; a slot
-    is held while the CLI runs and at no other time. With `slots` None the caller holds a slot for this
-    session already (search.read_joint), and none is taken here.
+    is held while the CLI runs and at no other time.
 
     Returns a mapping with exactly one of `text`, `refused` and `error` not None:
         text      the final answer, when the CLI ended the call with one;
@@ -169,7 +174,7 @@ def run(folder, system, request, *, executable, model, effort, slots, parallel, 
     write_text(folder / 'request.txt', request)
     line = command(executable, model, effort, folder, system)
     outcome = {'text': None, 'refused': None, 'error': None, 'exit_code': None, 'usage': usage_of(None, 0.0)}
-    with (slot(slots, parallel) if slots is not None else nullcontext()):
+    with slot(slots, parallel):
         started = time.time()
         try:
             with (folder / 'request.txt').open('rb') as inp, (folder / 'cli.stdout.jsonl').open('wb') as out, \
@@ -203,8 +208,7 @@ def run(folder, system, request, *, executable, model, effort, slots, parallel, 
         outcome['error'] = (f"the Claude CLI ended with exit code {outcome['exit_code']} and reported no result; "
                             f'what it wrote is in {folder}')
     elif event.get('is_error') is True:
-        said = ' '.join(str(event.get('result') or event.get('subtype') or '').split())[:300]
-        outcome['error'] = f'the Claude CLI ended the session with an error: {said or "(no message)"}'
+        outcome['error'] = f'the Claude CLI ended the session with an error: {error_said(event)}'
     else:
         outcome['error'] = 'the light session ended without an answer'
     return outcome
@@ -248,7 +252,7 @@ def run_turns(folder, system, requests, *, executable, model, effort, slots, par
     argv = list(line.argv)
     argv[argv.index('--input-format') + 1] = 'stream-json'
     part = Path(system).stat().st_size / CHARS_PER_TOKEN
-    answered, exit_code, ended = [], None, False
+    answered, exit_code, ended, unwritten = [], None, False, False
     with (slot(slots, parallel) if slots is not None else nullcontext()):
         started = time.time()
         try:
@@ -279,9 +283,10 @@ def run_turns(folder, system, requests, *, executable, model, effort, slots, par
                         writer.join(max(0.0, deadline - time.monotonic()))
                         if writer.is_alive():
                             # Ended with the CLI; the write fails then, unless a process the CLI started holds the
-                            # pipe as well, and the thread is not waited for, so that nothing here waits on that.
+                            # pipe as well. The thread is not waited for, and the stream it writes to is not closed
+                            # below, since closing waits for a write that is under way: so nothing here waits on that.
                             process.kill()
-                            ended = True
+                            ended = unwritten = True
                         if sent != [True]:
                             answered.append({'text': None, 'refused': None, 'error': (
                                 f'the light session had not taken the request after {LIMIT_SECONDS} seconds and was '
@@ -302,16 +307,16 @@ def run_turns(folder, system, requests, *, executable, model, effort, slots, par
                         event = found[len(answered)]
                         reply = event.get('result') if event.get('is_error') is not True else None
                         if not (isinstance(reply, str) and reply.strip()):
-                            said = ' '.join(str(event.get('result') or event.get('subtype') or '').split())[:300]
                             answered.append({'text': None, 'refused': None, 'error':
-                                             f'the Claude CLI ended the turn with an error: {said or "(no message)"}'})
+                                             f'the Claude CLI ended the turn with an error: {error_said(event)}'})
                             break
                         answered.append({'text': reply, 'refused': None, 'error': None})
                         held += (len(text) + len(reply)) / CHARS_PER_TOKEN
-                    try:
-                        process.stdin.close()
-                    except OSError:
-                        pass
+                    if not unwritten:
+                        try:
+                            process.stdin.close()
+                        except OSError:
+                            pass
                     if ended:
                         process.kill()
                         process.wait()

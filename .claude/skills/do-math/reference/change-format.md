@@ -86,7 +86,7 @@ The purposes are in `descriptions/purposes.json`: a nonempty array of objects wi
 ]
 ```
 
-The test is the command `descent-test` of `commands.canon`, with your session directory and nothing else. The command waits for the result, as a search does, so give it to your shell as [The canon](canon.md) says of a search under "How the answer reaches you"; an optional `--timeout <seconds>` is accepted and does not end the wait:
+The test is the command `descent-test` of `commands.canon`, with your session directory and nothing else. The command waits for the result, as a search does, so give it to your shell as [The canon](canon.md) says of a search under "How the answer reaches you":
 
 ```text
 python <canon tool> descent-test <session directory>
@@ -192,7 +192,7 @@ The runner carries the reports to the organizers when the change is published, w
 
 ## Preparing the candidate
 
-Before you end, have the candidate applied to the canon and compiled. `commands.prepare` in your `input.json` is the complete argument array for this; two options can be appended, `--expect-mb <MiB>`, your estimate of the peak memory of one module compile as [Lean](lean.md) explains it, and `--timeout <seconds>`, which is 50 when omitted. The command is for a peer and for an organizer that submits a change, and it refuses every other role.
+Before you end, have the candidate applied to the canon and compiled. `commands.prepare` in your `input.json` is the complete argument array for this; two options can be appended, `--expect-mb <MiB>`, your estimate of the peak memory of one module compile as [Lean](lean.md) explains it, and `--timeout <seconds>`, after which the command returns while the build goes on. Without `--timeout` the command waits until the build has ended, however long the build stands in the queue behind other compiles, so give it to your shell as [The canon](canon.md) says of a search under "How the answer reaches you". The command is for a peer and for an organizer that submits a change, and it refuses every other role.
 
 The command reads the manifest and the files. It first checks the descriptions, from the files of the candidate and the canon alone:
 

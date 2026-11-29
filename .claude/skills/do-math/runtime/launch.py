@@ -21,7 +21,9 @@ AUTO_COMPACT_TOKENS = 950_000
 # research the context of the 186 sessions that were sent the present text grew by at most 133,196 tokens from
 # 800,000 to their end, so 840,000 would have left each of them at least 26,804 tokens of the window.
 CONTEXT_MESSAGE_TOKENS = 840_000
-# Twice the Claude CLI's default cap: a long reasoning response must not end the turn.
+# The provider's limit on the output of one response, its reasoning included, for the models a worker is
+# launched with: the most the CLI can be given, where its own default is lower. A long reasoning response
+# must not end the turn, and one that reaches the cap is discarded and ends it (retention.output_limit).
 MAX_OUTPUT_TOKENS = 128_000
 # Milliseconds the Claude CLI waits for an MCP server to start before beginning the turn without it.
 # Its default is about 30 seconds; sixteen literature servers starting at once took up to 41 (measured).

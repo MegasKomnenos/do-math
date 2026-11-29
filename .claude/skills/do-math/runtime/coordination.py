@@ -265,6 +265,7 @@ def wait(session, name, timeout=None, kind=ELEMENT_LEASES):
     sid = inp['session']
     deadline = None if timeout is None else time.monotonic() + timeout
     stamp = model = state = None
+    looked = False
     while True:
         with claims_lock(instance):
             # The canon's index and the runner's state grow to megabytes in a long run, and this loop looks
@@ -289,6 +290,16 @@ def wait(session, name, timeout=None, kind=ELEMENT_LEASES):
                 return {'leased': False, 'reason': reason, **kind.view(name, table, rows)}
             entry = table.setdefault(name, {'holders': [], 'queue': []})
             joined = not any(x['session'] == sid for x in entry['holders'] + entry['queue'])
+            if joined and looked:
+                # The place this wait took is gone. For a session still at work, a later command of its own did
+                # that: a release, or a lease or a wait elsewhere, which ends every other place of the session
+                # (leave). Such a command can come while this one still waits, because a shell tool returns to
+                # its session and leaves the command running. Joining again would undo the release, or end the
+                # place that command took, so the wait ends here and leaves the table as that command wrote it.
+                return {'leased': False,
+                        'reason': f'A later command of your session gave up its place on this {kind.noun}.',
+                        **kind.view(name, table, rows)}
+            looked = True
             if joined:
                 leave(table, sid, keep=name)
                 entry['queue'].append({'session': sid, 'since': time.time()})
