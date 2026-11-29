@@ -101,7 +101,7 @@ CLOSED = [{'kind': 'removed', 'where': 'the abstract', 'section': 'abstract',
 
 
 # A finding of a reading that the paper command answered with a reason and kept, in the form in which the `end` event
-# of its log carries one. The passage runs past 300 characters and the problem past 700.
+# of its log carries one. The passage and the problem are long: the decisions have each whole, and a cut would show.
 KEPT = {'where': 'the introduction', 'quote': 'We prove that the odd numbers sum to squares. ' * 8,
         'problem': 'The introduction names no earlier work. ' + 'A reader looks there for the place of the result. ' * 16}
 
@@ -278,7 +278,8 @@ class FinalizeCase(InstanceCase):
                                                       if self.disagreements else []))
             return self.paper_code
         failed = {'event': 'end', 'status': 'open_findings', 'kept': [], 'open': [
-            {'check': paper.TYPESETTING, 'after_repairs': 3, 'problems': ['TeX stopped at line 12.']}]}
+            {'check': paper.TYPESETTING, 'after_repairs': 3,
+             'problems': ['TeX stopped at line 12.', 'The log ends: ' + 'Overfull hbox. ' * 60]}]}
         if self.failing is True:
             write_json(out / 'log.json', [session, failed])
             return 2
@@ -2567,6 +2568,8 @@ class RunTests(FinalizeCase):
         report = (self.work / 'report.md').read_text(encoding='utf-8')
         self.assertIn('The run stopped at the step `4-paper`', report)
         self.assertIn('- typesetting, after 3 repairs: TeX stopped at line 12.\n', report)
+        # A problem is given whole, however long it is: the operator reads in it what TeX lacks.
+        self.assertIn('- typesetting, after 3 repairs: The log ends: ' + ('Overfull hbox. ' * 60).strip() + '\n', report)
         # The report says what the user does, and prints no JSON.
         self.assertIn('## What to do\n\nRead the problems.', report)
         self.assertIn('Started again, the command writes the paper anew from the draft', report)

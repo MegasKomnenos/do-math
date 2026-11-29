@@ -175,11 +175,13 @@ def write_text(path, content):
 def append_lines(path, data):
     """Append whole lines to a file that its writers only ever append to, in one write.
 
-    `data` holds the lines as bytes, each with its line end. A process that was ended inside such a write,
-    or a write that the system cut short, leaves a last line without its line end, and the first line
-    appended after it would stand on that line and be lost with it. So where the file is there and does
-    not end in a line end, the write begins with one. The cut line is then a line by itself, which the
-    readers of such a file leave out, and every line appended is whole.
+    `data` holds the lines as bytes, each with its line end. The system can take a part of what a write
+    is given and return, as it does where the volume fills inside the write; what it did not take is then
+    written on, and where nothing more fits the system's error is raised. A process that was ended inside
+    such a write, or a write that failed after a part of it was taken, leaves a last line without its line
+    end, and the first line appended after it would stand on that line and be lost with it. So where the
+    file is there and does not end in a line end, the write begins with one. The cut line is then a line
+    by itself, which the readers of such a file leave out, and every line appended is whole.
 
     One writer appends at a time, under the lock `<name>.lock` beside the file. The threads of one search
     and the processes of several append to the ledger of the searches at the same moment (search.record),
@@ -202,7 +204,10 @@ def append_lines(path, data):
         except FileNotFoundError:
             pass
         with path.open('ab', buffering=0) as stream:
-            stream.write((b'\n' if cut else b'') + data)
+            rest = (b'\n' if cut else b'') + data
+            while rest:
+                # The system returns how many bytes it took, which can be fewer than it was given.
+                rest = rest[os.write(stream.fileno(), rest):]
             os.fsync(stream.fileno())
 
 

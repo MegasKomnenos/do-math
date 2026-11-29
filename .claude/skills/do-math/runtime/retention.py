@@ -186,7 +186,16 @@ def conversation(source, destination, native, *, append=False, label=None, note=
                 # counts). The role and the content are what was said; the rest stays in the raw source.
                 payload = {key: payload[key] for key in ('role', 'content') if key in payload}
                 if isinstance(payload['content'], list):
-                    payload['content'] = [shown(block, pack, reads) for block in payload['content']]
+                    # Where the CLI keeps no text of a thinking block, it records the block with its signature
+                    # alone, and `readable` leaves a signature out. Such a block holds nothing to read, so it is
+                    # no part of the conversation, and a message that held nothing else is no item, as a
+                    # reasoning item of Codex that has neither a summary nor content is none above.
+                    blocks = [block for block in payload['content']
+                              if not (isinstance(block, dict) and block.get('type') == 'thinking'
+                                      and not str(block.get('thinking') or '').strip())]
+                    if payload['content'] and not blocks:
+                        continue
+                    payload['content'] = [shown(block, pack, reads) for block in blocks]
             body = readable(payload)
             if whole:
                 body = body.replace(whole, PACK_WHOLE)

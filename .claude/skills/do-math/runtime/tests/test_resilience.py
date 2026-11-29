@@ -266,6 +266,38 @@ class InstanceLockTests(unittest.TestCase):
             self.assertEqual(seen, [b'{"light_sessions": 1}\n'])
             self.assertEqual(ledger.read_bytes(), b'{"light_sessions": 1}\n{"light_sessions": 2}\n')
 
+    def test_an_append_writes_on_what_a_write_did_not_take_and_raises_when_no_more_fits(self):
+        # A write to a file can take a part of what it is given and return: Linux does so where the volume
+        # fills inside the write, and the write after it fails. Taken for whole, such a write would leave the
+        # reports of a review cut while the runner closes the review (Runner.keep_reports), and nothing would
+        # say so. Only the system's write is stood in for.
+        with tempfile.TemporaryDirectory() as temp:
+            ledger, write, given = Path(temp) / 'ledger.jsonl', os.write, []
+
+            def part(descriptor, data):
+                given.append(bytes(data))
+                return write(descriptor, data[:8] if len(given) == 1 else data)
+
+            with patch('runtime_support.os.write', side_effect=part):
+                support.append_lines(ledger, b'{"light_sessions": 1}\n')
+            # The first write took eight bytes, and the rest was written after it: the line is whole.
+            self.assertEqual(given, [b'{"light_sessions": 1}\n', b'sessions": 1}\n'])
+            self.assertEqual(ledger.read_bytes(), b'{"light_sessions": 1}\n')
+            given.clear()
+
+            def full(descriptor, data):
+                given.append(bytes(data))
+                if len(given) > 1:
+                    raise OSError('injected: no space is left on the volume')
+                return write(descriptor, data[:8])
+
+            # The volume is full after the part that was taken: the error reaches the caller, and the line
+            # appended next begins on a line of its own.
+            with patch('runtime_support.os.write', side_effect=full), self.assertRaises(OSError):
+                support.append_lines(ledger, b'{"light_sessions": 2}\n')
+            support.append_lines(ledger, b'{"light_sessions": 3}\n')
+            self.assertEqual(ledger.read_bytes(), b'{"light_sessions": 1}\n{"light_\n{"light_sessions": 3}\n')
+
 
 class ProcessIdentityTests(unittest.TestCase):
     @unittest.skipIf(os.name == 'nt', 'the process files of Linux')

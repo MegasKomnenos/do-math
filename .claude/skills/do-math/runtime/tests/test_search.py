@@ -203,11 +203,7 @@ class SearchCase(InstanceCase):
 
     def command(self, *argv, main=search.main):
         """The exit code and the output of one command line of search.py, or of the canon tool."""
-        stream = io.TextIOWrapper(io.BytesIO(), encoding='utf-8', newline='\n')
-        with patch('sys.stdout', stream):
-            code = main([str(argument) for argument in argv])
-        stream.flush()
-        return code, stream.buffer.getvalue().decode('utf-8')
+        return self.command_line(*argv, program=main)
 
     def request(self, text='Where is the sum of the first two odd numbers worked out?', name='request.md'):
         path = self.root / name
@@ -511,24 +507,6 @@ class CorpusTests(SearchCase):
         steps, = self.parts(model, folders=['Small.Steps'])[2]
         self.assertEqual(texts_after[4], steps + texts[4])
 
-    def test_a_unit_longer_than_a_part_is_continued_and_no_line_is_lost(self):
-        def unit(tag, count):
-            return {'tag': tag, 'intro': lambda shown, continued: (f"[{tag}{' again' if continued else ''}]\n", shown),
-                    'outro': f'[/{tag}]\n', 'lines': [f'{tag} line {number:03d}' for number in range(count)]}
-
-        parts = search.pack([unit('a', 3), unit('b', 40), unit('c', 2)], 200)
-        text = ''.join(part['text'] for part in parts)
-        for tag, count in (('a', 3), ('b', 40), ('c', 2)):
-            self.assertEqual([line for line in text.split('\n') if line.startswith(tag + ' line')],
-                             [f'{tag} line {number:03d}' for number in range(count)])
-        self.assertTrue(all(len(part['text']) <= 200 for part in parts))
-        # `b` does not fit beside `a`, so it begins a part of its own, and it alone is cut inside.
-        self.assertEqual(parts[0]['held'], [('a', 3)])
-        self.assertEqual({tag for part in parts[1:-1] for tag, _ in part['held']}, {'b'})
-        self.assertEqual(sum(count for part in parts for tag, count in part['held'] if tag == 'b'), 40)
-        self.assertIn('[b again]', parts[2]['text'])
-        self.assertEqual(text.count('[b]') + text.count('[b again]'), text.count('[/b]'))
-
     def test_narrowing_selects_folders_and_modules_and_refuses_an_unknown_name(self):
         _, corpus, texts = self.parts(folders=['Small.Sums', 'Small.Defs'])
         self.assertEqual(sorted(corpus['modules']), ['Small.Defs', 'Small.Sums.High', 'Small.Sums.Low'])
@@ -629,6 +607,9 @@ class LightTests(SearchCase):
                 ('safeguard', {'refuse': 'model_refusal'}, ('refused', 'model_refusal')),
                 ('died', {'exit': 3}, ('error', 'exit code 3')),
                 ('failed', {'error': long}, ('error', 'the Claude CLI ended the session with an error: ' + long)),
+                # A result of another subtype than `success` carries no text; what is said of it is its subtype.
+                ('broken', {'error_subtype': 'error_during_execution'},
+                 ('error', 'the Claude CLI ended the session with an error: error_during_execution')),
                 ('silent', {'answer': ' '}, ('error', 'ended without an answer'))):
             self.script([rule])
             folder, outcome = self.run_light(name)
@@ -644,7 +625,7 @@ class LightTests(SearchCase):
         # A CLI that cannot be started is an error as well, and it held no slot when it failed.
         (self.root / 'system.txt').write_text('x', encoding='utf-8')
         outcome = light.run(self.root / 'missing', self.root / 'system.txt', 'r', executable=str(self.root / 'no-such-cli'),
-                            model='claude/sonnet', effort='low', slots=self.root / 'slots', parallel=1)
+                            model='claude/sonnet', effort='low', slots=self.root / 'slots', parallel=1, retry_seconds=5)
         self.assertIn('could not be started', outcome['error'])
         with light.slot(self.root / 'slots', 1):
             pass
@@ -662,11 +643,6 @@ class LightTests(SearchCase):
         # The slot was given back: of two slots the first is free again.
         with light.slot(self.root / 'slots', 2) as number:
             self.assertEqual(number, 0)
-
-    def test_the_limit_is_the_longest_start_and_the_longest_answer_at_the_slowest_rate_measured(self):
-        self.assertEqual((light.START_SECONDS, light.SLOWEST_TOKENS_PER_SECOND, light.OUTPUT_TOKENS), (12, 59, 32_000))
-        self.assertEqual(light.LIMIT_SECONDS, 12 + 32_000 // 59)
-        self.assertEqual(light.LIMIT_SECONDS, 554)
 
     def test_a_slot_is_held_by_one_holder_at_a_time(self):
         slots, order = self.root / 'slots', []
@@ -791,7 +767,7 @@ class LightTests(SearchCase):
         (base / 'system.txt').write_text('Instructions and a text.', encoding='utf-8')
         request = {'kind': 'search', 'key': 's-turns-r1', 'caller': 'ssearcher', 'model': 'claude/sonnet', 'effort': 'low',
                    'cli': read_json(self.instance / 'settings.json')['cli']['claude'], 'parallel': 1, 'retry_seconds': 5}
-        return search.read_turns(base, texts, search.hits_of('canon', 1), request, home, refused)
+        return search.read_turns(base, texts, search.hits_of('canon'), request, home, refused)
 
     def test_a_question_whose_turn_gave_no_answer_in_the_form_asked_for_is_asked_again_in_another_session(self):
         found = answer(hits=[{'request': 1, 'name': 'Small.one', 'why': 'One.'}])
@@ -1681,6 +1657,27 @@ Read:
         self.assertEqual(len(lived), 1)
         self.assertEqual(self.calls(), [])
 
+    def test_a_result_written_between_the_two_looks_of_a_command_is_given_and_the_work_is_not_started_again(self):
+        arguments = (self.searcher(), '--file', self.request())
+        folder = self.interrupted(*arguments)
+        request = read_json(folder / 'request.json')
+        real, looks = search.working, []
+
+        def finishing(path):
+            """The process that does the work writes its result and ends after the command has looked for a
+            result and before it looks whether a process is at work."""
+            looks.append(path)
+            if len(looks) == 1:
+                search.work(path)
+            return real(path)
+
+        with patch.object(search, 'working', side_effect=finishing), \
+                patch.object(search, 'start', side_effect=AssertionError('the work was started again')):
+            result = search.submit(folder, request)
+        self.assertTrue(result['complete'])
+        self.assertEqual(len(self.calls()), 1)
+        self.assertTrue((folder / 'delivered').exists())
+
     def test_several_request_files_are_one_search_that_answers_each_question_by_itself(self):
         one = self.request('Where is the sum of two odd numbers?', 'one.md')
         two = self.request('Where is the sum of three odd numbers?', 'two.md')
@@ -2392,6 +2389,16 @@ class NoticeTests(SearchCase):
     """A session whose command was ended while it waited is told by a message when its search has ended
     (search.ask_notice, tell); a session whose command waits, and so prints the answer, is not."""
 
+    def setUp(self):
+        super().setUp()
+        # Whether the way up from a command reaches the CLI that gave it depends on who started the test process:
+        # a shell of the Claude CLI reaches it, a terminal or another CLI does not (search.listener). The tests
+        # of this class are about a command that can tell whether it is still read, so the listener says so
+        # here; the test of the listener itself follows the processes (PiecesTests).
+        reached = patch.object(search, 'listener', return_value=((lambda: True), True))
+        reached.start()
+        self.addCleanup(reached.stop)
+
     def test_a_session_that_gives_its_command_again_while_the_search_runs_is_given_the_answer_and_no_message(self):
         session, request = self.told(), self.request()
         folder = self.interrupted(session, '--file', request)
@@ -2635,9 +2642,47 @@ class NoticeTests(SearchCase):
         self.assertIn('Hits in the canon (1): 1 direct, 0 related', text)
         self.assertEqual(len(self.messages(session)), 2)
 
+    def test_a_command_that_cannot_tell_whether_it_is_read_prints_the_answer_and_lets_the_message_come(self):
+        # The way up from the command does not reach the CLI, as through a further shell or a program such as
+        # `timeout`: the command holds no lock while it waits, so the process that ends the search sends the
+        # message, and the command prints the answer as well.
+        session, request = self.told(), self.request()
+        self.script([{'answer': answer(hits=[{'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Four.'}])}])
+        with patch.object(search, 'listener', return_value=((lambda: True), False)):
+            code, text = self.command(session, '--file', request)
+        self.assertEqual(code, 0, text)
+        self.assertIn('Hits in the canon (1): 1 direct, 0 related', text)
+        folder, = self.folders()
+        message, = self.messages(session)
+        self.assertIn(f'Request: {request.resolve()}\n', message['text'])
+        self.assertEqual(list((folder / 'notify').glob('*.json')), [])
+
 
 class PiecesTests(unittest.TestCase):
-    """Pieces of the search that need no instance."""
+    """Pieces of the search and of a light session that need no instance."""
+
+    def test_a_unit_longer_than_a_part_is_continued_and_no_line_is_lost(self):
+        def unit(tag, count):
+            return {'tag': tag, 'intro': lambda shown, continued: (f"[{tag}{' again' if continued else ''}]\n", shown),
+                    'outro': f'[/{tag}]\n', 'lines': [f'{tag} line {number:03d}' for number in range(count)]}
+
+        parts = search.pack([unit('a', 3), unit('b', 40), unit('c', 2)], 200)
+        text = ''.join(part['text'] for part in parts)
+        for tag, count in (('a', 3), ('b', 40), ('c', 2)):
+            self.assertEqual([line for line in text.split('\n') if line.startswith(tag + ' line')],
+                             [f'{tag} line {number:03d}' for number in range(count)])
+        self.assertTrue(all(len(part['text']) <= 200 for part in parts))
+        # `b` does not fit beside `a`, so it begins a part of its own, and it alone is cut inside.
+        self.assertEqual(parts[0]['held'], [('a', 3)])
+        self.assertEqual({tag for part in parts[1:-1] for tag, _ in part['held']}, {'b'})
+        self.assertEqual(sum(count for part in parts for tag, count in part['held'] if tag == 'b'), 40)
+        self.assertIn('[b again]', parts[2]['text'])
+        self.assertEqual(text.count('[b]') + text.count('[b again]'), text.count('[/b]'))
+
+    def test_the_limit_is_the_longest_start_and_the_longest_answer_at_the_slowest_rate_measured(self):
+        self.assertEqual((light.START_SECONDS, light.SLOWEST_TOKENS_PER_SECOND, light.OUTPUT_TOKENS), (12, 59, 32_000))
+        self.assertEqual(light.LIMIT_SECONDS, 12 + 32_000 // 59)
+        self.assertEqual(light.LIMIT_SECONDS, 554)
 
     def test_within_a_group_the_first_hit_of_every_part_comes_before_the_second_of_any(self):
         hits = [{'name': f'p{part}r{rank}', 'match': 'related', 'rank': rank, 'part': part}
@@ -2691,24 +2736,16 @@ class PiecesTests(unittest.TestCase):
         write_json(home / f'{key}-r3' / 'request.json', {'published': 3})
         self.assertEqual(search.search_folder(home, key, 3), home / f'{key}-r3')
 
-    def test_a_row_is_put_under_the_number_of_its_request_and_every_row_is_kept_whole(self):
-        parse = search.hits_of('canon', 3)
-        rows = parse(json.dumps({'hits': [
-            {'request': 2, 'name': 'A'}, {'request': ' 3 ', 'name': 'B'}, {'question': 1, 'name': 'C'},
-            {'request': 4, 'name': 'D'}, {'request': 0, 'name': 'E'}, {'name': 'F'}, {'request': True, 'name': 'G'},
-            {'request': 1.0, 'name': 'H'}]}))
-        # A number that is not one of the requests, or none where there were several, puts the row under none.
-        self.assertEqual([(row['name'], row['question']) for row in rows],
-                         [('A', 2), ('B', 3), ('C', 1), ('D', None), ('E', None), ('F', None), ('G', None), ('H', None)])
-        # With one request every row answers it: one without a number, as an answer to the instructions of an
-        # earlier installation is, and one with another number, since no other request was asked.
+    def test_every_row_answers_the_one_request_of_its_turn_and_every_row_is_kept_whole(self):
+        # A turn asks one request, so every row answers it: one without a number, as an answer to the
+        # instructions of an earlier installation is, and one with another number, since no other request was asked.
         rows = search.hits_of('canon')(json.dumps({'hits': [
             {'name': 'A'}, {'request': 1, 'name': 'B'}, {'request': 2, 'name': 'C'}]}))
         self.assertEqual([(row['name'], row['question']) for row in rows], [('A', 1), ('B', 1), ('C', 1)])
         # Every row is kept, more than the ten a light session was once asked for, with its place and its reason
         # whole, each on one line.
         long = 'word\n' * 300
-        rows = search.hits_of('unpublished', 1)(json.dumps({'unpublished': [
+        rows = search.hits_of('unpublished')(json.dumps({'unpublished': [
             {'session': f's{number}', 'where': long, 'why': long} for number in range(25)]}))
         self.assertEqual([row['session'] for row in rows], [f's{number}' for number in range(25)])
         self.assertTrue(all(row['where'] == row['why'] == canon_index.one_line(long) for row in rows))
@@ -2725,13 +2762,9 @@ class PiecesTests(unittest.TestCase):
         self.assertEqual(len(others), 3)
         self.assertNotIn(sha, others)
 
-    def test_the_requests_of_a_light_session_stand_each_under_its_number_and_every_match_is_asked_for(self):
+    def test_the_request_of_a_turn_stands_under_the_number_one_and_every_match_is_asked_for(self):
         self.assertIn('There is one request.\n\nBEGIN REQUESTS\nRequest 1\nOne.\nEND REQUESTS\n',
-                      search.requests_text(['One.']))
-        self.assertIn('There are 2 requests, numbered 1 to 2. They are separate: take them one at a time, and for each '
-                      'go through the whole part again and name every match for it, as fully as you would if it were the '
-                      'only request.\n\nBEGIN REQUESTS\nRequest 1\nOne.\n\nRequest 2\nTwo.\nEND REQUESTS\n',
-                      search.requests_text(['One.', 'Two.']))
+                      search.request_text('One.'))
         for kind, asked in search.ASKED.items():
             with self.subTest(kind=kind):
                 form, = (line for line in asked.splitlines() if line.startswith('{"'))

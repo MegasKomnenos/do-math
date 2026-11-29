@@ -455,10 +455,12 @@ class RetentionTests(unittest.TestCase):
             self.assertEqual(body.count('Left out here: lines'), 3)
 
     def test_the_pack_that_a_first_prompt_carries_is_left_out_of_the_readable_conversation(self):
-        # The first prompt of a session carries its pack below a few opening lines (context.assemble), and pack.md
-        # beside the conversation holds the same text. The first form is the one in which the Claude CLI records
-        # a prompt, a string with every character it was given. The second is a list of text blocks, from a CLI
-        # that drops the newline at the end of a prompt.
+        # A message that carries the whole text of the pack.md beside the conversation shows one line in its place,
+        # and what the message holds besides stays. A session launched by an earlier version of this code was
+        # given its pack below a few opening lines that its pack.md does not hold; the pack of a session launched
+        # now is its first prompt whole (context.assemble). The first form is the one in which the Claude CLI
+        # records a prompt, a string with every character it was given. The second is a list of text blocks, from
+        # a CLI that drops the newline at the end of a prompt.
         pack = '# Your do-math session\n\nTHE GUIDES OF THE PACK\n\n# Executable commands\n'
         opening = 'You are a do-math attempt session.\n\n'
         prompts = {'string': {'type': 'user', 'message': {'role': 'user', 'content': opening + pack}},
@@ -552,6 +554,13 @@ class RetentionTests(unittest.TestCase):
                                 'type': 'hook_additional_context', 'hookEvent': 'PostToolBatch', 'content': [handed]}},
                             {'type': 'attachment', 'attachment': {'type': 'deferred_tools_record',
                                                                   'entries': ['CLI_RECORD_ONLY']}},
+                            # Two thinking blocks as the CLI records them: one of which it kept the signature
+                            # alone, which holds nothing to read, and one whose text it kept.
+                            {'type': 'assistant', 'message': {'role': 'assistant', 'content': [
+                                {'type': 'thinking', 'thinking': '', 'signature': 'SIGNATURE_ALONE'}]}},
+                            {'type': 'assistant', 'message': {'role': 'assistant', 'content': [
+                                {'type': 'thinking', 'thinking': 'The bound needs n at least 2 here.',
+                                 'signature': 'SIGNATURE_BESIDE_TEXT'}]}},
                         ]
                         stream_item = {'type': 'assistant', 'message': {'content': 'TRANSPORT_ONLY'}}
                     native.parent.mkdir(parents=True)
@@ -568,7 +577,7 @@ class RetentionTests(unittest.TestCase):
                     self.assertEqual((session / copied).read_bytes(), raw)
                     self.assertTrue(receipt['cli_activity'])
                     self.assertIsNone(receipt['limitation'])
-                    self.assertEqual(receipt['conversation_items'], 4 if provider == 'claude' else 2)
+                    self.assertEqual(receipt['conversation_items'], 5 if provider == 'claude' else 2)
                     body = (session / receipt['conversation']).read_text(encoding='utf-8')
                     self.assertIn(message, body)
                     self.assertIn(tool_output, body)
@@ -581,6 +590,9 @@ class RetentionTests(unittest.TestCase):
                         self.assertIn(handed, body)
                         self.assertNotIn('HOOK_OUTPUT_ONLY', body)
                         self.assertNotIn('CLI_RECORD_ONLY', body)
+                        # A thinking block without text is no item of the conversation; one with text is.
+                        self.assertEqual(body.count('type:\nthinking\n'), 1)
+                        self.assertIn('The bound needs n at least 2 here.', body)
 
     def test_output_limit_is_read_from_the_claude_stream_only(self):
         message = "API Error: Claude's response exceeded the 64000 output token maximum."

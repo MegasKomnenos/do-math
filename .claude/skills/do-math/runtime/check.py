@@ -166,51 +166,78 @@ def settled_apart(model, declaration):
     return trial['elements']
 
 
+def named_additions(receipt, declaration):
+    """The theorems a candidate adds on which the new proof of one declaration rests, in the order they are reached.
+
+    The new proof names them itself, or the proof of an added theorem it rests on names them. What the canon
+    already holds is not followed further: its standing says what rests on what (knowledge.settle)."""
+    entries, added = receipt['entries'], set(receipt['added'])
+    found, pending = [], list(entries[declaration]['uses'])
+    while pending:
+        name = pending.pop(0)
+        if name in added and name not in found and entries[name]['kind'] == 'theorem':
+            found.append(name)
+            pending += entries[name]['uses']
+    return found
+
+
 def stays_settled(model, receipt, declaration):
     """A settled statement's proof is replaced only by a proof under which the statement stays settled.
 
-    A statement that supersedes a settled one is better only once it is settled itself, so the
-    derivation of the old statement from it replaces the old proof after that and not before. What a
-    machine can decide of the new proof is checked here: it is complete in Lean, every statement it
-    names is settled without counting the proof it replaces, and where the old proof made the statement
-    formal, the new one is formal too. Review's acceptance of it is the remaining condition, which the
-    check of the assessment makes."""
+    A settled statement rests on settled statements only, in every revision of the canon. What a machine can
+    decide of the new proof is checked here: it is complete in Lean, every statement of the canon it names is
+    settled without counting the proof it replaces, and where the old proof made the statement formal, the new
+    one is formal too. The new proof may rest on theorems that the same candidate adds (named_additions), as
+    the proof of a formalizer rests on its lemmas and the derivation of a statement on the one that supersedes
+    it. Such a theorem has no verdict yet, so it is held to what can be decided now: it has a proof, complete in
+    Lean or written in its record, and the statements of the canon which that proof names are settled in the
+    same way. Review's acceptance of the new proof and of each of those theorems is the remaining condition,
+    which the check of the assessment makes (assessment_check). Where review withholds it, the old proof stays
+    and the rest of the candidate is published (Runner.effective_change)."""
     carried = carried_by(model, declaration)
     if not carried:
         return
-    elements, entry = model['elements'], receipt['entries'][declaration]
+    elements, entries = model['elements'], receipt['entries']
     statement = elements[declaration]['statement_of']
-    need(entry['lean_proof'] == 'complete',
+    need(entries[declaration]['lean_proof'] == 'complete',
          f'{statement} is settled through the proof of {declaration}; that proof is replaced only by a proof that is '
-         'complete in Lean and names settled statements, so that the statement stays settled. A further proof of '
-         'another kind enters as a declaration of its own with "proves"')
+         'complete in Lean and names settled statements or theorems that this candidate adds with their proofs, so '
+         'that the statement stays settled. A further proof of another kind enters as a declaration of its own '
+         'with "proves"')
     apart = settled_apart(model, declaration)
     # Whether the new proof is formal is what Lean reported for it and nothing else (canon.beyond_allowed). Where it
-    # is not, a statement it names that has no formal proof is named in the refusal as the cause.
-    foreign = 'formal' in carried and beyond_allowed(entry, model['allowed_axioms'])
-    for used in entry['uses']:
-        if used in elements:
-            if elements[used]['kind'] != 'theorem':
+    # is not, a statement it rests on that has no formal proof is named in the refusal as the cause.
+    foreign = 'formal' in carried and beyond_allowed(entries[declaration], model['allowed_axioms'])
+    for name in [declaration, *named_additions(receipt, declaration)]:
+        proof = entries[name]
+        names = f'the new proof of {declaration} names'
+        if name != declaration:
+            names = f'the new proof of {declaration} rests on {name}, which this candidate adds and whose proof names'
+            need(has_proof(proof),
+                 f'{statement} is settled, and the new proof of {declaration} rests on {name}, which this candidate '
+                 f'adds without a proof; the statement would no longer be settled. Give {name} its proof, complete '
+                 f'in Lean or written in its record, or leave the proof of {declaration} as it is until {name} is '
+                 'settled')
+            need(not foreign or not beyond_allowed(proof, model['allowed_axioms']),
+                 f'{statement} has a formal proof, and the new proof of {declaration} rests on {name}, which this '
+                 'candidate adds and which is not proved in Lean from the allowed axioms; the statement would no '
+                 'longer be formal')
+        for used in proof['uses']:
+            if used not in elements or elements[used]['kind'] != 'theorem':
                 continue
             target = elements[elements[used]['statement_of']]
             need(target['statement_settled'],
-                 f'{statement} is settled, and the new proof of {declaration} names {used}, which is not settled; '
-                 'the statement would no longer be settled')
+                 f'{statement} is settled, and {names} {used}, which is not settled; the statement would no longer '
+                 'be settled')
             # A named statement that is settled through the replaced proof alone would wait for the new proof,
             # and the new proof for it: neither would be settled, and the statement would not be either.
             need(apart[target['name']]['statement_settled'],
-                 f'{statement} is settled, and the new proof of {declaration} names {used}, which is settled only '
-                 f'through the proof of {declaration} that this candidate replaces; the statement would rest on '
-                 'itself and would no longer be settled')
+                 f'{statement} is settled, and {names} {used}, which is settled only through the proof of '
+                 f'{declaration} that this candidate replaces; the statement would rest on itself and would no '
+                 'longer be settled')
             need(not foreign or target['statement_formal'],
-                 f'{statement} has a formal proof, and the new proof of {declaration} names {used}, which has none; '
-                 'the statement would no longer be formal')
-        else:
-            added = receipt['entries'].get(used)
-            need(added is None or added['kind'] != 'theorem',
-                 f'{statement} is settled, and the new proof of {declaration} names {used}, which this candidate adds '
-                 'and which is not settled yet. Publish the new statement first; the derivation of the old statement '
-                 'from it replaces the old proof once the new statement is settled')
+                 f'{statement} has a formal proof, and {names} {used}, which has none; the statement would no '
+                 'longer be formal')
     need(not foreign,
          f'{statement} has a formal proof, and the new proof of {declaration} is not formal; the statement would no '
          'longer be formal')
@@ -361,11 +388,21 @@ def assessment_check(data, root, candidate, model, instance, sid):
                 # replaces only those, and the others are recorded among the approaches tried.
                 need(type(row.get('replaces')) is bool,
                      f"{row['element']} already has a proof in the canon; say with \"replaces\" whether the new one takes its place")
-                # A statement that is settled through this proof alone stays settled only under an accepted proof.
-                need(not row['replaces'] or not carried_by(model, row['element'])
-                     or (row['correct'] == 'confirmed' and row['accepted']),
-                     f"{row['element']} holds the proof through which a settled statement is settled; a new proof takes "
-                     'its place only when you confirm and accept it, so answer "replaces": false otherwise')
+                if row['replaces'] and carried_by(model, row['element']):
+                    # A statement that is settled through this proof alone stays settled only under an accepted
+                    # proof that rests on settled statements. The theorems of this candidate on which the new proof
+                    # rests (named_additions) have their verdicts from this assessment and from no other, and the
+                    # check of the peer's candidate found what their proofs name of the canon settled (stays_settled).
+                    need(row['correct'] == 'confirmed' and row['accepted'],
+                         f"{row['element']} holds the proof through which a settled statement is settled; a new proof takes "
+                         'its place only when you confirm and accept it, so answer "replaces": false otherwise')
+                    given = {x['element']: x for x in rows}
+                    for name in named_additions(receipt, row['element']):
+                        need(given[name].get('correct') == 'confirmed' and given[name].get('accepted') is True,
+                             f"{row['element']} holds the proof through which a settled statement is settled, and its "
+                             f'new proof rests on {name}, which this candidate adds; the new proof takes the place of '
+                             f'the old one only when you confirm and accept {name} as well, so answer "replaces": '
+                             'false otherwise')
         else:
             need(row.get('replaces') is None,
                  f"{row['element']} is added by the candidate; \"replaces\" is asked only of a proof that would take "

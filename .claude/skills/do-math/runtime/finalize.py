@@ -31,7 +31,7 @@ import traceback
 
 import canon
 from canon import CanonError, module_file, name_path, parse_record
-from command_sessions import Held, Sessions, Stop, Unmade, Unusable, alone, collapsed, is_text
+from command_sessions import Held, Sessions, Stop, Unmade, Unusable, alone, collapsed, interrupt_on_termination, is_text
 import depmap
 import knowledge
 # At the head like the others: a run holds for hours the modules it loaded at its start, and one first loaded
@@ -2208,7 +2208,7 @@ class Run:
                           'want to keep it.')
             raise Stop('the manuscript of the paper does not pass, after the repairs that the paper command makes:\n'
                        + '\n'.join(f"- {item['check']}, after {item['after_repairs']} repairs: "
-                                   + paper.shortened(collapsed(str(problem)), 600)
+                                   + collapsed(str(problem))
                                    for item in failing for problem in item['problems'])
                        + f"\nThe last `end` event of {out / 'log.json'} has these problems in full.",
                        todo='Read the problems. Where they name the TeX command, or something it lacks, put that right '
@@ -2714,4 +2714,5 @@ def main(argv=None):
 
 if __name__ == '__main__':
     contain_session_processes()  # whatever a session or the compile service starts ends with this command
+    interrupt_on_termination()  # where the system has no such job, a command that is ended still ends them
     raise SystemExit(main())

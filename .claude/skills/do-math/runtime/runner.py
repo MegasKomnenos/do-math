@@ -723,7 +723,8 @@ class Runner:
                                      'element': report['element'], 'purpose': report['purpose']},
                                     ensure_ascii=False) + '\n'
                          for by, report in found]
-                # One write to a file opened for appending: the lines stand together or not at all. Where an
+                # One call to a file opened for appending. Where the volume fills inside it, the lines that
+                # fitted stand, the last of them cut, and the error is left in the state below. Where an
                 # earlier write was cut inside a line, the write begins with a line end, so that the first of
                 # these lines does not stand on the cut one (append_lines).
                 append_lines(self.instance / 'runner' / 'index-reports.jsonl', ''.join(lines).encode('utf-8'))
@@ -2053,47 +2054,6 @@ def run_usage(sessions):
     return total
 
 
-def withdraw_descriptions(instance):
-    """Leave nothing of the operator's publications of descriptions unfinished in an instance whose runner has ended.
-
-    It is for the way back from an installation: the files of the installation before this code are put
-    back and its runner is started. That runner ends at every start on three things that only this code
-    leaves in an instance: a publication of descriptions that is under way (state `publication`), a
-    `describe` request that waits in the publication queue, and one that has not been collected. No
-    candidate is among them: what this code adds to a candidate stands under its descriptions/, which
-    the earlier code does not open, and change.json has the keys it had (canon.load_change). This command
-    takes each of the three out of the way, by the runner's own steps and under the runner's lock, so it
-    refuses while a runner is alive:
-
-    - a publication of descriptions that is under way is carried to its end (Runner.publish). It is
-      completed and never dropped: its event may be written already, and every reader counts a written
-      event. That is the one publication the call completes: it starts none from the queue, launches no
-      session and starts no broker, and a publication of descriptions builds nothing. Its event is an
-      organization of the canon, which the earlier code reads;
-    - every `describe` request that waits in the queue is taken out and is not published;
-    - every `describe` request that has not been collected is marked as collected and is not published.
-
-    A publication of another kind that is under way, and the other items of the queue, are left as they
-    are: the earlier code reads them. Returns what was done; a second call finds nothing to do."""
-    with InstanceLock(instance / 'runner/lock', refusal=(
-            'the runner of this instance is alive; describe --withdraw is for an instance whose runner has ended')):
-        runner = Runner(instance)
-        state, completed = runner.state, None
-        if state['publication'] and state['publication'].get('descriptions'):
-            completed = state['publication']['event']['id']
-            runner.publish()
-        removed = [item['request'] for item in state['publish_queue'] if item['kind'] == 'descriptions']
-        state['publish_queue'] = [item for item in state['publish_queue'] if item['kind'] != 'descriptions']
-        marked = []
-        for path in sorted((instance / 'control/requests').glob('*.json')):
-            if path.name not in state['seen_requests'] and read_json(path).get('kind') == 'descriptions':
-                state['seen_requests'].append(path.name)
-                marked.append(path.name)
-        if removed or marked:
-            runner.save()
-    return {'completed': completed, 'removed_from_queue': removed, 'marked_collected': marked}
-
-
 def search_usage(instance):
     """What the searches and the blind descent tests of an instance used, added up from runner/search/ledger.jsonl.
 
@@ -2219,9 +2179,6 @@ def main(argv=None):
                            help='a folder with descriptions/modules/<Module path>.md and '
                                 'descriptions/folders/<Folder path>.md')
             p.add_argument('--reason', help='why these descriptions are published')
-            p.add_argument('--withdraw', action='store_true',
-                           help='for an instance whose runner has ended: complete a publication of descriptions '
-                                'that is under way and take back those that have not begun; given alone')
             p.add_argument('--revision', type=int, default=None,
                            help='the revision of the canon the descriptions were written against; without it, '
                                 'the revision the canon has when the command is given')
@@ -2331,13 +2288,9 @@ def main(argv=None):
             path = instance / 'control/requests' / (uid('request') + '.json')
             write_json(path, {'kind': 'questions', 'reason': reason, 'questions': questions})
             result['request'] = str(path)
-        elif args.command == 'describe' and args.withdraw:
-            if args.folder is not None or args.reason is not None or args.revision is not None:
-                raise ValueError('describe --withdraw is given alone, without --folder, --reason and --revision')
-            result.update(withdraw_descriptions(instance))
         elif args.command == 'describe':
             if args.folder is None or args.reason is None:
-                raise ValueError('describe needs --folder and --reason; describe --withdraw is given alone')
+                raise ValueError('describe needs --folder and --reason')
             if not args.reason.strip():
                 raise ValueError('describe needs a nonempty --reason')
             described = operator_descriptions(args.folder)

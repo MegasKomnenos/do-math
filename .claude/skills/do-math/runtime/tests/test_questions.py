@@ -1034,10 +1034,12 @@ class QuestionCoordinationTests(QuestionCase):
         listed = {q['id']: (q['state'], q['free']) for q in updates(d)['questions']}
         self.assertEqual(listed['op-scale'], ('resolved', False))
 
-    def test_a_question_wait_looks_again_until_the_lease_arrives(self):
-        # Every other test asks with a timeout of 0, which is one look. A waiting command looks again after
-        # each pause until its timeout. Only the pause is replaced, and during it the holder gives the lease
-        # up, so the test waits for nothing.
+    def test_a_question_wait_given_without_a_timeout_looks_again_until_the_lease_arrives(self):
+        # Every other test asks with a timeout of 0, which is one look. The command as a session gives it has no
+        # timeout and looks again after each pause until the lease is its session's. The pause and the clock are
+        # replaced: during the first pause the holder gives the lease up, so the test waits for nothing, and the
+        # clock moves an hour on at each reading, so a command with a time limit of its own would end after its
+        # first look.
         import time
         from types import SimpleNamespace
         self.ask('op-scale')
@@ -1045,16 +1047,19 @@ class QuestionCoordinationTests(QuestionCase):
         self.assertTrue(question_lease(root, 'q0')['leased'])
         self.assertTrue(question_take(root, 'q0')['taken'])
         self.assertTrue(question_lease(a, 'op-scale')['leased'])
-        pauses = []
+        pauses, hours = [], iter(range(0, 3600000, 3600))
 
         def pause(seconds):
             pauses.append(seconds)
             if len(pauses) == 1:
                 question_release(a, 'op-scale')
 
-        with patch('coordination.time', SimpleNamespace(time=time.time, monotonic=time.monotonic, sleep=pause)):
-            served = question_wait(b, 'op-scale', timeout=60)
-        self.assertEqual((served['leased'], served['holders'], len(pauses)), (True, ['sb'], 1))
+        clock = SimpleNamespace(time=time.time, monotonic=lambda: next(hours), sleep=pause)
+        with patch('coordination.time', clock), patch('builtins.print') as shown, \
+                patch('sys.argv', ['coordination.py', 'question-wait', str(b), 'op-scale']):
+            code = coordination_main()
+        served = json.loads(shown.call_args.args[0])
+        self.assertEqual((code, served['leased'], served['holders'], len(pauses)), (0, True, ['sb'], 1))
 
     def test_a_narrower_question_is_refused_while_the_root_question_is_free(self):
         self.ask('op-scale')

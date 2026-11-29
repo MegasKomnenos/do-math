@@ -14,6 +14,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).res
 import cleanup
 import lean_broker
 import runtime_support
+import search
 from runner import main
 from broker_fixture import BrokerFixture, source
 from support import kept_copy
@@ -22,7 +23,7 @@ from support import kept_copy
 # test that asks for it works on a copy of its own.
 RESEARCH = {}
 NOTHING = {'cache': {'entries': 0, 'files': 0, 'bytes': 0}, 'builds': {'folders': 0, 'files': 0, 'bytes': 0},
-           'jobs': {'folders': 0, 'files': 0, 'bytes': 0}}
+           'jobs': {'folders': 0, 'files': 0, 'bytes': 0}, 'search': {'folders': 0, 'files': 0, 'bytes': 0}}
 
 
 def write_library(root, change=None):
@@ -443,6 +444,100 @@ class CleanupTests(BrokerFixture):
         _, after = self.command('--dry-run')
         builds = before['removable']['builds']
         self.assertEqual(after['removable']['builds'], {**builds, 'files': builds['files'] + 1})
+
+    # -- the searches and the blind descent tests ------------------------------------------------------------
+
+    def searched(self, name, caller, answer=True):
+        """The folder of a search or a blind descent test as its work leaves it, made by hand with the files that
+        search.py names at its head, for a session of the runner's state or the operator as the caller."""
+        folder = self.paths.instance / 'runner/search' / name
+        (folder / 'parts/01/run-1').mkdir(parents=True)
+        (folder / 'notify').mkdir()
+        runtime_support.write_json(folder / 'request.json', {'kind': 'search', 'key': name, 'caller': caller,
+                                                             'published': 3})
+        for file in ('parts.json', 'parts/01/outcome.json', 'result.json'):
+            runtime_support.write_json(folder / file, {'complete': True})
+        for file in ('parts/01/run-1/cli.stdout.jsonl', 'worker.log', 'delivered'):
+            (folder / file).write_text('left by the work\n', encoding='utf-8')
+        if answer:
+            (folder / 'answer.txt').write_text('the whole answer\n', encoding='utf-8')
+        with runtime_support.InstanceLock(folder / 'worker.lock', 'search'):
+            pass  # the lock file of the process that did the work, which has ended
+        return folder
+
+    def test_what_searches_and_tests_left_goes_once_their_caller_has_finished_and_the_answer_stays(self):
+        self.research()
+        (self.instance / 'control/STOP').touch()
+        home, key = self.paths.instance / 'runner/search', 's-' + 'a' * 16
+        finished = self.searched(key + '-r3', 'sdone')
+        test = self.searched('t-' + 'b' * 16, 'sdone', answer=False)
+        stays = [self.searched('s-' + 'c' * 16 + '-r3', 'sopen'), self.searched('s-' + 'd' * 16 + '-r3', 'sheld')]
+        mine = self.searched('s-' + 'e' * 16 + '-r3', 'operator')
+        # Under joint/: a part that the operator's search waits on, a part whose search has ended, and a part
+        # that is being read; each has its lock file.
+        joint = home / 'joint'
+        for part, waiting in (('1' * 32, mine), ('2' * 32, finished)):
+            (joint / part).mkdir(parents=True)
+            runtime_support.write_json(joint / part / (waiting.name + '-01.json'), {'folder': str(waiting)})
+        locks = [joint / (digit * 32 + '.lock') for digit in '123']
+        for lock in locks:
+            with runtime_support.InstanceLock(lock, 'reading of a part'):
+                pass
+        (home / 'ledger.jsonl').write_text('{}\n', encoding='utf-8')
+
+        def under(folder):
+            return sorted(path.relative_to(folder).as_posix() for path in folder.rglob('*'))
+
+        before, whole = under(home), under(mine)
+        # The same command, given again while nothing has been published since, is given the folder of the search.
+        self.assertEqual(search.search_folder(home, key, 3), finished)
+        # A process is at work on the operator's search, and another reads the third part.
+        with runtime_support.InstanceLock(mine / 'worker.lock', 'search'), \
+                runtime_support.InstanceLock(locks[2], 'reading of a part'):
+            code, shown = self.command('--dry-run')
+            self.assertEqual((code, shown['removable']['search']['folders']), (0, 2), shown)
+            self.assertEqual(under(home), before)  # a dry run changes nothing
+            code, done = self.command()
+        self.assertEqual((code, done['left']['count']), (0, 0), done)
+        self.assertEqual(done['removed'], shown['removable'])  # what the dry run said would go is what went
+        self.assertEqual(done['kept']['search'], 3)
+        # The answer of the finished session's search stays where the session was told it is, and nothing else
+        # of the folder does. The folder of its test held no answer and is gone.
+        self.assertEqual(under(finished), ['answer.txt'])
+        self.assertEqual((finished / 'answer.txt').read_text(encoding='utf-8'), 'the whole answer\n')
+        self.assertFalse(test.exists())
+        # No later command takes the emptied folder for a search: the same request is a new search.
+        self.assertEqual(search.search_folder(home, key, 3), home / (key + '-r3-2'))
+        # The folders of the session whose pipeline is open and of the session held behind the stop stay whole.
+        # So does the folder in which a process was at work, with the part its search waits on and the part
+        # that was being read. The ledger stays.
+        for folder in (*stays, mine):
+            self.assertEqual(under(folder), whole, folder.name)
+        self.assertEqual(under(joint), sorted(['1' * 32, '1' * 32 + '/' + mine.name + '-01.json',
+                                               '1' * 32 + '.lock', '3' * 32 + '.lock']))
+        self.assertTrue((home / 'ledger.jsonl').is_file())
+
+        # The work on the operator's search has ended. A file of its folder that another process holds keeps the
+        # request in place, so the folder is still that search to the same command, and the next call empties it.
+        refused, real_unlink = mine / 'parts.json', os.unlink
+
+        def unlink(path, *args, **kwargs):
+            if Path(path) == refused:
+                raise PermissionError(13, 'The process cannot access the file', str(path))
+            return real_unlink(path, *args, **kwargs)
+
+        with patch.object(os, 'unlink', unlink):
+            code, done = self.command()
+        self.assertEqual((code, done['left']['count'], done['removed']['search']['folders']), (0, 1, 0), done)
+        self.assertEqual(Path(done['left']['first'][0]['path']).name, 'parts.json')
+        self.assertFalse((mine / 'result.json').exists())
+        self.assertEqual(search.search_folder(home, mine.name[:-len('-r3')], 3), mine)
+        code, done = self.command()
+        self.assertEqual((code, done['left']['count'], done['removed']['search']['folders']), (0, 0, 1), done)
+        self.assertEqual(under(mine), ['answer.txt'])
+        self.assertEqual(under(joint), [])  # the parts that nothing waits on any more went with their lock files
+        code, done = self.command()
+        self.assertEqual((code, done['removed']), (0, NOTHING), done)
 
     # -- work that begins while the command runs -----------------------------------------------------------
 

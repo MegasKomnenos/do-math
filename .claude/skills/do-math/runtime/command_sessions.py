@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import json
 from pathlib import Path
 import re
+import signal
 import subprocess
 import threading
 import time
@@ -118,6 +119,19 @@ def alone(folder):
             lock.path.unlink()
         except OSError:
             pass  # a command that is starting has the file open at this moment; a later command removes it
+
+
+def interrupt_on_termination():
+    """Have a request to end the command, SIGTERM, interrupt it as Ctrl-C does. The command's process calls this once.
+
+    A session's CLI is started apart from the command's process group (popen_options), and what ends it with the
+    command is the command itself: an interrupt ends the sessions that run (launch, interrupt), and the caller then
+    ends its compile service. The system does the same by itself on Windows alone, through the job of
+    runtime_support.contain_session_processes. Elsewhere a command that SIGTERM ends without this handler leaves
+    every session it had started at work to its end, on the account's usage and with nothing left to read what it
+    writes. SIGTERM is what `kill` sends, and it is what remains for a command that a shell started in the
+    background, where the shell can have set SIGINT to be ignored."""
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
 
 
 def is_text(value):

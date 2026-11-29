@@ -75,11 +75,11 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
         'prepare': [sys.executable, str(runtime / 'canon_tool.py'), 'prepare', str(session)],
         'verify': [sys.executable, str(runtime / 'canon_tool.py'), 'verify', str(session)],
         'lease': [sys.executable, str(runtime / 'coordination.py'), 'lease', str(session), '<element>'],
-        'wait': [sys.executable, str(runtime / 'coordination.py'), 'wait', str(session), '<element>', '--timeout', '50'],
+        'wait': [sys.executable, str(runtime / 'coordination.py'), 'wait', str(session), '<element>'],
         'section': [sys.executable, str(runtime / 'coordination.py'), 'section', str(session), '<element>', '--file', '<file>'],
         'release': [sys.executable, str(runtime / 'coordination.py'), 'release', str(session), '<element>'],
         'question_lease': [sys.executable, str(runtime / 'coordination.py'), 'question-lease', str(session), '<question>'],
-        'question_wait': [sys.executable, str(runtime / 'coordination.py'), 'question-wait', str(session), '<question>', '--timeout', '50'],
+        'question_wait': [sys.executable, str(runtime / 'coordination.py'), 'question-wait', str(session), '<question>'],
         'question_take': [sys.executable, str(runtime / 'coordination.py'), 'question-take', str(session), '<question>'],
         'question_release': [sys.executable, str(runtime / 'coordination.py'), 'question-release', str(session), '<question>'],
         'message': [sys.executable, str(runtime / 'coordination.py'), 'message', str(session), '<recipient>', '--file', '<file>'],
@@ -192,19 +192,18 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
               'of this pack, and its `task`, `user_inputs` and `settings` are the assignment, the user-condition '
               'snapshot and the settings that this pack shows.', '',
               '```json', json.dumps({'commands': commands}, ensure_ascii=False, indent=2), '```', '']
-    pack = '\n'.join(parts)
-    write_text(session / 'pack.md', pack)
-    # The first prompt carries the pack itself, and the session host gives the prompt to the CLI on its standard
-    # input (ending.run_turn). A pack holds hundreds of thousands of bytes: read from pack.md, it takes a dozen
-    # calls of a reading tool, and each of them is a request that reads again from the cache what the calls
-    # before it returned. pack.md holds the same text for those who read it later: a peer and a review that
-    # examine this session, and the session itself once a compaction has replaced its first prompt.
-    write_text(session / 'prompt.txt',
-               f'You are a do-math {role} session. Your working directory is {session}.\n'
-               'Your pack stands below, after the blank line, and runs to the end of this message: it is your '
-               f'whole starting context, and it describes the role you are to carry out. {session / "pack.md"} '
-               'holds the same text, so you have no need to read that file now.\n'
+    # The pack is the session's first prompt: the session host gives pack.md to the CLI of the first turn on its
+    # standard input (ending.run_turn). A pack holds hundreds of thousands of bytes: read from the file, it takes
+    # a dozen calls of a reading tool, and each of them is a request that reads again from the cache what the
+    # calls before it returned. The one file serves the first turn and those who read the pack later: a peer and
+    # a review that examine this session, and the session itself once a compaction has replaced its first
+    # prompt. A second file with the same text would add the size of a pack to every session folder. So the
+    # opening lines are the first lines of the pack, and they say what holds whenever they are read.
+    opening = (f'You are a do-math {role} session. Your working directory is {session}.\n'
+               'This text is your pack, and it reaches you as your first message: it is your whole starting '
+               f'context, and it describes the role you are to carry out. {session / "pack.md"} holds the same '
+               'text, so you have no need to read that file at your launch.\n'
                'The pack shows your assignment, the user conditions, the settings and the commands. '
-               f'{session / "input.json"} holds these four as data for the programs you call.\n'
-               '\n' + pack)
+               f'{session / "input.json"} holds these four as data for the programs you call.\n')
+    write_text(session / 'pack.md', opening + '\n' + '\n'.join(parts))
     return inp

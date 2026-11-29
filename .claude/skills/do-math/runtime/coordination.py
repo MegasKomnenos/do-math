@@ -581,7 +581,9 @@ def main():
         if name.startswith('question-'):
             p.add_argument('question')
         if name in ('wait', 'question-wait'):
-            p.add_argument('--timeout', type=float, default=50.0)
+            # Without --timeout the command waits until the lease is its session's, the wait is refused, or a
+            # later command of the session gives the place up (wait).
+            p.add_argument('--timeout', type=float, default=None)
         if name == 'section':
             p.add_argument('--file', required=True, type=Path)
         if name == 'message':

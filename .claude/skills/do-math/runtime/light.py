@@ -152,7 +152,7 @@ def error_said(event):
     return ' '.join(str(event.get('result') or event.get('subtype') or '').split()) or '(no message)'
 
 
-def run(folder, system, request, *, executable, model, effort, slots, parallel, retry_seconds=1800):
+def run(folder, system, request, *, executable, model, effort, slots, parallel, retry_seconds):
     """Run one light session to its end and say what came of it.
 
     `folder` becomes the session's working folder and keeps request.txt and the CLI's streams,
@@ -229,7 +229,7 @@ def results(folder):
     return [event for event in events(Path(folder) / 'cli.stdout.jsonl') if event.get('type') == 'result']
 
 
-def run_turns(folder, system, requests, *, executable, model, effort, slots, parallel, retry_seconds=1800):
+def run_turns(folder, system, requests, *, executable, model, effort, slots, parallel, retry_seconds):
     """One light session that answers `requests`, each in a turn of its own, one after another.
 
     Several searches that wait for the same part at the same time are answered from one reading of it

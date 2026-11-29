@@ -90,7 +90,8 @@ import tempfile
 from canon import BIB_ENTRY, Canon, read_question_account, read_record, sha256_text
 from canon_tool import lean_text
 from cli_adapter import build_command, provider_for_model
-from command_sessions import PARALLEL, Sessions, Stop, Unusable, alone, collapsed, is_text, read_file
+from command_sessions import (PARALLEL, Sessions, Stop, Unusable, alone, collapsed, interrupt_on_termination, is_text,
+                              read_file)
 import depmap
 from knowledge import ROOT_QUESTION, STANDINGS, replay, root_settlement
 from runtime_support import contain_session_processes, popen_options, read_json, write_json, write_text
@@ -195,7 +196,7 @@ OVERFULL = re.compile(r'Overfull \\hbox \(([0-9.]+)pt too wide\) '
 MISSING_FILE = re.compile(r"LaTeX Error: File `[^']*' not found|I couldn't open style file \S+")
 
 PREAMBLE = r'''\documentclass{amsart}
-\usepackage{amssymb}
+\usepackage{amssymb,url}
 \newtheorem{theorem}{Theorem}[section]
 \newtheorem{proposition}[theorem]{Proposition}
 \newtheorem{lemma}[theorem]{Lemma}
@@ -209,6 +210,8 @@ PREAMBLE = r'''\documentclass{amsart}
 \def\subsection{\@startsection{subsection}{2}\z@{.5\linespacing\@plus.7\linespacing}{-.5em}{\normalfont\bfseries\boldmath}}
 \makeatother
 '''
+# `url` is loaded for the list of references: an entry of the bibliography may give an address with \url, as an
+# entry of a web page usually does, and neither amsart nor amssymb defines that command.
 # The definition of \subsection is that of amsart with \boldmath added: the heading of a subsection is bold, and
 # a formula in it is then bold as well, where the class alone leaves the formula in the weight of the text.
 # amsart centres the running head in the line that carries the page number at its outer end, and does not shorten
@@ -302,11 +305,13 @@ def load_collection():
             raise Stop(f'{fetch} could not be started: {exc}')
         manifest, wrong = collection_state()
         if wrong:
-            last = '\n'.join(fetched['output'].strip().splitlines()[-10:])
+            # Everything that fetch.py printed: it says of each paper why the paper stayed wrong, and this stop is
+            # recorded in no log, so the message is the one place that has it.
+            printed = fetched['output'].strip()
             raise Stop(f'papers of the collection are missing or differ from {EXEMPLARS / "manifest.json"} after '
                        f'fetch.py ran (exit code {fetched["exit_code"]}): ' + ', '.join(wrong)
                        + f'. Fetch them with: "{sys.executable}" "{fetch}" ' + ' '.join('--only ' + k for k in wrong)
-                       + ('\nThe last lines of fetch.py:\n' + last if last else ''))
+                       + ('\nWhat fetch.py printed:\n' + printed if printed else ''))
     papers = {entry['key']: read_file(EXEMPLARS / (entry['key'] + '.tex')) for entry in manifest}
     return manifest, papers, fetched
 
@@ -4580,8 +4585,6 @@ class Paper(Sessions):
         if state['step'] == 'settle':
             # A session that kept every passage left the manuscript as it was settled before.
             if (state['changed'] or state['removed'] or state['plan']) and not self.settle():
-                if 'before' not in state:
-                    return False  # a record that the step `session` wrote before it kept the manuscript has none to put back
                 # The manuscript before the session passed these checks. The changes of the session are given up.
                 failed = next(item for item in self.open if item['check'] in (MACHINE, TYPESETTING))
                 self.event('resolve undone', check=failed['check'], problems=failed['problems'])
@@ -6181,4 +6184,5 @@ def main(argv=None):
 
 if __name__ == '__main__':
     contain_session_processes()  # whatever a session starts ends with this command
+    interrupt_on_termination()  # where the system has no such job, a command that is ended still ends them
     raise SystemExit(main())

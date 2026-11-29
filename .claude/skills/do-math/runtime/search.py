@@ -256,7 +256,7 @@ Give one row for each request and each approach that matches it. With no match: 
 Copy each name and each key character for character. An approach that is not one of those given is discarded.
 ''',
 }
-# The user message of a light session of a search: the requests it answers, each under its number (requests_text).
+# The user message of one turn of a light session of a search: the request it answers, as request 1 (request_text).
 REQUEST = '''The requests stand between the two lines below, each under its number. {count}
 
 BEGIN REQUESTS
@@ -743,28 +743,17 @@ def said(value):
     return canon_index.one_line(value) if isinstance(value, str) else ''
 
 
-def hits_of(kind, count=1):
+def hits_of(kind):
     """How the answer to a part of a search is read: the rows that have the form asked for, or None for an
     answer that is no such object. A row without a name says nothing and is left out. `match` is "direct"
     where the row says so and "related" otherwise, also where the row has no such key: a hit is put among
     those that state what was asked only on the light session's word.
 
-    The light session answered `count` requests, numbered from 1, and each row carries the number of the
-    request it answers as `question`. With one request every row answers that one, also one without a number,
-    as the answer of a light session given the instructions of an earlier installation is. With several, a row
-    whose number is not one of the requests has `question` None: it cannot be put under a request, and the
-    answer counts it (render)."""
+    A light session is asked one request in each turn (read_joint), so every row answers that request,
+    whatever number it carries and also without one, as the answer of a light session given the instructions
+    of an earlier installation is. Each row has `question` 1, and read_joint gives it the number that its
+    question has in its own search."""
     key, name = ('unpublished', 'session') if kind == 'unpublished' else ('hits', 'name')
-
-    def number(row):
-        given = row.get('request', row.get('question'))
-        if type(given) is str and given.strip().isdigit():
-            given = int(given.strip())
-        if count == 1:
-            return 1  # one request was asked: every row answers it, whatever number it carries
-        if type(given) is int and 1 <= given <= count:
-            return given
-        return None
 
     def parse(text):
         rows = next((data[key] for data in reversed(json_objects(text)) if isinstance(data.get(key), list)), None)
@@ -776,7 +765,7 @@ def hits_of(kind, count=1):
                 continue  # an approach is named by its element and its key
             if isinstance(row, dict) and isinstance(row.get(name), str):
                 match = row.get('match')
-                found.append({'question': number(row), name: row[name].strip().strip('`'),
+                found.append({'question': 1, name: row[name].strip().strip('`'),
                               'match': 'direct' if isinstance(match, str) and match.strip().lower() == 'direct' else 'related',
                               'why': said(row.get('why')),
                               **({'where': said(row.get('where'))} if kind == 'unpublished' else {}),
@@ -903,14 +892,10 @@ def questions_of(request):
     return [request['text']] if isinstance(request['text'], str) else list(request['text'])
 
 
-def requests_text(questions):
-    """The user message of a light session that answers `questions`, numbered from 1 (REQUEST)."""
-    count = ('There is one request.' if len(questions) == 1 else
-             f'There are {len(questions)} requests, numbered 1 to {len(questions)}. They are separate: take them one '
-             'at a time, and for each go through the whole part again and name every match for it, as fully as you '
-             'would if it were the only request.')
-    return REQUEST.format(count=count, text='\n\n'.join(f'Request {number}\n{text}'
-                                                        for number, text in enumerate(questions, 1)))
+def request_text(question):
+    """The user message of one turn of a light session of a search: the question it answers, as request 1
+    (REQUEST)."""
+    return REQUEST.format(count='There is one request.', text='Request 1\n' + question)
 
 
 def part_sha(text, request):
@@ -1025,7 +1010,7 @@ def read_joint(home, sha, base, kind, request, refused):
             return  # the caller's file is gone or cannot be read now: the caller looks again
         reader = {**request, 'for': sorted({entry['key'] for entry in entries})}
         asked = [(entry, number, text) for entry in entries for number, text in enumerate(entry['questions'], 1)]
-        outcomes = read_turns(base, [requests_text([text]) for _, _, text in asked], hits_of(kind, 1), reader, home,
+        outcomes = read_turns(base, [request_text(text) for _, _, text in asked], hits_of(kind), reader, home,
                               refused)
         for entry in entries:
             mine_ = [(number, outcome) for (owner, number, _), outcome in zip(asked, outcomes) if owner is entry]
@@ -1262,7 +1247,7 @@ def render(request, corpus, outcomes, model, whole=None):
     # texts of it was read.
     read_history, missed_history, read_tried, missed_tried = set(), set(), set(), set()
     approaches = {}  # the approach entries of the elements named in approach hits, read once
-    not_read, discarded = [], 0
+    not_read = []
     for index, (part, outcome) in enumerate(zip(parts, outcomes)):
         kind = part['kind']
         if not outcome['ok']:
@@ -1280,7 +1265,6 @@ def render(request, corpus, outcomes, model, whole=None):
                 what = f"the replaced texts of {plural(len(part['elements']), 'element')}, {listed(part['elements'])}"
             not_read.append(f"{what}: {outcome['reason']}")
             continue
-        discarded += outcome.get('discarded') or 0
         if kind == 'canon':
             read_elements += sum(part['modules'].values())
             read_modules |= set(part['modules'])
@@ -1294,9 +1278,6 @@ def render(request, corpus, outcomes, model, whole=None):
         for hit in outcome['answer']:
             # An outcome written by the program of an earlier installation has no question: it answered one.
             asked = hit.get('question') or 1
-            if not 1 <= asked <= len(questions):
-                discarded += 1
-                continue
             rank = ranks[asked] = ranks.get(asked, -1) + 1
             hit = {**hit, 'question': asked, 'rank': rank, 'part': index}
             if kind == 'unpublished':
@@ -1431,9 +1412,6 @@ def render(request, corpus, outcomes, model, whole=None):
                  + (': ' + listed(whole_sessions) if whole_sessions else ''))
     if request['history']:
         later.append(f"- the replaced texts of {plural(whole_history, 'element')}")
-    if discarded:
-        later.append(f"- {plural(discarded, 'hit')} that a reader gave under no question it was asked: they could "
-                     'not be put under a question and are not shown')
     later.append('Not read:')
     later += ['- ' + item for item in not_read]
     if empty:
@@ -2326,6 +2304,12 @@ def submit(folder, request, listening=None):
         return found
     process = None
     if not working(folder):
+        # The process that did the work may have written its result and ended between the look above and this
+        # one. That result is given, as the first look gives one; removed here, it would be made a second time,
+        # and a command that still waits for it would find neither a result nor a process at work.
+        found = taken(folder)
+        if found is not None:
+            return found
         result.unlink(missing_ok=True)
         delivered.unlink(missing_ok=True)
         try:

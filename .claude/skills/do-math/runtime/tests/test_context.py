@@ -287,11 +287,11 @@ class ContextTests(InstanceCase):
             'prepare': [python, tool, 'prepare', session],
             'verify': [python, tool, 'verify', session],
             'lease': [python, coordination, 'lease', session, '<element>'],
-            'wait': [python, coordination, 'wait', session, '<element>', '--timeout', '50'],
+            'wait': [python, coordination, 'wait', session, '<element>'],
             'section': [python, coordination, 'section', session, '<element>', '--file', '<file>'],
             'release': [python, coordination, 'release', session, '<element>'],
             'question_lease': [python, coordination, 'question-lease', session, '<question>'],
-            'question_wait': [python, coordination, 'question-wait', session, '<question>', '--timeout', '50'],
+            'question_wait': [python, coordination, 'question-wait', session, '<question>'],
             'question_take': [python, coordination, 'question-take', session, '<question>'],
             'question_release': [python, coordination, 'question-release', session, '<question>'],
             'message': [python, coordination, 'message', session, '<recipient>', '--file', '<file>'],
@@ -316,11 +316,11 @@ class ContextTests(InstanceCase):
         self.assertEqual(shown('# Executable commands'), {'commands': inp['commands']})
         self.assertLess(pack.index('\n# Your assignment\n'), pack.index('<!-- begin '))
         self.assertLess(pack.rindex('<!-- end '), pack.index('\n# Executable commands\n'))
-        # The first prompt carries the pack itself, byte for byte as pack.md holds it, so the session has its pack
-        # without reading a file. The lines above it say where the session works and name pack.md and input.json.
-        opening, _, carried = (folder / 'prompt.txt').read_bytes().partition(b'\n\n')
-        self.assertEqual(carried, (folder / 'pack.md').read_bytes())
-        opening = opening.decode('utf-8')
+        # The pack is itself the first prompt: the host gives pack.md to the first turn (ending.run_turn), so the
+        # session has its pack without reading a file, and no second file in its folder holds the same text. The
+        # first lines of the pack say where the session works and name pack.md and input.json.
+        self.assertFalse((folder / 'prompt.txt').exists())
+        opening = pack.partition('\n\n')[0]
         self.assertTrue(opening.startswith(f'You are a do-math peer session. Your working directory is {folder}.\n'))
         self.assertIn(str(folder / 'pack.md'), opening)
         self.assertIn(str(folder / 'input.json'), opening)

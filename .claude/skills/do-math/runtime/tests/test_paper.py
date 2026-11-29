@@ -852,6 +852,8 @@ class ManuscriptTests(PaperCase):
         for name, first, last in spans:
             self.assertEqual('\n'.join(lines[first - 1:last]), PARTS[name].strip('\n'))
         self.assertIn('\\documentclass{amsart}', lines[0])
+        # An entry of the bibliography may give an address with \url, which amsart does not define.
+        self.assertEqual(lines[1], '\\usepackage{amssymb,url}')
         self.assertIn('\\section{Preliminaries}\\label{sec:tools}', lines)
         # What the script adds to the parts carries no formal statement and no remark on formal verification.
         for word in ('Small.', 'Lean', 'verification'):
@@ -1155,6 +1157,9 @@ class CollectionTests(PaperCase):
 
     def test_a_missing_paper_is_fetched_once_and_the_command_stops_when_it_stays_missing(self):
         (self.exemplars / 'gamma.tex').unlink()
+        # After its first line the stand-in prints a line for each of twenty papers, as fetch.py does for its papers.
+        with (self.exemplars / 'fetch.py').open('a', encoding='utf-8') as stream:
+            stream.write("for number in range(20):\n    print('paper %d: FAILED' % number)\n")
         write_json(self.scenario / 'script.json', good())
         with patch('command_sessions.worker_command', side_effect=self.command), patch('builtins.print'):
             with self.assertRaises(paper.Stop) as stopped:
@@ -1163,7 +1168,9 @@ class CollectionTests(PaperCase):
         message = str(stopped.exception)
         self.assertIn('after fetch.py ran (exit code 0): gamma.', message)
         self.assertIn(f'"{sys.executable}" "{self.exemplars / "fetch.py"}" --only gamma', message)
-        self.assertIn('stand-in fetch: é', message)  # as it was printed, whatever encoding the locale gives a pipe
+        # Every line that fetch.py printed, from the first, as it was printed, whatever encoding the locale gives a pipe.
+        printed = ['stand-in fetch: é'] + [f'paper {number}: FAILED' for number in range(20)]
+        self.assertIn('\n'.join(printed), message)
         # Nothing was launched and nothing was written.
         self.assertFalse((self.scenario / 'calls.json').exists())
         self.assertFalse(self.out.exists())
@@ -3389,6 +3396,18 @@ class OpenFindingsTests(PaperCase):
                                     'changed: Small.sq_step'):
             self.run_paper(good(), open_findings='all')
         self.assertEqual(len(self.calls()), launched)
+
+
+class TerminationTests(unittest.TestCase):
+    def test_a_request_to_end_the_command_interrupts_it_as_ctrl_c_does(self):
+        import signal
+        # A handler that passes the signal over stands first, so that a command which no longer set its own would
+        # fail this test and not end the process that runs the tests.
+        previous = signal.signal(signal.SIGTERM, lambda number, frame: None)
+        self.addCleanup(signal.signal, signal.SIGTERM, previous or signal.SIG_DFL)
+        command_sessions.interrupt_on_termination()
+        with self.assertRaises(KeyboardInterrupt):
+            signal.raise_signal(signal.SIGTERM)
 
 
 class SessionsTests(PaperCase):
