@@ -1212,6 +1212,10 @@ while time.monotonic() < deadline and not list(Path('messages').glob('*.json')):
                           message['text'])
             guide = Path(__file__).resolve().parents[2] / 'reference/retained-work.md'
             self.assertIn('\n## Handing a task over to a new session\n', guide.read_text(encoding='utf-8'))
+            # A session that continues a task writes what it worked out into the notebook of the task. The message
+            # names that folder, and it is the folder the same guide gives the notebook.
+            self.assertIn('your own file under output/notebook/', message['text'])
+            self.assertIn('the folder `output/notebook/`', guide.read_text(encoding='utf-8'))
             # Once in the life of the session. The hook has handed the message over, and a later turn with
             # a larger context stays a second for a message that must not come.
             waiting[0].rename(session / 'messages/delivered' / waiting[0].name)
