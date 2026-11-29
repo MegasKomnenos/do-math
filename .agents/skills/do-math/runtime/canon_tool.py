@@ -613,7 +613,8 @@ def main(argv=None):
             p.add_argument('--due', action='store_true',
                            help='what the index lacks and what has been reported about it')
         if name == 'descent-test':
-            p.add_argument('--timeout', type=float, default=50.0)
+            # Accepted from earlier command lines; the test's command waits for its result (search.descent_test_command).
+            p.add_argument('--timeout', type=float, default=None)
         if name == 'view':
             p.add_argument('element')
             p.add_argument('--part', choices=('statement', 'explanation', 'proof', 'literature', 'approaches',

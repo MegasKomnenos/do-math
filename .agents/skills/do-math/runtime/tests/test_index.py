@@ -1762,7 +1762,7 @@ class ReportTests(IndexCase):
 
 class SettingsUsageAndContextTests(IndexCase):
     def test_the_search_settings_are_a_default_in_code_and_no_key_is_written_into_an_instance(self):
-        self.assertEqual(settings.defaults()['search'], {'model': 'claude/sonnet', 'effort': 'medium', 'parallel': 4})
+        self.assertEqual(settings.defaults()['search'], {'model': 'claude/sonnet', 'effort': 'medium', 'parallel': 8})
         # An instance from before the search: its settings.json has no such key.
         raw = read_json(self.instance / 'settings.json')
         del raw['search']
@@ -1771,7 +1771,7 @@ class SettingsUsageAndContextTests(IndexCase):
         self.assertEqual(settings.load_settings(self.instance)['search'], settings.defaults()['search'])
         engine = Runner(self.instance, self.skill)
         engine.refresh()
-        self.assertEqual(engine.settings['search']['parallel'], 4)
+        self.assertEqual(engine.settings['search']['parallel'], 8)
         self.assertEqual((self.instance / 'settings.json').read_bytes(), held)
         # A key given is merged over the default, and what cannot be run is refused.
         self.assertEqual(settings.validate({**raw, 'search': {'parallel': 3}})['search'],
@@ -1827,13 +1827,15 @@ class SettingsUsageAndContextTests(IndexCase):
 
         program.descent_test_command = stand_in
         with patch.dict(sys.modules, {'search': program}):
-            # The command gives the folder and the timeout on, and its exit code is what the program returns.
+            # The command gives the folder and the timeout on, and its exit code is what the program returns. The
+            # timeout is accepted from the command lines of earlier installations; given none, the command gives
+            # none, and the program waits for its result (search.descent_test_command).
             code, text = self.command_line('descent-test', peer, '--timeout', '9')
             self.assertEqual((code, calls), (7, [(peer, 9.0)]))
             # What the program refuses is reported as every error of the canon tool is.
             code, text = self.command_line('descent-test', peer)
             self.assertEqual((code, json.loads(text), calls[1]),
-                             (1, {'error': 'the test is for the session that writes descriptions'}, (peer, 50.0)))
+                             (1, {'error': 'the test is for the session that writes descriptions'}, (peer, None)))
         # Without the program the command says so, and the reading commands do not depend on it.
         with patch.dict(sys.modules, {'search': None}):
             code, text = self.command_line('descent-test', peer)

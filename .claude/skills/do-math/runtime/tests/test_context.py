@@ -683,6 +683,17 @@ class ContextTests(InstanceCase):
         # minutes (reference/operations.md).
         with patch.dict(os.environ, {'CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS': '600000'}):
             self.assertEqual(worker_environment()['CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS'], '7200000')
+        # A command of a worker's shell tool may be given up to two hours, as a search of the canon that waits for
+        # its answer needs, whatever the operator's shell holds; the default limit is the CLI's own, so the
+        # operator's is not passed on (launch.SHELL_MAX_TIMEOUT_MS).
+        with patch.dict(os.environ, {'BASH_MAX_TIMEOUT_MS': '600000', 'BASH_DEFAULT_TIMEOUT_MS': '60000'}):
+            for environment in (worker_environment(), worker_environment(folder), worker_environment(told)):
+                self.assertEqual(environment['BASH_MAX_TIMEOUT_MS'], '7200000')
+                self.assertNotIn('BASH_DEFAULT_TIMEOUT_MS', environment)
+            self.assertEqual(os.environ['BASH_DEFAULT_TIMEOUT_MS'], '60000')
+        with patch.dict(os.environ):
+            os.environ.pop('BASH_MAX_TIMEOUT_MS', None)
+            self.assertEqual(worker_environment()['BASH_MAX_TIMEOUT_MS'], '7200000')
 
     def test_withdrawn_proof_keeps_its_explanation_visible(self):
         self.prove_root(INFORMAL)

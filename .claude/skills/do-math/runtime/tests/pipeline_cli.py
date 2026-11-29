@@ -10,7 +10,6 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from canon_tool import prepare, verify
@@ -109,18 +108,13 @@ def descent_tested():
     """Take the blind descent test on the descriptions of the output folder, by the command a session has.
 
     The command is `commands.canon` of input.json with `descent-test` as its command. It starts the test in
-    a process of its own and says with exit code 124 that the test continues, and the same command, given
-    again, finds it; with 0 every purpose passed or its reader could not be had, and the receipt
-    descriptions/tests.json is written. The reader is a light session on the CLI that the instance's
-    settings name as the Claude CLI, which in test_pipeline is the stand-in tests/light_cli.py."""
+    a process of its own and waits for it; with 0 every purpose passed or its reader could not be had, and
+    the receipt descriptions/tests.json is written. The reader is a light session on the CLI that the
+    instance's settings name as the Claude CLI, which in test_pipeline is the stand-in tests/light_cli.py."""
     command = ['descent-test' if part == '<command>' else part for part in inp['commands']['canon']]
     # No compiled file is left beside the programs, which stand in the skill folder that the test reads.
     environment = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'}
-    deadline = time.monotonic() + 240
-    while True:
-        done = subprocess.run(command, capture_output=True, text=True, encoding='utf-8', env=environment)
-        if done.returncode != 124 or time.monotonic() > deadline:
-            break
+    done = subprocess.run(command, capture_output=True, text=True, encoding='utf-8', env=environment, timeout=240)
     if done.returncode:
         raise RuntimeError(f'scripted blind descent test ended with exit code {done.returncode}: '
                            + done.stdout + done.stderr)

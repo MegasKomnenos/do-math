@@ -33,6 +33,15 @@ MCP_STARTUP_MS = 180_000
 # cases), so two hours is meant to give sub-agents that time. Whether the CLI honours a value other
 # than 0 has not been observed.
 BACKGROUND_WAIT_MS = 7_200_000
+# The longest time limit, in milliseconds, that a Claude worker may give one command of its Bash tool. The
+# CLI's own is ten minutes, and a command that runs longer is moved to the background (measured on CLI
+# 2.1.332: it goes on, and the session is told when it ends). A search of the canon waits for its answer, and
+# its answer took longer than ten minutes when many searches were asked at once, so a session is to wait for
+# it in one call (reference/canon.md, "How the answer reaches you"). Two hours is the CLI's own ceiling for a
+# command that runs in the background; the tool description then states it as the longest limit. The default
+# limit is left as it is, two minutes, so that a command given without a limit is still moved to the
+# background after two minutes.
+SHELL_MAX_TIMEOUT_MS = 7_200_000
 
 
 def toml(value):
@@ -134,7 +143,8 @@ def worker_environment(session=None):
         environment.pop(key, None)
     # Worker context policy is explicit, independent of the operator's shell.
     for key in ('CLAUDE_CODE_DISABLE_1M_CONTEXT', 'CLAUDE_AUTOCOMPACT_PCT_OVERRIDE',
-                'CLAUDE_CODE_AUTO_COMPACT_WINDOW', 'DISABLE_AUTO_COMPACT', 'DISABLE_COMPACT'):
+                'CLAUDE_CODE_AUTO_COMPACT_WINDOW', 'DISABLE_AUTO_COMPACT', 'DISABLE_COMPACT',
+                'BASH_DEFAULT_TIMEOUT_MS'):
         environment.pop(key, None)
     if session is not None and receives_messages(session):
         # Its host tells this session when its context is nearly full, and its task then goes on in a new
@@ -146,4 +156,5 @@ def worker_environment(session=None):
     environment['CLAUDE_CODE_MAX_OUTPUT_TOKENS'] = str(MAX_OUTPUT_TOKENS)
     environment['MCP_TIMEOUT'] = str(MCP_STARTUP_MS)
     environment['CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS'] = str(BACKGROUND_WAIT_MS)
+    environment['BASH_MAX_TIMEOUT_MS'] = str(SHELL_MAX_TIMEOUT_MS)
     return environment

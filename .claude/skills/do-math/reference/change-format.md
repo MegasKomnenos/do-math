@@ -86,13 +86,13 @@ The purposes are in `descriptions/purposes.json`: a nonempty array of objects wi
 ]
 ```
 
-The test is the command `descent-test` of `commands.canon`, with your session directory and nothing else but an optional `--timeout <seconds>`, which is 50 when omitted:
+The test is the command `descent-test` of `commands.canon`, with your session directory and nothing else. The command waits for the result, as a search does, so give it to your shell as [The canon](canon.md) says of a search under "How the answer reaches you"; an optional `--timeout <seconds>` is accepted and does not end the wait:
 
 ```text
 python <canon tool> descent-test <session directory>
 ```
 
-For each target the command takes the level in which the module stands: the folders and the modules directly inside the folder that holds it, or the top of the library for a module directly under the library. The level is the canon's as it is now, with the modules your candidate adds standing in it under the lines you wrote. A reader, one light session without tools for each level, is given the names and the descriptions of that level and the purposes that belong to it, and names for each purpose at most five items it would open. Your line passes for a purpose when its module is among them. The reader runs under `settings.search` of the instance, as a search does, and [The canon](canon.md) says under "Searching the canon by meaning" what a light session is.
+For each target the command takes the level in which the module stands: the folders and the modules directly inside the folder that holds it, or the top of the library for a module directly under the library. The level is the canon's as it is now, with the modules your candidate adds standing in it under the lines you wrote. A reader, one light session without tools for each level, is given the names and the descriptions of that level and the purposes that belong to it, and names for each purpose the items it would open, those whose name and description give it a reason to expect the purpose met there and no others. Your line passes for a purpose when its module is among them. The reader runs under `settings.search` of the instance, as a search does, and [The canon](canon.md) says under "Searching the canon by meaning" what a light session is.
 
 The command prints what the reader did and writes the receipt, `descriptions/tests.json`:
 
@@ -106,7 +106,7 @@ Passed (1)
 The receipt is <session directory>\output\descriptions\tests.json.
 ```
 
-A purpose that failed stands under `Failed`, with the items the reader opened instead, or `nothing`. Rewrite the line, or the purpose where the purpose was not a fair one, and run the command again. While the test is still under way the command prints `{"waiting": true, "hint": "the test continues; run the same command again"}` and exits with code 124, and the same command comes back for the result. It exits with 0 when no purpose failed and with 1 when one did, or on an error, which it prints as a JSON object with the key `error`.
+A purpose that failed stands under `Failed`, with the items the reader opened instead, or `nothing`. Rewrite the line, or the purpose where the purpose was not a fair one, and run the command again. The command waits until the test has ended; when your shell has returned before that, the same command, given again, waits on the same test and prints its result. It exits with 0 when no purpose failed and with 1 when one did, or on an error, which it prints as a JSON object with the key `error`.
 
 The reader can be out of reach: the provider can refuse the light session, for instance at a usage limit, or the call can fail. The command then records each purpose of that level as not tested, with the reason, under `Not tested, recorded as unavailable`, and exits with 0. The same command, given again, has the test taken for those purposes, which is worth one more try where the cause may have passed. A record of this kind satisfies the preparation as it stands, so your work is not held up by the reader. The line is then published as not tested, and `index --due` lists it for the organizer, who has it tested.
 
