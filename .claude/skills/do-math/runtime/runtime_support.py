@@ -1,6 +1,6 @@
 """Durable files and process supervision shared by the fresh-instance runtime."""
 
-import copy, ctypes, gc, hashlib, json, os, shutil, signal, stat, subprocess, tarfile, time, uuid
+import copy, ctypes, errno, gc, hashlib, json, os, shutil, signal, stat, subprocess, tarfile, time, uuid
 from contextlib import AbstractContextManager
 from pathlib import Path
 
@@ -318,7 +318,8 @@ class InstanceLock(AbstractContextManager):
     """OS lock, released by process death; the lock file itself stays in place.
 
     `wait` is the number of seconds for which the lock is asked for again while another process holds
-    it; with none the lock is refused at once. `refusal` is what the RuntimeError of a refusal says."""
+    it; with none the lock is refused at once. `refusal` is what the RuntimeError of a refusal says.
+    An error of the lock call that names no holder is raised as it is."""
     def __init__(self, path, holder="runner", wait=0.0, refusal=None):
         self.path = Path(path)
         # The refusal names the holder, so a broker log does not blame the runner.
@@ -343,6 +344,13 @@ class InstanceLock(AbstractContextManager):
                     fcntl.flock(self.stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 return self
             except OSError as exc:
+                # Another holder is what msvcrt.locking answers with EACCES and flock with EAGAIN, and only that is
+                # waited on or told as a refusal. Any other error is the file system's own, as on a volume that
+                # keeps no locks: taken for a holder, it would be waited on without an end (append_lines) or
+                # reported as a running process that does not exist.
+                if exc.errno not in (errno.EACCES, errno.EAGAIN):
+                    self.stream.close()
+                    raise
                 if time.monotonic() >= deadline:
                     self.stream.close()
                     raise RuntimeError(self.refusal) from exc
@@ -643,7 +651,7 @@ def _digest(stream):
 
 def _tree_entries(session, folder):
     """The folder `folder` of a session, a path below the session folder, and everything in it: archive name ->
-    SHA-256 of each file, None for each directory. Links are refused."""
+    SHA-256 of each file, None for each directory. Links are refused, and so is a file that is no regular file."""
     def scan_error(error):
         raise error
     entries = {folder: None}
@@ -655,6 +663,10 @@ def _tree_entries(session, folder):
                 raise ValueError(f"{folder}/ contains a link; left unarchived: {path}")
             arcname = Path(path).relative_to(session).as_posix()
             if name in files:
+                # A file that is no regular file, as a named pipe that a script of the session left, has no content
+                # to archive, and opening a pipe that nobody writes to waits without an end.
+                if not stat.S_ISREG(os.lstat(path).st_mode):
+                    raise ValueError(f"{folder}/ contains a file that is no regular file; left unarchived: {path}")
                 with open(path, "rb") as stream:
                     entries[arcname] = _digest(stream)
             else:

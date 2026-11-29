@@ -172,9 +172,7 @@ REPORTS = 'descriptions/reports.json'
 def candidate_reports(candidate):
     """The reports about the index that a candidate carries in descriptions/reports.json; none without the file.
 
-    The reports stand in a file of their own and in no key of change.json. The programs from before the
-    index had descriptions refuse a change.json that has a key they do not know, and they read nothing
-    under descriptions/, so a candidate with this file is one they still read. The file is a file of the
+    The reports stand in a file of their own and in no key of change.json. The file is a file of the
     candidate like every other: it belongs to the identity under which the candidate is prepared and
     frozen."""
     path = Path(candidate) / REPORTS

@@ -1472,9 +1472,10 @@ def knowledge_archive(repository, commit, folder, name, names):
     # files, that no such path was found or that these were changed, holds as far as the files were read.
     reading = ('The name was looked for in the bytes of each file as the commit has them, and in a file that is one '
                'gzip, bz2 or xz stream also in the content that the file unpacks to. No other compressed content was '
-               'unpacked: where a file is compressed in another form, holds files that are compressed inside it, as a '
-               'zip file can, or unpacks to something that is itself compressed, a name inside that compressed '
-               'content was not found and stands there as it was.')
+               'unpacked: where a file is compressed in another form, is not one such stream from its first byte to '
+               'its last, as a file of several streams one after another is not, holds files that are compressed '
+               'inside it, as a zip file can, or unpacks to something that is itself compressed, a name inside that '
+               'compressed content was not found and stands there as it was.')
     write_text(folder / 'MANIFEST.md', '\n'.join([
         '# The knowledge archive', '',
         f'`{archive.name}` holds the folders `canon/` and `knowledge/` of the research as its Git repository had them '
@@ -2037,7 +2038,10 @@ def standalone_problems(package, work, names, freeze):
         escaping = relative.endswith(('.md', '.tex', '.bib', '.json', '.yaml', '.lean'))
         found = (DRIVE_PATH_IN_MARKUP if escaping else DRIVE_PATH).search(text)
         if found:
-            problems.append(f'{relative} holds a drive path: {text[found.start():found.start() + 40]!r}')
+            # The line, and the path with what follows it on that line: the user reads there what wrote the path.
+            line = text.count('\n', 0, found.start()) + 1
+            rest = text[found.start():].split('\n', 1)[0]
+            problems.append(f'{relative} holds a drive path in line {line}: {rest!r}')
         if any(place in text for place in places):
             problems.append(f"{relative} holds the work folder's path")
     now = freeze_hashes(package)

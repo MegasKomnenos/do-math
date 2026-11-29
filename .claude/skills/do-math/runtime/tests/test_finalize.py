@@ -1371,12 +1371,15 @@ class ArchiveTests(FinalizeCase):
         # text that holds a path of the home folder of the account `pat`, and that name as a word by itself. Beside
         # them stand a stream that holds no such path, and a file that begins as a gzip stream and breaks off before
         # its end. That one was written without compression, so the path stands in its bytes as it stands in the text.
+        # The last file is the gzip stream of the text twice, one after the other, as a log is to which a later run
+        # was added: a file of two streams, and not the one stream that the archive unpacks.
         text = b'Step done.\n' * 9 + b'Ran in /home/pat/work, by pat.\n'
         streams = {'log.gz': gzip.compress(text), 'log.bz2': bz2.compress(text), 'log.xz': lzma.compress(text)}
         clean, cut = gzip.compress(b'Nothing of the machine.\n'), gzip.compress(text, compresslevel=0)[:-8]
+        twice = streams['log.gz'] * 2
         folder = self.instance / 'canon' / 'evidence' / 'run'
         folder.mkdir(parents=True)
-        for name, data in {**streams, 'clean.gz': clean, 'cut.gz': cut}.items():
+        for name, data in {**streams, 'clean.gz': clean, 'cut.gz': cut, 'twice.gz': twice}.items():
             (folder / name).write_bytes(data)
         git(self.instance, '-c', 'core.autocrlf=false', 'add', '-f', '--', 'canon/evidence/run')
         git(self.instance, '-c', 'core.autocrlf=false', 'commit', '-m', 'the logs of a run', '--', 'canon/evidence/run')
@@ -1394,6 +1397,10 @@ class ArchiveTests(FinalizeCase):
         # does not unpack is read by its bytes, as any file that is no text: asterisks stand for the name.
         self.assertEqual(members[run + 'clean.gz'], clean)
         self.assertEqual(members[run + 'cut.gz'], cut.replace(b'/home/pat/', b'/home/***/'))
+        # The file of two streams is read by its bytes as well. Both streams are compressed, so the name stands in
+        # neither, and the file is in the archive as the commit has it. Unpacked as one stream, it would be packed
+        # again as the content of its first stream alone, and what the second holds would be gone from the archive.
+        self.assertEqual(members[run + 'twice.gz'], twice)
         self.assertEqual(info['touched'], 4)
         # The manifest says that such files were compressed again, and names each among the changed files.
         manifest = (self.root / 'packed' / 'MANIFEST.md').read_text(encoding='utf-8')
@@ -1505,7 +1512,9 @@ class DocumentTests(FinalizeCase):
         # Those bytes begin with the signature of the format, which holds `7zXZ`, and no member has that word.
         self.assertEqual(package.account_words(folder, ['7zXZ']), [])
         # In a document a colon before a backslash is a formula, so a drive path is found there by its form with a slash.
-        faulty('README.md', 'Built in C:/Users/someone/lean.\n', 'README.md holds a drive path')
+        # The problem gives the line, and the path with what follows it on that line, however long that is.
+        deep = 'C:/Users/someone/' + 'folder/' * 8 + 'lean, where the log is.'
+        faulty('README.md', '# Title\n\nBuilt in ' + deep + '\n', f'README.md holds a drive path in line 3: {deep!r}')
         faulty('lean/lakefile.toml', "path = 'C:\\Users\\someone\\lean'\n", 'lean/lakefile.toml holds a drive path')
         faulty('lean/lakefile.toml', f'path = "{work.as_posix()}/stage"\n', "holds the work folder's path")
         # The work folder's path is found in a document in the form in which the system writes it. On Windows that

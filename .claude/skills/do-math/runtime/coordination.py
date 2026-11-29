@@ -531,10 +531,27 @@ def updates(session):
         snapshot = (retain_snapshot(session, availability_view(
             model, rows, state['attempt_availability_epoch']))
             if inp['role'] == 'attempt' else None)
+    # A message is sent to a session, and a section goes on naming the session that registered it after that
+    # session has ended and another holds its work. What other sessions sent to the sessions that held this
+    # session's work before it is therefore returned with its own inbox, each message with the session it was
+    # sent to under `to`: the sessions that handed the task over (`continues` in the task of the pipeline's
+    # producing job), the producer whose work a peer took over, and the earlier peers. The notices of
+    # publications in their inboxes told those sessions that the canon had changed, and are left out. A review
+    # holds none of that work and is given its own inbox alone.
+    inboxes = [(session / 'inbox', None)]
+    if inp.get('pipeline') and inp['role'] != 'review':
+        held = state['pipelines'][inp['pipeline']]
+        handed = state['jobs'][inp['pipeline'] + ':producer']['task'].get('continues', [])
+        before = [*(Path(folder).name for folder in handed), held['producer'], *held['previous_peers'], held['peer']]
+        inboxes += [(instance / 'sessions' / sid / 'inbox', sid)
+                    for sid in dict.fromkeys(before) if sid and sid != inp['session']]
     # In the order of arrival. The name of a file is the random ID of a message or the ID of a publication, so
     # in the order of the names a correction can stand before the message it corrects.
-    received = [read_json(p) for p in sorted((session / 'inbox').glob('*.json'),
-                                             key=lambda p: (p.stat().st_mtime_ns, p.name))]
+    arrived = sorted(((path, to) for folder, to in inboxes for path in folder.glob('*.json')),
+                     key=lambda item: (item[0].stat().st_mtime_ns, item[0].name))
+    received = [entry if to is None else {**entry, 'to': to}
+                for entry, to in ((read_json(path), to) for path, to in arrived)
+                if to is None or 'from' in entry]
     availability = question_availability(instance, state, model, rows)
     # Who holds each question, and whether it is free. What a question asks is not sent again with every call:
     # the frontier lists the open questions with their statements, and the canon commands print any question.

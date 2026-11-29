@@ -1137,10 +1137,13 @@ class Runner:
         event, applied = publication['event'], publication['applied']
         canon = Canon(self.instance)
         stage = self.instance / 'runner' / ('stage-' + event['id'])
-        if index is None or not (stage / 'lean').exists():
+        names = applied['replaced'] + [item['into'] for item in applied['retired']]
+        # A publication that takes no proof out of the source leaves nothing here. The canon's index is read
+        # whole, and it grows with the library, so it is read only for a publication that takes one out.
+        if index is None or not names or not (stage / 'lean').exists():
             return
         old, new = canon.load_index()['entries'], index['entries']
-        for name in applied['replaced'] + [item['into'] for item in applied['retired']]:
+        for name in names:
             if name not in old or name not in new:
                 continue
             if (canon.history / name_path(name) / f"{event['sequence']:06d}-proof.md").exists():
@@ -1334,6 +1337,9 @@ class Runner:
         staged = self.instance / 'runner' / ('stage-' + event['id'])
         if staged.exists():
             remove_tree(staged)
+        # The model from before the publication is let go first, as where the runner reads the research again
+        # (run): held through the reading, the runner would carry two models of the research at once.
+        self.model = None
         self.model = replay(self.instance, current)
         # When a statement has an accepted proof, under any of its declarations, the approaches tried on it
         # go to its history. Any publication can bring that about: a change that adds or replaces the proof,
@@ -1364,6 +1370,8 @@ class Runner:
             else:
                 summary = record_summary(self.instance, canon.load_index())
             write_json(summary_file, summary)
+            # Let go first, as above.
+            self.model = None
             self.model = replay(self.instance, current)
         self.attempt_dispatch_ready()
         render(self.instance, self.model, board(self.instance, self.state, self.model),
@@ -1818,9 +1826,14 @@ class Runner:
             self.last_board = signature
 
     def ingest_inputs(self):
-        for path in sorted((self.instance / 'control/requests').glob('*.json')):
-            if path.name in self.state['seen_requests']:
-                continue
+        waiting = [path for path in (self.instance / 'control/requests').glob('*.json')
+                   if path.name not in self.state['seen_requests']]
+        # In the order in which the requests were made, which the time of each file gives. The name of a
+        # request is random, and requests wait together when they were made while no runner was alive. In
+        # the order of the names, the correction of a description could be published before the text it
+        # corrects, which would then stand in the canon, and of two requests that place a question under
+        # one ID either could be the one that is refused.
+        for path in sorted(waiting, key=lambda p: (p.stat().st_mtime_ns, p.name)):
             request = read_json(path)
             if request['kind'] == 'descriptions':
                 try:

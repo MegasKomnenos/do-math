@@ -200,6 +200,39 @@ class ArchiveTests(unittest.TestCase):
                              b'A conversation of the session')
             self.assertEqual((agents / 'subagents/agent-a1.jsonl').read_bytes(), b'A conversation outside the session')
 
+    @unittest.skipUnless(hasattr(os, 'mkfifo'), 'a named pipe in a folder is a file of POSIX')
+    def test_work_that_holds_a_named_pipe_is_refused_and_left_in_place(self):
+        # A script of a session can leave a named pipe in work/. A pipe has no content to archive, and opening
+        # one that nobody writes to waits without an end: the archiver would stand still under its lock, and no
+        # later pass would archive any session (runner.archive_finished). The pipe is real. The archiving runs
+        # in a thread, so that a wait at the pipe fails the test; a writer that comes and goes then ends that wait.
+        import threading
+        with tempfile.TemporaryDirectory() as tmp:
+            session = Path(tmp)
+            (session / 'work').mkdir()
+            (session / 'work/notes.md').write_bytes(b'Original mathematics')
+            os.mkfifo(session / 'work/pipe')
+            raised = []
+
+            def archive():
+                try:
+                    archive_work(session)
+                except Exception as exc:
+                    raised.append(exc)
+
+            thread = threading.Thread(target=archive, daemon=True)
+            thread.start()
+            thread.join(10)
+            if thread.is_alive():
+                os.close(os.open(session / 'work/pipe', os.O_WRONLY))
+                thread.join(10)
+                self.fail('the archiver waited at the named pipe')
+            self.assertEqual([type(exc) for exc in raised], [ValueError])
+            self.assertIn('no regular file', str(raised[0]))
+            self.assertEqual((session / 'work/notes.md').read_bytes(), b'Original mathematics')
+            self.assertFalse((session / 'work.tar.xz').exists())
+            self.assertFalse((session / 'work.tar.xz.part').exists())
+
     def test_the_raw_conversation_is_replaced_by_its_archive_and_everything_else_stays(self):
         # The raw conversation is the CLI stream of each turn and the copied transcript file. What a reader
         # opens first stays in the folder: the readable conversation, the receipt that names the raw files,

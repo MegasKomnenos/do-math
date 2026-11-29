@@ -261,7 +261,15 @@ class Sessions:
                             if self.stopping.is_set():  # the interrupt came before this process existed
                                 process.kill()
                         try:
-                            code = process.wait()
+                            # A wait with an end, made again until the process has ended. On Windows an interrupt
+                            # does not end a wait of this thread; it is raised when the wait has ended, which for a
+                            # wait without an end is when the session has come to its end by itself.
+                            while True:
+                                try:
+                                    code = process.wait(timeout=0.5)
+                                    break
+                                except subprocess.TimeoutExpired:
+                                    pass
                         except BaseException:  # the command is interrupted while this thread waits: the session ends with it
                             process.kill()
                             process.wait()
@@ -287,9 +295,14 @@ class Sessions:
                        refused=refused['reason'] if refused else None, refused_until=until)
             if refused is None:
                 return folder
-            # The same session is started again when the wait ends. After the last start nothing is waited for.
-            if waits < LIMIT_WAITS and self.stopping.wait(max(0.0, refused['until'] - time.time())):
-                raise Stop('the command was interrupted')
+            # The same session is started again when the wait ends. After the last start nothing is waited for. The
+            # wait is made in pieces, each with an end, so that an interrupt reaches this thread, as above.
+            while waits < LIMIT_WAITS:
+                left = refused['until'] - time.time()
+                if self.stopping.wait(max(0.0, min(left, 0.5))):
+                    raise Stop('the command was interrupted')
+                if left <= 0:
+                    break
         raise Refused(f'the provider refused the {kind} session' + (f' of {section}' if section else '')
                       + f" with the model {choice['model']} each of the {LIMIT_WAITS + 1} times it was started, the last "
                       f"time for this reason: {refused['reason']} ({folder.relative_to(self.out).as_posix()} holds what "

@@ -31,10 +31,12 @@ there (up to a minute), as a CLI that hangs before it reads, and then goes on as
 stream-json input the CLI ends after its one request, with exit code 1 after a refusal or an error; with it,
 the CLI goes on to the next line of its input, unless the rule was `exit`.
 
-Each request leaves <scenario>/calls/<number>.json: the arguments, the working folder, the system prompt, the
-request, the rule that applied, `beside`, the number of stand-ins that were running when the process
-started, itself included, `pid`, the process, and `turn`, the number of the request in that process, from
-1. The tests read the limit on light sessions off `beside`, and which light session answered off `pid`.
+Each request leaves <scenario>/calls/<time>-<pid>-<turn>.json, named so that the records sort by the time at
+which they were written: the arguments, the working folder, the system prompt, the request, the rule that
+applied, `beside`, the number of stand-ins that were running when the process started, itself included, `pid`,
+the process, `turn`, the number of the request in that process, from 1, and `output_tokens`, what the
+environment gave as CLAUDE_CODE_MAX_OUTPUT_TOKENS. The tests read the limit on light sessions off `beside`,
+which light session answered off `pid`, and the cap on what a light session may write off `output_tokens`.
 """
 import json
 import os

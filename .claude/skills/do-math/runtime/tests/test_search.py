@@ -629,6 +629,16 @@ class LightTests(SearchCase):
         self.assertIn('could not be started', outcome['error'])
         with light.slot(self.root / 'slots', 1):
             pass
+        # The session of turns that reads a part of a search (search.read_turns) gives its first request that error
+        # and no other request an entry, and the slot it took is free again: of two slots the first is given.
+        answered, usage, code = light.run_turns(
+            self.root / 'missing-turns', self.root / 'system.txt', ['r', 's'], executable=str(self.root / 'no-such-cli'),
+            model='claude/sonnet', effort='low', slots=self.root / 'slots', parallel=1, retry_seconds=5)
+        self.assertEqual(([(turn['text'], turn['refused']) for turn in answered], usage['tokens'], code),
+                         ([(None, None)], {}, None))
+        self.assertIn('could not be started', answered[0]['error'])
+        with light.slot(self.root / 'slots', 2) as number:
+            self.assertEqual(number, 0)
 
     def test_a_light_session_that_does_not_end_is_ended_at_the_limit_and_holds_no_slot_afterwards(self):
         # The stand-in holds its answer until the file `go` is there. The file is made when the test is over, so
@@ -702,6 +712,11 @@ class LightTests(SearchCase):
         self.assertEqual([turn['text'] for turn in answered], ['Answer one.', None])
         self.assertEqual(answered[1]['error'], 'the Claude CLI ended the turn with an error: ' + long)
         self.assertEqual([call['request'] for call in self.calls()[3:]], self.REQUESTS[:2])
+        # A turn that ends without an answer ends the session too, and is not reported as an error of the CLI.
+        self.answering({'request': 'Request two.', 'answer': ' '})
+        folder, (answered, usage, code) = self.run_turns(self.REQUESTS, 'silent')
+        self.assertEqual([turn['text'] for turn in answered], ['Answer one.', None])
+        self.assertEqual(answered[1]['error'], 'the light session ended the turn without an answer')
 
     def test_a_light_session_asks_no_request_that_its_window_has_no_more_room_for(self):
         # The part is 24 / 2.5 = 9.6 tokens, a request 12 / 2.5 = 4.8 and an answer 11 / 2.5 = 4.4. Before the
@@ -2062,6 +2077,32 @@ class AnswerTests(SearchCase):
         self.assertEqual(corpus['unpublished'], {'sproducing': {'role': 'attempt', 'stage': 'producing',
                                                                 'report': str(report), 'candidate': None}})
 
+    def test_work_and_approaches_that_were_not_read_and_a_session_without_a_report_stand_under_not_read(self):
+        # A session at work with a report, one that has written none yet, and an approach tried on a statement.
+        engine = Runner(self.instance, self.skill)
+        folder = self.session(engine, 'sproducing')
+        (folder / 'output' / 'report.md').write_text('# Report of sproducing\n\nThe same sum, bounded by pairs.\n',
+                                                     encoding='utf-8')
+        self.session(engine, 'sstarting')
+        self.approach('Small.sumSucc', 'telescoping', 'A telescoping sum', 'Write each term as a difference of squares.',
+                      'The squares are not yet defined.')
+        # The CLI dies in the part that holds the report and in the part that holds the approaches.
+        self.script([{'system': '<unpublished session="sproducing"', 'exit': 3},
+                     {'system': '<approaches element="Small.sumSucc"', 'exit': 3}])
+        with patch.object(search, 'LIGHT_TRIES', 1):
+            code, text = self.command(self.searcher(), '--file', self.request())
+        self.assertEqual(code, 0, text)
+        self.assertIn('Incomplete: 2 of the 3 parts of this search were not read', text)
+        # Neither counts as read, each stands under "Not read" with what happened, and the session that has no
+        # report yet stands there as well.
+        died = r'the Claude CLI ended with exit code 3 and gave this request no answer; what it wrote is in [^\n]+\n'
+        self.assertRegex(text, r'Read:\n- 6 of 6 elements in 5 of 5 modules: the whole canon\n'
+                               r'- the approaches tried on 0 elements of that scope\n'
+                               r'- the unpublished work of 0 sessions\nNot read:\n'
+                               r'- the approaches tried on 1 element, Small\.sumSucc: ' + died
+                               + r'- the unpublished work of sproducing: ' + died
+                               + r'- the unpublished work of sstarting: no report\.md and no candidate records were found\n')
+
     def test_the_work_of_the_asking_sessions_own_pipeline_is_not_read_and_is_named_under_not_read(self):
         self.unpublished()
         # The peer of swithpeer's pipeline asks: the work of that pipeline is what it has before it.
@@ -2643,9 +2684,9 @@ class NoticeTests(SearchCase):
         self.assertEqual(len(self.messages(session)), 2)
 
     def test_a_command_that_cannot_tell_whether_it_is_read_prints_the_answer_and_lets_the_message_come(self):
-        # The way up from the command does not reach the CLI, as through a further shell or a program such as
-        # `timeout`: the command holds no lock while it waits, so the process that ends the search sends the
-        # message, and the command prints the answer as well.
+        # The way up from the command does not reach the CLI, as through a program that is neither a shell nor one
+        # that runs another (search.GO_BETWEENS): the command holds no lock while it waits, so the process that
+        # ends the search sends the message, and the command prints the answer as well.
         session, request = self.told(), self.request()
         self.script([{'answer': answer(hits=[{'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Four.'}])}])
         with patch.object(search, 'listener', return_value=((lambda: True), False)):

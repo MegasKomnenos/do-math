@@ -721,11 +721,16 @@ class PublicationTests(PublicationCase):
         # A later change carries the approach further and replaces the understanding. Each text holds the
         # assessment of the change that wrote it, and what the new text removed is in the history.
         second = self.candidate(approaches={'Small/root/induction.md': FURTHER}, understanding={'q0.md': UNDERSTOOD})
-        assessment = {**self.verdicts(second), 'contribution': 'Closed the arithmetic of the inductive step.'}
+        # The assessment of this change has several parts and a heading of its own, as a review may write one that
+        # speaks of a statement and of a question. Everything after `## Review` is review's text, so the entry is
+        # still read as an approach tried on the root.
+        closed = 'Closed the arithmetic of the inductive step.\n\n## On the question\n\nEach step is now a gnomon.'
+        assessment = {**self.verdicts(second), 'contribution': closed}
         two, _ = self.publish(second, assessment, role='explore', question='q0', engine=engine)
-        stamp = f'\n## Review\n\nChange {two} (revision 2): Closed the arithmetic of the inductive step.\n'
+        stamp = f'\n## Review\n\nChange {two} (revision 2): {closed}\n'
         self.assertEqual((canon.questions / 'q0.md').read_text(encoding='utf-8'), UNDERSTOOD + stamp)
         self.assertEqual((canon.approaches / 'Small/root/induction.md').read_text(encoding='utf-8'), FURTHER + stamp)
+        self.assertEqual(replay(self.instance)['elements']['Small.root']['approaches'], ['induction'])
         left = (canon.history / 'questions/q0/000002.md').read_text(encoding='utf-8')
         self.assertIn(two, left)
         self.assertIn('+The sum grows by one odd number at a time. What is not understood is why each step', left)

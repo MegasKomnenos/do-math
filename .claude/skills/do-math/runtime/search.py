@@ -1701,8 +1701,10 @@ def search_command(session, file, folders=(), history=False, timeout=None, model
 
     The command waits until the answer is there, however long the search takes. `timeout` is accepted so that
     the command lines of sessions launched with an earlier installation, which give --timeout, still run; it
-    no longer ends the wait. The command ends without an answer only when the process that does the search has
-    ended without one (submit), and says so. A command that is ended while it waits, as by an interruption,
+    no longer ends the wait. The command ends without an answer in two cases: when the process that does the
+    search has ended without one (submit), which it says, and when nobody reads what it prints any more
+    (listener), on which it prints that the search continues and returns 124. A command that is ended while it
+    waits, as by an interruption,
     leaves the search at work: a session that receives messages asks for a message before its command waits
     (ask_notice), and the message is sent when the search has ended unless a command of the session prints the
     answer or still waits for it (tell)."""

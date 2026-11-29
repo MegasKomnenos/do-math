@@ -6,6 +6,7 @@ the tests give is the same file. Its head says what a session writes for the `sc
 scenario, when the sessions that `together.json` names wait for each other, and what the TeX command
 reports.
 """
+import ast
 import copy
 import hashlib
 import json
@@ -1360,12 +1361,20 @@ class MethodTests(unittest.TestCase):
         # it, so every title that is named in this form is held to the headings of the document.
         method = paper.read_file(paper.METHOD)
         headings = {line[3:] for line in method.splitlines() if line.startswith('## ')}
-        texts = {name: value for name, value in vars(paper).items() if name.isupper() and isinstance(value, str)}
-        named = {(name, title) for name, text in {**texts, 'paper-method.md': method}.items()
+        # A function of the script writes some of what a session is told: the reasons with which a plan or a part
+        # goes back, and the note on a main result that was chosen. So the texts are all those of the script's
+        # source, less the description at its head, which names a section of the operator's manual.
+        source = ast.parse(paper.read_file(paper.__file__))
+        texts = [(f'paper.py, line {node.lineno}', node.value) for statement in source.body[1:]
+                 for node in ast.walk(statement) if isinstance(node, ast.Constant) and isinstance(node.value, str)]
+        named = {(name, title) for name, text in [*texts, ('paper-method.md', method)]
                  for title in re.findall(r'\bsections? "([^"{}]+)"', text)}
         self.assertEqual(sorted(item for item in named if item[1] not in headings), [])
-        # The prompts and the method do name sections in this form, so the comparison above is made on something.
-        self.assertIn('The LaTeX of a part', {title for name, title in named if name != 'paper-method.md'})
+        # The script and the method do name sections in this form, so the comparison above is made on something.
+        # The second title is named by functions alone: by the checks of the plan and of the manuscript.
+        of_script = {title for name, title in named if name != 'paper-method.md'}
+        self.assertIn('The LaTeX of a part', of_script)
+        self.assertIn('The implementation does not show', of_script)
         self.assertIn(('paper-method.md', 'The reader'), named)
 
 
@@ -3561,6 +3570,46 @@ class SessionsTests(PaperCase):
         # The process was ended as soon as it existed: the session did nothing, and none is left running.
         self.assertFalse((self.scenario / 'calls.json').exists())
         self.assertEqual(sessions.running, set())
+
+    def test_an_interrupt_reaches_the_thread_that_waits_for_a_session_or_for_a_provider(self):
+        import _thread
+        import signal
+        # The interrupt comes as Ctrl-C does: as a KeyboardInterrupt in the thread of the command, which here launched
+        # the session itself and waits for it. On Windows it is raised only when a wait of that thread has ended.
+        previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+        self.addCleanup(signal.signal, signal.SIGINT, previous or signal.SIG_DFL)
+        write_json(self.scenario / 'script.json', {'probe': [{'output/done.txt': 'done'}]})
+        # The session waits for a session that never starts; left alone, it then records its call and ends.
+        write_json(self.scenario / 'together.json', [['probe:None', 'probe:never']])
+        running = self.scenario / 'present-probe-None'
+        over = threading.Event()
+        self.addCleanup(over.set)
+
+        def interrupt():
+            while not over.wait(0.05):
+                if running.exists():
+                    return _thread.interrupt_main()
+
+        sessions = paper.Sessions(self.read_from, self.root / 'work')
+        threading.Thread(target=interrupt, daemon=True).start()
+        with patch('command_sessions.worker_command', side_effect=self.command), self.assertRaises(KeyboardInterrupt):
+            sessions.launch('probe', 'Wait.', {}, sessions.writer)
+        # The session was ended while it waited: it recorded no call, and none is left running.
+        self.assertFalse((self.scenario / 'calls.json').exists())
+        self.assertEqual(sessions.running, set())
+        # The wait for a provider that refused the session ends with the interrupt as well, long before its time.
+        write_json(self.scenario / 'together.json', [])
+
+        def limit(*arguments, **options):
+            threading.Timer(0.2, _thread.interrupt_main).start()
+            return {'reason': 'usage_limit', 'until': time.time() + 60}
+
+        begun = time.time()
+        with patch('command_sessions.worker_command', side_effect=self.command), \
+                patch('command_sessions.refusal', side_effect=limit), self.assertRaises(KeyboardInterrupt):
+            sessions.launch('probe', 'Wait.', {}, sessions.writer)
+        self.assertLess(time.time() - begun, 30)
+        self.assertEqual(len(self.calls()), 1)
 
 
 class TitlePageTests(unittest.TestCase):

@@ -237,6 +237,21 @@ class InstanceLockTests(unittest.TestCase):
                 if not pauses:
                     holder.__exit__(None, None, None)
 
+    def test_an_error_of_the_lock_call_that_names_no_holder_is_raised_and_not_waited_on(self):
+        # The system answers a lock that another holder has with EACCES (msvcrt.locking) or EAGAIN (flock), and
+        # only that is waited on or told as a refusal. A volume that keeps no locks answers with another error.
+        # Taken for a holder, it would be waited on without an end where the wait has none (append_lines), and a
+        # command would report a running process that does not exist. Only the system's lock call is stood in for.
+        import errno
+        call = 'msvcrt.locking' if os.name == 'nt' else 'fcntl.flock'
+        refused = OSError(errno.ENOLCK, 'injected: the volume keeps no locks')
+        with tempfile.TemporaryDirectory() as temp:
+            with patch(call, side_effect=refused), patch('runtime_support.time.sleep') as sleep:
+                with self.assertRaises(OSError) as caught:
+                    support.InstanceLock(Path(temp) / 'claims.lock', wait=1.0).__enter__()
+            self.assertIs(caught.exception, refused)
+            sleep.assert_not_called()
+
     def test_an_append_waits_for_the_writer_that_holds_the_file_and_then_adds_its_line_whole(self):
         # The threads of one search and the processes of several append to the ledger of the searches at the
         # same moment (search.record). A file opened for appending is written on Windows in two steps, a move

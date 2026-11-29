@@ -674,7 +674,10 @@ def clean(instance, dry_run=False):
     and builds that go belong to readers that are gone for good, and nothing that begins brings such a reader
     back. A search or a blind descent test goes through no broker, and the operator can start one while the
     command works: the conditions do not speak of it, and its folder is kept from the removal by the lock of
-    its own process (sweep). After the broker's lock is released, a broker is started again when one was alive,
+    its own process (sweep), from the moment that process holds the lock. A command that takes up a folder of
+    the survey before then, as the folder is emptied, ends with the error that the process doing its work
+    ended (search.submit); given again, it starts the work anew. After the broker's lock is released, a broker
+    is started again when one was alive,
     and Git packs the repository (repository).
 
     The result gives `removed`, the count of what was removed; `left`, how many files and folders could not

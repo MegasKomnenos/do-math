@@ -307,8 +307,10 @@ def run_turns(folder, system, requests, *, executable, model, effort, slots, par
                         event = found[len(answered)]
                         reply = event.get('result') if event.get('is_error') is not True else None
                         if not (isinstance(reply, str) and reply.strip()):
-                            answered.append({'text': None, 'refused': None, 'error':
-                                             f'the Claude CLI ended the turn with an error: {error_said(event)}'})
+                            answered.append({'text': None, 'refused': None, 'error': (
+                                f'the Claude CLI ended the turn with an error: {error_said(event)}'
+                                if event.get('is_error') is True else
+                                'the light session ended the turn without an answer')})
                             break
                         answered.append({'text': reply, 'refused': None, 'error': None})
                         held += (len(text) + len(reply)) / CHARS_PER_TOKEN
