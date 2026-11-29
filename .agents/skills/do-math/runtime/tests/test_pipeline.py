@@ -1,5 +1,4 @@
 import json
-import os
 from pathlib import Path
 import sys
 import time
@@ -13,7 +12,7 @@ from knowledge import replay
 from lean_broker import terminate_tree
 from runner import Runner
 from runtime_support import alive, git, process_identity, read_json, write_json
-from support import InstanceCase
+from support import InstanceCase, light_command_file
 
 
 HERE = Path(__file__).resolve().parent
@@ -46,14 +45,7 @@ class PipelineTests(InstanceCase):
         scenario.mkdir()
         write_json(scenario / 'script.json', [{'system': 'BEGIN LEVEL', 'answer': json.dumps(
             {'answers': [{'purpose': 1, 'open': ['Small.Step']}]})}])
-        if os.name == 'nt':
-            cli = self.root / 'claude.cmd'
-            cli.write_text(f'@"{sys.executable}" -B "{HERE / "light_cli.py"}" "{scenario}" %*\r\n', encoding='utf-8')
-        else:
-            cli = self.root / 'claude'
-            cli.write_text(f'#!/bin/sh\nexec "{sys.executable}" -B "{HERE / "light_cli.py"}" "{scenario}" "$@"\n',
-                           encoding='utf-8')
-            cli.chmod(0o755)
+        cli = light_command_file(self.root, scenario)
         return cli, scenario
 
     def test_full_pipeline_formalizes_and_drains_followups(self):

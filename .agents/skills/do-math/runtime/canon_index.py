@@ -201,8 +201,8 @@ def kept_reports(instance):
     reach no published folder. The runner keeps them in <instance>/runner/index-reports.jsonl when it
     closes such a review (Runner.keep_reports), one line for each: `at`, `sequence` (the sequence of the
     latest publication at that time), `by` (`peer` or `review`), `review` (the session of the review),
-    `origin` (a key of KEPT), `description`, `element` and `purpose`. A line without `origin` is one of an
-    excluded candidate. A runner that ended between writing the lines and saving its state writes them
+    `origin` (a key of KEPT), `description`, `element` and `purpose`. A runner that ended between writing
+    the lines and saving its state writes them
     once more, so the reports of one review that say the same are given once here. A line that cannot be
     read as its form, as one cut off when its process was ended, is left out. The file is read as bytes
     and each line is decoded by itself, so a line cut inside a character of several bytes, which is no
@@ -228,8 +228,7 @@ def kept_reports(instance):
             continue
         if not isinstance(entry, dict):
             continue
-        entry.setdefault('origin', 'excluded')
-        if entry['origin'] not in KEPT or type(entry.get('sequence')) is not int or not all(
+        if entry.get('origin') not in KEPT or type(entry.get('sequence')) is not int or not all(
                 isinstance(entry.get(key), str) for key in ('by', 'review', 'description', 'element', 'purpose')):
             continue
         if entry['origin'] == 'publication_failed':
@@ -450,16 +449,6 @@ def read_summary(instance):
     return {**{key: data.get(key, {}) for key in KINDS.values()}, 'since': data.get('since', {})}
 
 
-def published_at(entry):
-    """The sequence of the publication that last carried a description, from its entry in the summary.
-
-    It has one use: a folder is not behind for a module that came with the publication that carried its
-    description (due_text). An entry that does not say it, as one of a summary gathered before the summary
-    kept it, counts as carried at its `revision`, which is no later than its publication: a module then
-    stays listed where the true number would have cleared it, and none is cleared that should be listed."""
-    return entry.get('published', entry['revision'])
-
-
 def put(canon, kind, name, text, sequence, source):
     """Write one description into the canon. A text it replaces leaves its difference in the history.
 
@@ -559,7 +548,7 @@ def gather(instance, index, sequence, carried, known):
                 entry = {'revision': carried[key][name]['revision'], 'published': sequence,
                          'tested': bool(carried[key][name]['tested'])}
             elif name in previous[key]:
-                entry = {'revision': previous[key][name]['revision'], 'published': published_at(previous[key][name]),
+                entry = {'revision': previous[key][name]['revision'], 'published': previous[key][name]['published'],
                          'tested': previous[key][name]['tested']}
             else:
                 entry = {'revision': sequence, 'published': sequence, 'tested': False}
@@ -708,7 +697,7 @@ def due_text(model, summary, kept=()):
         entry = summary['folders'].get(name)
         newer = [module for module in modules
                  if entry and module.startswith(name + '.') and since[module] > entry['revision']
-                 and since[module] != published_at(entry)]
+                 and since[module] != entry['published']]
         if newer:
             behind.append([f"- {name} · described at revision {entry['revision']} · "
                            f"{plural(len(newer), 'module')} since"]

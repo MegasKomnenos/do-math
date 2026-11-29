@@ -1798,6 +1798,15 @@ class CheckAppliedTests(unittest.TestCase):
         self.new['entries']['Small.oddSum']['source_sha'] = 'edited'
         self.refused('the source of Small.oddSum changed although the candidate does not replace it')
 
+    def test_a_name_of_the_canon_that_a_new_module_declares_again_is_refused_as_that(self):
+        # Two candidates were prepared against the same canon and each declared `Small.step` in a module of its
+        # own; the other one was published first. The index after this candidate places the name in its module.
+        # The refusal names that one fault, whatever else differs between the two declarations and their records.
+        self.untouched_base()
+        self.new['entries']['Small.step'].update(module='Small.New', file='Small/New.lean', source_sha='another proof')
+        self.records['Small/step'] = parse_record(record_text('Passing from n to n + 1.', proof='By induction instead.'))
+        self.refused('Small.step is declared in Small.New, and the canon already has a declaration of that name in Small.M')
+
     def test_a_definition_replaced_in_place(self):
         self.change['replace'].append({'declaration': 'Small.oddSum', 'file': 'replace/oddSum.lean', 'imports': []})
         self.new['entries']['Small.oddSum']['source_sha'] = 'edited'
@@ -2743,6 +2752,19 @@ class CandidateToolTests(InstanceCase):
         errors = '\n'.join(result['errors'])
         self.assertIn('declarations disappeared from the canon: Small.root', errors)
         self.assertIn('Small.root_two has no record', errors)
+
+    def test_a_new_module_that_declares_a_name_of_the_canon_again_is_refused(self):
+        # Another publication can bring a name into the canon after a candidate that declares the same name in a
+        # module of its own was prepared. That module does not import the module in which the canon declares the
+        # name, so it compiles, and the index would place the name in it. Here the text of the declaration is the
+        # one the canon has and the candidate carries no record of it, so nothing else differs.
+        again = ('/-- The sum of the first `n` odd numbers is the square of `n`. -/\n'
+                 'theorem root (n : Nat) : oddSum n = n * n := by\n  sorry')
+        folder = self.candidate(modules={'Small/Again.lean': module_text(again)}, prepare=False)
+        result = self.prepare(folder, expect_ok=False)
+        self.assertEqual(len(result['errors']), 1, result['errors'])
+        self.assertIn('Small.root is declared in Small.Again, and the canon already has a declaration of that name in '
+                      'Small.Root', result['errors'][0])
 
     def test_a_module_outside_the_library_is_refused(self):
         # All modules live under one top-level name, the library (reference/canon.md), and the entries of

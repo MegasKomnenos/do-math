@@ -1516,9 +1516,10 @@ class QuestionDispatchTests(QuestionCase):
         self.assertIsNone(runner.state['attempt_dispatch_gate'])
 
     def test_no_explorer_is_launched_for_questions_that_an_explorer_left_until_something_has_changed(self):
-        # An explorer leaves a question of which it cannot say that answering it would contribute to settling
-        # the root, and one that leaves every free question ends without research (roles/explore.md). It does
-        # not say which questions it left, and they stay free. The next explorer would be asked the same of the
+        # An explorer leaves a question when its answer is not yes to whether exploring what the question
+        # concerns would be a substantial and worthwhile contribution to settling the root, and one that leaves
+        # every free question ends without research (roles/explore.md). It does not say which questions it
+        # left, and they stay free. The next explorer would be asked the same of the
         # same questions, so the runner launches none until something has changed that the answer can depend
         # on: a publication since that explorer was launched, or another set of free questions. q0 is held by
         # an exploration whose candidate is under review, two further questions are free, and the root is held

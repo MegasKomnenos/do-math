@@ -19,7 +19,7 @@ from canon import Canon
 from coordination import (board, claims_lock, lease, lease_table, main as coordination_main, message, release,
                           section, updates, wait)
 from knowledge import STANDINGS, canonical_question, formalizable, render, replay, rests_on, root_settlement, root_solved
-from lean_broker import Paths, broker_status, cached_entry, ensure_broker, job_record
+from lean_broker import Paths, broker_alive, broker_status, cached_entry, ensure_broker, job_record
 from runner import Runner, archive_finished, initialize, main, start, status
 from runtime_support import InstanceLock, alive, git, read_json, remove_tree, terminate_process, write_json
 from settings import defaults, validate
@@ -2807,6 +2807,39 @@ class RunnerTests(ScenarioCase):
         # The pass started the host of that session and then the broker.
         self.assertEqual([call.args[0][3] for call in host.call_args_list], ['_session', 'serve'])
 
+    def test_an_operator_request_that_waits_in_the_publication_queue_keeps_the_runner_from_finishing(self):
+        # A `questions` or `describe` request has no job and no session. Collected while another publication is
+        # under way, it waits in the publication queue, and the runner goes on until it is published
+        # (reference/operations.md, Commands). The root is formally proved and no job is left. Two requests were
+        # collected while a publication was under way, which leaves the queue as it is, and the turn of the first
+        # has come: its publication is prepared. The pass that completes it leaves the second in the queue, so
+        # the runner has not finished, and the next pass publishes the second. The publications and their
+        # commits are real; the archiver and the broker, processes that a pass starts, are stood in for.
+        self.formal()
+        with patch('builtins.print'):
+            for name in ('op-first', 'op-second'):
+                source = self.root / (name + '.json')
+                write_json(source, {'reason': 'Placed by the operator.', 'questions': [
+                    {'id': name, 'statement': 'Why does each step complete a square?',
+                     'grounds': 'The proof uses the identity without saying what it shows.'}]})
+                self.assertEqual(main(['questions', str(self.instance), '--file', str(source)]), 0)
+        runner = self.runner()
+        with patch.object(runner, 'publish'):
+            runner.ingest_inputs()
+        first, second = runner.state['publish_queue']
+        runner.prepare_questions(first)
+
+        def archived():
+            runner.archive_due = False
+
+        with patch.object(runner, 'archive', side_effect=archived), patch.object(runner, 'ensure_broker'):
+            self.assertFalse(runner.tick())
+            self.assertEqual((runner.state['finished'], runner.state['publish_queue']), (False, [second]))
+            self.assertIn(first['questions'][0]['id'], runner.model['questions'])
+            self.assertTrue(runner.tick())
+        self.assertEqual((runner.state['finished'], runner.state['publish_queue']), (True, []))
+        self.assertIn(second['questions'][0]['id'], runner.model['questions'])
+
     def test_root_change_requires_new_instance(self):
         self.runner()
         (self.instance / 'root.md').write_text('A different proposition.', encoding='utf-8')
@@ -2971,15 +3004,22 @@ class RunnerTests(ScenarioCase):
         self.assertTrue(alive(record['process']))
         self.assertEqual(read_json(self.instance / 'runner/state.json')['sessions'], {})
         # The archiver and the broker write into the instance from processes of their own. Before the fixture
-        # removes the folder, the archiver has held and freed its lock, and the broker has recorded itself, so
-        # that the fixture finds it and stops it.
+        # removes the folder, the archiver has held and freed its lock, and the broker that the runner's first
+        # pass started has recorded itself, so that the fixture finds it and stops it. The test starts no broker
+        # of its own: started while the runner's has not yet recorded itself, a second one can reach the lock
+        # after the fixture has stopped the first, and it then serves the instance and holds broker.log in the
+        # folder that the fixture removes.
         lock = self.instance / 'runner/archive-lock'
         deadline = time.monotonic() + 30
         while not lock.exists() and time.monotonic() < deadline:
             time.sleep(0.05)
         with InstanceLock(lock, 'archiver', wait=30):
             pass
-        ensure_broker(Paths(self.instance))
+        paths = Paths(self.instance)
+        deadline = time.monotonic() + 30
+        while broker_alive(paths) is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertIsNotNone(broker_alive(paths), 'the broker that the runner started did not record itself')
         end_runner()
         self.assertFalse(alive(record['process']))
 

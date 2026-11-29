@@ -8,7 +8,6 @@ process (`inline`), except where a test is about that process itself.
 import copy
 import io
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -25,9 +24,8 @@ from canon_tool import head, main as canon_tool_main
 from knowledge import replay
 from runner import Runner, search_usage
 from runtime_support import read_json, write_json
-from support import InstanceCase, module_text, record_text, theorem
+from support import InstanceCase, light_command_file, module_text, record_text, theorem
 
-HERE = Path(__file__).resolve().parent
 NOTHING = '{"hits": [], "unpublished": []}'
 RELATED = search.GROUPS[1][1]  # the line above the related hits of a section
 LINES = {'Small.Defs': 'The definition of the sum of the first odd numbers.',
@@ -60,7 +58,6 @@ class SearchCase(InstanceCase):
 
     def setUp(self):
         super().setUp()
-        # The name of a scenario is its key for the whole test process; test_index keeps another canon as 'filed'.
         self.scenario('filed for the search', self.filed)
         # The descriptions as a canon holds them: the files, and the summary that a publication gathers from them.
         for kind, texts in (('module', LINES), ('folder', FOLDERS)):
@@ -69,22 +66,15 @@ class SearchCase(InstanceCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text + '\n', encoding='utf-8', newline='\n')
         write_json(self.instance / 'canon' / 'descriptions.json', {
-            'modules': {name: {'text': text + '\n', 'revision': 1, 'tested': True} for name, text in LINES.items()},
-            'folders': {name: {'text': text + '\n', 'revision': 1, 'tested': True, 'boundary': None}
+            'modules': {name: {'text': text + '\n', 'revision': 1, 'published': 1, 'tested': True}
+                        for name, text in LINES.items()},
+            'folders': {name: {'text': text + '\n', 'revision': 1, 'published': 1, 'tested': True, 'boundary': None}
                         for name, text in FOLDERS.items()}})
         self.scenario_folder = self.root / 'cli'
         self.scenario_folder.mkdir()
         self.script([])
         # The command file that the settings name as the Claude CLI. It hands every argument on to the stand-in.
-        if os.name == 'nt':
-            cli = self.root / 'claude.cmd'
-            cli.write_text(f'@"{sys.executable}" -B "{HERE / "light_cli.py"}" "{self.scenario_folder}" %*\r\n',
-                           encoding='utf-8')
-        else:
-            cli = self.root / 'claude'
-            cli.write_text(f'#!/bin/sh\nexec "{sys.executable}" -B "{HERE / "light_cli.py"}" '
-                           f'"{self.scenario_folder}" "$@"\n', encoding='utf-8')
-            cli.chmod(0o755)
+        cli = light_command_file(self.root, self.scenario_folder)
         self.configure(cli={'codex': 'codex', 'claude': str(cli)},
                        search={'model': 'claude/sonnet', 'effort': 'low', 'parallel': 2})
         started = patch.object(search, 'start', side_effect=inline)
@@ -1243,8 +1233,7 @@ class WaitingTests(SearchCase):
         self.configure(search={'model': 'claude/sonnet', 'effort': 'low', 'parallel': 2})
         self.unpublished()
         # Every light session waits for the file `go`, so that the test sees how many run beside each other
-        # without depending on how fast a process starts on the machine. (A first form of this test let each
-        # stand-in run for half a second; on a loaded machine no two of them overlapped and it failed.)
+        # without depending on how fast a process starts on the machine.
         self.script([{'hold': 'go', 'answer': NOTHING}])
         commands = [(self.searcher(), '--file', self.request(f'Request {number}.', f'request-{number}.md')) for number in range(3)]
         for arguments in commands:
@@ -1781,8 +1770,8 @@ END LEVEL
 
     def test_what_cannot_be_tested_is_refused_in_plain_words(self):
         session, output = self.peer()
-        def refused(said, main=canon_tool_main, arguments=None):
-            code, text = self.command(*(arguments or ('descent-test', session)), main=main)
+        def refused(said, arguments=None):
+            code, text = self.command(*(arguments or ('descent-test', session)), main=canon_tool_main)
             self.assertEqual(code, 1, text)
             self.assertIn(said, json.loads(text)['error'])
 

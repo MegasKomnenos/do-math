@@ -15,7 +15,7 @@ from canon import (EXTRACT_MODULE, EXTRACTION, Canon, CanonError, apply_lean, ap
                    build_outcome, candidate_records, check_applied, check_definition_modules, check_written_bases,
                    copy_tree, declaration_text, definition_modules, drop_modules,
                    empty_index, history_entry, library_modules, load_change, module_file, name_path, parse_record,
-                   read_index,
+                   read_approaches, read_index,
                    read_record, record_file, remove_derived, required_pairs, retire_approaches, sha256_text, start_build,
                    statement_differences, sync_tree, update_index, wait_build, with_importers)
 from check import CANDIDATE_CHANGED, IDENTIFIER, PREPARED, check_session, regular_tree, taken_question_ids, tree_hashes
@@ -1119,8 +1119,10 @@ class Runner:
             self.save()
         return True
 
-    def keep_replaced_proofs(self, publication):
+    def keep_replaced_proofs(self, publication, index):
         """Leave in the history the Lean text of every proof this publication takes out of the source.
+
+        `index` is the staged index as publish read it, or None for a publication that staged none.
 
         It runs before the new sources are installed. A repeat after a crash finds the entry already
         written, sources that no longer match the old index, or sources and an index that are already
@@ -1128,9 +1130,9 @@ class Runner:
         event, applied = publication['event'], publication['applied']
         canon = Canon(self.instance)
         stage = self.instance / 'runner' / ('stage-' + event['id'])
-        if not (stage / 'index.json').exists() or not (stage / 'lean').exists():
+        if index is None or not (stage / 'lean').exists():
             return
-        old, new = canon.load_index()['entries'], read_index(stage / 'index.json')['entries']
+        old, new = canon.load_index()['entries'], index['entries']
         for name in applied['replaced'] + [item['into'] for item in applied['retired']]:
             if name not in old or name not in new:
                 continue
@@ -1262,18 +1264,21 @@ class Runner:
         event_path = self.instance / 'knowledge/events' / (event['id'] + '.json')
         if not event_path.exists():
             write_json(event_path, event)
+        # The canon's index as this pass leaves it in place, where the pass holds it: the replay below takes it
+        # and does not read the file once more. None where the pass has not read it.
+        current = None
         if not publication.get('installed'):
             if applied is not None:
                 candidate = self.publication_candidate(publication)
                 change = load_change(candidate)
-                self.keep_replaced_proofs(publication)
-                assessment = (read_json(self.session_dir(sid) / 'output/assessment.json') if kind == 'change' else None)
                 staged_index = self.instance / 'runner' / ('stage-' + event['id']) / 'index.json'
                 # Read as an index of any version: a publication that an earlier version of this code carried
                 # past its checks is installed by this one in the present form.
                 index = read_index(staged_index) if staged_index.exists() else None
+                self.keep_replaced_proofs(publication, index)
+                assessment = (read_json(self.session_dir(sid) / 'output/assessment.json') if kind == 'change' else None)
                 # The index this publication leaves: the staged one, or the canon's own when no Lean source changed.
-                after = index if index is not None else canon.load_index()
+                after = current = index if index is not None else canon.load_index()
                 carried = apply_written(canon, candidate, change, applied, event['sequence'], event['id'],
                                         assessment['contribution'] if assessment else None,
                                         lambda qid: canonical_question(self.model, qid), after)
@@ -1322,7 +1327,7 @@ class Runner:
         staged = self.instance / 'runner' / ('stage-' + event['id'])
         if staged.exists():
             remove_tree(staged)
-        self.model = replay(self.instance)
+        self.model = replay(self.instance, current)
         # When a statement has an accepted proof, under any of its declarations, the approaches tried on it
         # go to its history. Any publication can bring that about: a change that adds or replaces the proof,
         # a change that writes an entry on a statement whose proof is already accepted, the entry that
@@ -1332,14 +1337,26 @@ class Runner:
         # entries have moved. A runner that ended between the move and that writing left the summary listing
         # entries that are gone, and the repeat moves nothing, so the summary is written again as well when
         # it still lists entries on such a statement.
-        stale = False
+        stale = set()
         for name, element in self.model['elements'].items():
             if element['standing'] == 'accepted':
                 for target in {name, element['statement_of']}:
-                    stale = (retire_approaches(canon, target, event['sequence'])
-                             or bool(self.model['elements'][target]['approaches']) or stale)
+                    if (retire_approaches(canon, target, event['sequence'])
+                            or self.model['elements'][target]['approaches']):
+                        stale.add(target)
         if stale:
-            write_json(canon.root / 'records.json', record_summary(self.instance, canon.load_index()))
+            # Since the summary in place was gathered, only the entries of these statements have left their
+            # folders: a publication is all that writes a record or an entry, and none has written one since.
+            # So each of them is given the entries its folder holds now, as record_summary gives them, and no
+            # record is read again. An instance without the file has its summary gathered whole.
+            summary_file = canon.root / 'records.json'
+            if summary_file.exists():
+                summary = read_json(summary_file)
+                for target in stale & set(summary):
+                    summary[target]['approaches'] = sorted(read_approaches(canon, target))
+            else:
+                summary = record_summary(self.instance, canon.load_index())
+            write_json(summary_file, summary)
             self.model = replay(self.instance)
         self.attempt_dispatch_ready()
         render(self.instance, self.model, board(self.instance, self.state, self.model),
@@ -1914,7 +1931,10 @@ class Runner:
         else:
             self.schedule()
         remaining = any(j['status'] in ('pending', 'running') for j in self.state['jobs'].values())
-        finished = self.state['complete'] and not self.active() and not remaining
+        # A request of the operator for questions or descriptions has no job and no session. Collected while
+        # another publication was under way, it waits in the queue, and the runner goes on until it is published.
+        waiting = bool(self.state['publication'] or self.state['publish_queue'])
+        finished = self.state['complete'] and not self.active() and not remaining and not waiting
         if self.state['finished'] != finished:
             self.state['finished'] = finished
             self.save()
@@ -2062,8 +2082,7 @@ def search_usage(instance):
     then (`read`) and adds no use. A search whose parts were not all read is gone on with by the next
     identical command, in another run with lines of its own. So `searches` and `descent_tests` count the
     different keys, each search and each test once, and the other figures are sums over all lines;
-    `without_cost` is the number of lines without a reported cost, which are light sessions. A line without
-    a key counts as a search or a test of its own.
+    `without_cost` is the number of lines without a reported cost, which are light sessions.
 
     They are no sessions of the run, so they are counted here, apart from the sessions. An instance in which
     none has run has no such file. A line that cannot be read, as one cut off when its process was ended,
@@ -2084,9 +2103,8 @@ def search_usage(instance):
         if not isinstance(entry, dict):
             continue
         kind, key = 'descent_tests' if entry.get('kind') == 'descent-test' else 'searches', entry.get('key')
-        if not isinstance(key, str) or (kind, key) not in counted:
+        if (kind, key) not in counted:
             total[kind] += 1
-        if isinstance(key, str):
             counted.add((kind, key))
         if type(entry.get('light_sessions')) is int:
             total['light_sessions'] += entry['light_sessions']
@@ -2233,7 +2251,8 @@ def main(argv=None):
             result['input'] = str(path)
         elif args.command == 'render':
             with InstanceLock(instance / 'runner/lock'):
-                render(instance, replay(instance), board(instance), lease_table(instance))
+                state, model = read_json(instance / 'runner/state.json'), replay(instance)
+                render(instance, model, board(instance, state, model), lease_table(instance, state, model))
         elif args.command == 'kill-session':
             state = read_json(instance / 'runner/state.json')
             if args.session not in state['sessions']:

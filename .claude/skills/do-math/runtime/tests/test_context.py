@@ -189,7 +189,7 @@ class ContextTests(InstanceCase):
         self.assertEqual([item['text'] for item in self.pack(later)['user_inputs']],
                          ['Write every record in English.'])
 
-    def test_every_role_receives_the_root_the_frontier_the_understanding_and_the_board_but_no_index(self):
+    def test_every_role_receives_the_root_the_frontier_the_understanding_the_folder_level_of_the_index_and_the_board(self):
         (self.instance / 'control/inputs/001.txt').write_text('Use convention K in new work.', encoding='utf-8')
         knowledge = self.instance / 'knowledge'
         frontier = (knowledge / 'frontier.md').read_text(encoding='utf-8')

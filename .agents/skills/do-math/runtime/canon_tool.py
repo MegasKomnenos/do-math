@@ -86,7 +86,7 @@ def lean_text(canon, entry):
     return found
 
 
-def view(instance, model, name, part=None, full=False, canon_index=None):
+def view(instance, model, name, part=None, full=False, loaded_index=None):
     """One element as one view: the structure Lean gave, joined by name with what its record says."""
     canon = Canon(instance)
     element = model['elements'].get(name)
@@ -94,9 +94,9 @@ def view(instance, model, name, part=None, full=False, canon_index=None):
         raise CanonError('no such element: ' + name)
     record = read_record(canon, name)
     sections = record['sections'] if record else {}
-    if canon_index is None:  # the caller read the index for the model, or it is read here
-        canon_index = canon.load_index()
-    index = canon_index['entries'][name]
+    if loaded_index is None:  # the caller read the index for the model, or it is read here
+        loaded_index = canon.load_index()
+    index = loaded_index['entries'][name]
     if part == 'source':
         return lean_text(canon, index)
     if part == 'history':
@@ -201,7 +201,7 @@ def view(instance, model, name, part=None, full=False, canon_index=None):
         for title in available:
             lines += ['', '## ' + title, '', sections[title]]
         if approaches:
-            lines += ['', view(instance, model, name, 'approaches', canon_index=canon_index)]
+            lines += ['', view(instance, model, name, 'approaches', loaded_index=loaded_index)]
     else:
         # The parts are named as --part takes them, so that a name read off this line can be given to the option.
         parts = ', '.join([title.lower() for title in available] + (['approaches'] if approaches else [])) or 'none'

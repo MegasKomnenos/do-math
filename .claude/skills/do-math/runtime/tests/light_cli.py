@@ -5,15 +5,14 @@ prompt from the file that --system-prompt-file names and the request from its st
 <scenario>/script.json what to do, and writes the stream that the Claude CLI writes in print mode.
 
 script.json is a list of rules, tried in order. A rule applies when the text of `system`, if it has one,
-occurs in the system prompt and the text of `request`, if it has one, occurs in the request; with `times`
-it applies only to the first so many calls it matches, so that a later rule answers the next. The first rule
-that applies says what the call does, by one of
+occurs in the system prompt; with `times` it applies only to the first so many calls it matches, so that a
+later rule answers the next. The first rule that applies says what the call does, by one of
     "answer": <text>      the session ends with this text as its final answer
     "refuse": <reason>    the provider or the model refuses: usage_limit, model_requires_usage_credits, model_refusal
     "exit": <code>        the CLI ends with this exit code and reports no result
     "error": <text>       the CLI ends the session with an error that is no refusal
 and it may carry "hold": <file name>, for which the call waits under the scenario folder before it does
-anything, and "seconds", for which it sleeps. A call that no rule applies to answers with an empty list of hits.
+anything. A call that no rule applies to answers with an empty list of hits.
 
 Each call leaves <scenario>/calls/<number>.json: its arguments, its working folder, the system prompt, the
 request, the rule that applied, and `beside`, the number of stand-ins that were running when it started,
@@ -50,20 +49,23 @@ def main(scenario, argv):
         records = [json.loads(path.read_text(encoding='utf-8')) for path in sorted((scenario / 'calls').glob('*.json'))]
         applied = None
         for number, rule in enumerate(json.loads((scenario / 'script.json').read_text(encoding='utf-8'))):
-            if rule.get('system', '') in system and rule.get('request', '') in request:
+            if rule.get('system', '') in system:
                 if 'times' not in rule or sum(record['rule'] == number for record in records) < rule['times']:
                     applied = number, rule
                     break
         number, rule = applied or (None, {'answer': '{"hits": [], "unpublished": []}'})
         # The record is named by the time and the process, so two calls that run side by side write two files.
-        (scenario / 'calls' / f'{time.time_ns():020d}-{os.getpid()}.json').write_text(json.dumps({
+        # It is written under another name and then given its own: a stand-in that runs beside this one and the
+        # test both read every record there is, and each then finds this record whole or not at all.
+        record = scenario / 'calls' / f'{time.time_ns():020d}-{os.getpid()}.json'
+        record.with_suffix('.part').write_text(json.dumps({
             'argv': argv, 'cwd': os.getcwd(), 'system': system, 'request': request, 'rule': number, 'beside': beside,
             'output_tokens': os.environ.get('CLAUDE_CODE_MAX_OUTPUT_TOKENS')}), encoding='utf-8')
+        record.with_suffix('.part').replace(record)
         if 'hold' in rule:
             deadline = time.time() + 60
             while not (scenario / rule['hold']).exists() and time.time() < deadline:
                 time.sleep(0.02)
-        time.sleep(rule.get('seconds', 0))
         emit({'type': 'system', 'subtype': 'init', 'tools': [], 'mcp_servers': [], 'model': 'claude-stand-in'})
         if 'exit' in rule:
             return rule['exit']

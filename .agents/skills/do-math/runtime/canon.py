@@ -1282,8 +1282,22 @@ def check_applied(old, new, change, records_by_path, existing_record, allowed_ax
               or after['lean_proof'] != before['lean_proof']):
             errors.append(f"after retiring {item['alternative']}, the proof of {item['into']} does not name what "
                           'the retired proof named; a retirement moves a proof and does not change it')
+    # The names that a module of a peer's change declares although the canon has them in another module.
+    clashing = set()
     for name in sorted(set(new['entries']) & set(old['entries'])):
         before, after = old['entries'][name], new['entries'][name]
+        if not organizer and before['module'] != after['module']:
+            # A peer's change moves no declaration, so the name is declared a second time, in a module the change
+            # adds: another publication brought the name in after this candidate was prepared. Lean compiles such
+            # a module as long as it does not import the other one, and the rows of its extraction then give the
+            # name to the new module (update_index). Published, the canon would hold two declarations of the
+            # name, and no later module could import both modules.
+            clashing.add(name)
+            errors.append(f"{name} is declared in {after['module']}, and the canon already has a declaration of that "
+                          f"name in {before['module']}; a name is declared once. Where the two state the same, use "
+                          'the declaration the canon has and leave yours out; where yours states something else, '
+                          'give it another name')
+            continue
         if before['statement_hash'] != after['statement_hash'] or before['kind'] != after['kind']:
             if before['kind'] == after['kind'] and before['source_sha'] == after['source_sha']:
                 # The text is the one the canon has, and Lean turns it into another term now: the change
@@ -1378,7 +1392,9 @@ def check_applied(old, new, change, records_by_path, existing_record, allowed_ax
             elif not new.get('pairs', {}).get(f'{kind}|{name}|{target}'):
                 errors.append(f'{name}: Lean did not confirm that its statement is '
                               + ('the statement of ' if kind == 'same' else 'the negation of the statement of ') + target)
-        current = existing_record(name) if name in old['entries'] and name not in replaced else None
+        # The record of a clashing name belongs to the candidate's own declaration, which is refused above.
+        current = (existing_record(name) if name in old['entries'] and name not in replaced and name not in clashing
+                   else None)
         if current and name not in moved.values():
             # Whether an element has a written proof, and what it proves or refutes, decide its standing.
             # Review judges the elements a candidate adds and the proofs it replaces, so a record may

@@ -159,7 +159,7 @@ class IndexCase(InstanceCase):
                                                       'replace': [], 'questions': [], 'resolutions': [], **manifest})
         return Path(folder)
 
-    def receipt(self, output, *results, work=None):
+    def receipt(self, output, *results):
         """descriptions/tests.json as the command descent-test writes it, with the folder of the test it names
         as that command's work leaves it (search.submit, search.descent_work). A result is (kind, name,
         purpose, outcome): True for a test that passed, False for one that failed, 'unavailable' for a reader
@@ -174,7 +174,7 @@ class IndexCase(InstanceCase):
                        {'opened': [name] if outcome else ['Small.Root'], 'passed': bool(outcome)})
             rows.append(row)
         tests = {'reader': {'model': 'claude/sonnet', 'effort': 'low'}, 'revision': 0, 'results': rows}
-        work = work or 't-' + uid('w')
+        work = 't-' + uid('w')
         folder = self.instance / 'runner/search' / work
         folder.mkdir(parents=True, exist_ok=True)
         write_json(folder / 'request.json', {'kind': 'descent-test', 'key': work, 'caller': output.parent.name})
@@ -187,33 +187,22 @@ class IndexCase(InstanceCase):
         code, text = self.command_line('prepare', session, '--timeout', self.patience)
         return code, json.loads(text)
 
-    def organizer(self, sid, files, marker=True, **manifest):
+    def organizer(self, sid, files):
         """The session folder of an organizer whose output holds a change with the given files."""
         engine = Runner(self.instance, self.skill)
         batch = [cid for cid in engine.model['changes'] if cid not in engine.model['organized']]
-        session = self.session_folder(sid, 'organizer', marker, {'batch': batch, 'batch_frozen': True})
-        self.fill(session / 'output', files, title='Descriptions', description='What the folders hold.', **manifest)
+        session = self.session_folder(sid, 'organizer', task={'batch': batch, 'batch_frozen': True})
+        self.fill(session / 'output', files, title='Descriptions', description='What the folders hold.')
         write_json(session / 'output/organization.json', {'batch': batch})
         return session
 
-    def publish_organizer(self, session, engine=None):
-        """Publish the output of an organizer as the runner does: the transport check, the queue, the publication.
-        A change that has not been prepared is prepared first, by the command."""
+    def publish_organizer(self, session):
+        """Publish the output of an organizer as the runner does: the transport check, the queue, the publication
+        (InstanceCase.publish_organization). A change that has not been prepared is prepared first, by the command."""
         if not (session / 'output/prepared.json').exists():
             code, printed = self.prepare_command(session)
             self.assertEqual(code, 0, printed)
-        engine = engine or Runner(self.instance, self.skill)
-        sid, key = session.name, uid('j')
-        self.assertEqual(check_session(session), [])
-        engine.state['jobs'][key] = {'id': key, 'role': 'organizer', 'pipeline': None, 'status': 'running',
-                                     'session': sid, 'retries': 0, 'not_before': 0,
-                                     'task': read_json(session / 'input.json')['task']}
-        engine.state['sessions'][sid] = session_record(sid, 'organizer', key, 'publishing', model='codex/test', effort='low')
-        engine.state['publish_queue'].append({'session': sid, 'job': key, 'kind': 'organization'})
-        engine.save()
-        self.drain(engine)
-        self.assertEqual(engine.state['jobs'][key]['status'], 'done', engine.state['jobs'][key].get('last_error'))
-        return engine.state['jobs'][key]['record'], engine
+        return self.publish_organization(session)
 
     def exclude(self, output, sid, **assessed):
         """Have a review exclude the candidate that a peer's output folder holds, as the runner does it when
@@ -415,29 +404,18 @@ class PeerDescriptionTests(IndexCase):
             'the line of the module Small.Step has taken the blind descent test on 0 different purposes with the '
             'text it has now and needs at least 1; give it a purpose in descriptions/purposes.json, each as '
             '{"target": "Small.Step", "purpose": "..."}, and run the canon command descent-test'])
-        # A receipt that no test produced: written by hand, it names no test, or a test that is not there, or the
-        # test of another session, or it holds other results than the test it names.
+        # A receipt that no test produced: written by hand, it names a test that is not there, or a path in the
+        # place of a test. A receipt that names no test, the receipt of another session and results that are not
+        # those of the test it names are refused on receipts that the command wrote (DescentTests in test_search.py).
         passed = {'target': 'Small.Step', 'kind': 'module', 'text_sha': canon_index.text_sha(STEP_LINE),
                   'level': 'Small', 'purpose': PURPOSE, 'opened': ['Small.Step'], 'passed': True}
         refusal = ('descriptions/tests.json is not the receipt of a blind descent test of this session: {}. The canon '
                    'command descent-test takes the test and writes the file; run it, and then prepare again')
-        write_json(output / 'descriptions/tests.json', {'reader': {}, 'revision': 0, 'results': [passed]})
-        self.assertEqual(self.prepare_command(peer)[1]['errors'], [refusal.format('it names no test that was taken')])
         write_json(output / 'descriptions/tests.json', {'results': [passed], 'work': 't-none'})
         self.assertEqual(self.prepare_command(peer)[1]['errors'],
                          [refusal.format('the test it names, t-none, has no result in this instance')])
         write_json(output / 'descriptions/tests.json', {'results': [passed], 'work': '../search/t-none'})
         self.assertEqual(self.prepare_command(peer)[1]['errors'], [refusal.format('it names no test that was taken')])
-        other = self.session_folder('sother', 'peer')
-        self.fill(other / 'output', {'descriptions/modules/Small/Step.md': STEP_LINE})
-        work = self.receipt(other / 'output', ('module', 'Small.Step', PURPOSE, True))
-        write_json(output / 'descriptions/tests.json', read_json(other / 'output/descriptions/tests.json'))
-        self.assertEqual(self.prepare_command(peer)[1]['errors'],
-                         [refusal.format(f'the test it names, {work}, was not taken for this session')])
-        work = self.receipt(output, ('module', 'Small.Step', PURPOSE, False))
-        write_json(output / 'descriptions/tests.json', {'results': [passed], 'work': work})
-        self.assertEqual(self.prepare_command(peer)[1]['errors'],
-                         [refusal.format(f'its results are not those of the test it names, {work}')])
         # A test that failed: the reader opened something else.
         self.receipt(output, ('module', 'Small.Step', PURPOSE, False))
         code, printed = self.prepare_command(peer)
@@ -604,14 +582,14 @@ FOLDER_PURPOSES = ('a base case of the sum', 'the value of the sum at two terms'
 class OrganizerDescriptionTests(IndexCase):
     """An organizer writes the descriptions of folders and the lines that are missing, in a change of its own."""
 
-    def described(self, sid='sorganizer', text=SUMS_TEXT, lines=None, outcome=True):
+    def described(self, sid='sorganizer', text=SUMS_TEXT, lines=None):
         """The session of an organizer whose change holds the description of Small.Sums and some lines, each tested."""
         lines = {'Small.Sums.Zero': ZERO_LINE} if lines is None else lines
         files = {'descriptions/folders/Small/Sums.md': text,
                  **{'descriptions/modules/' + name.replace('.', '/') + '.md': line for name, line in lines.items()}}
         session = self.organizer(sid, files)
-        self.receipt(session / 'output', *(('folder', 'Small.Sums', purpose, outcome) for purpose in FOLDER_PURPOSES),
-                     *(('module', name, 'what this module holds', outcome) for name in lines))
+        self.receipt(session / 'output', *(('folder', 'Small.Sums', purpose, True) for purpose in FOLDER_PURPOSES),
+                     *(('module', name, 'what this module holds', True) for name in lines))
         return session
 
     def test_a_change_that_holds_descriptions_alone_is_published_without_a_build(self):
@@ -889,26 +867,6 @@ class OrganizerDescriptionTests(IndexCase):
                       '  - Small.Sums.Four · revision 3 · 1 element — The sum of the first four odd numbers.\n\n'
                       'Descriptions published without',
                       self.command_line('index', self.reader(), '--due')[1])
-
-    def test_a_summary_that_does_not_say_which_publication_carried_a_description_lists_no_less(self):
-        # A summary gathered before it kept `published`: the description counts as carried at its revision,
-        # so a module that came after that revision is listed, as it was.
-        self.filed()
-        self.publish_organizer(self.described())
-        path = self.instance / 'canon/descriptions.json'
-        summary = read_json(path)
-        for key in ('modules', 'folders'):
-            for entry in summary[key].values():
-                del entry['published']
-        summary['folders']['Small.Sums']['revision'] = 0
-        write_json(path, summary)
-        self.assertIn(f'{self.BEHIND} (1)\n\n- Small.Sums · described at revision 0 · 2 modules since\n',
-                      self.command_line('index', self.reader(), '--due')[1])
-        # The next publication keeps such an entry with its revision as the publication that carried it.
-        gathered = canon_index.gather(self.instance, Canon(self.instance).load_index(), 9,
-                                      {'modules': {}, 'folders': {}}, {})
-        self.assertEqual((gathered['folders']['Small.Sums']['revision'], gathered['folders']['Small.Sums']['published']),
-                         (0, 0))
 
     def test_a_description_written_before_a_module_came_and_published_after_it_shows_its_folder_as_behind(self):
         self.filed()
@@ -1591,11 +1549,9 @@ class ReportTests(IndexCase):
         engine.keep_reports('excluded', 'sexcluding', job)
         self.assertEqual(len(kept.read_text(encoding='utf-8').splitlines()), 4)
         self.assertIn(both, self.due())
-        # A line that its process did not finish writing is passed over, and a line without `origin` is one of
-        # an excluded candidate: the same report of the same review, listed once.
+        # A line that its process did not finish writing is passed over.
         with kept.open('ab') as stream:
-            stream.write(json.dumps({'at': 2.0, 'sequence': 2, 'by': 'peer', 'review': 'sexcluding', **MINE}).encode('utf-8')
-                         + b'\n{"at": 3.0, "sequence": 2, "by": "pe')
+            stream.write(b'{"at": 3.0, "sequence": 2, "by": "pe')
         self.assertIn(both, self.due())
         # An organizer prepares the description of Small.Sums at the revision at which the report was kept.
         # `prepare` names the report and says that this preparation does not answer it.
@@ -1642,6 +1598,28 @@ class ReportTests(IndexCase):
         self.assertIsNone(engine.state['last_error'])
         self.assertFalse(kept.exists())
         self.assertIn(f'{self.TITLE} (0)\n', self.due())
+
+    def test_the_lines_of_the_kept_reports_are_sent_to_the_disk_when_they_are_kept(self):
+        # The save that closes the review goes through to the disk, and after it nothing keeps the reports of
+        # that review again. Lines that the system still held in memory when the machine lost power would be
+        # missing under a state that says the review is closed. What reaches the disk is seen at the system
+        # call that sends it there: while the reports are kept, the file is sent once, with its lines in it.
+        self.filed()
+        kept = self.instance / 'runner/index-reports.jsonl'
+        sent, fsync, real = [], os.fsync, Runner.keep_reports
+
+        def flush(descriptor):
+            sent.append(os.fstat(descriptor).st_size)
+            return fsync(descriptor)
+
+        def keeping(engine, *arguments, **options):
+            with patch.object(os, 'fsync', side_effect=flush):
+                return real(engine, *arguments, **options)
+
+        with patch.object(Runner, 'keep_reports', autospec=True, side_effect=keeping):
+            engine, _ = self.exclude(self.reporting(), 'sexcluding', index_reports=[THEIRS])
+        self.assertIsNone(engine.state['last_error'])
+        self.assertEqual(sent, [kept.stat().st_size])
 
     def test_a_kept_line_cut_inside_a_character_is_passed_over_and_the_lines_appended_after_it_are_listed(self):
         self.filed()
@@ -1888,14 +1866,11 @@ class SettingsUsageAndContextTests(IndexCase):
                  {'at': 2.0, 'kind': 'descent-test', 'key': 't-a', 'session': 's2', **said, 'light_sessions': 1,
                   'tokens': {'inputTokens': 4, 'outputTokens': 7}, 'cost_usd': None, 'seconds': 6},
                  {'at': 2.1, 'kind': 'descent-test', 'key': 's-a', 'session': 's2', **said, 'light_sessions': 1,
-                  'tokens': {}, 'cost_usd': 0.5, 'seconds': 0},
-                 # A line without a key is a search of its own.
-                 {'at': 2.2, 'kind': 'search', 'session': 's4', **said, 'light_sessions': 2, 'tokens': {}, 'cost_usd': 0.5,
-                  'seconds': 0}]
+                  'tokens': {}, 'cost_usd': 0.5, 'seconds': 0}]
         # A line that its process did not finish writing is left out.
         ledger.write_text('\n'.join(json.dumps(line) for line in lines) + '\n{"at": 3.0, "kind": "sea', encoding='utf-8')
         self.assertEqual(status(self.instance)['usage']['search'], {
-            'searches': 3, 'descent_tests': 2, 'light_sessions': 8, 'cost_usd': 3.0, 'without_cost': 1,
+            'searches': 2, 'descent_tests': 2, 'light_sessions': 6, 'cost_usd': 2.5, 'without_cost': 1,
             'seconds': 52.5, 'tokens': {'inputTokens': 18, 'cacheReadInputTokens': 900, 'outputTokens': 7}})
 
     def test_a_session_launched_before_the_view_was_rendered_is_told_how_to_print_the_folder_level(self):

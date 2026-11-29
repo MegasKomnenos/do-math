@@ -202,39 +202,7 @@ Modules directly under Tri (2)
 
 The first line gives the revision, which is the number of the latest publication, the number of folders at this level, and the numbers of modules and of elements in the whole canon. Under the name of a folder stand its counts, the modules and the elements beneath it at any depth, and then its description, each paragraph on one line. A module shows its number of elements and its line. A folder without a description and a module without a line say so in the place of the text.
 
-`index <folder>` prints one folder: the description as it was written, and then the folders and the modules directly inside it in the same form.
-
-```text
-Tri.Bounds · folder · 5 modules · 19 elements
-
-Bounds on the triangular numbers and on sums of them: upper and lower estimates, each with the range of n on which it holds.
-
-A session that needs to compare a triangular number with a square or with a neighbouring one finds the comparison here.
-
-Folders (1)
-
-- Tri.Bounds.Upper · 2 modules · 7 elements
-  Upper bounds for the triangular numbers by squares and by powers of two.
-
-Modules (3)
-
-- Tri.Bounds.Gap · 2 elements — The difference of two consecutive triangular numbers, and its comparison with n.
-- Tri.Bounds.Lower · 5 elements — (no line yet)
-- Tri.Bounds.Squares · 5 elements — Triangular numbers between consecutive squares: which squares a triangular number lies between.
-
-1 folder and 3 modules at this level.
-```
-
-`index <module>` prints one module: its line, and each of its elements in the one-line form shown at the head of this section.
-
-```text
-Tri.Bounds.Gap · module · 2 elements
-The difference of two consecutive triangular numbers, and its comparison with n.
-
-Tri.gap_eq · theorem · step · accepted — The (n + 1)-th triangular number exceeds the n-th by n + 1.
-Tri.gap_le · theorem · unit · no proof — The difference of two consecutive triangular numbers is at most twice the smaller index plus one.
-2 elements.
-```
+`index <folder>` prints one folder: its name with its counts, the description as it was written, and then the folders and the modules directly inside it in the same form. `index <module>` prints one module: its name with its number of elements, its line, and each of its elements in the one-line form shown at the head of this section.
 
 The name of the library, given to `index`, prints the folder level. A name that is neither a folder nor a module, the name of an element included, is an error.
 
@@ -246,7 +214,7 @@ The name of the library, given to `index`, prints the folder level. A name that 
 | `Folders without a description` | Each folder, at any depth, that has no description, with its counts. |
 | `Folders that received modules after their description was last written or confirmed` | Each folder whose description is older than a module beneath it, at any depth: the revision the description was written or confirmed against, and each module that came to the folder after it, with the revision at which it came and its line. A module that a rearrangement moved into the folder counts as having come then. A module that was published by the same change as the description does not count, since that description was written for the folder with the module in it. |
 | `Descriptions published without a blind descent test` | Each line or description that was published while the reader of the test could not be had, with its revision. |
-| `Reports that a description did not lead a session to an element, each listed until its description is written or confirmed against a revision of the canon that showed the report` | Each report that a peer entered with its candidate or a review in its assessment, about a folder or a module the canon has, on three lines. The first line says where the report came from, which is a published change, a candidate that its review excluded, or a candidate that its review accepted and whose publication failed; the revision of the report, which is that of its change or, for a candidate that was not published, the one the canon had when the runner kept the report; who entered it; the description and the element. The second line gives the purpose. The third says from which revision on a description answers the report and which revision the description has now. A report stays on the list until the description it names is written or confirmed against a revision of the canon that showed the report. The revision a description is written or confirmed against is the one the canon had when the change that carries it was last prepared, or the one the operator named for descriptions the operator published; when the description was published plays no part. The report of a published change is shown by the canon from the revision of that change on. A report kept from a candidate that was not published is shown for certain only by a later revision than its own, because keeping it publishes nothing, and a description prepared at the same revision may have been prepared before the report was kept. Where the name is both a module and a folder, the report stays until both of its descriptions have reached the revision. |
+| `Reports that a description did not lead a session to an element, each listed until its description is written or confirmed against a revision of the canon that showed the report` | Each report that a peer entered with its candidate or a review in its assessment, about a folder or a module the canon has, on three lines. The first line says where the report came from, which is a published change, a candidate that its review excluded, or a candidate that its review accepted and whose publication failed; the revision of the report, which is that of its change or, for a candidate that was not published, the one the canon had when the runner kept the report; who entered it; the description and the element. The second line gives the purpose. The third says from which revision on a description answers the report and which revision the description has now. |
 | `Folders whose description ends in a Boundary paragraph` | Each folder whose description says that the folder does not follow a natural boundary, with that paragraph. |
 
 ## Searching the canon by meaning
@@ -347,13 +315,9 @@ and exits with code 124. Give the same command again to come back for the answer
 
 ### What a search costs
 
-Every part of a search is read by a model in full, and the number of parts follows the size of the scope. In one research, on a canon of about 6,300 elements in 1,600 modules, a search of the whole canon, the unpublished work included, read about 1.4 million tokens through about 17 light sessions, and its answer came in two to three minutes, in the slowest case after about five.
-
-What that reading costs depends on whether its text was read shortly before. For an hour after a light session has read a text, the provider keeps it in a cache and reads it from there at a tenth of the price. The text of a part does not depend on the request, and the index is cut into parts along the folders directly under the library, so a publication changes the parts that hold the folders it touched and leaves the others as they were. A search of the whole canon that follows another within the hour, whichever session gave the first, therefore pays the full price only for the parts that changed in between. In that research about nine of every ten tokens the searches read came from the cache. A search of the whole canon typically cost about 0.4 dollars, and half of them cost between 0.34 and 0.64 dollars. The dearest, which found most of the index outside the cache, cost about 5 dollars, and the 55 searches of the first eight hours cost about 32 dollars together. A session of that research typically cost about 40 dollars. The tokens and the cost of a search are counted in the usage of the run.
+The common introduction gives the account of what a search costs under "Reading the canon". In the research in which it was measured, a search of the whole canon answered in two to three minutes, in the slowest case after about five, and typically cost about 0.4 dollars, where a session cost about 40; half of those searches cost between 0.34 and 0.64 dollars. The text of a part does not depend on the request, and the index is cut into parts along the folders directly under the library, so a publication changes the parts that hold the folders it touched and leaves the others as they were; in that research about nine of every ten tokens the searches read came from the cache. The number of parts follows the size of the scope, and a search narrowed with `--folder` takes one light session where the named folders fit into one part.
 
 The answer is printed into your conversation. In that research half of the answers were shorter than about 8,000 tokens, a hundredth of the 800,000 at which the runner tells a session that its conversation is nearly full, and the longest came to about 20,000. An answer that you write to a file can be read in parts.
-
-A search narrowed with `--folder` reads the named folders alone: one light session where they fit into one part, and no part of the unpublished work. In that research it answered in under half a minute and cost about half as much as a search of the whole canon. It leaves the rest of the canon and all unpublished work unread, as its `Not read:` list says. The folder level of the index is in your starting context, so you can name the folders in which the matter would be filed when an answer for those folders alone serves you.
 
 ## Occasions for reading
 

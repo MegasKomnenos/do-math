@@ -35,7 +35,7 @@ FRONTIER = '''\
 
 
 class ViewTests(ScenarioCase):
-    """knowledge.render: frontier.md, index.md, board.md and state.json."""
+    """knowledge.render: frontier.md, folders.md, index.md, board.md and state.json."""
 
     def view(self, name):
         return (self.instance / 'knowledge' / name).read_text(encoding='utf-8')
@@ -43,7 +43,7 @@ class ViewTests(ScenarioCase):
     def stamps(self):
         """The identity of each rendered file; one that was written again, even with the same content, has another."""
         return {name: file_stamp(self.instance / 'knowledge' / name)
-                for name in ('frontier.md', 'index.md', 'board.md', 'state.json')}
+                for name in ('frontier.md', 'folders.md', 'index.md', 'board.md', 'state.json')}
 
     def rewritten(self, before):
         """The rendered files written since the stamps `before` were taken, in the order render writes them."""

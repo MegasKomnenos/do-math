@@ -1111,13 +1111,17 @@ class ArchiveTests(FinalizeCase):
         self.assertEqual([(row['kind'], row['title'], row['elements'], row['record']) for row in open_],
                          [('approach', 'Cases on n', ['Small.sq_step'], 'canon/approaches/Small/sq_step/by-cases.md')])
         # A change says which questions it resolves, and review judges each resolution. One that review did not
-        # accept resolved nothing, so the line of the change does not name its question.
+        # accept resolved nothing, so the line of the change does not name its question. A finding of the same
+        # review can reopen a question that was resolved before, and the line names that question.
         judged = package.ledger({name: json.dumps(value).encode('utf-8') for name, value in {
             'knowledge/events/1.json': {'sequence': 1, 'kind': 'change', 'folder': 'changes/c1'},
             'knowledge/changes/c1/change.json': {'resolutions': [{'id': 'r1', 'question': 'q1'},
                                                                  {'id': 'r2', 'question': 'q2'}]},
             'knowledge/changes/c1/assessment.json': {'resolutions': [{'proposal': 'r1', 'resolved': True},
-                                                                     {'proposal': 'r2', 'resolved': False}]},
+                                                                     {'proposal': 'r2', 'resolved': False}],
+                                                     'findings': [{'concerns': [], 'status': 'confirmed',
+                                                                   'reason': 'Its answer leaves a case out.',
+                                                                   'reopens': ['q0']}]},
             # The other three kinds of publication: a comprehensive review, an organization, questions of the operator.
             'knowledge/events/2.json': {'sequence': 2, 'kind': 'review', 'folder': 'reviews/v1'},
             'knowledge/reviews/v1/assessment.json': {'findings': [
@@ -1139,7 +1143,7 @@ class ArchiveTests(FinalizeCase):
             'knowledge/descriptions/d1/organization.json': {'batch': [], 'merge_questions': []},
             'knowledge/descriptions/d1/applied.json': {'added': [], 'replaced': [], 'records': [], 'retired': []},
         }.items()})
-        self.assertEqual(judged[0]['questions'], ['resolves q1'])
+        self.assertEqual(judged[0]['questions'], ['resolves q1', 'reopens q0'])
         # Each is a line with the kind of session it comes from, its elements, its questions and its record.
         self.assertEqual([(row['kind'], row['by'], row['title'], row['elements'], row['questions'], row['record'])
                           for row in judged[1:]],
@@ -1312,6 +1316,11 @@ class ArchiveTests(FinalizeCase):
         package.knowledge_archive(self.instance, commit, self.root / 'knowledge', 'odd', ['nobody-of-this-name'])
         members = package.archive_members(self.root / 'knowledge' / 'odd-knowledge.tar.xz')
         self.assertEqual(members['canon/questions/q0.md'], committed)
+        # Git ends with an error for a commit that the repository does not have, and writes no archive. The reader
+        # of Git's output passes that on in Git's words, where it would otherwise have read an archive of no files.
+        with self.assertRaisesRegex(canon.CanonError, '^Git: '):
+            package.export_commit(self.instance, 'f' * 40, ['canon'], self.root / 'absent')
+        self.assertFalse((self.root / 'absent').exists())
 
     def test_a_text_file_that_git_holds_with_windows_line_endings_is_read_with_line_feeds_alone(self):
         # `init` copies the operator's files into the instance as they are, and where Git converts no line ending the
@@ -1482,10 +1491,10 @@ class DocumentTests(FinalizeCase):
                   'timeline_entries', 'archive_files')
         origin = {'settles': 'It settles a question.', 'novelty': 'It is new.', 'origin': 'original', 'sources': [],
                   'related': []}
-        readme = lambda count: package.readme_text(
+        readme = lambda count, fails=(): package.readme_text(
             {**facts, **dict.fromkeys(counts, count)}, 'The result in words.', ROOT_STATEMENT, ROOT_STATEMENT,
             'An outline.', 'How it was obtained.', 'What the check printed.', finalize.default_config(), 'CC-BY-4.0',
-            [], [], origin)
+            fails, [], origin)
         for count, sentences in (
                 (1, ('1 module, 1 line, 1 public declaration.', '(1 record)', 'The paper states 1 numbered statement.',
                      'For 1 of them the verdict is `differs`: what the paper states is still not what the declaration states.',
@@ -1497,6 +1506,10 @@ class DocumentTests(FinalizeCase):
                 self.assertIn(sentence, text)
         # Where no statement differs, the item ends with the sentence on the verdicts.
         self.assertIn('has its verdict for each.\n', readme(0))
+        # A rule of the registry that the package does not meet is the last sentence of the README, where the
+        # registry is described: the registry will not take the package as it is, and its reader is told so.
+        rule = 'Challenge.lean has 1004 lines; the registry accepts at most 1000'
+        self.assertTrue(readme(2, [rule]).endswith('the registry requires both.\n' + rule + '.\n'))
 
     def test_the_entry_goes_under_solved_problems_once(self):
         readme = self.root / 'README.md'
@@ -1914,8 +1927,7 @@ class RefusalTests(FinalizeCase):
         # canon was changed after the commit; the run reads the commit.
         valid = (self.instance / 'settings.json').read_bytes()
         write_json(self.instance / 'settings.json', {**json.loads(valid), 'no_such_setting': 1})
-        subprocess.run(['git', '-C', str(self.instance), '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-am', 'stale'],
-                       check=True, capture_output=True)
+        git(self.instance, 'commit', '-am', 'stale')
         (self.instance / 'settings.json').write_bytes(valid)
         self.configure(lean={'min_free_memory_mb': 1_000_000})
         (self.instance / 'canon' / 'lean' / 'Small' / 'Step.lean').write_text(STEP + '-- fail: changed after the commit\n',
@@ -1983,18 +1995,19 @@ class RunTests(FinalizeCase):
         config = self.config(authors=[{'name': 'A. Author', 'email': 'a@example.org', 'orcid': '0000'}],
                              human_review={'status': 'self-assessed', 'reviewers': ['R. Reader'],
                                            'notes': 'The Lean statement was read against the proposition.'})
-        # The repository is under Git, as the one that holds the skill is, with its README committed.
-        git = lambda *arguments: subprocess.run(['git', '-C', str(self.repository), '-c', 'user.name=t', '-c', 'user.email=t@t',
-                                                 *arguments], check=True, capture_output=True, text=True).stdout.strip()
-        git('init')
-        git('add', 'README.md')
-        git('commit', '-m', 'before the run')
-        head = git('rev-parse', 'HEAD')
+        # The repository is under Git, as the one that holds the skill is, with its README committed. Git is called
+        # as the runtime calls it (runtime_support.git), so that the Git configuration of this machine, which can
+        # sign every commit or run a hook on it, does not decide whether the commit below is made.
+        repo_git = functools.partial(git, self.repository)
+        repo_git('init')
+        repo_git('add', 'README.md')
+        repo_git('commit', '-m', 'before the run')
+        head = repo_git('rev-parse', 'HEAD')
         self.assertEqual(self.run_command(script(), config=config), 0, self.said)
         # The run commits nothing: the head is the commit it found, nothing is staged, and the package and the entry in
         # the README stand in the working tree alone.
-        self.assertEqual((git('rev-parse', 'HEAD'), git('diff', '--cached', '--name-only')), (head, ''))
-        self.assertEqual(git('ls-files'), 'README.md')
+        self.assertEqual((repo_git('rev-parse', 'HEAD'), repo_git('diff', '--cached', '--name-only')), (head, ''))
+        self.assertEqual(repo_git('ls-files'), 'README.md')
         # The order of the stages is the program's: each step of the library stage after the one before it.
         steps = self.steps()
         main = [step for step in steps if not step.startswith('3-')]
@@ -2577,9 +2590,12 @@ class RunTests(FinalizeCase):
         pause = threading.Event()
 
         def interrupted():
-            while not list((self.work / 'sessions').glob('*-history-write-01/cli.stdout.jsonl')):
+            # The wait has an end. Where stage 3 stops before it launches a session, no such file comes: the selection
+            # then returns, the run goes on without the interrupt, and the test fails where it expects the interrupt.
+            for _ in range(2400):
+                if list((self.work / 'sessions').glob('*-history-write-01/cli.stdout.jsonl')):
+                    raise KeyboardInterrupt
                 pause.wait(0.05)
-            raise KeyboardInterrupt
 
         with patch('finalize.Run.selection', side_effect=interrupted), self.assertRaises(KeyboardInterrupt):
             self.run_command(script(), config=self.config())

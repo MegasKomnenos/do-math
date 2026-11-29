@@ -9,6 +9,7 @@ helpers below; nothing here writes the index or the model by hand.
 import atexit
 import functools
 import io
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -180,6 +181,22 @@ def kept_copy(instance, prefix):
     return base / 'instance'
 
 
+def light_command_file(folder, scenario):
+    """The command file that the settings of a test instance name as the Claude CLI, written into `folder`.
+
+    It hands every argument on to the stand-in tests/light_cli.py, which finds its script in the folder
+    `scenario` and records its calls there, so the command line that light.py builds reaches the stand-in."""
+    if os.name == 'nt':
+        cli = Path(folder) / 'claude.cmd'
+        cli.write_text(f'@"{sys.executable}" -B "{HERE / "light_cli.py"}" "{scenario}" %*\r\n', encoding='utf-8')
+    else:
+        cli = Path(folder) / 'claude'
+        cli.write_text(f'#!/bin/sh\nexec "{sys.executable}" -B "{HERE / "light_cli.py"}" "{scenario}" "$@"\n',
+                       encoding='utf-8')
+        cli.chmod(0o755)
+    return cli
+
+
 def session_record(sid, role, job, status='running', **fields):
     """A session's entry in the runner's state, with every key that dispatch writes (Runner.dispatch).
 
@@ -279,8 +296,12 @@ class InstanceCase(unittest.TestCase):
         fresh copy of the instance as it was created, and a copy of the built instance is kept. Every
         test that asks receives the scenario in place of its instance, whatever it did before; a test
         that has not used its instance yet is given the scenario as its one copy. The settings of the
-        asking test stay in force. A build can start from another scenario by asking for that one first."""
-        key = (self.root_variant, name)
+        asking test stay in force. A build can start from another scenario by asking for that one first.
+
+        A scenario is kept under its name, the root variant and the module that defines `build`. The scenarios
+        that this file defines are shared by every module that asks for them, and two test modules that run in
+        one process and give two different states the same name each have their own."""
+        key = (build.__module__, self.root_variant, name)
         # A test works on a copy once it has asked for `instance`; until then there is none to replace.
         settings = read_json((self.instance if 'instance' in vars(self) else self.starts_from) / 'settings.json')
 
@@ -455,24 +476,30 @@ class InstanceCase(unittest.TestCase):
         return self.publish(folder, role='explore', question='q0', engine=engine)
 
     def organize(self, batch=None, merge_questions=(), engine=None):
-        """Publish an organizer's output that carries no change of its own, as the runner publishes one.
-
-        The output passes the transport check first, which the runner makes before it queues a publication."""
+        """Publish an organizer's output that carries no change of its own, as the runner publishes one."""
         engine = engine or Runner(self.instance, self.skill)
-        state = engine.state
-        sid, key = uid('s'), uid('j')
+        sid = uid('s')
         session = engine.session_dir(sid)
         output = session / 'output'
         output.mkdir(parents=True)
         if batch is None:
             batch = [cid for cid in engine.model['changes'] if cid not in engine.model['organized']]
-        task = {'batch': batch, 'batch_frozen': True}
         write_json(session / 'input.json', {'instance': str(self.instance), 'session': sid, 'role': 'organizer',
-                                            'pipeline': None, 'task': task})
+                                            'pipeline': None, 'task': {'batch': batch, 'batch_frozen': True}})
         write_json(output / 'organization.json', {'batch': batch, 'merge_questions': list(merge_questions)})
+        return self.publish_organization(session, engine)
+
+    def publish_organization(self, session, engine=None):
+        """Publish what the session folder of an organizer holds, as the runner publishes it: (the ID of the
+        publication, the runner). The job has the task that the session's input.json names.
+
+        The output passes the transport check first, which the runner makes before it queues a publication."""
+        engine = engine or Runner(self.instance, self.skill)
+        state = engine.state
+        sid, key = session.name, uid('j')
         self.assertEqual(check_session(session), [])
         state['jobs'][key] = {'id': key, 'role': 'organizer', 'pipeline': None, 'status': 'running', 'session': sid,
-                              'retries': 0, 'not_before': 0, 'task': task}
+                              'retries': 0, 'not_before': 0, 'task': read_json(session / 'input.json')['task']}
         state['sessions'][sid] = session_record(sid, 'organizer', key, 'publishing', model='codex/test', effort='low')
         state['publish_queue'].append({'session': sid, 'job': key, 'kind': 'organization'})
         engine.save()

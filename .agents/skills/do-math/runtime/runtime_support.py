@@ -148,7 +148,11 @@ def append_lines(path, data):
     or a write that the system cut short, leaves a last line without its line end, and the first line
     appended after it would stand on that line and be lost with it. So where the file is there and does
     not end in a line end, the write begins with one. The cut line is then a line by itself, which the
-    readers of such a file leave out, and every line appended is whole."""
+    readers of such a file leave out, and every line appended is whole.
+
+    The lines are on the disk when this returns. The runner keeps the reports of a review here and then
+    saves, through to the disk, the state that closes the review, after which nothing keeps them again
+    (Runner.keep_reports). After a loss of power that state must not stand there without the lines."""
     path = Path(path)
     cut = False
     try:
@@ -160,6 +164,7 @@ def append_lines(path, data):
         pass
     with path.open('ab', buffering=0) as stream:
         stream.write((b'\n' if cut else b'') + data)
+        os.fsync(stream.fileno())
 
 
 
