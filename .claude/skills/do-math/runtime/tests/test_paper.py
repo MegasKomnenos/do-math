@@ -1929,6 +1929,11 @@ class RunTests(PaperCase):
         # The run was made without TeX and typeset later, and the repair of the LaTeX changed the second lemma.
         script = self.changed_while_typesetting_later()
         self.assertEqual([c['section'] for c in self.calls('repair')], ['typeset'])
+        # The repair changed a part, so the pass that typeset the manuscript looked for the elements without a number
+        # in the text it left, and the correspondence file says where that text has them.
+        self.assertEqual(self.kinds()[-2:], [('repair', 'typeset'), *PLACED])
+        self.assertTrue(all('in_text' in item for item in read_json(self.out / 'correspondence.json')['others']
+                            if item['treatment'] != 'not_stated'))
         self.assertTrue((self.out / 'paper.pdf').is_file())
         rows = read_json(self.out / 'correspondence.json')['statements']
         self.assertEqual([r['comparison']['verdict'] for r in rows], ['same', 'same', 'not compared'])
@@ -1941,12 +1946,13 @@ class RunTests(PaperCase):
         self.assertEqual([(item['check'], [problem['label'] for problem in item['problems']]) for item in end['open']],
                          [(paper.UNCOMPARED, ['lem:square'])])
         # A caller with nobody to ask closes what is open: the statement is compared with its element, once, and
-        # nothing is left open. The repair had changed a part, so the elements without a number are looked for.
+        # nothing is left open. The pass that typeset the manuscript has looked for the elements without a number,
+        # and no part has changed since, so they are not looked for again.
         launched = len(self.calls())
         closing = good()
         closing['compare:tools'] = [{'output/comparison.json': json.dumps(SAME[2:])}]
         self.assertEqual(self.close(closing), 0)
-        self.assertEqual(self.kinds(launched), [('compare', 'tools'), *PLACED])
+        self.assertEqual(self.kinds(launched), [('compare', 'tools')])
         self.assertEqual([s['label'] for s in read_json(self.folder(self.calls('compare')[-1]) / 'statements.json')], ['lem:square'])
         rows = read_json(self.out / 'correspondence.json')['statements']
         self.assertEqual([r['comparison']['verdict'] for r in rows], ['same'] * 3)
@@ -2409,6 +2415,14 @@ class BriefTests(PaperCase):
                       '`Small.sq_step`.', digest)
         self.assertIn('At this revision this proof is correct, held back, unsettled, and formal.',
                       paper.record_files(self.found)['elements/Small.sq_step.md'])
+
+    def test_a_numbered_statement_without_a_short_name_is_listed_in_a_brief_by_its_whole_description(self):
+        # A record describes its element in one or two lines, completely enough that a session recognises it.
+        described = ('The square of the successor of a natural number is the square of the number plus the odd number '
+                     'that follows twice the number: the step from one square to the next in the induction.')
+        lemma = next(element for element in self.found['elements'] if element['name'] == 'Small.sq_step')
+        lemma.update(short='', description=described)
+        self.assertIn(f'- lemma `lem:square` · section `tools` · {described} · `Small.sq_step`', self.brief('intro')[0])
 
     def test_a_section_has_its_own_elements_in_full_and_the_others_by_their_statements(self):
         layout = self.layout
@@ -3100,7 +3114,11 @@ class OpenFindingsTests(PaperCase):
     option still acts on such findings, and after a pass it compares the running text of the sections that the
     pass changed."""
 
-    DIFFERENCE = 'The manuscript has k^2 + 2k = (k + 1)^2.'
+    # The difference is longer than a line of a terminal: the list of the open findings gives it whole.
+    DIFFERENCE = ('The manuscript has k^2 + 2k = (k + 1)^2. The element has k^2 + (2k + 1) = (k + 1)^2, so the statement '
+                  'of the manuscript fails at every natural number k: its left-hand side is smaller by one than its '
+                  'right-hand side. The term 1 was lost when the second summand was written without its parentheses, '
+                  'and the proof below the statement still expands the square with that term.')
     OFF = TOOLS.replace('k^2 + (2k + 1)', 'k^2 + 2k')  # the section `tools` with a statement that differs from its element
     # What the reader of the run finds in the section `proof`. A session writes what it likes, and this finding
     # holds a character that ASCII lacks.
@@ -3249,7 +3267,7 @@ class OpenFindingsTests(PaperCase):
         late = 'The manuscript has the identity for positive $k$ only.'
         script['compare:tools'] = [{'output/comparison.json': json.dumps([{**SAME[2], 'verdict': 'differs', 'difference': late}])}]
         self.assertEqual(self.run_paper(script, open_findings='1'), 2)
-        self.assertEqual(self.kinds(launched), [('compare', 'tools'), *PLACED])
+        self.assertEqual(self.kinds(launched), [('compare', 'tools')])
         self.assertEqual(self.events('end')[-1]['open'], [{
             'check': paper.COMPARISON, 'after_repairs': 0,
             'problems': [{'label': 'lem:square', 'difference': late, 'open_because': paper.DIFFERS_LATE}]}])

@@ -5,6 +5,7 @@ together with review's judgment that it settles what the question asks. Question
 problem as a whole: it is resolved by the root's formal settlement and by nothing else."""
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -1616,6 +1617,34 @@ class QuestionDispatchTests(QuestionCase):
         self.assertEqual(jobs[0]['status'], 'running')
         self.assertEqual(jobs[0]['task']['question'], 'q0')
         self.assertFalse(runner.state['explore_requested'])
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows sharing semantics')
+    def test_a_busy_coordination_lock_leaves_the_runner_running_when_windows_first_refuses_the_new_session_folder(self):
+        # The folder of the session that is not launched is removed with the runtime's retry (remove_tree).
+        # Windows refuses to remove a folder that another program holds for a moment, and that refusal is not
+        # to end the runner where the busy lock did not. The first removal of a folder is refused here once,
+        # with the code Windows gives for a folder in use, and the removal made again goes through.
+        runner = self.runner()
+        runner.settings['max_sessions'] = 1
+        runner.state['explore_requested'] = True
+        remove, refused = os.rmdir, []
+
+        def held_once(path, *args, **kwargs):
+            if not refused:
+                refused.append(path)
+                error = PermissionError(13, 'The process cannot access the file because it is being used by '
+                                            'another process')
+                error.winerror = 32
+                raise error
+            return remove(path, *args, **kwargs)
+
+        with claims_lock(self.instance), patch('coordination.CLAIM_LOCK_SECONDS', 0), \
+                patch('os.rmdir', side_effect=held_once), patch('runner.subprocess.Popen') as host:
+            host.return_value.pid = runner.identity['pid']
+            runner.schedule()
+        self.assertEqual(len(refused), 1)
+        self.assertEqual(list((self.instance / 'sessions').iterdir()), [])
+        self.assertEqual([j['status'] for j in runner.state['jobs'].values() if j['role'] == 'explore'], ['pending'])
 
 
 if __name__ == '__main__':

@@ -524,7 +524,7 @@ class Run:
                 canon.copy_tree(stage, keep)
         finally:
             remove_tree(stage.parent)
-        self.sessions.event('check', check='library ' + label, problems=[p[:2000] for p in problems])
+        self.sessions.event('check', check='library ' + label, problems=problems)
         return problems, index
 
     def build(self, stage, extract, records, modules, onto):
@@ -1117,7 +1117,7 @@ class Run:
                 if found:
                     discarded.append(pid)
                     self.decide(what, f'The part {pid} was discarded: the library does not pass its check with it '
-                                'added. ' + found[0][:600])
+                                'added. ' + '; '.join(found))
                 else:
                     merged.append(pid)
                     replace.update(files)
@@ -1998,14 +1998,14 @@ class Run:
         def built(compared):
             """Lake on the staged project: the build, then the statements of Challenge.lean; returns what failed."""
             code, out, err = package.lake_run(lake, stage, 'build', env=environment)
-            self.sessions.event('check', check='lake build', problems=[] if code == 0 else [(out + err)[-2000:]])
+            self.sessions.event('check', check='lake build', problems=[] if code == 0 else [out + err])
             if code != 0:
-                return f'lake build ended with exit code {code}: ' + (out + err)[-1500:]
+                return f'lake build ended with exit code {code}: ' + out + err
             write_text(stage / (canon.EXTRACT_MODULE + '.lean'), canon.extraction_source('Challenge', ['Challenge'], []))
             code, out, err = package.lake_run(lake, stage, 'env', 'lean', canon.EXTRACT_MODULE + '.lean', env=environment)
             (stage / (canon.EXTRACT_MODULE + '.lean')).unlink()
             if code != 0:
-                return f'the statements of Challenge.lean could not be extracted: exit code {code}: ' + (out + err)[-1500:]
+                return f'the statements of Challenge.lean could not be extracted: exit code {code}: ' + out + err
             rows, pairs = canon.parse_rows(out)
             posed = canon.update_index(canon.empty_index(), rows, pairs, stage, 0)['entries']
             differing = [name for name in compared
@@ -2046,7 +2046,7 @@ class Run:
                 raise Stop(failed)
         code, out, err = package.lake_run(lake, stage, 'env', 'lean', 'Check.lean', env=environment)
         if code != 0:
-            raise Stop(f'lake env lean Check.lean ended with exit code {code}: ' + (out + err)[-1500:])
+            raise Stop(f'lake env lean Check.lean ended with exit code {code}: ' + out + err)
         axioms = package.axioms_printed(out)
         problems = [f'Check.lean prints no axioms line for {name}' for name in (self.root, main) if name not in axioms]
         problems += [f'{name} depends on axioms that the instance does not allow: '
@@ -2233,9 +2233,9 @@ class Run:
             if not isinstance(finding, dict):
                 return collapsed(str(finding))
             said = [collapsed(str(finding.get('where') or '')) + ':' if finding.get('where') else '']
-            said += ['"' + paper.shortened(collapsed(str(finding['quote'])), 300) + '"' if finding.get('quote') else '']
-            said += [paper.shortened(collapsed(str(finding[key])), 700) for key in ('problem', 'difference')
-                     if finding.get(key)]
+            # Each text whole: the log of the paper command, which holds the finding, goes with the work folder.
+            said += ['"' + collapsed(str(finding['quote'])) + '"' if finding.get('quote') else '']
+            said += [collapsed(str(finding[key])) for key in ('problem', 'difference') if finding.get(key)]
             return ' '.join(part for part in said if part) or collapsed(str(finding))
 
         if kept:

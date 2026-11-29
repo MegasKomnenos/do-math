@@ -10,7 +10,7 @@ from pathlib import Path
 
 from canon import Canon, beyond_allowed, name_path, read_approaches, read_record
 import canon_index
-from runtime_support import read_bytes, read_json, write_json, write_text
+from runtime_support import holds_json, read_bytes, read_json, write_json, write_text
 
 ROOT_QUESTION = 'q0'
 ROOT_QUESTION_STATEMENT = 'The root problem itself, taken as a whole.'
@@ -676,7 +676,9 @@ def describe(row):
     if row['settled']:
         return 'settled by a formal proof' if row['formal'] else 'settled; no formal proof yet'
     if row['reason']:
-        text += ': ' + ' '.join(row['reason'].split())[:160]
+        # The whole reason, on one line. An attempt chooses its work from this view, and what a reason says of the
+        # proof and of where work on it begins can stand anywhere in it.
+        text += ': ' + ' '.join(row['reason'].split())
     if row['contested']:
         text += ' · contested: it and its negation both carry settled proofs'
     if row['names_refuted']:
@@ -908,11 +910,10 @@ def render(instance, model, board, leases=None, research=True):
     write_view(base / 'board.md', '\n'.join(board_lines) + '\n')
     if not research:
         return
-    try:
-        previous = read_json(base / 'state.json')
-    except FileNotFoundError:
-        previous = None
-    if previous != model:
+    # state.json is the model itself, and in a long research it is tens of megabytes. It is written again only
+    # where the file does not hold this model, and that is asked of the bytes of the file (holds_json): read
+    # back as a model, the file would be built whole a second time at every publication, where it always differs.
+    if not holds_json(base / 'state.json', model):
         write_json(base / 'state.json', model)
 
 

@@ -1046,6 +1046,13 @@ class Page(MapCase):
                 self.assertEqual(page.locator('#results a').first.get_attribute('href'), '#node=' + lengthy)
                 self.assertTrue(page.evaluate('''() => { const found = document.querySelector('#results a');
                     return found.querySelector('code').getBoundingClientRect().right <= found.getBoundingClientRect().right; }'''))
+                # A search lists everything it finds, however many units that is: here every unit of a map of fifteen.
+                many = tempfile.TemporaryDirectory()
+                self.addCleanup(many.cleanup)
+                depmap.write(self.map(hub_canon()), many.name)
+                page.goto((Path(many.name) / 'dependency_map.html').resolve().as_uri())
+                page.fill('#query', 'lib.')
+                self.assertEqual(page.locator('#results a').count(), 15)
                 # A card is reached and selected from the keyboard.
                 page.goto(address)
                 page.reload()

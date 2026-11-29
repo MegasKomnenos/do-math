@@ -188,14 +188,18 @@ def view(instance, model, name, part=None, full=False, loaded_index=None):
     for row in board(instance, model=model):
         for section in row['sections']:
             if section['element'] in (name, element['statement_of']):
+                # A part is shown whole, as the board shows it: what tells two parts apart can stand anywhere in it.
                 scope = ('the whole element' if section['whole'] else
                          'a new statement aimed at it: ' + section['new']['lean'] if section.get('new') else
-                         ' '.join(str(section['statement']).split())[:160])
+                         ' '.join(str(section['statement']).split()))
                 lines.append(f"held by       {section['session']} ({row['role']}, {row['stage']}): {scope}")
     approaches = read_approaches(canon, name)
     for key, entry in approaches.items():
+        # The beginning only: the line is one of a list, and `--part approaches` prints every entry whole, which for
+        # one statement can be many pages. A text that goes on beyond the line ends there in ` ...`.
+        stops = ' '.join(entry['sections']['Where it stops'].split())
         lines.append(f"approach      {key}: {entry['meta']['title']} — stops: "
-                     + ' '.join(entry['sections']['Where it stops'].split())[:200])
+                     + (stops if len(stops) <= 200 else stops[:200] + ' ...'))
     available = [title for title in ('Statement', 'Explanation', 'Proof', 'Literature') if sections.get(title)]
     if full:
         for title in available:

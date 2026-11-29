@@ -20,6 +20,9 @@ DELIVERED = 'delivered'  # a folder inside WAITING
 # The CLI passes on what a hook returns whole only up to this many characters. A longer text it writes to a
 # file, and the session receives the path with the first 2,000 characters and is not asked to read the file.
 WHOLE = 10_000
+# A message as a session is handed it: its text under a line that names its sender. The operator's `message`
+# command measures this text against WHOLE (runner.main).
+HANDED = 'Message from the %s of this research:\n%s'
 
 
 def deliver(session):
@@ -39,7 +42,7 @@ def deliver(session):
         try:
             with open(path, encoding='utf-8') as stream:
                 message = json.load(stream)
-            text = 'Message from the %s of this research:\n%s' % (message['from'], message['text'])
+            text = HANDED % (message['from'], message['text'])
             if texts and len('\n\n'.join(texts + [text])) > WHOLE:
                 break
             os.replace(path, os.path.join(waiting, DELIVERED, name))

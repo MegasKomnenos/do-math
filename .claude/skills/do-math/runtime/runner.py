@@ -22,6 +22,7 @@ from check import CANDIDATE_CHANGED, IDENTIFIER, PREPARED, check_session, regula
 import cleanup
 from cli_adapter import provider_for_model
 from launch import open_messages, receives_messages, send_message, worker_command
+import message_hook
 from coordination import (ACTIVE_STATUSES, board, claims_lock, lease_table, question_availability,
                           question_entry, section_entries)
 from availability import (availability_view, no_research_outcome, opening_since,
@@ -357,8 +358,10 @@ class Runner:
                     self.save()
             except RuntimeError:
                 # Sessions' coordination commands held the lock past its wait. The launch is left to a
-                # later pass rather than ending the runner, and its empty session folder goes with it.
-                shutil.rmtree(session)
+                # later pass rather than ending the runner, and its empty session folder goes with it,
+                # removed as the runner removes every other folder (remove_tree): Windows refuses a folder
+                # that another program holds for a moment, and that refusal would end the runner as well.
+                remove_tree(session)
                 return False
         self.make_pack(sid, job)
         provider = provider_for_model(selected['model'])
@@ -1264,8 +1267,8 @@ class Runner:
         event_path = self.instance / 'knowledge/events' / (event['id'] + '.json')
         if not event_path.exists():
             write_json(event_path, event)
-        # The canon's index as this pass leaves it in place, where the pass holds it: the replay below takes it
-        # and does not read the file once more. None where the pass has not read it.
+        # The canon's index as this pass leaves it in place, where the pass holds it: the replays below take it
+        # and do not read the file once more. None where the pass has not read it.
         current = None
         if not publication.get('installed'):
             if applied is not None:
@@ -1357,7 +1360,7 @@ class Runner:
             else:
                 summary = record_summary(self.instance, canon.load_index())
             write_json(summary_file, summary)
-            self.model = replay(self.instance)
+            self.model = replay(self.instance, current)
         self.attempt_dispatch_ready()
         render(self.instance, self.model, board(self.instance, self.state, self.model),
                lease_table(self.instance, self.state, self.model))
@@ -1985,9 +1988,10 @@ def start(instance):
                                  cwd=instance, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
                                  **popen_options(detached=True))
     # A runner reads the whole research before it writes its start record (Runner.__init__, Runner.run), so
-    # the record comes later as the research grows. A runner that has exited ends this wait at once, below.
-    deadline = time.monotonic() + 60
-    while time.monotonic() < deadline:
+    # the record comes later as the research grows, and no fixed number of seconds is enough for every
+    # research. The wait lasts as long as the launched process lives: the record ends it here, and a runner
+    # that has exited ends it at once, below.
+    while True:
         path = instance / 'runner/process.json'
         if path.exists():
             receipt = read_json(path)
@@ -2000,7 +2004,6 @@ def start(instance):
         if child.poll() is not None:
             raise RuntimeError('runner exited before readiness; read ' + str(stderr))
         time.sleep(0.05)
-    raise RuntimeError('readiness unconfirmed; inspect ' + str(stdout) + ' and ' + str(stderr) + ' before retrying')
 
 
 def run_usage(sessions):
@@ -2281,6 +2284,15 @@ def main(argv=None):
             if not content.strip():
                 raise ValueError('empty message')
             result['message'] = str(send_message(directory, 'operator', content))
+            # The CLI hands a session a message whole only up to message_hook.WHOLE characters, the line that names
+            # its sender included. A longer message is sent all the same, and messages/delivered/ will hold its
+            # whole text, so the result says what the session receives of it.
+            size = len(message_hook.HANDED % ('operator', content))
+            if size > message_hook.WHOLE:
+                result['shortened'] = (f'the message is {size} characters with the line that names its sender, and '
+                                       f'the CLI hands a session at most {message_hook.WHOLE} characters whole: the '
+                                       'session receives the beginning of the message and the path of a file that '
+                                       'holds all of it, and is not asked to read that file')
         elif args.command in ('review', 'organize', 'reconsider-attempts'):
             request = {'kind': args.command}
             if args.command == 'review':

@@ -217,19 +217,6 @@ class WhenTheStateIsWritten(BrokerFixture):
         self.assertEqual(self.writes, [])
         self.assertEqual(self.requests(), [])
 
-    def test_an_earlier_broker_is_not_asked_and_its_file_is_read_as_it_is(self):
-        # After an installation the broker that is running can be of the version before this one. It
-        # writes its state at each change and knows no request, and its receipt has no `state_seconds`.
-        self.start_broker()
-        receipt = {"process": runtime_support.process_identity(os.getpid()), "started_at": time.time()}
-        started = time.monotonic()
-        with patch.object(lean_broker, "broker_alive", return_value=receipt), \
-                patch.object(Path, "touch", side_effect=AssertionError("a request was put into the queue")):
-            status = lean_broker.broker_status(self.paths)
-        self.assertLess(time.monotonic() - started, 5)
-        self.assertTrue(status["broker_alive"])
-        self.assertIn("4.0.0-fake", status["version"])
-
     def test_a_broker_that_does_not_answer_never_holds_the_client(self):
         self.blocked()
         job_id = self.waiting("Unanswered.lean")

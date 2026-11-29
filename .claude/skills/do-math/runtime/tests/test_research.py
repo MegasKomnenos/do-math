@@ -2908,18 +2908,19 @@ class RunnerTests(ScenarioCase):
 
     def test_start_waits_for_a_runner_that_is_slow_to_write_its_start_record(self):
         # A runner reads the whole research before it writes its start record (Runner.__init__, Runner.run), so
-        # on a large research the record comes seconds after the launch, and start waits up to a minute for it
-        # while the process it launched lives. That process and the clock are stood in for: the process stays
-        # alive, each pause of the wait moves the clock on by a second, and at the fifteenth second the start
-        # record and the line on standard output appear as Runner.run writes them. The test waits for nothing.
+        # the record comes later as the research grows, and start waits for it as long as the process it
+        # launched lives: the wait has no limit of its own. That process and the clock are stood in for: the
+        # process stays alive, each pause of the wait moves the clock on by a second, and at the hundred and
+        # fiftieth second the start record and the line on standard output appear as Runner.run writes them. A
+        # wait that gave up after a number of seconds would end before that. The test waits for nothing.
         runner = self.runner()
         clock = [0.0]
 
         def pause(seconds):
             clock[0] += 1.0
-            # A wait that went on past its minute would never end before these stand-ins; it fails here.
-            self.assertLess(clock[0], 300.0, 'start went on waiting after its minute had passed')
-            if clock[0] == 15.0:
+            # A wait that went on after the record was written would never end before these stand-ins; it fails here.
+            self.assertLess(clock[0], 300.0, 'start went on waiting after the start record was written')
+            if clock[0] == 150.0:
                 argv = launch.call_args.args[0]
                 token = argv[argv.index('--token') + 1]
                 write_json(self.instance / 'runner/process.json',
@@ -2932,20 +2933,10 @@ class RunnerTests(ScenarioCase):
                 patch('runner.time.monotonic', side_effect=lambda: clock[0]):
             launch.return_value.poll.return_value = None
             started = start(self.instance)
-        # The record came at the fifteenth second, and start returned with the process that the record names.
-        self.assertEqual(clock[0], 15.0)
+        # The record came at the hundred and fiftieth second, and start returned with the process that the
+        # record names.
+        self.assertEqual(clock[0], 150.0)
         self.assertEqual(started['pid'], runner.identity['pid'])
-        # A process that lives and writes no start record is waited for until sixty seconds have passed. start
-        # then says that readiness was not confirmed and names the two logs of that launch
-        # (reference/operations.md, Create and start). The record that stands here is that of the launch above,
-        # under another token, and the clock goes on from the hundredth second.
-        clock[0] = 100.0
-        with patch('runner.subprocess.Popen') as launch, patch('runner.time.sleep', side_effect=pause), \
-                patch('runner.time.monotonic', side_effect=lambda: clock[0]), \
-                self.assertRaisesRegex(RuntimeError, r'readiness unconfirmed.*stdout\.log.*stderr\.log'):
-            launch.return_value.poll.return_value = None
-            start(self.instance)
-        self.assertEqual(clock[0], 160.0)
 
     def test_start_returns_a_runner_that_ended_at_once_only_on_an_instance_that_is_finished(self):
         # On an instance that is finished, the runner writes its start record, makes one pass and ends

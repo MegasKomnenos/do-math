@@ -1450,7 +1450,7 @@ def render_brief(materials, plan, section, layout=None, draft=None):
         lines.append(f"- {layout.called(item['element'])} · section `{item['section']}`"
                      + (' · cited, not proved' if proof == 'cited' else f' · proved in section `{proof}`'
                         if proof not in (None, item['section']) else '')
-                     + f" · {element['short'] or shortened(element['description'] or '', 120)} · `{item['element']}`")
+                     + f" · {element['short'] or collapsed(element['description'] or '')} · `{item['element']}`")
     lines += ['', '## What the plan puts into this section', '', collapsed(section['content']), '', *layout.assignment(sid), '',
               *display_lines(plan, section),
               *(drafted_lines(plan, section, draft)
@@ -4909,7 +4909,7 @@ class Paper(Sessions):
         manuscript as it stands and says of each of these elements whether the manuscript has its
         content, and where. What it says stands in the correspondence file under "in_text" of the
         element, and no repair follows it. The check is made once for a text: at the end of the
-        stages, and again after a pass that changed a part (act, close). A manuscript that no repair
+        stages, and again after a pass that changed a part (act, close, typeset_only). A manuscript that no repair
         changed needs none, and its elements carry no "in_text". When the check was not made
         (session), they carry none either, and the file lists the check under "not_done"."""
         entries = [item for item in self.plan['others'] if item['treatment'] in ('absorbed', 'cited')]
@@ -5346,7 +5346,7 @@ class Paper(Sessions):
                         f" [{'part ' + part if part else 'no single section'}]")
                 for key in ('quote', 'problem', 'difference', 'open_because'):
                     if is_text(problem.get(key)):
-                        say(f"       {key.replace('_', ' ')}: {shortened(collapsed(problem[key]), 320)}")
+                        say(f"       {key.replace('_', ' ')}: {collapsed(problem[key])}")
         return lines
 
     def act(self):
@@ -6043,9 +6043,11 @@ def typeset_only(instance, out, tex=None, choice=None, parallel=PARALLEL, title_
     The run that wrote the manuscript has to have carried its reading and its comparison to their end,
     since typesetting does not repeat them, and what that comparison left open stays open. A numbered
     statement that a repair made here changes is not compared again, and `finish` reports it as open.
-    `title_page` is a file that names the authors; the manuscript is then typeset with that author
-    line, and without it with the one the folder already holds. `gate` is a semaphore that bounds the
-    repair sessions of this pass together with the sessions of whoever shares it, as for `produce`."""
+    When a repair has changed a part, the elements without a number are looked for in the manuscript
+    as it then stands (Paper.place). `title_page` is a file that names the authors; the manuscript is
+    then typeset with that author line, and without it with the one the folder already holds. `gate`
+    is a semaphore that bounds the sessions of this pass together with the sessions of whoever shares
+    it, as for `produce`."""
     out = Path(out)
     needed = [out / 'materials.json', out / 'plan.json', out / 'parts' / 'abstract.tex']
     if not all(path.is_file() for path in needed):
@@ -6057,7 +6059,7 @@ def typeset_only(instance, out, tex=None, choice=None, parallel=PARALLEL, title_
         raise Stop('no TeX command is available: none of ' + ', '.join(ENGINES) + ' is on PATH, and --tex was not given')
     # The first end in the log that is not a failure is that of the run that wrote the manuscript; a run that was
     # stopped and continued has its failures before it. The machine checks and the typesetting are made again
-    # here, and nothing else is.
+    # here, and the readings and the comparisons are not.
     produced = written_end(run.log) or {}
     left = produced.get('open', [])
     if produced.get('status') not in ('complete', 'no_tex', 'open_findings') \
@@ -6094,7 +6096,8 @@ def typeset_only(instance, out, tex=None, choice=None, parallel=PARALLEL, title_
         run.placed = state.get('placed')
     run.event('typeset only', tex=run.recipe[0])
     with stops_recorded(run):
-        run.settle()
+        if run.settle():
+            run.place()  # where the elements without a number stand, when a repair has changed a part since the last check
     return run.finish()
 
 

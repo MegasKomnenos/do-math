@@ -20,7 +20,6 @@ from runtime_support import read_json, write_json
 session = Path.cwd()
 inp = read_json(session / 'input.json')
 role, task = inp['role'], inp['task']
-instance = Path(inp['instance'])
 output = session / 'output'
 print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': 'Scripted test activity.'}}), flush=True)
 

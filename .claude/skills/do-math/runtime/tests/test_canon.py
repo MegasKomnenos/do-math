@@ -2650,6 +2650,21 @@ class CandidateToolTests(InstanceCase):
         with self.assertRaisesRegex(Invalid, 'prepare reported errors'):
             prepared_candidate(session / 'output')
 
+    def test_a_refusal_that_carries_the_beginning_of_long_errors_says_so_and_names_the_receipt(self):
+        # A receipt can hold more than the refusal carries, as after a compile that printed much. The refusal
+        # then gives the beginning of the errors, says that it is the beginning and of how much, and names the
+        # receipt, which holds each of them whole.
+        long = module_text(f"-- fail: {'x' * 5000}\n" + STEP)
+        folder = self.candidate(modules={'Small/Long.lean': long}, records={'Small/oddSum_succ.md': STEP_RECORD},
+                                prepare=False)
+        errors = '; '.join(self.prepare(folder, expect_ok=False)['errors'])
+        with self.assertRaises(Invalid) as refused:
+            prepared_candidate(folder)
+        self.assertEqual(str(refused.exception),
+                         'prepare reported errors: ' + errors[:2000]
+                         + f' [the first 2,000 of {len(errors):,} characters; "errors" in '
+                           f'{folder / "prepared.json"} holds all of them]')
+
     def test_a_candidate_that_does_not_build(self):
         broken = module_text('-- fail: the elaborator gave up on this file\n' + STEP)
         folder = self.candidate(modules={'Small/Broken.lean': broken}, records={'Small/oddSum_succ.md': STEP_RECORD},
@@ -2675,6 +2690,24 @@ class CandidateToolTests(InstanceCase):
         self.assertFalse(result['ok'])
         self.assertIn("unknown identifier 'unknown_name'", '\n'.join(result['errors']))
         self.assertIn('Small.Root', '\n'.join(result['errors']))
+
+    def test_a_compiler_output_that_is_reported_by_its_end_says_so_and_names_the_whole(self):
+        # A compile can print more than a report carries. The report then gives the end of the output, which can
+        # leave out the first error, so it says first that it is the end and of how much, and it names the file
+        # that holds the whole. The stand-in compiler prints one long diagnostic here.
+        first, last = 'the first words of a long diagnostic', 'the last words of that diagnostic'
+        long = module_text(f"-- fail: {first} {'x' * 5000} {last}\n" + STEP)
+        folder = self.candidate(modules={'Small/Long.lean': long}, records={'Small/oddSum_succ.md': STEP_RECORD},
+                                prepare=False)
+        result = self.prepare(folder, expect_ok=False)
+        reported = '\n'.join(result['errors'])
+        self.assertIn(last, reported)
+        self.assertNotIn(first, reported)
+        job = job_record(Paths(self.instance), result['build'])['modules']['Small.Long']['job']
+        log = Paths(self.instance).job(job) / 'stdout.log'
+        self.assertIn(first, log.read_text(encoding='utf-8'))
+        self.assertRegex(reported, r'\[the last 4,000 of the [\d,]+ characters that the compile printed; '
+                                   r'the whole output is in ' + re.escape(str(log)))
 
     def test_a_kept_build_is_made_again_once_the_canon_was_published_to(self):
         # A build is kept for the canon the candidate was applied to. After a publication that changed the

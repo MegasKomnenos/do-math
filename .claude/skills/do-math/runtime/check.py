@@ -126,7 +126,13 @@ def prepared_candidate(root):
         remove_derived(root)
     need(receipt.get('tree') == tree_hash(root, skip=BESIDE_CANDIDATE),
          'the candidate changed after it was prepared; run commands.prepare again')
-    need(receipt.get('ok') is True, 'prepare reported errors: ' + '; '.join(receipt.get('errors', []))[:2000])
+    # This message stays in the runner's state as the reason of a retry and is given to the next session of the
+    # job in its assignment, so it carries the beginning of the errors. Where that is not all of them, it says
+    # so and names the receipt, which holds each of them whole.
+    reported = '; '.join(receipt.get('errors', []))
+    rest = (f' [the first 2,000 of {len(reported):,} characters; "errors" in {path} holds all of them]'
+            if len(reported) > 2000 else '')
+    need(receipt.get('ok') is True, 'prepare reported errors: ' + reported[:2000] + rest)
     return receipt
 
 

@@ -49,6 +49,7 @@ import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 USER_AGENT = "exemplar-fetch/1.0"
+# arXiv asks automated clients for at most one request in three seconds; this stays half a second above that.
 WAIT_SECONDS = 3.5
 HOSTS = ("https://export.arxiv.org/e-print/", "https://arxiv.org/e-print/")
 MAX_BYTES = 100 * 1024 * 1024

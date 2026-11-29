@@ -37,24 +37,6 @@ SUMS_TEXT = ('Small cases of the sum of odd numbers: the value of the sum at par
 SINCE_FILED = {'Small.Defs': 0, 'Small.Root': 0, 'Small.Sums.Two': 1, 'Small.Sums.Zero': 1}
 
 
-def installed_runtime():
-    """The runtime folder of the skill where it is installed, or None when that is the folder under test.
-
-    The skill is installed in the main working tree of the repository: the sessions of a running research
-    read it there. A change to it is built in a linked working tree beside that one, and until the change
-    is brought in, the main working tree holds the programs from before the change. Git says where the
-    main working tree is. A test reads those programs from there and copies nothing out of them."""
-    here = Path(__file__).resolve().parents[1]
-    try:
-        top, common = (subprocess.run(['git', 'rev-parse', *options], cwd=here, capture_output=True, text=True,
-                                      timeout=120).stdout.strip()
-                       for options in (['--show-toplevel'], ['--path-format=absolute', '--git-common-dir']))
-        folder = (Path(common).parent / here.relative_to(Path(top).resolve())).resolve()
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return None
-    return folder if top and common and folder != here and (folder / 'canon.py').is_file() else None
-
-
 def tree_identity(folder):
     """One identity for the files under a folder, by path and content."""
     digest = hashlib.sha256()
@@ -1475,45 +1457,6 @@ class ReportTests(IndexCase):
             cid, _ = self.publish(self.reporting('squiet', reports=()), role='explore', question='q0')
         self.assertFalse((self.instance / 'knowledge/changes' / cid / 'index_reports.json').exists())
         self.assertEqual(len(knowledge.replay(self.instance)['index_reports']), 1)
-
-    def test_the_programs_installed_before_this_change_read_a_candidate_that_carries_reports(self):
-        installed = installed_runtime()
-        if installed is None:
-            self.skipTest('the skill is installed nowhere but in the tree under test, so no earlier programs are at hand')
-        self.filed()
-        output = self.reporting()
-        self.assertTrue((output / 'descriptions/reports.json').is_file())
-        # The installed canon.py is loaded in a process of its own, from where it is installed, with the modules
-        # beside it; nothing is written there (-B).
-        script = ('import json, sys\n'
-                  'sys.path.insert(0, sys.argv[1])\n'
-                  'import canon\n'
-                  'try:\n'
-                  '    change = canon.load_change(sys.argv[2])\n'
-                  'except canon.CanonError as exc:\n'
-                  '    print(json.dumps({"file": canon.__file__, "error": str(exc)}))\n'
-                  'else:\n'
-                  '    print(json.dumps({"file": canon.__file__, "keys": sorted(change)}))\n')
-        environment = {key: value for key, value in os.environ.items() if key != 'PYTHONPATH'}
-
-        def installed_load_change(candidate):
-            done = subprocess.run([sys.executable, '-B', '-c', script, str(installed), str(candidate)], cwd=self.root,
-                                  capture_output=True, text=True, timeout=600, env=environment)
-            self.assertEqual(done.returncode, 0, done.stderr)
-            said = json.loads(done.stdout)
-            self.assertEqual(Path(said.pop('file')).resolve(), installed / 'canon.py')
-            return said
-
-        loaded = installed_load_change(output)
-        self.assertNotIn('error', loaded)
-        self.assertTrue({'title', 'description', 'replace', 'understanding'} <= set(loaded['keys']), loaded)
-        # The same report in a key of change.json is what those programs refuse wherever they load a
-        # candidate, the runner at each of its starts among them; this code refuses it as well.
-        manifest = read_json(output / 'change.json')
-        write_json(output / 'change.json', {**manifest, 'index_reports': [MINE]})
-        self.assertIn('unknown key in change.json: index_reports', installed_load_change(output)['error'])
-        with self.assertRaisesRegex(CanonError, r'^unknown key in change\.json: index_reports\. '):
-            load_change(output)
 
     def test_the_reports_of_a_candidate_that_review_excluded_are_listed_until_a_later_revision_confirms_the_description(self):
         self.filed()

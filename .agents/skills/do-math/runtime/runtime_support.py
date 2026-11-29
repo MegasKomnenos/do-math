@@ -135,6 +135,28 @@ def write_json_compact(path, value):
     _write_chunks(path, (COMPACT_ENCODER.encode(value), "\n"))
 
 
+def holds_json(path, value):
+    """Whether a file holds exactly the bytes that write_json writes for `value`; False where it is not there.
+
+    For a document that is written again only where it has changed and that grows to tens of megabytes, as the
+    saved model of a long research does (knowledge.render). Read back and parsed, such a file is built whole
+    a second time in order to be compared. Here the bytes of the file are compared with the pieces of the
+    encoding as the encoder gives them, so a document that differs is known at the first piece that differs,
+    and nothing but the bytes of the file is held. The file is read as a view is read before it is replaced
+    (read_bytes): a reader that holds it for a moment is waited for."""
+    try:
+        held = read_bytes(path)
+    except FileNotFoundError:
+        return False
+    position = 0
+    for piece in JSON_ENCODER.iterencode(value):
+        piece = piece.encode("utf-8")
+        if not held.startswith(piece, position):
+            return False
+        position += len(piece)
+    return held[position:] == b"\n"
+
+
 
 def write_text(path, content):
     """Publish a complete UTF-8 file with the same Windows sharing retry."""

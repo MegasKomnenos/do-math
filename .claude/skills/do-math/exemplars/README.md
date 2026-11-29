@@ -10,4 +10,4 @@ Each `.tex` file is the authors' LaTeX source as fetched from arXiv, joined into
 python fetch.py
 ```
 
-The script downloads the source of every paper that is missing or differs from the manifest, joins it into a single file and checks its SHA-256. `python fetch.py --only <key>` does one paper, and `--to <folder>` writes the files into another folder. It waits three and a half seconds between requests to arXiv and needs only the Python standard library.
+The script downloads the source of every paper that is missing or differs from the manifest, joins it into a single file and checks its SHA-256. `python fetch.py --only <key>` does one paper, and `--to <folder>` writes the files into another folder. It waits three and a half seconds between requests, because arXiv asks automated clients for at most one request in three seconds, and it needs only the Python standard library.

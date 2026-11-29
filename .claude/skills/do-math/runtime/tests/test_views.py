@@ -223,7 +223,10 @@ class ViewTests(ScenarioCase):
         runner = Runner(self.instance, self.skill)
         a, b, c, d = (self.session(runner, sid) for sid in ('sa', 'sb', 'sc', 'sd'))
         whole = take(a, 'Small.sumZero')['section']
-        part = take(b, 'Small.sumSucc', 'The passage from n to n + 1 for even n.')['section']
+        # A part as long as sessions write them: the board and the view each show it whole.
+        passage = ('The passage from n to n + 1 for even n: for every even natural number n, the sum of the first '
+                   'n + 1 odd numbers is the sum of the first n odd numbers with the odd number 2n + 1 added to it.')
+        part = take(b, 'Small.sumSucc', passage)['section']
         bridge = {'lean': 'theorem sumDouble (n : Nat) : oddSum (n + 2) = oddSum n + 4 * n + 4',
                   'statement': 'Two more odd numbers add 4n + 4.'}
         new = take(c, 'Small.sumSucc', new=bridge, reasons={part['id']: 'A different statement.'})['section']
@@ -237,7 +240,7 @@ class ViewTests(ScenarioCase):
         self.assertIn(f"- {pipelines['sa']} · producer: sa · attempt · producing · elements: Small.sumZero\n"
                       f"  Section {whole['id']} on Small.sumZero (session sa): the whole element\n", view)
         self.assertIn(f"- {pipelines['sb']} · producer: sb · attempt · producing · elements: Small.sumSucc\n"
-                      f"  Section {part['id']} on Small.sumSucc (session sb): The passage from n to n + 1 for even n.\n", view)
+                      f"  Section {part['id']} on Small.sumSucc (session sb): {passage}\n", view)
         self.assertIn(f"  Section {new['id']} on Small.sumSucc (session sc): a new statement aimed at this element: "
                       'theorem sumDouble (n : Nat) : oddSum (n + 2) = oddSum n + 4 * n + 4\n', view)
         self.assertIn(f"- {pipelines['sd']} · producer: sd · attempt · producing · elements: (choosing)\n", view)
@@ -246,7 +249,7 @@ class ViewTests(ScenarioCase):
         zero = canon_tool.view(self.instance, runner.model, 'Small.sumZero').splitlines()
         self.assertIn('held by       sa (attempt, producing): the whole element', zero)
         succ = canon_tool.view(self.instance, runner.model, 'Small.sumSucc').splitlines()
-        self.assertIn('held by       sb (attempt, producing): The passage from n to n + 1 for even n.', succ)
+        self.assertIn('held by       sb (attempt, producing): ' + passage, succ)
         self.assertIn('held by       sc (attempt, producing): a new statement aimed at it: '
                       'theorem sumDouble (n : Nat) : oddSum (n + 2) = oddSum n + 4 * n + 4', succ)
 
@@ -408,7 +411,10 @@ class CanonToolTests(ScenarioCase):
                          f"verdict       for statement {statement['Small.stepE']}: confirmed, accepted ({first})")
         self.assertEqual(verdict('Small.colA'),
                          f"verdict       for statement {statement['Small.colA']}: confirmed, not accepted ({first})")
-        reason = 'The additions are asserted and not carried out.'
+        # A reason of the length a review writes: what is missing, and then where work on the proof begins.
+        reason = ('The additions are asserted and not carried out: the record gives the value of each sum and adds no '
+                  'two of its terms. Work on either proof begins with the first addition, which the record of the '
+                  'first odd number already carries out.')
         self.event('v1', 'review', comprehensive([finding(reason, invalidates=list(names))]))
         for name in names:
             with self.subTest(name=name):
@@ -416,6 +422,9 @@ class CanonToolTests(ScenarioCase):
                 # and it names the review that withdrew the confirmation, not the change.
                 self.assertEqual(verdict(name), f'verdict       for statement {statement[name]}: not_confirmed (v1)')
                 self.assertIn('              ' + reason, self.tool('view', name).splitlines())
+        # The frontier carries the reason whole on the line of the proof, however long it is: an attempt chooses
+        # its work from that view, and what it needs can stand anywhere in the reason.
+        self.assertIn('  - `Small.colA` — Col — proof not confirmed: ' + reason, self.tool('frontier').splitlines())
         # A later review that restores the confirmations brings back the reasons they were given with, so the
         # held proof shows again where it can be improved, in its view and on the frontier.
         self.event('v2', 'review', comprehensive([finding('The additions are carried out after all.', status='cleared',
@@ -530,12 +539,21 @@ class CanonToolTests(ScenarioCase):
         self.assertIn(f'## Review\n\nChange {first} (revision 1): Closed what it took on.\n', approaches)
         self.assertIn('### Approach induction', self.tool('view', 'Small.monoB', '--full'))
         self.assertEqual(self.tool('view', 'Small.colA', '--part', 'approaches'), 'No approaches recorded.\n')
+        # A text that goes on beyond its line ends there in ` ...`, and the part prints the text whole.
+        once = 'The comparison needs the sum of two terms in a form not yet stated.'
+        stops = ' '.join([once] * 4)
+        entry = Canon(self.instance).approaches / 'Small/monoB/induction.md'
+        entry.write_text(entry.read_text(encoding='utf-8').replace(once, stops), encoding='utf-8', newline='\n')
+        self.assertIn('approach      induction: Induction on the number of terms — stops: ' + stops[:200] + ' ...',
+                      self.tool('view', 'Small.monoB').splitlines())
+        self.assertIn('## Where it stops\n\n' + stops + '\n', self.tool('view', 'Small.monoB', '--part', 'approaches'))
         # Who holds the element, or the statement it proves, stands in its view with the part held.
         runner = Runner(self.instance, self.skill)
-        self.assertTrue(take(self.session(runner, 'sa'), 'Small.monoBAlt', 'The addition of three and five.')['registered'])
+        # The part is printed whole, however long its statement is.
+        part = ' '.join(['The addition of three and five, carried out term by term.'] * 4)
+        self.assertTrue(take(self.session(runner, 'sa'), 'Small.monoBAlt', part)['registered'])
         for name in ('Small.monoB', 'Small.monoBAlt'):
-            self.assertIn('held by       sa (attempt, producing): The addition of three and five.',
-                          self.tool('view', name).splitlines())
+            self.assertIn('held by       sa (attempt, producing): ' + part, self.tool('view', name).splitlines())
         self.assertFalse([line for line in self.tool('view', 'Small.colA').splitlines() if line.startswith('held by')])
         # What a replacement left is shown only when asked for: the record and the proof that were replaced.
         history = self.tool('view', 'Small.root', '--part', 'history')

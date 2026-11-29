@@ -273,8 +273,8 @@ def usage(session, provider):
     which the `usage` of the same event leaves out. The totals are therefore those of the last turn
     that has a report, and no sum over the turns. The cost is the CLI's own estimate: do-math holds no
     prices, and a report without a cost, as every report of Codex is, leaves the cost None. The reports
-    of Codex are taken as Claude's are; whether the report of a resumed call includes the calls before
-    it has not been observed. A turn that its CLI did not end itself, as when its host was ended, has
+    of Codex are taken as Claude's are: the report of a resumed call includes the calls before it.
+    A turn that its CLI did not end itself, as when its host was ended, has
     no report. A stream that is missing or empty is no turn. The stream of the first turn is named
     whether or not it is there (turn_streams), and the host makes the file of a turn before it starts
     the CLI (ending.run_turn): a session whose host started no turn has no stream, and a turn whose

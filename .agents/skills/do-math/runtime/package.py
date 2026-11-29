@@ -1828,16 +1828,20 @@ def readme_text(facts, root_words, root_statement, main_statement, outline, obta
     return '\n'.join(lines) + '\n'
 
 
-def said(text, length=700):
-    """A text on one line, cut at a word where it is longer than `length`."""
+def said(text, length=None):
+    """A text on one line; where a `length` is given and the text is longer, it is cut at a word.
+
+    What the run leaves for the user to judge, a passage the paper lost or a finding of the package's reader, is
+    written without a length (closed_lines, finding_lines): the log of the paper command and the findings go with
+    the work folder at the end of the run, and decisions.md and report.md are then the only place that has them."""
     text = ' '.join(str(text).split())
-    return text if len(text) <= length else text[:length].rsplit(' ', 1)[0] + ' ...'
+    return text if length is None or len(text) <= length else text[:length].rsplit(' ', 1)[0] + ' ...'
 
 
 def finding_lines(findings):
-    """What the reader of the package found, one line for each: the file, the passage, and the problem."""
-    return [f"- {finding['file']}" + (f", at \"{said(finding['quote'], 200)}\"" if finding['quote'].strip() else '')
-            + f": {said(finding['problem'], 1200)}" for finding in findings]
+    """What the reader of the package found, one line for each: the file, the passage, and the problem, each whole."""
+    return [f"- {finding['file']}" + (f", at \"{said(finding['quote'])}\"" if finding['quote'].strip() else '')
+            + f": {said(finding['problem'])}" for finding in findings]
 
 
 def closed_lines(closed):

@@ -71,7 +71,7 @@ Your role guide describes this judgment under "Whether a new proof takes the pla
 
 A proof that enters as a separate declaration, marked in its record as another proof of an existing statement, is among the added elements. It receives a verdict like any other, and `replaces` is not written for it: the transport check rejects the field on an added element, because nothing in the canon would be replaced. The statement then has both proofs, each with its own standing, and a proof you find correct and no better than the one the canon has is published beside it with that judgment in its reason.
 
-**`reason`** is required and is read by the sessions that come after you. The view of the element shows it in full beside the verdict, and the frontier shows the beginning of it, about the first 160 characters, on the line of an element whose proof is not confirmed or is held back. Begin it with what a session choosing its work needs.
+**`reason`** is required and is read by the sessions that come after you. The view of the element shows it beside the verdict, and the frontier shows it on the line of an element whose proof is not confirmed or is held back. Begin it with what a session choosing its work needs.
 
 - For a proof you did not confirm, say where the gap or the error is: the step, and the case in which it fails.
 - For a proof you confirmed and held back, say what your check found, and then either where the proof can be simplified and how, or which part of the statement is closed by which computation. A reader of the frontier can then tell that the proof was not found defective, and where work on it begins.

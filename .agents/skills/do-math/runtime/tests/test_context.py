@@ -14,6 +14,7 @@ from context import assemble, rebase_links
 from coordination import updates
 from knowledge import render, replay
 from launch import open_messages, send_message, worker_command, worker_environment
+from message_hook import HANDED, WHOLE
 from runner import Runner, main
 from runtime_support import process_identity, read_json, write_json
 from support import InstanceCase, module_text, record_text, session_record, take
@@ -607,13 +608,24 @@ class ContextTests(InstanceCase):
         message = read_json(waiting)
         self.assertEqual((message['from'], message['text']),
                          ('operator', 'The user asks whether the bound is sharp.'))
+        self.assertNotIn('shortened', answer)
+        # The CLI hands a session a message whole only up to message_hook.WHOLE characters, under the line that
+        # names its sender. A longer message is sent as it is, and the command says that the session receives the
+        # beginning of it; a message that just fits is not marked.
+        fits = WHOLE - len(HANDED % ('operator', ''))
+        for length, shortened in ((fits, False), (fits + 1, True)):
+            note.write_text('x' * length, encoding='utf-8')
+            code, answer = send()
+            self.assertEqual(code, 0)
+            self.assertEqual(read_json(Path(answer['message']))['text'], 'x' * length)
+            self.assertEqual('shortened' in answer, shortened)
         # A session whose host has ended would never be handed the message.
         engine.state['sessions']['smessage']['host'] = None
         engine.save()
         code, answer = send()
         self.assertEqual(code, 1)
         self.assertEqual(answer['error'], 'session is no longer running')
-        self.assertEqual(len(list((folder / 'messages').glob('*.json'))), 1)
+        self.assertEqual(len(list((folder / 'messages').glob('*.json'))), 3)
 
     def test_context_request_applies_to_every_worker_model(self):
         folder = self.root / 'long-context'

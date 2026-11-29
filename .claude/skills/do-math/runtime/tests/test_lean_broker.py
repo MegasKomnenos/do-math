@@ -1711,9 +1711,6 @@ class BuildTests(BrokerFixture):
         # has the file open, as a reader was measured to have it. On a system that removes an open file, as
         # Linux does, putting the files there again does no harm; there only the row of the cached module
         # shows that it was done.
-        #   this broker:       the row of the cached module says that its files are in the lib
-        #   an earlier broker: that broker put every cached module into the lib when it registered the build
-        #                      and wrote nothing of it into the row; the next broker carries the build on
         # Target imports Basis and Middle, and Middle imports Basis.
         self.start_broker()
         root = self.instance / "sessions/s1/work/lean"
@@ -1722,30 +1719,20 @@ class BuildTests(BrokerFixture):
         target = source(root / "Target.lean", imports=("Basis", "Middle"))
         warm = self.built(root, [target])
         self.assertEqual(warm["status"], "finished", warm)
-        for number, registered_by in enumerate(("this broker", "an earlier broker")):
-            with self.subTest(registered_by=registered_by):
-                # Middle is compiled again, which changes its output, so Target is compiled after it. Basis is cached.
-                source(middle, imports=("Basis",), marker=f"MIDDLE-{number}")
-                build_id = self.build(root, [target])
-                self.broker.ingest()  # registered: Middle has its job, and Basis was put into the lib for it
-                basis = self.build_record(build_id)["modules"]["Basis"]
-                self.assertEqual((basis["status"], basis.get("in_lib")), ("cached", True))
-                if registered_by == "an earlier broker":
-                    del basis["in_lib"]
-                    self.broker.save(now=True)
-                    self.start_broker()  # no poll of the first broker from here on
-                    basis = self.build_record(build_id)["modules"]["Basis"]
-                    self.assertNotIn("in_lib", basis)
-                self.until(lambda: self.build_record(build_id)["modules"]["Middle"]["status"] == "running")
-                with open(basis["olean"], "rb"):
-                    self.until(lambda: self.build_record(build_id)["status"] in lean_broker.FINISHED)
-                record = self.build_record(build_id)
-                self.assertEqual(record["status"], "finished", record)
-                self.assertEqual(self.module_statuses(record), {"Basis": ("cached", 0), "Middle": ("finished", 0),
-                                                                "Target": ("finished", 0)})
-                self.assertEqual(self.restore_failures(), [])
-                if registered_by == "an earlier broker":
-                    self.assertNotIn("in_lib", record["modules"]["Basis"])
+        # Middle is compiled again, which changes its output, so Target is compiled after it. Basis is cached.
+        source(middle, imports=("Basis",), marker="MIDDLE-AGAIN")
+        build_id = self.build(root, [target])
+        self.broker.ingest()  # registered: Middle has its job, and Basis was put into the lib for it
+        basis = self.build_record(build_id)["modules"]["Basis"]
+        self.assertEqual((basis["status"], basis.get("in_lib")), ("cached", True))
+        self.until(lambda: self.build_record(build_id)["modules"]["Middle"]["status"] == "running")
+        with open(basis["olean"], "rb"):
+            self.until(lambda: self.build_record(build_id)["status"] in lean_broker.FINISHED)
+        record = self.build_record(build_id)
+        self.assertEqual(record["status"], "finished", record)
+        self.assertEqual(self.module_statuses(record), {"Basis": ("cached", 0), "Middle": ("finished", 0),
+                                                        "Target": ("finished", 0)})
+        self.assertEqual(self.restore_failures(), [])
 
     def test_a_compile_does_not_write_into_a_file_left_at_its_output(self):
         # Lean writes into the file that stands at its output path. A file left there can be a link to
@@ -2299,7 +2286,7 @@ class ClientAndLifecycleTests(BrokerFixture):
         self.assertEqual(self.cli("version", str(self.instance)).returncode, 0)  # launches the first broker
         first = lean_broker.broker_alive(self.paths)
         self.assertTrue(first)
-        # The receipt says that this broker writes its state on request; a client asks only such a broker.
+        # The receipt names the interval at which this broker writes its state.
         self.assertEqual(first["state_seconds"], lean_broker.STATE_SECONDS)
         second = self.cli("serve", str(self.instance), timeout=30)
         self.assertNotEqual(second.returncode, 0)

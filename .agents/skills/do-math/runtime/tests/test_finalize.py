@@ -100,6 +100,12 @@ CLOSED = [{'kind': 'removed', 'where': 'the abstract', 'section': 'abstract',
           {'kind': 'wide', 'problem': 'paper.tex, line 40: TeX set a line 12pt wider than the text block'}]
 
 
+# A finding of a reading that the paper command answered with a reason and kept, in the form in which the `end` event
+# of its log carries one. The passage runs past 300 characters and the problem past 700.
+KEPT = {'where': 'the introduction', 'quote': 'We prove that the odd numbers sum to squares. ' * 8,
+        'problem': 'The introduction names no earlier work. ' + 'A reader looks there for the place of the result. ' * 16}
+
+
 def decision(main='Small.sq_step', options=None, choice='a', runner_up=None, **more):
     options = options or [{'id': 'a', 'main': main, 'route': 'present', 'proves': 'The root.', 'rests_on': 'The step.',
                            'size': 'Small.', 'for': 'It shows why.', 'against': 'Nothing.'}]
@@ -296,7 +302,9 @@ class FinalizeCase(InstanceCase):
         (out / 'paper.pdf').write_bytes(b'%PDF-1.4 stand-in\n')
         write_json(out / 'log.json', [session, {'event': 'end', 'status': 'complete', 'open': [],
                                                 'kept': [{'check': 'reading', 'finding': 'The title is long.',
-                                                          'reason': 'It names the result.'}],
+                                                          'reason': 'It names the result.'},
+                                                         {'check': 'reading', 'finding': KEPT,
+                                                          'reason': 'The paper is short.'}],
                                                 **({'closed': self.closed} if self.closed else {})}])
         return self.paper_code
 
@@ -1493,6 +1501,20 @@ class DocumentTests(FinalizeCase):
                          ('In 4 modules and 90 lines.', []))
         self.assertEqual(package.fill('In {{facts.pages}} pages.', {'modules': 4}), ('In {{facts.pages}} pages.', ['pages']))
 
+    def test_what_the_decisions_and_the_report_say_of_a_passage_or_of_a_finding_stands_there_whole(self):
+        # The log of the paper command and the findings of the package's reader go with the work folder at the end of
+        # a run, so decisions.md and report.md are then the only place that has these texts. The user judges a
+        # passage that the paper lost by what the decisions hold of it, so each text stands there whole, on one line.
+        passage = 'Hence every block sum is positive,\nand so is the sum of any two blocks. ' * 20
+        whole = ' '.join(passage.split())
+        removed, = package.closed_lines([{'kind': 'removed', 'where': 'the abstract', 'quote': passage,
+                                          'asserts': 'The block sums are positive.', 'nearest': 'Small.sq_step',
+                                          'difference': passage}])
+        self.assertEqual(removed, f'- Removed from the abstract: "{whole}" It asserted: The block sums are positive. '
+                                  f'The declaration that came nearest is `Small.sq_step`. {whole}')
+        found, = package.finding_lines([{'file': 'README.md', 'quote': passage, 'problem': passage}])
+        self.assertEqual(found, f'- README.md, at "{whole}": {whole}')
+
     def test_the_readme_gives_each_count_with_its_noun_in_the_number_of_the_count(self):
         # A package can have one of a kind: one numbered statement in its paper, one entry in its timeline.
         facts = {'title': 'Odd numbers sum to squares', 'library': 'Small', 'root': 'Small.root', 'main': 'Small.root',
@@ -2201,6 +2223,9 @@ class RunTests(FinalizeCase):
         self.assertIn('r1 (records, `Small.added_six`): not closed. The lemma is wanted by the cross-part item.', decisions)
         self.assertIn('Restated as the declaration says it: g1', decisions)
         self.assertIn('The title is long. Kept because: It names the result.', decisions)
+        # A finding that carries its passage stands there whole, on one line: the log that holds it goes with the work folder.
+        self.assertIn('- the introduction: "' + KEPT['quote'].strip() + '" ' + KEPT['problem'].strip()
+                      + ' Kept because: The paper is short.', decisions)
         # What the writers of the records found after the fold-back is kept in the decisions, since the work folder goes.
         self.assertIn('- `Small.sq_step_strict` (other): Its doc comment says less than it states.', decisions)
         # So is what the comparer of a record says of its correction, where it also says what it could not compare.
@@ -2439,7 +2464,7 @@ class RunTests(FinalizeCase):
         plan = script()
         plan['simplify:aux'] = [{
             'output/lean/Small/Step.lean': STEP.replace('\n\nend Small', '\n\n' + theorem('open_seven', ': oddSum 7 = 49')
-                                                        + '\n\nend Small'),
+                                                        + '\n\n' + theorem('open_eight', ': oddSum 8 = 64') + '\n\nend Small'),
             'output/report.json': json.dumps({'deleted': [], 'cross': [], 'notes': ''})}]
         # The other part moves what one of its two modules holds into the other and deletes the emptied module.
         joined = module_text('\n\n'.join([part for part in HELPER_PARTS if part != UNUSED]
@@ -2456,8 +2481,10 @@ class RunTests(FinalizeCase):
         # The library with both parts does not pass the check of the merge, so the parts are added one at a time under
         # that check: the part that brought the open proof is discarded, and the run goes on with the other.
         self.assertEqual(read_json(self.work / 'lib' / '4-merged' / 'merge.json'), {'merged': ['core'], 'discarded': ['aux']})
-        self.assertIn('The part aux was discarded: the library does not pass its check with it added. Small.open_seven is '
-                      'not proved from the allowed axioms: sorryAx', self.decisions())
+        # Every problem of that check is in the decisions, and not the first of them alone.
+        self.assertIn('The part aux was discarded: the library does not pass its check with it added. Small.open_eight is '
+                      'not proved from the allowed axioms: sorryAx; Small.open_seven is not proved from the allowed axioms: '
+                      'sorryAx', self.decisions())
         merged = self.work / 'lib' / '4-merged' / 'lean' / 'Small'
         self.assertEqual((merged / 'Step.lean').read_text(encoding='utf-8'), STEP)
         # The module that the accepted part deleted is gone from the merged library, and what it held is in the other.
@@ -3333,6 +3360,18 @@ class RunTests(FinalizeCase):
         registry = self.work / 'package' / 'lean'
         self.assertEqual(read_json(registry / 'comparator.json')['theorem_names'], ['Small.root'])
         self.assertNotIn('Small.sq_step', (registry / 'Challenge.lean').read_text(encoding='utf-8'))
+
+    def test_what_lake_prints_for_a_build_that_fails_is_in_the_report_whole(self):
+        self.from_the_records()
+        self.draft = {'statements': [DRAFT['statements'][0]], 'formulas': [], 'gaps': [], 'citations': []}
+        # The stand-in for Lake fails every call and names in what it prints the variable it was started without. The
+        # name is long here, so that the beginning of the line lies far from the end of what Lake printed.
+        missing = 'DO_MATH_TEST_' + 'X' * 1600
+        self.assertEqual(self.run_command(script(), config=self.config(), lake={'needs_variable': missing}), 2)
+        report = (self.work / 'report.md').read_text(encoding='utf-8')
+        self.assertIn('The run stopped at the step `2.7-freeze`', report)
+        self.assertIn('lake build ended with exit code 1: error: the stand-in for Lake was started without ' + missing
+                      + ' in its environment', report)
 
     def test_a_draft_that_the_paper_command_does_not_make_stops_the_run(self):
         self.from_the_records()

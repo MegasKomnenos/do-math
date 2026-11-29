@@ -1204,9 +1204,21 @@ def build_outcome(instance, build_id):
         good = entry.get('status') == 'cached' or (entry.get('status') == 'finished' and entry.get('exit_code') == 0)
         if not good:
             out, err = logs(entry) if entry.get('job') or entry.get('key') else (None, None)
-            text = ((read(out) if out else '') + (read(err) if err else '')).strip()
+            parts = [(path, read(path)) for path in (out, err) if path]
+            text = ''.join(content for _, content in parts).strip()
+            # The end of the output is given, and where that is not all of it the text says so first and names
+            # the files that hold the whole. What is left out can hold the first error Lean reported, and a
+            # compile can print far more than its diagnostics, as the compile of the extraction does, which
+            # prints the rows of the index before the error that ends it. What is given here is written into the
+            # receipt of `prepare`, printed for the session, and, for a publication, kept in the runner's state as
+            # the reason and handed to the next peer, so the whole output would make all of these that much larger.
+            shown = text[-4000:]
+            if len(shown) < len(text):
+                held = ' and '.join(str(path) for path, content in parts if content)
+                shown = (f'[the last {len(shown):,} of the {len(text):,} characters that the compile printed; '
+                         f'the whole output is in {held}]\n{shown}')
             errors.append({'module': name, 'status': entry.get('status'), 'exit_code': entry.get('exit_code'),
-                           'reason': entry.get('reason'), 'output': text[-4000:]})
+                           'reason': entry.get('reason'), 'output': shown})
     if record['status'] != 'finished' and not errors:
         errors.append({'module': None, 'status': record['status'], 'reason': record.get('reason'), 'output': ''})
     outcome = {'ok': not errors, 'build': record['id'], 'errors': errors, 'rows': [], 'pairs': {}}

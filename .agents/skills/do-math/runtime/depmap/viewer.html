@@ -848,7 +848,6 @@ __SVG__
     return { hash: hashOf({ step: name }), label: step.label, id: name, what: 'step, folded into the lines',
              near: (step.label + ' ' + name).toLowerCase(), far: (step.description || '').toLowerCase() };
   }));
-  var LIMIT = 12;
   function search() {
     var text = query.value.trim().toLowerCase(), words = text.split(/\s+/).filter(Boolean);
     results.textContent = '';
@@ -872,7 +871,7 @@ __SVG__
         ' and the steps folded into their lines, not every declaration of the library.'));
       return;
     }
-    found.slice(0, LIMIT).forEach(function (item) {
+    found.forEach(function (item) {
       var a = el('a');
       a.href = item.entry.hash;
       a.appendChild(el('b', item.entry.label));
@@ -880,7 +879,6 @@ __SVG__
       a.appendChild(el('span', ' · ' + item.entry.what));
       results.appendChild(a);
     });
-    if (found.length > LIMIT) results.appendChild(el('p', (found.length - LIMIT) + ' more; type more of the name.'));
   }
   query.addEventListener('input', search);
   results.addEventListener('click', function (ev) {         // a result that is the selection already changes no address

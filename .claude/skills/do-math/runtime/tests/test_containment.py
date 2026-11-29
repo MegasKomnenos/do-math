@@ -17,7 +17,7 @@ RUNTIME = HERE.parent
 sys.path.insert(0, str(RUNTIME))
 
 import lean_broker  # noqa: E402
-from runtime_support import popen_options, process_identity, read_json, write_json  # noqa: E402
+from runtime_support import popen_options, process_identity, read_json, remove_tree, write_json  # noqa: E402
 
 GIT_BASH = Path(os.environ.get('ProgramFiles', r'C:\Program Files')) / 'Git/usr/bin/bash.exe'
 
@@ -80,7 +80,9 @@ class ContainmentTests(unittest.TestCase):
         host recorded (None without a host) and the computation's PID, or None when the system
         refused to start it."""
         folder = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, folder, True)
+        # The turn and the computation have this folder as their working folder, and Windows holds it for a
+        # moment after such a process has ended. The removal waits for it (runtime_support.remove_tree).
+        self.addCleanup(remove_tree, folder)
         outcome = folder / 'orphan.pid'
         argv = [sys.executable, '-c', CLI, str(folder), *shell(folder, outcome)]
         if hosted:

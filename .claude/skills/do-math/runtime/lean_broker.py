@@ -1079,13 +1079,11 @@ class Broker:
             # This module is compiled, and its compile reads the modules in its `needs`. The ones the build
             # compiled are in the lib already. The cached ones are put there now, unless an earlier job of this
             # build had them put there: a module is put there once, because that removes what stands at the place
-            # first (link_or_copy), and a compile of the build that is running may have that file open. A cached
-            # row without `in_lib` is that of a broker before this one, which put every cached module into the
-            # lib when it registered the build.
+            # first (link_or_copy), and a compile of the build that is running may have that file open.
             unplaced = None
             for needed in entry["needs"]:
                 row = modules[needed]
-                if row["status"] == "cached" and not row.get("in_lib", True):
+                if row["status"] == "cached" and not row["in_lib"]:
                     try:
                         self.restore_module(row["key"], Path(row["olean"]))
                     except OSError as exc:
@@ -1809,8 +1807,8 @@ class Broker:
     def serve(self):
         with InstanceLock(self.paths.lock, "Lean broker"):
             # Alive from this moment: clients may queue requests while the broker finishes starting.
-            # `state_seconds` tells a client that this broker writes its state at most that often and
-            # when asked (saved_state); a receipt without it is an earlier broker's.
+            # `state_seconds` is the interval at which this broker writes its state when no client asks
+            # for it sooner (save, saved_state); `status` shows the receipt under `broker`.
             write_json(self.paths.process, {"process": self.identity, "started_at": time.time(),
                                             "state_seconds": STATE_SECONDS})
             self.start()
@@ -1952,14 +1950,12 @@ def saved_state(paths, current=False):
     its state at the end of the poll in which it finds that file and then removes it; and the state
     is read once the file is gone.
 
-    Only a live broker whose receipt carries `state_seconds` is asked. When no broker is alive,
-    nothing is newer than the file. A receipt without the field is that of an earlier broker, which
-    writes its state at each change and would leave the request where it is. The wait ends after
-    READY_SECONDS at the latest, and at once when the broker is no longer alive; the file is then
-    read as it is, so a broker that does not answer never holds the caller. A caller that cannot
-    write into the queue reads the file as it is as well."""
+    Only a live broker is asked: when none is alive, nothing is newer than the file. The wait ends
+    after READY_SECONDS at the latest, and at once when the broker is no longer alive; the file is
+    then read as it is, so a broker that does not answer never holds the caller. A caller that
+    cannot write into the queue reads the file as it is as well."""
     info = broker_alive(paths) if current else None
-    if info and "state_seconds" in info:
+    if info:
         request = paths.queue / (uuid.uuid4().hex + STATE_REQUEST)
         deadline = time.monotonic() + READY_SECONDS
         try:
