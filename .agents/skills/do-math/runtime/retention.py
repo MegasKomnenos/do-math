@@ -1,4 +1,5 @@
 """Preserve available native transcripts and identify typed CLI refusals."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -25,38 +26,93 @@ def readable(value):
 
 PACK_READ = 'Left out here: what this call read of pack.md, which stands in this folder.'
 PACK_WHOLE = 'Left out here: the whole text of pack.md, which stands in this folder.'
+OUTPUT_READ = ('Left out here: lines {first} to {last} of {path}. The file held them as this call returned them '
+               'when this conversation was written, and its SHA-256 was then {digest}.')
 
 
-def shown(block, pack, pack_reads):
+def output_read(path, returned, session):
+    """The line that stands for what a Read call returned of the file `path`, or None where the result is shown.
+
+    `session` is the folder of the session whose conversation is being written, and a path that is not
+    absolute is one in that folder, where the session's CLI ran. A session leaves under `output/` what the
+    sessions after it read: a peer reads the report and the files of its producer there, and a session that
+    takes a task over reads those of the sessions before it. No program writes there once the session has
+    ended (the runner takes a peer's candidate as a copy, Runner.finish). The session being written has
+    ended, and another one has when the runner has retained it, which its retention.json shows (capture). So
+    where `path` is a file under `output/` in the folder of such a session, and the file holds the returned
+    lines under the numbers the call gave them, a reader finds them there: the result shows OUTPUT_READ, which
+    names the file that was compared and gives its hash as it stands, by which the reader tells whether the
+    file is still that one.
+
+    Every other result is shown as it is. A file elsewhere can come to hold something else: a file of the
+    canon with the next publication, and a file under `work/` until the archiver packs that folder. A file
+    under `output/` that its session changed after the call no longer holds what the call returned. And a
+    result is compared only in the form in which the Claude CLI returns the lines of a text file, each as its
+    number, a tab and its text, with the carriage returns of the file taken off: an error, an image, or the
+    lines as another CLI would write them, are shown."""
+    start = re.match(r'(\d+)\t', returned) if isinstance(returned, str) else None
+    if not start:
+        return None
+    folder = Path(os.path.abspath(session))
+    target = Path(os.path.abspath(os.path.join(folder, path)))
+    try:
+        name, place, *below = target.relative_to(folder.parent).parts
+    except ValueError:
+        return None
+    owner = folder.parent / name
+    ended = owner == folder or (owner / 'retention.json').is_file()
+    if os.path.normcase(place) != 'output' or not below or not ended:
+        return None
+    try:
+        data = target.read_bytes()
+        held = data.decode('utf-8').replace('\r\n', '\n').split('\n')
+    except (OSError, ValueError):
+        return None
+    first, count = int(start.group(1)), returned.count('\n') + 1
+    if returned != '\n'.join(f'{first + i}\t{line}' for i, line in enumerate(held[first - 1:first - 1 + count])):
+        return None
+    return OUTPUT_READ.format(first=first, last=first + count - 1, path=target, digest=hashlib.sha256(data).hexdigest())
+
+
+def shown(block, pack, reads):
     """One block of a Claude message as the readable conversation shows it.
 
     A session has its pack from its first prompt (context.assemble), and it reads pack.md with its Read tool
     where its conversation no longer holds that prompt, as after a compaction. What the tool returns of the
     pack stands in the session folder already, so the result of a call that read `pack` shows PACK_READ in
-    place of that text. The call, with the range it read, and every other block are shown as they are.
-    `pack_reads` collects the IDs of the calls that read `pack`."""
+    place of that text. The result of a call that read another file shows the line of `output_read` where that
+    gives one. The call, with the range it read, and every other block are shown as they are.
+    `reads` collects, under the ID of each call of the Read tool, the file that the call named."""
     if not isinstance(block, dict):
         return block
     if block.get('type') == 'tool_use' and block.get('name') == 'Read' and isinstance(block.get('input'), dict):
         path = block['input'].get('file_path')
-        if isinstance(path, str) and isinstance(block.get('id'), str) and Path(os.path.abspath(path)) == pack:
-            pack_reads.add(block['id'])
+        if isinstance(path, str) and isinstance(block.get('id'), str):
+            reads[block['id']] = path
     elif (block.get('type') == 'tool_result' and isinstance(block.get('tool_use_id'), str)
-          and block['tool_use_id'] in pack_reads):
-        return {**block, 'content': PACK_READ}
+          and block['tool_use_id'] in reads):
+        path = reads[block['tool_use_id']]
+        line = (PACK_READ if Path(os.path.abspath(path)) == pack
+                else output_read(path, block.get('content'), pack.parent))
+        if line:
+            return {**block, 'content': line}
     return block
 
 
 def conversation(source, destination, native, *, append=False, label=None, note=None):
     """Retain all canonical messages and tool contents without truncating their middles, except the text of the
-    pack.md that stands beside the destination. The first prompt of a session carries that text whole
+    pack.md that stands beside the destination and what a Claude session read of a file that an ended session
+    left under its `output/`. The first prompt of a session carries the text of the pack whole
     (context.assemble): hundreds of thousands of bytes, which a peer or a review that reads this conversation
     from beginning to end finds in pack.md. A message or a tool result that carries the whole pack therefore
-    shows PACK_WHOLE in its place. What a Claude session read of the file is left out as `shown` describes.
+    shows PACK_WHOLE in its place. What a Claude session read of the file is left out as `shown` describes,
+    and so is what it read of a file under `output/` that still holds it (output_read). A session that takes
+    a task over reads the report of the session before it, tens of thousands of bytes at each call, and the
+    reader of this conversation reads that report where it stands.
 
     A note, when given, follows the heading: where content the source holds only by reference is kept."""
     written = 0
-    pack, pack_reads = Path(os.path.abspath(destination)).with_name('pack.md'), set()
+    pack, reads = Path(os.path.abspath(destination)).with_name('pack.md'), {}
     # The pack as a message carries it. Whether a CLI records a prompt with the white space at its end is the
     # CLI's affair, so the pack is looked for without its own.
     whole = pack.read_bytes().decode('utf-8', errors='replace').strip() if pack.is_file() else ''
@@ -66,7 +122,13 @@ def conversation(source, destination, native, *, append=False, label=None, note=
         if not append:
             out.write('# Retained conversation\n\nFull readable message and tool content follows, except the text of '
                       'pack.md, which stands in this folder: it is left out where a message carried the whole of '
-                      'it and where the Read tool returned it. Raw transport is in the '
+                      'it and where the Read tool returned it. Left out as well is what the Read tool returned '
+                      'of a file under output/, in this folder or in the folder of another session that had '
+                      'ended, where that file held the same lines when this conversation was written. A '
+                      "session's output/ is not written to once the session has ended, so the lines are read "
+                      'there: the result names the file and the lines, and gives the SHA-256 that the file had, '
+                      'by which a reader can tell whether the file is still the same. Raw transport, which '
+                      'holds what is left out here, is in the '
                       'named source files. They stand in this folder until the work of the session has finished '
                       'processing, and from then on inside raw.tar.xz in this folder, under the same paths.\n\n')
             if note:
@@ -113,7 +175,7 @@ def conversation(source, destination, native, *, append=False, label=None, note=
                 # counts). The role and the content are what was said; the rest stays in the raw source.
                 payload = {key: payload[key] for key in ('role', 'content') if key in payload}
                 if isinstance(payload['content'], list):
-                    payload['content'] = [shown(block, pack, pack_reads) for block in payload['content']]
+                    payload['content'] = [shown(block, pack, reads) for block in payload['content']]
             body = readable(payload)
             if whole:
                 body = body.replace(whole, PACK_WHOLE)

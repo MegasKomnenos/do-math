@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -341,27 +342,85 @@ class RetentionTests(unittest.TestCase):
             self.assertNotIn('Duplicated transport event', result)
             self.assertNotIn('OPAQUE_TRANSPORT', result)
 
+    @staticmethod
+    def read(call, path, returned, **given):
+        """The two rows of a Claude transcript for one call of the Read tool: the call, and what it returned."""
+        return [{'type': 'assistant', 'message': {'role': 'assistant', 'content': [
+                    {'type': 'tool_use', 'id': call, 'name': 'Read', 'input': {'file_path': str(path), **given}}]}},
+                {'type': 'user', 'message': {'role': 'user', 'content': [
+                    {'type': 'tool_result', 'tool_use_id': call, 'content': returned}]}}]
+
     def test_what_a_claude_session_read_of_its_own_pack_is_left_out_of_the_readable_conversation(self):
         with tempfile.TemporaryDirectory() as tmp:
             session = Path(tmp)
-
-            def read(call, path, returned):
-                return [{'type': 'assistant', 'message': {'role': 'assistant', 'content': [
-                            {'type': 'tool_use', 'id': call, 'name': 'Read',
-                             'input': {'file_path': str(path), 'offset': 501}}]}},
-                        {'type': 'user', 'message': {'role': 'user', 'content': [
-                            {'type': 'tool_result', 'tool_use_id': call, 'content': returned}]}}]
-            rows = (read('call1', session / 'pack.md', '501\tTHE GUIDES OF THE PACK')
-                    + read('call2', session / 'output/report.md', '501\tThe bound holds for every n up to 7.'))
+            rows = (self.read('call1', session / 'pack.md', '501\tTHE GUIDES OF THE PACK', offset=501)
+                    + self.read('call2', session / 'output/report.md', '501\tThe bound holds for every n up to 7.',
+                                offset=501))
             source = session / 'transcript.jsonl'
             source.write_text('\n'.join(json.dumps(row) for row in rows), encoding='utf-8')
             self.assertEqual(conversation(source, session / 'conversation.md', True), 4)
             body = (session / 'conversation.md').read_text(encoding='utf-8')
             # The call stays, with the file and the range it read; what it returned of the pack stands beside
-            # the conversation as pack.md. What a call returned of any other file is retained.
+            # the conversation as pack.md. What the other call returned is retained: no file holds it.
             self.assertIn('file_path:\n' + str(session / 'pack.md') + '\noffset:\n501', body)
             self.assertNotIn('THE GUIDES OF THE PACK', body)
             self.assertIn('The bound holds for every n up to 7.', body)
+
+    def test_what_a_claude_session_read_under_the_output_of_an_ended_session_is_left_out_where_the_file_holds_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sessions = Path(tmp) / 'sessions'
+            session, earlier, at_work = sessions / 'sA', sessions / 'sB', sessions / 'sC'
+            files = {
+                # The session before this one on the task, which the runner has retained. Its report has the line
+                # ends of Windows, which the Read tool takes off.
+                earlier / 'retention.json': b'{}',
+                earlier / 'output/report.md': b'# Report\r\nTHE BOUND OF THE EARLIER SESSION\r\nIts proof.\r\n',
+                # The session whose conversation is written, as it left its folder: a report that it changed
+                # after it had read it, a Lean file that it did not change, and a note under work/.
+                session / 'output/report.md': b'# Report\nTHE BOUND AS THE SESSION LEFT IT\n',
+                session / 'output/lean/Bound.lean': b'theorem THE_STATEMENT_LEFT_AS_IT_WAS : True := trivial\n',
+                session / 'work/notes.md': b'THE NOTE UNDER WORK\n',
+                # A session that the runner has not retained, which may write to its report again.
+                at_work / 'output/report.md': b'THE REPORT OF A SESSION AT WORK\n',
+            }
+            for path, data in files.items():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+            lean = '1\ttheorem THE_STATEMENT_LEFT_AS_IT_WAS : True := trivial\n2\t'
+            rows = (self.read('call1', earlier / 'output/report.md',
+                              '2\tTHE BOUND OF THE EARLIER SESSION\n3\tIts proof.', offset=2, limit=2)
+                    + self.read('call2', session / 'output/lean/Bound.lean', lean)
+                    + self.read('call3', 'output/lean/Bound.lean', lean)
+                    + self.read('call4', session / 'output/report.md', '1\t# Report\n2\tTHE BOUND AS FIRST WRITTEN\n3\t')
+                    + self.read('call5', session / 'work/notes.md', '1\tTHE NOTE UNDER WORK\n2\t')
+                    + self.read('call6', at_work / 'output/report.md', '1\tTHE REPORT OF A SESSION AT WORK\n2\t')
+                    + self.read('call7', earlier / 'output/report.md',
+                                'File content (419.5KB) exceeds maximum allowed size (256KB).'))
+            source = session / 'transcript.jsonl'
+            source.write_text('\n'.join(json.dumps(row) for row in rows), encoding='utf-8')
+            self.assertEqual(conversation(source, session / 'conversation.md', True), 14)
+            body = (session / 'conversation.md').read_text(encoding='utf-8')
+
+            def left_out(path, first, last):
+                return (f'content:\nLeft out here: lines {first} to {last} of {path}. The file held them as this '
+                        'call returned them when this conversation was written, and its SHA-256 was then '
+                        + hashlib.sha256(files[path]).hexdigest() + '.')
+            # What the session read of the earlier report stands in that report. The line in its place names
+            # the file, the lines and the hash of the file, and the call stays with the range it asked for.
+            self.assertIn(left_out(earlier / 'output/report.md', 2, 3), body)
+            self.assertNotIn('THE BOUND OF THE EARLIER SESSION', body)
+            self.assertIn('file_path:\n' + str(earlier / 'output/report.md') + '\noffset:\n2\nlimit:\n2', body)
+            # So does what it read of a file it left under its own output/ as it was, by either path. The file
+            # ends with a newline, and the tool returns the empty line after it.
+            self.assertEqual(body.count(left_out(session / 'output/lean/Bound.lean', 1, 2)), 2)
+            self.assertNotIn('THE_STATEMENT_LEFT_AS_IT_WAS', body)
+            # Retained whole: what the report held before the session changed it, what a file under work/
+            # holds, what the report of a session that may write again holds, and a result that is no lines.
+            self.assertIn('2\tTHE BOUND AS FIRST WRITTEN', body)
+            self.assertIn('1\tTHE NOTE UNDER WORK', body)
+            self.assertIn('1\tTHE REPORT OF A SESSION AT WORK', body)
+            self.assertIn('File content (419.5KB) exceeds maximum allowed size (256KB).', body)
+            self.assertEqual(body.count('Left out here: lines'), 3)
 
     def test_the_pack_that_a_first_prompt_carries_is_left_out_of_the_readable_conversation(self):
         # The first prompt of a session carries its pack below a few opening lines (context.assemble), and pack.md
