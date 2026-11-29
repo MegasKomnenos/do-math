@@ -78,9 +78,9 @@ def slot(folder, parallel, name='slot'):
     for itself.
 
     Under the name `slot` these are the slots of the light sessions (run). Under the name `turn` the
-    processes that do the work of the searches and tests take their turns from the same folder by the
-    same means (search.work), so that no more than `parallel` of them hold the research of the instance
-    in memory at one time.
+    processes that do the work of the searches take their turns from the same folder by the same
+    means (search.work), so that no more than `parallel` of them hold the research of the instance in
+    memory at one time.
 
     What the number bounds is the light sessions whose slots are held, and the slot is held by the process
     that started the CLI, not by the CLI. When that process is ended from outside while a CLI runs, the

@@ -1,6 +1,6 @@
 # The written texts of the canon: records, approach entries, understanding texts and descriptions
 
-Beside its Lean library the canon keeps what Lean cannot hold: a record for each declaration, the approaches tried on a statement whose proof is not accepted, the understanding so far of each question, and a description of each module and each folder. The common introduction says what each of these is for. This guide gives their formats, the criteria for the weight of an element and, under "Writing the texts of the canon", how each text is written so that a later session can use it. The line of a module and the description of a folder have a section of their own, "The module line and the folder description", which gives their form, the standard they are written to and the test they are put through.
+Beside its Lean library the canon keeps what Lean cannot hold: a record for each declaration, the approaches tried on a statement whose proof is not accepted, the understanding so far of each question, and a description of each module and each folder. The common introduction says what each of these is for.
 
 ## The record
 

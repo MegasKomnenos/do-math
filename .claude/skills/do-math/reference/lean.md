@@ -20,7 +20,7 @@ For each compile the broker described in the next section measures the memory ch
 
 Private memory is paid once per running compile, and it is the sum over all running compiles that must stay within what the machine has. No session can keep that sum in bounds by itself. With nothing between them, every running session could start a compile whenever it liked, and several Mathlib compiles at once are enough to make the machine unstable.
 
-On Windows the result is that compiles mostly run one at a time, because with many sessions running little more memory is left free than one compile holds, and what a compile costs a session is the wait for its turn far more than its own running time. In one research instance the 481 finished compiles ran for a median of 24 seconds and waited in the queue for a median of 179 seconds.
+On Windows the result is that compiles mostly run one at a time, because with many sessions running little more memory is left free than one compile holds, and a compile costs a session the wait for its turn as well as its own running time; when many sessions compile at once, the wait is the longer part.
 
 Two things follow for a session. Lean cannot be kept loaded to answer quick questions, since a loaded process holds its gigabytes for as long as it lives; reading the canon therefore goes through the canon command, which starts no Lean process, as [The canon](canon.md) explains. And compiles are affordable when they are made at natural points of the work: what is short is the number of compiles that can run at once, not the total time available.
 

@@ -382,6 +382,8 @@ class RetentionTests(unittest.TestCase):
                 session / 'work/notes.md': b'THE NOTE UNDER WORK\n',
                 # A session that the runner has not retained, which may write to its report again.
                 at_work / 'output/report.md': b'THE REPORT OF A SESSION AT WORK\n',
+                # A file of the canon, which stands outside the folders of the sessions.
+                Path(tmp) / 'canon/lean/Small/Bound.lean': b'theorem THE_STATEMENT_OF_THE_CANON : True := trivial\n',
             }
             for path, data in files.items():
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -395,10 +397,12 @@ class RetentionTests(unittest.TestCase):
                     + self.read('call5', session / 'work/notes.md', '1\tTHE NOTE UNDER WORK\n2\t')
                     + self.read('call6', at_work / 'output/report.md', '1\tTHE REPORT OF A SESSION AT WORK\n2\t')
                     + self.read('call7', earlier / 'output/report.md',
-                                'File content (419.5KB) exceeds maximum allowed size (256KB).'))
+                                'File content (419.5KB) exceeds maximum allowed size (256KB).')
+                    + self.read('call8', Path(tmp) / 'canon/lean/Small/Bound.lean',
+                                '1\ttheorem THE_STATEMENT_OF_THE_CANON : True := trivial\n2\t'))
             source = session / 'transcript.jsonl'
             source.write_text('\n'.join(json.dumps(row) for row in rows), encoding='utf-8')
-            self.assertEqual(conversation(source, session / 'conversation.md', True), 14)
+            self.assertEqual(conversation(source, session / 'conversation.md', True), 16)
             body = (session / 'conversation.md').read_text(encoding='utf-8')
 
             def left_out(path, first, last):
@@ -415,11 +419,13 @@ class RetentionTests(unittest.TestCase):
             self.assertEqual(body.count(left_out(session / 'output/lean/Bound.lean', 1, 2)), 2)
             self.assertNotIn('THE_STATEMENT_LEFT_AS_IT_WAS', body)
             # Retained whole: what the report held before the session changed it, what a file under work/
-            # holds, what the report of a session that may write again holds, and a result that is no lines.
+            # holds, what the report of a session that may write again holds, a result that is no lines, and
+            # what a file outside the folders of the sessions holds, as a file of the canon is.
             self.assertIn('2\tTHE BOUND AS FIRST WRITTEN', body)
             self.assertIn('1\tTHE NOTE UNDER WORK', body)
             self.assertIn('1\tTHE REPORT OF A SESSION AT WORK', body)
             self.assertIn('File content (419.5KB) exceeds maximum allowed size (256KB).', body)
+            self.assertIn('1\ttheorem THE_STATEMENT_OF_THE_CANON', body)
             self.assertEqual(body.count('Left out here: lines'), 3)
 
     def test_the_pack_that_a_first_prompt_carries_is_left_out_of_the_readable_conversation(self):

@@ -992,9 +992,10 @@ class Run:
         write_json(target / 'taken.json', {'kept': kept, 'removed': sorted(set(plan['removed']) - set(back)),
                                            'restored': back, 'modules': plan['modules'], 'deleted': plan['deleted'],
                                            'definitions': self.definitions})
-        self.decide('Step 1: the take', f"Kept {len(kept)} elements in {len(plan['modules'])} modules; removed "
-                    f"{len(plan['removed']) - len(back)} elements that the chosen theorem and the root do not rest on, and "
-                    f"{len(plan['deleted'])} modules that no kept module imports.")
+        self.decide('Step 1: the take', f"Kept {package.counted(len(kept), 'element')} in "
+                    f"{package.counted(len(plan['modules']), 'module')}; removed "
+                    f"{package.counted(len(plan['removed']) - len(back), 'element')} that the chosen theorem and the root "
+                    f"do not rest on, and {package.counted(len(plan['deleted']), 'module')} that no kept module imports.")
 
     # -- stage 2, steps 2 to 4: review, simplify, merge, arrange ----------------------------------------
 
@@ -1762,9 +1763,11 @@ class Run:
                     new = item['declarations'][0]
                     checked = entered.get(new, {})
                     lines.append(f'{said} The fold-back gave the library that form as `{new}`. ' + (
-                        f"The paper cites it from {checked.get('key')} and does not prove it." if checked.get('found')
+                        f"Where the paper states it, the paper cites it from {checked.get('key')} and does not prove it."
+                        if checked.get('found')
                         else 'The check of the source did not find that it states the declaration as it now is, so '
-                             'the paper proves it.' + (f" {checked['note'].strip()}" if is_text(checked.get('note')) else '')))
+                             'where the paper states it, the paper proves it.'
+                             + (f" {checked['note'].strip()}" if is_text(checked.get('note')) else '')))
                 elif instance:
                     lines.append(f'{said} The library could not be brought to that form, so it keeps its own. '
                                  + (item.get('note', '').strip() or 'The fold-back did not take the gap up.')
@@ -1805,8 +1808,9 @@ class Run:
                 *[f'- `{name}`: {collapsed(text)}' for name, text in sorted(disagreeing.items())]]))
         if late:
             self.decide('Step 6: the records', '\n'.join([
-                f'The writers of the records of what the fold-back changed reported {len(late)} further findings. The '
-                'fold-back is one pass, so the library was not changed for them:', '',
+                'The writers of the records of what the fold-back changed reported '
+                f"{package.counted(len(late), 'further finding')}. The fold-back is one pass, so the library was not "
+                'changed for what they reported:', '',
                 *[f"- `{finding['declaration']}` ({finding['kind']}): {collapsed(finding['detail'])}" for finding in late]]))
         return {'partly_opened': [work for work, _ in partly]}
 
@@ -2346,8 +2350,9 @@ class Run:
                         for name in ('outline.md', 'obtained.md')}}
             texts = self.task('readme-write', 'readme-write', again, prose, self.sessions.writer, label='correction')
             compose(texts)
-            self.decide('Stage 5: the documents', f'The reader of the package found {len(inside)} faults in the two '
-                        'prose sections of the README; a session corrected them.')
+            self.decide('Stage 5: the documents', 'The reader of the package found '
+                        f"{package.counted(len(inside), 'fault')} in the two prose sections of the README; a session "
+                        'corrected the prose.')
         if outside:
             self.decide('Stage 5: what the reader of the package found and the run did not correct', '\n'.join([
                 'These passages stand in the package as they are. The program writes them, or an earlier stage fixed '
@@ -2450,9 +2455,11 @@ class Run:
             f"The package is in place: `solved/{self.name}/`. The repository's README lists it under \"Solved problems\". "
             'Nothing was committed and nothing was pushed.', '',
             '## What was made', '',
-            f"- `lean/`: the library `{self.library}`, {facts['modules']} modules, {facts['lines']} lines, "
-            f"{facts['declarations']} public declarations; the build files; `Check.lean`; the registry's files.",
-            f"- `records/`: {facts['records']} records and the bibliography ({facts['sources']} entries).",
+            f"- `lean/`: the library `{self.library}`, {package.counted(facts['modules'], 'module')}, "
+            f"{package.counted(facts['lines'], 'line')}, {package.counted(facts['declarations'], 'public declaration')}; "
+            "the build files; `Check.lean`; the registry's files.",
+            f"- `records/`: {package.counted(facts['records'], 'record')} and the bibliography "
+            f"({package.counted(facts['sources'], 'entry', 'entries')}).",
             '- `dependency-map/`, `paper/`, `history/timeline.md`, `knowledge/` with the archive and its manifest, '
             '`README.md`, `LICENSE`, `MANIFEST.sha256`.', '',
             '## The checks, and what each established', '',
@@ -2471,9 +2478,11 @@ class Run:
                'what was not verified.' if count('uncovered') else 'the running text covered by declarations.')
             + (' To end so, it '
                + ' and '.join(text for text in (
-                   f"took {count('removed')} passages out of the paper (each asserted what no declaration states, or "
-                   'said of a cited work what the words copied from it do not show)' if count('removed')
-                   else '', f"restated {count('restated')} statements as their declarations say them"
+                   f"took {package.counted(count('removed'), 'passage')} out of the paper (asserting what no "
+                   'declaration states, or saying of a cited work what the words copied from it do not show)'
+                   if count('removed')
+                   else '', f"restated {package.counted(count('restated'), 'statement')} "
+                   + ('as its declaration says it' if count('restated') == 1 else 'as their declarations say them')
                    if count('restated') else '') if text)
                + '; `decisions.md` has each, with the declaration that came nearest where it names one.'
                if count('removed') or count('restated') else ''),
@@ -2501,11 +2510,13 @@ class Run:
               if entry['kind'] == 'restated' and entry['verdict'] == 'not compared' else
               f"- In the paper, {entry['number']} still differs from the declaration `{entry['element']}` that it states: "
               + collapsed(entry.get('difference_after') or entry['difference']) for entry in differing],
-            *([f"- In the paper, {count('uncovered')} passages of the running text assert what no declaration states, or "
-               'say of a cited work what the words copied from it do not show. The comparison that reported them came '
-               'after a repair of the typesetting, and no repair follows it; `decisions.md` has each.']
+            *([f"- In the paper, the running text keeps {package.counted(count('uncovered'), 'passage')} asserting what "
+               'no declaration states, or saying of a cited work what the words copied from it do not show. The '
+               'comparison that reported this came after a repair of the typesetting, and no repair follows it; '
+               '`decisions.md` has each.']
               if count('uncovered') else []),
-            *([f"- {count('wide')} lines of the typeset paper are wider than the text block; `decisions.md` names them."]
+            *([f"- The typeset paper has {package.counted(count('wide'), 'line')} wider than the text block; "
+               '`decisions.md` names each.']
               if count('wide') else []),
             *(['- Some of the checks that the list above describes were not made. A safeguard of the AI system stopped '
                'the session that had the task. The run started the session again with the same prompt, as often as it '

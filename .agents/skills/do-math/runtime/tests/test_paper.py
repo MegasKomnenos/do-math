@@ -4568,6 +4568,12 @@ class ResolveTests(PaperCase):
             write_json(self.out / 'plan.json', PLAN)
             (self.out / 'parts' / 'tools.tex').write_text(TOOLS, encoding='utf-8', newline='\n')
             (self.out / 'parts' / 'proof.tex').write_text(PROOF, encoding='utf-8', newline='\n')
+            # A dry run says at which step the run goes on, and that the resolving session is not launched again.
+            code, said = self.said(['--resume', '--dry-run', '--tex', *TEX])
+            self.assertEqual(code, 0)
+            self.assertIn('The run was stopped in the stage `resolve` after its session had left its output, at the step '
+                          '"place" of place, settle, read, undo; it would be continued there without that session being '
+                          'launched again', said)
             again = restructuring()
             again['read'] = [{'output/reading.json': json.dumps(CLEAN)}]
             self.assertEqual(self.run_paper(again, resume=True), 0)

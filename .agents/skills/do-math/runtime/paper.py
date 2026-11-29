@@ -1473,9 +1473,8 @@ def render_brief(materials, plan, section, layout=None, draft=None):
     return '\n'.join(lines).rstrip('\n') + '\n'
 
 
-def render_records(materials, plan, names, layout=None):
+def render_records(materials, names, layout):
     """records.md for a comparison: the records in full of the elements `names`, and what their statements mention."""
-    layout = layout or Layout(materials, plan)
     elements = layout.elements
     chosen = [name for name in elements if name in names]
     mentioned = [name for name in elements
@@ -1498,10 +1497,9 @@ def render_records(materials, plan, names, layout=None):
     return '\n'.join(lines).rstrip('\n') + '\n'
 
 
-def render_section_records(materials, plan, section, layout=None):
+def render_section_records(materials, section, layout):
     """records.md for the comparison of the running text of one section: the records in full of the elements whose
     record the writer of the section had in full, and every other element of the materials by what it says."""
-    layout = layout or Layout(materials, plan)
     elements, full = layout.elements, layout.full[section['id']]
     lines = [f"# The records for the section \"{section['title'].strip()}\"", '', lean_names_note(materials), '',
              f'## The {len(full)} elements whose records the writer of this section had in full', '',
@@ -3163,7 +3161,8 @@ that the plan gave; otherwise an empty text>"}}. Change nothing in the manuscrip
 REMOVE_PROMPT = CONTEXT + '''
 
 This session takes passages out of the manuscript. The running text of the paper was compared with the elements, and \
-the passages listed in `removals.json` assert mathematics that no element states. One repair has already tried to cut \
+the passages listed in `removals.json` assert mathematics that no element states, or say of a cited work something \
+that the words copied from that work do not show. One repair has already tried to cut \
 or reword them, and they were still found afterwards. The paper is written from the research as it stands, and nothing \
 is added to the library for the sake of a sentence, so these passages now leave the paper. No repair of the text \
 follows this session, and the text is compared again only in a section whose LaTeX a later session has to correct. \
@@ -3172,7 +3171,7 @@ That is safe only because a deletion asserts nothing, and it is why this session
 In this folder:
 - `removals.json` lists the passages. Each has its "number", the "part" it stands in, "where" it stands, "quote", the \
 passage copied exactly from the manuscript, "asserts", what it asserts, and "nearest", the element that came nearest \
-to stating it.
+to stating it; for a passage about a cited work "nearest" is empty.
 - `parts/` holds the parts of the manuscript, one file each. `paper.tex` is the manuscript assembled from them, for \
 reading a passage where it stands. {spans}
 
@@ -3798,7 +3797,7 @@ class Paper(Sessions):
 
             files = {'paper-method.md': method_before_checks(), 'plan.json': self.plan_text(),
                      'statements.json': json.dumps(rows, ensure_ascii=False, indent=2) + '\n',
-                     'records.md': render_records(self.materials, self.plan, {row['element'] for row in rows}, self.layout),
+                     'records.md': render_records(self.materials, {row['element'] for row in rows}, self.layout),
                      **{name: text for name, text in self.records().items() if name.startswith('elements')}}
             verdicts = self.session('compare', DRAFT_COMPARE_PROMPT.format(title=section['title']), files, read,
                                     self.assessor, section['id'],
@@ -4468,7 +4467,7 @@ class Paper(Sessions):
         files = {'paper-method.md': method_before_checks(),
                  'paper.tex': tex,
                  'statements.json': json.dumps(entries, ensure_ascii=False, indent=2) + '\n',
-                 'records.md': render_records(self.materials, self.plan, {row['element'] for row in rows}, self.layout),
+                 'records.md': render_records(self.materials, {row['element'] for row in rows}, self.layout),
                  **{name: text for name, text in self.records().items() if name.startswith('elements')}}
         lines = next(f'Its lines {a} to {b} are this section.' for name, a, b in spans if name == section['id'])
         return self.session('compare', COMPARE_PROMPT.format(title=section['title'], spans=lines, listed=listed), files,
@@ -4796,7 +4795,7 @@ class Paper(Sessions):
         files = {'paper-method.md': method_before_checks(),
                  'paper.tex': tex,
                  'text.json': json.dumps(entries, ensure_ascii=False, indent=2) + '\n',
-                 'records.md': render_section_records(self.materials, self.plan, section, self.layout),
+                 'records.md': render_section_records(self.materials, section, self.layout),
                  **{name: text for name, text in self.records().items() if name.startswith('elements')},
                  **({'attributions.json': json.dumps(store, ensure_ascii=False, indent=2) + '\n',
                      'references.bib': self.materials['bibliography']} if store else {})}
@@ -5525,7 +5524,7 @@ class Paper(Sessions):
                    for row in rows]
         files = {'paper-method.md': method_before_checks(), 'paper.tex': tex,
                  'statements.json': json.dumps(entries, ensure_ascii=False, indent=2) + '\n',
-                 'records.md': render_records(self.materials, self.plan, {row['element'] for row in rows}, self.layout),
+                 'records.md': render_records(self.materials, {row['element'] for row in rows}, self.layout),
                  **{name: content for name, content in self.records().items() if name.startswith('elements')},
                  **{f'parts/{name}.tex': content for name, content in self.parts.items()}}
         lines = '; '.join(f'lines {a} to {b} are `parts/{name}.tex`' for name, a, b in spans)
@@ -5696,6 +5695,11 @@ class Paper(Sessions):
                     f'findings, at the step "{step}" of repair, settle, read, undo'
                     + (' and compare; it would be continued there, and then end.' if self.narrow.get('pass')
                        else '; it would be continued there, and the stages after it would run.'))
+            elif self.resolving is not None:
+                step = self.resolving['step']
+                say('Every section is written. The run was stopped in the stage `resolve` after its session had left '
+                    f'its output, at the step "{step}" of place, settle, read, undo; it would be continued there '
+                    'without that session being launched again, and the stages after it would run.')
             else:
                 done = [name for name, _ in STAGES if name in self.done]
                 say('Every section is written. The manuscript would be settled, and then the stages after the writing would '

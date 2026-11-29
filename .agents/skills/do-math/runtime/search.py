@@ -39,7 +39,7 @@ a search goes into the messages/ folder of the session that asked for it.
     ledger.jsonl                  one line for each light session, with what it used, and one line for each run
                                   of that process in which a light session ran, with what was read (record)
     slot-<n>.lock                 the slots that bound the light sessions of the instance (light.slot)
-    turn-<n>.lock                 the turns that bound the processes at work on searches and tests (work)
+    turn-<n>.lock                 the turns that bound the processes at work on searches (work)
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -1306,8 +1306,10 @@ def search_command(session, file, folders=(), history=False, timeout=50.0, model
     configuration, and the pipeline of the session that asks, whose work it leaves out (own_pipeline). The
     same request is given the same search while that search is at work and for REUSE_SECONDS after its answer
     was made (search_folder), whichever publications came in between; an answer given again after one says
-    so (reused). A session whose command returns before the answer is there, and which receives messages,
-    is told by a message when the search has ended (ask_notice, tell)."""
+    so (reused). A session that receives messages asks for a message before its command waits (ask_notice),
+    and the message is sent when the search has ended unless a command of the session prints the answer
+    (tell): after a command that returned before the answer was there, and after one that was ended while
+    it waited."""
     session, inp, instance = context(session)
     if inp['role'] != 'operator' and (model or effort or out):
         raise CanonError('--model, --effort and --out are options of the operator, who gives the instance folder; '
@@ -1338,11 +1340,13 @@ def search_command(session, file, folders=(), history=False, timeout=50.0, model
     told = (session if inp['role'] != 'operator' and not out and receives_messages(session)
             and '-r' in folder.name else None)
     with waiting_on(folder, told):
-        result = submit(folder, request, timeout)
-        if result is None and told:
+        if told:
+            # Asked for before the wait and not when it ends without the answer: a command that is ended while
+            # it waits, as by the session's shell tool at its time limit, has then asked as well.
             ask_notice(folder, told, request['file'])
+        result = submit(folder, request, timeout)
     if result is None and told:
-        result = taken(folder)  # it may have ended between the last look and the request for a notice
+        result = taken(folder)  # it may have ended between the last look and the release of the lock
     if result is not None and told:
         withdraw_notice(folder, told)
     if result is None:
@@ -1420,9 +1424,9 @@ def reused(folder, published):
         return ''
     made = time.strftime('%H:%M', time.localtime(made_at(folder)))
     return (f"This answer was made at {made}, and the canon has had {plural(since, 'publication')} since this "
-            f"search began; `log` shows {'it' if since == 1 else 'them'}. The same request is answered from this "
-            f"search until {REUSE_SECONDS // 60} minutes after its answer was made; a request in other words is a new "
-            'search of the canon as it now stands.')
+            'search began; `log` shows the changes published since, each with its revision. The same request is '
+            f"answered from this search until {REUSE_SECONDS // 60} minutes after its answer was made; a request in "
+            'other words is a new search of the canon as it now stands.')
 
 
 # ----------------------------------------------------------------------------- telling a session of its answer
@@ -1447,10 +1451,11 @@ def withdraw_notice(folder, session):
 class waiting_on:
     """While a command of a session that receives messages waits for the search of `folder`, it holds the lock
     notify/<session>.wait. The worker sends no message to a session whose command holds it (tell): that command
-    is alive and prints the answer as soon as it is there. The notice that an earlier command of the session
-    asked for stays in place meanwhile, so that it is sent after all when this command is ended before the
-    answer comes, by the session's shell tool or an interruption: the system frees the lock of a process that
-    ends. Where another command of the same session holds the lock already, this one waits without it."""
+    is alive and prints the answer as soon as it is there. The notice that the command asked for before it
+    began to wait (search_command) stays in place meanwhile, so that the message is sent after all when the
+    command is ended before the answer comes, by the session's shell tool or an interruption: the system frees
+    the lock of a process that ends. Where another command of the same session holds the lock already, this
+    one waits without it."""
 
     def __init__(self, folder, session):
         self.lock = None
@@ -1920,9 +1925,9 @@ def work(folder):
 
     Each search has a process of its own, started by the command that asked for it, and a search reads the
     whole research of the instance into memory before it reads its first part: on a canon of several
-    thousand elements about a hundred megabytes. So the processes take turns. Of all the searches and
-    blind tests whose files are kept in the instance, no more than `parallel` are at work at one time,
-    the number that also bounds the light sessions (light.slot). A command that the operator gives with
+    thousand elements about a hundred megabytes. So the processes of the searches take turns. Of all the
+    searches whose files are kept in the instance, no more than `parallel` are at work at one time, the
+    number that also bounds the light sessions (light.slot). A command that the operator gives with
     `--out` keeps its files in the folder it names, and its turn and its slots with them (home_of): it
     takes its turn among the work kept in that folder and stands outside the bound of the instance. A
     process takes its turn before it reads anything of the research, and until then it waits holding its
@@ -1930,7 +1935,13 @@ def work(folder):
     system frees it when its process ends or dies, without stating a time by which, and a process that
     waits for a turn finds it free at one of its next looks. The command that started the process returns
     as it does while the work continues, and while the process waits for its turn the same command finds
-    it at work: it holds the lock of its folder."""
+    it at work: it holds the lock of its folder.
+
+    The process of a blind test takes no turn. It reads nothing of the research: the command that asked
+    for the test read it and put the levels into the request (descent_test_command), so the process
+    holds its request alone to its end, and its light sessions take slots as those of a search do. Taking
+    turns, a test of a few light sessions would wait for as long as the searches of the whole canon
+    ahead of it read."""
     folder = Path(folder)
     lock = InstanceLock(folder / 'worker.lock', holder='search', wait=WORKER_LOCK_SECONDS)
     try:
@@ -1942,8 +1953,11 @@ def work(folder):
             return 0  # another process did it while this one waited for the lock
         request = read_json(folder / 'request.json')
         try:
-            with light.slot(folder.parent, request['parallel'], 'turn'):
-                result = (search_work if request['kind'] == 'search' else descent_work)(folder, request)
+            if request['kind'] == 'search':
+                with light.slot(folder.parent, request['parallel'], 'turn'):
+                    result = search_work(folder, request)
+            else:
+                result = descent_work(folder, request)
         except Exception as exc:  # the command is told, and the same command starts the work again
             traceback.print_exc()
             result = {'complete': False, 'error': f'{type(exc).__name__}: {exc}'}

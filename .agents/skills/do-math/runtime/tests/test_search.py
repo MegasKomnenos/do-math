@@ -24,8 +24,9 @@ import light
 import search
 from canon_tool import head, main as canon_tool_main
 from knowledge import replay
+from launch import open_messages
 from runner import Runner, search_usage
-from runtime_support import read_json, write_json
+from runtime_support import InstanceLock, read_json, write_json
 from settings import load_settings
 from support import InstanceCase, light_command_file, module_text, record_text, session_record, theorem
 
@@ -82,11 +83,15 @@ class SearchCase(InstanceCase):
                 path = canon_index.description_file(self.instance / 'canon', kind, name)
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text + '\n', encoding='utf-8', newline='\n')
+        # The summary has the form in which canon_index.gather writes it: a text without its last line end, and
+        # for each module the sequence of the publication at which it first stood in the index.
         write_json(self.instance / 'canon' / 'descriptions.json', {
-            'modules': {name: {'text': text + '\n', 'revision': 1, 'published': 1, 'tested': True}
+            'modules': {name: {'text': text, 'revision': 1, 'published': 1, 'tested': True}
                         for name, text in LINES.items()},
-            'folders': {name: {'text': text + '\n', 'revision': 1, 'published': 1, 'tested': True, 'boundary': None}
-                        for name, text in FOLDERS.items()}})
+            'folders': {name: {'text': text, 'revision': 1, 'published': 1, 'tested': True, 'boundary': None}
+                        for name, text in FOLDERS.items()},
+            'since': {'Small.Defs': 0, 'Small.Root': 0, 'Small.Steps.Next': 1, 'Small.Sums.High': 1,
+                      'Small.Sums.Low': 1}})
         self.scenario_folder = self.root / 'cli'
         self.scenario_folder.mkdir()
         self.script([])
@@ -145,9 +150,10 @@ class SearchCase(InstanceCase):
         return sorted((path for path in self.home.iterdir() if path.is_dir()), key=lambda path: path.name)
 
     def told(self, sid='stold'):
-        """The folder of a session that receives messages, as a Claude session's folder has messages/."""
+        """The folder of a session that receives messages, made as the runner makes it for a session it launches
+        on Claude (launch.open_messages)."""
         folder = self.reader(sid)
-        (folder / 'messages').mkdir()
+        open_messages(folder)
         return folder
 
     def messages(self, folder):
@@ -596,7 +602,6 @@ A search can miss: that it found nothing is no evidence that the canon holds not
         elements = replay(self.instance)['elements']
         # Within a group the first hit of every part comes first, in the order of the parts, and then the second
         # of each: Small.root, the second hit of the first part, stands after the first hits of the other parts.
-        # (Before the printed answer was cut short, the hits of a group stood part by part.)
         order = ('Small.oddSum', 'Small.sumThree', 'Small.sumZero', 'Small.root')
         canon = self.whole(text).split('Hits in the canon ')[1].split('Hits in approaches tried')[0]
         self.assertEqual(canon.split('\n\n')[0], '(6): 2 direct, 4 related')
@@ -842,6 +847,9 @@ Read:
         self.assertEqual(plain_code, 0, plain_text)
         self.assertTrue(plain_text.startswith('Search of the canon · revision 3 · '), plain_text)
         self.assertIn("- the replaced texts in the canon's history: not asked for; --history adds them\n", plain_text)
+        # It did not read the approach that the publication was about to set aside: the statement has an accepted
+        # proof, and the approaches tried on such a statement are read with the history (search.approach_units).
+        self.assertIn('- the approaches tried on 0 elements of that scope\n', plain_text)
         # The same command after the publication has ended reads the history with the approach in it.
         self.assertIsNone(read_json(self.instance / 'runner' / 'state.json')['publication'])
         code, text = self.command(*history)
@@ -1557,9 +1565,9 @@ class ReuseTests(SearchCase):
         self.assertTrue(lines[0].startswith('Search of the canon · revision 1 · '), lines[0])
         self.assertEqual((lines[1], lines[3]), ('', ''))
         self.assertRegex(lines[2], r'^This answer was made at \d\d:\d\d, and the canon has had 1 publication since this '
-                                   r'search began; `log` shows it\. The same request is answered from this search until '
-                                   r'30 minutes after its answer was made; a request in other words is a new search of '
-                                   r'the canon as it now stands\.$')
+                                   r'search began; `log` shows the changes published since, each with its revision\. The '
+                                   r'same request is answered from this search until 30 minutes after its answer was '
+                                   r'made; a request in other words is a new search of the canon as it now stands\.$')
         self.assertTrue(text.endswith(first.partition('\n')[2]), text)
 
     def test_the_same_request_after_the_reuse_time_is_a_new_search_in_a_folder_of_the_new_count(self):
@@ -1663,6 +1671,24 @@ class NoticeTests(SearchCase):
         self.assertIn('("Another request.")', message['text'])
         self.assertEqual(list((folder / 'notify').glob('*.json')), [])
 
+    def test_a_first_command_that_is_ended_while_it_waits_has_asked_and_the_message_is_sent(self):
+        session, request = self.told(), self.request()
+        waited = search.submit
+
+        def ended(folder, asked, timeout):
+            waited(folder, asked, 0)  # the process is started, and the answer is not there
+            raise KeyboardInterrupt   # the shell tool ends the command while it waits
+
+        started = []
+        with patch.object(search, 'start', side_effect=lambda folder: started.append(folder) or Pending()), \
+                patch.object(search, 'submit', side_effect=ended), self.assertRaises(KeyboardInterrupt):
+            self.command(session, '--file', request)
+        folder, = started
+        search.work(folder)  # the process ends the search, and no command of the session holds the lock
+        message, = self.messages(session)
+        self.assertIn('("Where is the sum of the first two odd numbers worked out?")', message['text'])
+        self.assertEqual(list((folder / 'notify').glob('*.json')), [])
+
     def test_the_message_quotes_the_request_that_was_searched_and_not_what_its_file_holds_now(self):
         session, request = self.told(), self.request('Where is the sum of three odd numbers?')
         code, _, folder = self.pending(session, '--file', request)
@@ -1726,8 +1752,25 @@ class NoticeTests(SearchCase):
         search.tell(folder, read_json(folder / 'result.json'))
         self.assertEqual(self.messages(session), [])
 
+    def test_a_search_that_ends_while_its_command_asks_for_a_notice_is_printed_by_that_command(self):
+        session, request = self.told(), self.request()
+        asking = search.ask_notice
+
+        def ended_first(folder, told, file):
+            """The process ends the search, and tells whoever has asked by then, before this notice stands."""
+            search.work(folder)
+            return asking(folder, told, file)
+
+        with patch.object(search, 'ask_notice', side_effect=ended_first):
+            code, text, folder = self.pending(session, '--file', request)
+        # No message comes for a notice that is asked for after the process has looked for notices, so the
+        # command looks once more for the answer before it returns, prints it and takes its notice back.
+        self.assertEqual(code, 0, text)
+        self.assertIn('Hits in the canon (0)', text)
+        self.assertEqual((self.messages(session), list((folder / 'notify').glob('*.json'))), ([], []))
+
     def test_the_operator_receives_no_message_and_is_told_to_come_back(self):
-        (self.instance / 'messages').mkdir()  # so that only the caller, and not the folder, decides
+        open_messages(self.instance)  # so that only the caller, and not the folder, decides
         code, text, folder = self.pending(self.instance, '--file', self.request())
         self.assertEqual((code, json.loads(text)), (124, {'waiting': True, 'hint': PLAIN_HINT}))
         self.assertFalse((folder / 'notify').exists())
@@ -2055,6 +2098,26 @@ END LEVEL
         self.assertEqual(self.command('descent-test', session, main=canon_tool_main), (code, text))
         self.assertEqual(len(self.calls()), 1)
 
+    def test_a_test_is_taken_while_a_search_holds_the_only_turn(self):
+        # A search at work holds a turn for as long as it reads, and with `parallel` 1 there is one turn. The
+        # lock taken here stands for such a search. The process of a test has read nothing of the research,
+        # which is what the turns bound (search.work), so it takes none, and its level is read meanwhile.
+        self.configure(search={'model': 'claude/sonnet', 'effort': 'low', 'parallel': 1})
+        session, _ = self.peer()
+        self.script([{'system': 'BEGIN LEVEL', 'answer': self.opens(['Small.Sums.Four'])}])
+        self.home.mkdir(parents=True, exist_ok=True)
+        taken = []
+        command = threading.Thread(
+            target=lambda: taken.append(self.command('descent-test', session, main=canon_tool_main)))
+        with InstanceLock(self.home / 'turn-0.lock', holder='search'):
+            command.start()
+            command.join(120)
+            waiting = command.is_alive()
+        command.join()  # a test that waited for the turn is taken once the turn is free
+        self.assertFalse(waiting)
+        self.assertEqual(taken[0][0], 0, taken[0][1])
+        self.assertEqual(len(self.calls()), 1)
+
     def test_a_purpose_fails_when_the_reader_does_not_open_the_target_and_a_new_text_is_tested_anew(self):
         session, output = self.peer()
         self.script([{'system': 'BEGIN LEVEL', 'answer': self.opens(['Small.Sums.High', 'Small.Sums.Low'])}])
@@ -2246,7 +2309,7 @@ END LEVEL
         code, printed = self.prepared(session)
         self.assertEqual((code, printed['ok']), (0, True), printed)
         # Published, the line stands as tested, with the revision of the canon it was prepared against, and the
-        # summary, which had no map of when the modules came, has one.
+        # map of when the modules came has the new module at this publication.
         self.publish(output)
         summary = canon_index.read_summary(self.instance)
         self.assertEqual(summary['modules']['Small.Sums.Four'],

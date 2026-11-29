@@ -316,6 +316,9 @@ class EndingTests(InstanceCase):
         job = engine.state['jobs'][s['job']]
         self.assertEqual((s['status'], job['status']), ('failed', 'pending'))
         self.assertIn('assessment.json', job['last_error'])
+        # The review that takes its place is told why, and where what this one left is kept.
+        self.assertEqual((job['task']['previous_error'], job['task']['previous_partial_sessions']),
+                         (job['last_error'], [str(directory)]))
 
     def test_a_review_whose_candidate_changed_is_left_to_the_runner_without_a_further_turn(self):
         # Restoring a candidate that changed after the review was assigned is the runner's work, so the host

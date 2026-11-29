@@ -1293,6 +1293,8 @@ class RunnerTests(ScenarioCase):
         self.assertEqual(runner.state['blocks'], {})
         self.assertEqual(runner.selection('attempt')['model'], 'codex/gpt-6.1-sol')
         self.assertEqual(job['task']['previous_partial_sessions'], [str(folder)])
+        # The organizer that takes its place is told why, in the words of the job's error.
+        self.assertEqual(job['task']['previous_error'], job['last_error'])
 
     def test_successful_post_backoff_launch_resets_availability_history(self):
         runner = self.runner()
@@ -1350,15 +1352,6 @@ class RunnerTests(ScenarioCase):
         self.assertEqual(refused('explore', 1500, 2010), (1, 2070))  # in flight when the block was set
         self.assertEqual(refused('formalizer', 2070, 2100), (2, 2220))  # launched once the wait had passed
 
-    def test_interrupted_work_without_output_manifest_reaches_peer(self):
-        runner = self.runner()
-        sid, session, job = self.ended(runner, 'attempt')
-        runner.finish(sid, session)
-        pipeline = runner.state['pipelines'][job['pipeline']]
-        self.assertEqual(pipeline['stage'], 'peer')
-        self.assertEqual(session['status'], 'ended')
-        self.assertEqual(runner.state['jobs'][pipeline['id'] + ':peer']['task']['source'], str(runner.session_dir(sid)))
-
     def test_a_session_whose_host_has_ended_is_collected_only_once_its_cli_has_ended_too(self):
         # The runner takes the identity of a session's CLI from the receipt that the host writes when it starts
         # a turn (process.json), and it collects the session once the host and that CLI have both ended
@@ -1381,7 +1374,9 @@ class RunnerTests(ScenarioCase):
         gone = {'pid': 2 ** 22, 'birth': 'gone'}
         receipt(gone)
         runner.collect()
+        # The session ended with exit code 42 and wrote no outcome.json: its retained work reaches a peer all the same.
         self.assertEqual((session['status'], session['cli']), ('ended', gone))
+        self.assertEqual(runner.state['pipelines'][job['pipeline']]['stage'], 'peer')
         self.assertEqual(runner.state['jobs'][job['pipeline'] + ':peer']['task']['source'], str(folder))
 
     def test_what_each_session_used_is_recorded_when_it_is_collected_and_status_gives_the_total_of_the_run(self):
@@ -1641,18 +1636,6 @@ class RunnerTests(ScenarioCase):
             with patch('runner.time.time', return_value=1000):
                 runner.finish(third, runner.state['sessions'][third])
         self.assertEqual((job['status'], job['retries'], job['not_before']), ('pending', 1, 1060))
-
-    def test_standalone_processing_retry_receives_its_partial_work(self):
-        runner = self.runner()
-        for role, task in [('organizer', {'batch': []}), ('review', {'kind': 'comprehensive', 'concerns': []})]:
-            with self.subTest(role=role):
-                key = runner.enqueue(role, task)
-                session = {'id': 's' + role, 'model': 'codex/gpt-6.1-sol', 'provider': 'codex', 'status': 'running'}
-                runner.retry(runner.state['jobs'][key], session, 'incomplete output', availability=False)
-                self.assertEqual(runner.state['jobs'][key]['task']['previous_partial_sessions'],
-                                 [str(runner.session_dir('s' + role))])
-                self.assertEqual(runner.state['jobs'][key]['task']['previous_error'], 'incomplete output')
-                self.assertEqual(runner.state['jobs'][key]['status'], 'pending')
 
     def check_refusal_handoff(self, row, expected_key, expected_model, model='codex/gpt-6.1-sol',
                               peers=('codex/gpt-6.1-sol', 'codex/other', 'claude/opus')):

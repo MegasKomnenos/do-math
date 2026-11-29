@@ -251,7 +251,10 @@ class FinalizeCase(InstanceCase):
 
     def produce(self, instance, out, tex=None, choice=None, parallel=4, resume=False, dry=False, draft=False,
                 from_draft=None, title_page=None, gate=None, main=None, keep_title=False):
-        """Stands in for paper.produce: writes the files that the pipeline reads of a run of the paper command."""
+        """Stands in for paper.produce: writes the files that the pipeline reads of a run of the paper command.
+
+        It is put in that function's place with the function's own signature (run_command), so a call that
+        paper.produce would refuse, as one with an argument it does not have, fails here as well."""
         out = Path(out)
         self.produced.append({'instance': Path(instance).name, 'out': out.name, 'resume': resume, 'draft': draft,
                               'gate': gate, 'parallel': parallel, 'main': main, 'keep_title': keep_title,
@@ -324,7 +327,8 @@ class FinalizeCase(InstanceCase):
             write_json(self.root / 'config.json', config)
             arguments += ['--config', str(self.root / 'config.json')]
         with patch('finalize.REPOSITORY', self.repository), patch('finalize.SKILL', self.skill), \
-                patch('command_sessions.worker_command', side_effect=self.command), patch('finalize.produce', side_effect=self.produce), \
+                patch('command_sessions.worker_command', side_effect=self.command), \
+                patch('finalize.produce', autospec=True, side_effect=self.produce), \
                 patch('paper.load_collection', return_value=([], {}, None)), \
                 patch('package.reduced_settings', side_effect=reduced), \
                 patch('package.lake_command', return_value=[sys.executable, '-B', str(CLI), 'lake', str(self.scenario)]), \
@@ -1558,7 +1562,8 @@ class PaperRunTests(FinalizeCase):
                 write_json(out / 'log.json', log)
                 if materials:
                     write_json(out / 'materials.json', {})
-            with patch('finalize.produce', return_value=7) as made, patch('paper.close_open', return_value=9) as acted:
+            with patch('finalize.produce', autospec=True, return_value=7) as made, \
+                    patch('paper.close_open', autospec=True, return_value=9) as acted:
                 code = run.paper_run(self.root / 'view', out, from_draft=self.root / 'draft')
             return code, made.call_args, acted.call_args
 
@@ -1589,7 +1594,8 @@ class PaperRunTests(FinalizeCase):
             return 2
 
         shutil.rmtree(out, ignore_errors=True)
-        with patch('finalize.produce', side_effect=produced), patch('paper.close_open', return_value=0) as acted:
+        with patch('finalize.produce', autospec=True, side_effect=produced), \
+                patch('paper.close_open', autospec=True, return_value=0) as acted:
             self.assertEqual(run.paper_run(self.root / 'view', out), 0)
         self.assertEqual(acted.call_args.args, (self.root / 'view', out, ['tex'], None, 3))
         # Ended without them: done, and nothing is launched.
@@ -1624,8 +1630,9 @@ class PaperRunTests(FinalizeCase):
                 write_json(folder / 'log.json', log + [{'event': 'typeset only'}, end(*ending)])
                 return 2 if ending else 0
 
-            with patch('paper.typeset_only', side_effect=typeset_only) as typeset, \
-                    patch('finalize.produce', return_value=7) as made, patch('paper.close_open', return_value=9) as acted:
+            with patch('paper.typeset_only', autospec=True, side_effect=typeset_only) as typeset, \
+                    patch('finalize.produce', autospec=True, return_value=7) as made, \
+                    patch('paper.close_open', autospec=True, return_value=9) as acted:
                 code = run.paper_run(self.root / 'view', out, from_draft=self.root / 'draft')
             return code, typeset.call_args, made.call_args, acted.call_args
 
@@ -2309,8 +2316,9 @@ class RunTests(FinalizeCase):
                       'work speak of the single step.', decisions)
         self.assertIn('- Lemma 1.1 (`lem:step`) was restated as its declaration `Small.sq_step` says it.', decisions)
         self.assertIn('The comparison after the restatement still found a difference: The range of n.', decisions)
-        self.assertIn('it took 2 passages out of the paper (each asserted what no declaration states, or said of a '
-                      'cited work what the words copied from it do not show) and restated 1 statements', report)
+        self.assertIn('it took 2 passages out of the paper (asserting what no declaration states, or saying of a '
+                      'cited work what the words copied from it do not show) and restated 1 statement as its '
+                      'declaration says it;', report)
         self.assertIn('- In the paper, Lemma 1.1 still differs from the declaration `Small.sq_step` that it states: The '
                       'range of n.', report)
         # A passage that a repair wrote during the closing pass and that no declaration covers stays, and both say so.
@@ -2319,7 +2327,7 @@ class RunTests(FinalizeCase):
                       '`Small.sq_step`. No declaration bounds a block sum.', decisions)
         self.assertIn('the running text compared with the declarations, which cover it except for the passages listed '
                       'under what was not verified.', report)
-        self.assertIn('- In the paper, 1 passages of the running text assert what no declaration states', report)
+        self.assertIn('- In the paper, the running text keeps 1 passage asserting what no declaration states', report)
         # A statement that a repair of the typesetting changed and that then differs stays as it is, and so does a
         # line that is still too wide. The decisions have each, and the report lists both as not verified.
         self.assertIn('- Theorem 1.2 (`thm:main`) differs from its declaration `Small.root` after a repair of the '
@@ -2328,7 +2336,7 @@ class RunTests(FinalizeCase):
                       '12pt wider than the text block', decisions)
         self.assertIn('- In the paper, Theorem 1.2 still differs from the declaration `Small.root` that it states: The '
                       'sum starts at 1.', report)
-        self.assertIn('- 1 lines of the typeset paper are wider than the text block; `decisions.md` names them.', report)
+        self.assertIn('- The typeset paper has 1 line wider than the text block; `decisions.md` names each.', report)
         # Every work that a header names was opened in full, so neither file says of a work that it was not.
         self.assertNotIn('opened the full text', report)
         self.assertNotIn('not opened in full', decisions)
@@ -2422,7 +2430,7 @@ class RunTests(FinalizeCase):
         readme = (self.solved / 'README.md').read_text(encoding='utf-8')
         self.assertIn('The proof is by induction on n.', readme)
         self.assertNotIn('in 4 modules', readme)
-        self.assertIn('found 1 faults in the two prose sections of the README; a session corrected them', self.decisions())
+        self.assertIn('found 1 fault in the two prose sections of the README; a session corrected the prose', self.decisions())
         self.assertIn('added_six', (self.solved / 'lean' / 'Small' / 'Helper.lean').read_text(encoding='utf-8'))
 
     def test_a_part_that_builds_and_leaves_a_proof_open_is_discarded_at_the_merge(self):
@@ -2861,7 +2869,8 @@ class RunTests(FinalizeCase):
         self.assertEqual(read_json(self.work / 'lib' / '6-draft' / 'draft.json')['gaps'][-1]['closed_by'], 'Small.block_sum')
         self.assertIn('- `Small.helper_zero`: euler1748 states a stronger or more general form (Chapter 1, section 2): For '
                       'all $m$ and $n$, $s(m+n) = s(m) + n(2m+n)$. The fold-back gave the library that form as '
-                      '`Small.block_sum`. The paper cites it from euler1748 and does not prove it.', self.decisions())
+                      '`Small.block_sum`. Where the paper states it, the paper cites it from euler1748 and does not '
+                      'prove it.', self.decisions())
 
     def test_a_source_whose_form_the_library_cannot_be_given_is_recorded_and_the_paper_proves_the_result(self):
         self.from_the_records()

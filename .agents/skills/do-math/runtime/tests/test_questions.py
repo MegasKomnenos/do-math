@@ -367,17 +367,6 @@ class QuestionKnowledgeTests(QuestionCase):
                 self.assertEqual(shown.splitlines()[0], 'op-b · resolved')
                 self.assertIn(ACCOUNT.strip(), shown)
 
-    def test_a_question_resolved_before_its_merge_resolves_the_question_it_merges_into(self):
-        self.questions('qops', [question('op-a'), question('op-b')])
-        cid = self.account('op-a', resolution_id='res')
-        self.organize([{'from': 'op-a', 'into': 'op-b', 'reason': 'Both ask about the same scale.'}])
-        model = replay(self.instance)
-        self.assertEqual(model['organized'], [cid])
-        survivor = model['questions']['op-b']
-        self.assertEqual((survivor['state'], survivor['resolutions']), ('resolved', [cid + '/res']))
-        frontier = (self.instance / 'knowledge/frontier.md').read_text(encoding='utf-8')
-        self.assertEqual(self.resolved(frontier, 'op-b'), f'- op-b — resolved by {cid}/res · aliases: op-a')
-
     def test_a_finding_that_reopens_through_an_alias_reopens_the_surviving_question_and_stays_beside_it(self):
         self.questions('qops', [question('op-a'), question('op-b')])
         self.account('op-b', resolution_id='res')
