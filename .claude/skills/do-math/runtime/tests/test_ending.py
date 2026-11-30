@@ -827,6 +827,28 @@ class EndingTests(InstanceCase):
                     self.assertFalse((directory / 'candidate').exists())
                     self.assertEqual(reviews, [])
 
+    def test_a_peer_that_ended_on_its_decision_sends_its_candidate_to_review_although_a_refusal_followed(self):
+        # The peer answered the host's message in its first turn with an ending of its own, and the provider
+        # refused the request after the answer. The host ends the session on the decision, as for a producer
+        # (test_a_decision_written_before_the_turn_failed_or_was_refused_ends_the_session_on_it), and the runner
+        # takes the same end: the output goes to the transport check and the candidate to review, no peer
+        # replaces this one, and the refusal keeps its block on the provider. The scripted CLI speaks the Codex
+        # stream, so the folder of messages, which the runner makes for a session on Claude, is made here.
+        engine, sid, directory = self.prepare(role='peer', config={'context_at': [0], 'context_basis': 'task_completed',
+                                                                   'refuse_at': 0})
+        open_messages(directory)
+        state = self.run_host(directory)
+        self.assertEqual((state['authorization']['source'], state['authorization']['basis'], state['resumptions']),
+                         ('worker', 'task_completed', 0))
+        self.assertEqual(read_json(directory / 'turn-termination.json')['refusal']['reason'], 'usage_limit')
+        s, job = self.collected(engine, sid, directory)
+        stage = engine.state['pipelines'][job['pipeline']]['stage']
+        self.assertEqual((job['status'], s['status'], stage), ('done', 'ended', 'review'))
+        self.assertTrue(read_json(directory / 'candidate/prepared.json')['ok'])
+        self.assertEqual(len([j for j in engine.state['jobs'].values()
+                              if j['role'] == 'review' and j['pipeline'] == job['pipeline']]), 1)
+        self.assertEqual(engine.state['blocks']['provider:codex']['reason'], 'usage_limit')
+
     def test_another_sessions_provider_block_holds_resumption(self):
         engine, _, directory = self.prepare(maximum=1)
         engine.state['blocks']['provider:codex'] = {'until': time.time() + 60, 'reason': 'usage_limit'}
@@ -1024,6 +1046,16 @@ class EndingTests(InstanceCase):
                 self.assertEqual(job['task']['continues'], [str(directory)])
                 self.assertNotIn('previous_error', job['task'])
                 self.assertEqual(engine.state['blocks'], {})
+                # The session wrote no hand-over, so the pack of the session that continues the task says that
+                # it was cut off, as after an interruption, and names its report only where its folder holds
+                # one: the scripted CLI leaves output/report.md in every turn and never work/report.md, which
+                # a review writes only to hand its task over (context.assemble).
+                self.assertTrue(self.relaunch(engine, lambda: engine.dispatch(job['id'])))
+                pack = (engine.session_dir(job['session']) / 'pack.md').read_text(encoding='utf-8')
+                self.assertIn(f'The last of them was cut off. Its report, {directory / "output/report.md"},'
+                              if role == 'attempt' else
+                              'The last of them was cut off before its folder held a report, so no file stands at '
+                              f'{directory / "work/report.md"},', pack)
         # A session that is sent no message keeps its compaction, and such an end of its turn is a failed turn.
         _, _, directory = self.prepare_claude(role='explore', config={'context_limit_at': [0]})
         self.assertEqual(self.run_host(directory)['authorization']['basis'], 'interrupted')

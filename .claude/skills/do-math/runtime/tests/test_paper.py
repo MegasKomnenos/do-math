@@ -3650,6 +3650,26 @@ class TitlePageTests(unittest.TestCase):
         with self.assertRaisesRegex(paper.Stop, 'cannot be read as JSON'):
             paper.read_title_page(page)
 
+    def test_a_letter_outside_ascii_becomes_its_tex_command_and_a_character_without_one_is_named(self):
+        # A Latin letter with one accent becomes the accent command with the letter, also where the text gives the
+        # accent as a character of its own, and a letter that TeX has a command for becomes that command; an i
+        # under an accent loses its dot.
+        for text, written in (('Paul Erd\u0151s', r'Paul Erd\H{o}s'),
+                              ('Universit\u00e9 de Gen\u00e8ve', r"Universit\'{e} de Gen\`{e}ve"),
+                              ('Ji\u0159\u00ed', r"Ji\v{r}\'{\i}"), ('\u0141\u00f3d\u017a', r"{\L}\'{o}d\'{z}"),
+                              ('Fran\u00e7ois, Stra\u00dfe & Co', r'Fran\c{c}ois, Stra{\ss}e \& Co'),
+                              ('Cafe\u0301', r"Caf\'{e}")):
+            self.assertEqual(paper.tex_plain(text), written)
+        self.assertIn('\\author{Paul Erd\\H{o}s}\n', paper.assemble(PLAN, PARTS, [{'name': 'Paul Erd\u0151s'}])[0])
+        # The script has no command for a letter of another script or for a letter with an ogonek. Such a character
+        # stays as it is in the text, and it is named, once, among those of the name, the address and the email.
+        authors = [{'name': '\uae40\ucca0\uc218'},
+                   {'name': 'Stanis\u0142aw \u015awi\u0105tek', 'address': 'Krak\u00f3w, \uae40', 'orcid': '\uc774'}]
+        self.assertEqual(paper.unwritable(authors),
+                         ['\u0105 (U+0105)', '\uae40 (U+AE40)', '\uc218 (U+C218)', '\ucca0 (U+CCA0)'])
+        self.assertEqual(paper.unwritable([{'name': 'Stanis\u0142aw', 'address': 'Krak\u00f3w'}]), [])
+        self.assertEqual(paper.tex_plain('\u015awi\u0105tek'), "\\'{S}wi\u0105tek")
+
     def test_the_classification_and_the_key_words_stand_before_the_abstract_when_they_are_given(self):
         folder = Path(tempfile.mkdtemp(prefix='do-math-title-'))
         self.addCleanup(shutil.rmtree, folder, True)
@@ -4255,6 +4275,15 @@ class FromDraftTests(PaperCase):
         self.assertEqual(code, 1)
         self.assertIn(f'the title page {page} holds {{"authors": [...]}}', said)
         self.assertFalse(self.out.exists())
+        # A title page with a character for which the script has no TeX command is refused as well, with the character
+        # named, whether a run is begun with it or a finished manuscript is typeset with it.
+        write_json(page, {'authors': [{'name': '\uae40\ucca0\uc218'}]})
+        for arguments in (['--title-page', str(page), '--tex', *TEX],
+                          ['--typeset-only', '--title-page', str(page), '--tex', *TEX]):
+            code, said = self.said(arguments)
+            self.assertEqual(code, 1)
+            self.assertIn('\uae40 (U+AE40)', said)
+            self.assertFalse(self.out.exists())
         code, said = self.said(['--title-page', str(page), '--open-findings'])
         self.assertEqual(code, 1)
         self.assertIn('--open-findings keeps the author line that the folder holds', said)

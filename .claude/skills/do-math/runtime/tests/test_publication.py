@@ -1090,27 +1090,25 @@ class CarriedEventsTests(PublicationCase):
         return job['record']
 
     def every_kind(self):
-        """An instance in which a runner has published an event of every kind: a change whose folder holds the
+        """Have a runner publish an event of every kind in the test's instance: a change whose folder holds the
         peer's reports of the index, a change whose folder holds none, an organizer's publication, an operator
-        publication of questions and a comprehensive review. Published once per test process."""
-        def build():
-            folder = self.candidate(understanding={'q0.md': 'The sum grows by one odd number at a time.\n'}, prepare=False)
-            (folder / 'descriptions').mkdir()
-            write_json(folder / 'descriptions/reports.json', [self.REPORT])
-            self.prepare(folder)
-            self.publish(folder, role='explore', question='q0')
-            self.publish(self.candidate(
-                modules={'Small/Parts.lean': module_text(theorem('sumZero', SUM_ZERO))},
-                records={'Small/sumZero.md': record_text('The empty sum is zero.', weight='unit',
-                                                         proof='A sum without terms is zero.')}))
-            self.organize()
-            self.questions('qlayers', [{'id': 'op-layers', 'statement': 'Why does each odd number complete a square?',
-                                        'grounds': 'The closed form is known and the reason is not.'}])
-            self.review(comprehensive(
-                [finding('The empty sum was taken for granted.', invalidates=['Small.sumZero'])],
-                [{'id': 'c1', 'targets': ['Small.root'], 'reason': 'A boundary case needs checking.',
-                  'evidence': 'The case n = 0.'}]))
-        self.scenario('every kind', build)
+        publication of questions and a comprehensive review."""
+        folder = self.candidate(understanding={'q0.md': 'The sum grows by one odd number at a time.\n'}, prepare=False)
+        (folder / 'descriptions').mkdir()
+        write_json(folder / 'descriptions/reports.json', [self.REPORT])
+        self.prepare(folder)
+        self.publish(folder, role='explore', question='q0')
+        self.publish(self.candidate(
+            modules={'Small/Parts.lean': module_text(theorem('sumZero', SUM_ZERO))},
+            records={'Small/sumZero.md': record_text('The empty sum is zero.', weight='unit',
+                                                     proof='A sum without terms is zero.')}))
+        self.organize()
+        self.questions('qlayers', [{'id': 'op-layers', 'statement': 'Why does each odd number complete a square?',
+                                    'grounds': 'The closed form is known and the reason is not.'}])
+        self.review(comprehensive(
+            [finding('The empty sum was taken for granted.', invalidates=['Small.sumZero'])],
+            [{'id': 'c1', 'targets': ['Small.root'], 'reason': 'A boundary case needs checking.',
+              'evidence': 'The case n = 0.'}]))
 
     def test_a_replay_returns_the_same_model_whatever_the_runner_s_copy_of_the_events_holds(self):
         self.every_kind()
@@ -2243,6 +2241,33 @@ class TransportCheckTests(PublicationCase):
         self.assertEqual(self.peer_errors(replace={'Small.twin': settled_text('twin', ['open3'], 'sorry')}), [])
         self.assertEqual(self.peer_errors(replace={
             'Small.twinAlt': theorem('twinAlt', SETTLED['twin'][0], ['open3'], doc=TWIN_ALT)}), [])
+
+    def test_a_carried_replacement_goes_to_a_new_peer_once_the_statement_would_no_longer_stay_settled(self):
+        self.settled_canon()
+        # While Small.twinAlt keeps Small.twin settled, the peer's check asks nothing of a new proof of Small.twin
+        # that ends in sorry and names a statement without a proof, as the test before this one shows. A
+        # comprehensive review then withdraws the confirmation of Small.twinAlt while the candidate waits, so
+        # Small.twin is settled through its own proof alone. The review confirms and accepts the new proof, which
+        # is all that its check asks, and the runner makes the peer's check again on the research as it now is
+        # when it applies the candidate: the proof the canon has stays, and a new peer receives the reason.
+        folder = self.candidate(replace={'Small.twin': settled_text('twin', ['open3'], 'sorry')})
+        self.assertEqual(check_session(self.install('speer', 'peer', {'source_role': 'attempt'}, folder)), [])
+        self.event('v1', 'review', comprehensive([finding('The four terms are paired in the wrong order.',
+                                                          invalidates=['Small.twinAlt'])]))
+        engine = runtime.Runner(self.instance, self.skill)  # the runner as it stands after that review
+        self.assertEqual(carried_by(engine.model, 'Small.twin'), {'settled'})
+        before = self.canon_bytes()
+        record, _ = self.publish(folder, engine=engine, expect=False)
+        self.assertIsNone(record)
+        job = self.review_job(engine, folder)
+        peers = [j for j in engine.state['jobs'].values()
+                 if j['role'] == 'peer' and j['pipeline'] == job['pipeline'] and j['status'] == 'pending']
+        self.assertEqual((job['status'], len(peers)), ('cancelled', 1))
+        self.assertIn('Small.twin is settled through the proof of Small.twin; that proof is replaced only by a proof '
+                      'that is complete in Lean', peers[0]['task']['previous_error'])
+        self.assertEqual(self.canon_bytes(), before)
+        twin = replay(self.instance)['elements']['Small.twin']
+        self.assertEqual((twin['lean_proof'], twin['uses'], twin['statement_settled']), ('sorry', [], True))
 
     def test_the_proof_of_a_statement_that_is_not_settled_is_replaced_under_a_section_as_before(self):
         self.settled_canon()

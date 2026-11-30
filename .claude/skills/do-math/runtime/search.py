@@ -1505,6 +1505,11 @@ def search_work(folder, request):
             for number, (part, text) in enumerate(zip(corpus['parts'], texts), 1):
                 base = folder / 'parts' / f'{number:02d}'
                 base.mkdir(parents=True, exist_ok=True)
+                # A part that is cut now has not been read. `cleanup` removes the list of the parts of a finished
+                # search before the parts (cleanup.sweep); cut short there, or refused a file, it leaves the outcomes
+                # of the earlier cut under these numbers, and the unpublished work has changed since, so the part
+                # that now has a number can hold another text than the one its outcome was given for.
+                (base / 'outcome.json').unlink(missing_ok=True)
                 whole = (READER + GIVEN[part['kind']] + REQUEST_SAID + ASKED[part['kind']]
                          + '\nBEGIN PART\n' + text + '\nEND PART\n')
                 part['sha'] = part_sha(whole, request)

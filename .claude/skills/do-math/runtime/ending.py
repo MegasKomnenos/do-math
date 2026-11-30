@@ -17,8 +17,9 @@ from retention import context_limit, conversation_identity, events, model_blocke
 from runtime_support import (alive, file_stamp, popen_options, process_identity, read_json, replace_file,
                              terminate_process, write_json, write_text)
 
-# A review and an organizer end with their output, an assessment or an organization, and write no end
-# decision. When a turn of theirs ends and that output does not pass the transport check, the host
+# A review and an organizer end with their output, an assessment or an organization, and write an end
+# decision only to hand their task over (CONTEXT_MESSAGE). When a turn of theirs ends without such a
+# decision and that output does not pass the transport check, the host
 # resumes the same conversation with what the check found, instead of leaving the whole assignment to a
 # new session: the turn of a reviewer can end while the sub-reviewers it delegated to are still at work.
 OUTPUT_ROLES = ('review', 'organizer')

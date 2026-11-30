@@ -1049,6 +1049,11 @@ def record_summary(instance, index):
 
     Replay reads this one file instead of every record. It holds nothing a record does not."""
     canon = Canon(instance)
+    # The folders under canon/approaches that hold an entry, found in one walk of that tree. A statement keeps
+    # its approach entries only until one of its proofs is accepted (retire_approaches), so few folders are
+    # there. Asked of each element in turn, the file system would answer once for every element of the canon
+    # at every publication, nearly always that the element has no such folder (read_approaches).
+    held = {path.parent for path in canon.approaches.rglob('*.md')}
     summary = {}
     for name in index['entries']:
         record = read_record(canon, name)
@@ -1059,6 +1064,7 @@ def record_summary(instance, index):
                          'refutes': meta.get('refutes'), 'source': meta.get('source'),
                          'description': ' '.join(sections['Description'].split()),
                          'proof': bool(sections.get('Proof')), 'statement': bool(sections.get('Statement')),
-                         'approaches': sorted(read_approaches(canon, name)),
+                         'approaches': (sorted(read_approaches(canon, name))
+                                        if canon.approaches / name_path(name) in held else []),
                          'path': 'records/' + name_path(name) + '.md'}
     return summary

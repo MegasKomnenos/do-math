@@ -76,17 +76,21 @@ def comprehensive_jobs(runner):
     return [j for j in runner.state['jobs'].values() if j['role'] == 'review' and j['task']['kind'] == 'comprehensive']
 
 
-def publish_comprehensive(runner, job, data):
-    """Publish a comprehensive review's assessment as the runner does when its session ends."""
-    sid = 'scomprehensive'
-    output = runner.session_dir(sid) / 'output'
-    output.mkdir(parents=True)
-    write_json(output / 'assessment.json', data)
-    (output / 'feedback.md').write_text('What the tracing found.', encoding='utf-8')
-    runner.state['sessions'][sid] = session_record(sid, 'review', job['id'])
+def publish_comprehensive(runner, job, data, sid='scomprehensive'):
+    """Publish a comprehensive review's assessment as the runner does when the session `sid` of the review has
+    ended: the runner collects the session (Runner.finish), so the output passes the runner's check of it
+    before it is published."""
+    folder = runner.session_dir(sid)
+    (folder / 'output').mkdir(parents=True)
+    write_json(folder / 'input.json', {'instance': str(runner.instance), 'session': sid, 'role': 'review',
+                                       'pipeline': None, 'task': job['task']})
+    write_json(folder / 'output/assessment.json', data)
+    (folder / 'output/feedback.md').write_text('What the tracing found.', encoding='utf-8')
+    runner.state['sessions'][sid] = session_record(sid, 'review', job['id'], exit_code=0)
     job.update(status='running', session=sid)
-    runner.prepare_publication(sid, job, 'review')
-    runner.publish()
+    runner.finish(sid, runner.state['sessions'][sid])
+    # A refused output leaves the job waiting for another session; the reason is the job's error.
+    assert job['status'] == 'done', job.get('last_error')
 
 
 class KnowledgeTests(ScenarioCase):
@@ -1932,6 +1936,8 @@ class RunnerTests(ScenarioCase):
         # The session that was stopped had left no report, and the pack says that no file stands at its path.
         self.assertIn('The last of them was cut off before its folder held a report, so no file stands at '
                       f'{folder / "output/report.md"},', pack)
+        # The sub-agents that check its folder read the record of its conversation as well, and the pack names it.
+        self.assertIn('conversation.md in its folder', pack)
 
     def test_the_models_a_safeguard_stopped_a_job_on_are_passed_over_while_another_remains(self):
         # The rule holds for every role, and it reads the sessions of the job alone: a review job here, with a
@@ -1948,10 +1954,13 @@ class RunnerTests(ScenarioCase):
         ended('sstopped', key, 'claude/opus', stopped)
         self.assertEqual(runner.selection('review', job)['model'], 'codex/gpt-6.1-sol')
         self.assertEqual(runner.selection('review')['model'], 'claude/opus')
-        # While the rest of the list is blocked the job waits, though the model it passes over is available.
+        # While the rest of the list is blocked, the job takes the model it passes over, and it waits only
+        # where a block holds that model back as well.
         runner.state['blocks']['provider:codex'] = {'until': time.time() + 600, 'reason': 'usage_limit'}
+        self.assertEqual(runner.selection('review', job)['model'], 'claude/opus')
+        runner.state['blocks']['model:claude/opus'] = {**stopped, 'until': time.time() + 600}
         self.assertIsNone(runner.selection('review', job))
-        del runner.state['blocks']['provider:codex']
+        runner.state['blocks'].clear()
         # A session of the job that another refusal ended, and a session of another job that a safeguard
         # stopped, pass nothing over.
         ended('scapacity', key, 'codex/gpt-6.1-sol', {**stopped, 'reason': 'model_capacity'})
@@ -1986,8 +1995,9 @@ class RunnerTests(ScenarioCase):
         second = job['session']
         successor = runner.session_dir(second)
         # The session that was cut off had left a report, and the pack of the next session starts from it.
-        self.assertIn(f'The last of them was cut off. Its report, {folder / "output/report.md"},',
-                      (successor / 'pack.md').read_text(encoding='utf-8'))
+        pack = (successor / 'pack.md').read_text(encoding='utf-8')
+        self.assertIn(f'The last of them was cut off. Its report, {folder / "output/report.md"},', pack)
+        self.assertIn('conversation.md in its folder', pack)
         (successor / 'work/notes.md').write_text('More of the argument.', encoding='utf-8')
         authorize(successor, {'maximum': 3, 'resumptions': 0, 'request': None}, 'runner', basis, 'Cut off.')
         with patch('runner.time.time', return_value=2000):
@@ -2901,6 +2911,24 @@ class RunnerTests(ScenarioCase):
         self.event('v1', 'review', comprehensive([finding('Traced.', invalidates=['Small.root'])]))
         self.assertEqual([cid for cid in replay(self.instance)['concerns'] if cid.startswith('v1/')], [])
 
+    def test_the_check_of_a_collected_review_builds_the_research_only_once_the_runners_model_may_be_out_of_date(self):
+        # The check of a peer's, a review's or an organizer's output reads the research. When the runner
+        # collects such a session, the check takes the model the runner holds, for as long as nothing that a
+        # replay reads has changed since the runner read it, and builds the research itself otherwise
+        # (Runner.held_research, check.check_session). The first review is collected with the research as the
+        # runner read it. Before the second is collected, settings.json is written again, as an edit of the
+        # operator leaves it. A replay reads that file, for the allowed axioms, so the runner's model is no
+        # longer known to be what a replay returns, and the check builds its own.
+        runner = self.runner()
+        task = {'kind': 'comprehensive', 'concerns': [], 'conflicts': []}
+        first, second = (runner.state['jobs'][runner.enqueue('review', dict(task))] for _ in range(2))
+        with patch('check.replay', wraps=replay) as built:
+            publish_comprehensive(runner, first, comprehensive(), 'sfirst')
+            self.assertEqual(built.call_count, 0)
+            self.configure(max_sessions=5)
+            publish_comprehensive(runner, second, comprehensive(), 'ssecond')
+            self.assertEqual(built.call_count, 1)
+
     # -- operator commands ------------------------------------------------------------------------------
 
     def test_restart_broker_admits_sessions_held_behind_stop(self):
@@ -3434,10 +3462,13 @@ class InitializeTests(unittest.TestCase):
         # root that already has a proof, in Lean or in its record. Each case differs in one thing from the
         # canon of the fixture, which init accepts.
         broken = ROOT.replace('/-- The sum', '-- fail: unknown constant Small.gone\n/-- The sum')
+        # A module that imports itself: the broker refuses the build before any compile, so no module is named.
+        cyclic = ROOT.replace('public import Small.Defs', 'public import Small.Defs\npublic import Small.Root')
         complete = ROOT.replace('  sorry', '  rfl')
         written = RECORDS['Small/root.md'] + '\n## Proof\n\nBy induction on $n$, comparing consecutive squares.\n'
         proved = ('the root declaration Small.root already has a proof',)
         cases = (('broken', ('the canon does not compile', 'Small.Root', 'unknown constant Small.gone'), {'root': broken}),
+                 ('cycle', ('the canon does not compile', 'build: failed', 'import cycle'), {'root': cyclic}),
                  ('definition', ('the root declaration Small.oddSum is not a theorem of the canon',),
                   {'declaration': 'Small.oddSum'}),
                  ('lean', proved, {'root': complete}),
@@ -3517,6 +3548,29 @@ class InitializeTests(unittest.TestCase):
         self.addCleanup(stop_broker, self.root / 'instance')
         for name in protected:
             self.assertTrue(os.access(self.root / 'instance/canon' / name, os.W_OK), name)
+
+    def test_a_broker_that_init_started_and_that_has_no_receipt_yet_ends_with_the_command(self):
+        # A broker writes its receipt some seconds after it was started, and init refuses when none is alive at
+        # the end of the wait of its build (lean_broker.ensure_broker). The broker that the build started has no
+        # receipt then, and init ends it all the same: left behind, it would go on holding broker.log in the
+        # folder of an instance that was not created, and nothing would end it. The stand-in is a broker that
+        # never gets as far as its receipt, as in the test of the finalize command, and the wait is shortened.
+        # The canon, the settings and init itself are those of the tests above.
+        from lean_broker import started_brokers, terminate_tree
+        slow = self.root / 'slow_broker.py'
+        slow.write_text('import time\ntime.sleep(120)\n', encoding='utf-8')
+        paths = Paths(self.root / 'unready')
+
+        def ended():
+            for process in started_brokers(paths):
+                terminate_tree(process.pid)
+                process.wait(timeout=30)
+
+        self.addCleanup(ended)
+        with patch('lean_broker.SCRIPT', slow), patch('lean_broker.READY_SECONDS', 0.5), \
+                self.assertRaisesRegex(RuntimeError, 'No Lean broker became ready'):
+            initialized(self.root, 'unready')
+        self.assertEqual(started_brokers(paths), [])
 
 
 class SettingsTests(unittest.TestCase):

@@ -193,7 +193,11 @@ def stays_settled(model, receipt, declaration):
     Lean or written in its record, and the statements of the canon which that proof names are settled in the
     same way. Review's acceptance of the new proof and of each of those theorems is the remaining condition,
     which the check of the assessment makes (assessment_check). Where review withholds it, the old proof stays
-    and the rest of the candidate is published (Runner.effective_change)."""
+    and the rest of the candidate is published (Runner.effective_change).
+
+    The research can change while a candidate waits for its review and for its publication, so the runner asks
+    this again of the research as it is when it applies the candidate, and a candidate that no longer passes
+    goes to a replacement peer with the reason (Runner.advance_build)."""
     carried = carried_by(model, declaration)
     if not carried:
         return

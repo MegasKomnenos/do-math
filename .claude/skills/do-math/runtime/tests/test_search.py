@@ -706,6 +706,19 @@ class LightTests(SearchCase):
         self.assertIsNone(code)  # the CLI was ended here
         self.assertEqual([call['request'] for call in self.calls()], self.REQUESTS[:2])
 
+    def test_a_cli_that_does_not_end_once_its_input_is_closed_is_ended_and_its_answers_stand(self):
+        # The stand-in answers its one request and then, at the end of its input, does not end until the file `go`
+        # is there, which is made when the test is over. Left to itself it would end after a minute, with the exit
+        # code 0. The session waits END_SECONDS for it and then ends it.
+        self.answering({'linger': 'go'})
+        self.addCleanup((self.scenario_folder / 'go').touch)
+        with patch.object(light, 'END_SECONDS', 1):
+            folder, (answered, usage, code) = self.run_turns(self.REQUESTS[:1])
+        self.assertIsNone(code)  # the CLI was ended here
+        # What the session answered before stands, with what the CLI reported of its use.
+        self.assertEqual(answered, [{'text': 'Answer one.', 'refused': None, 'error': None}])
+        self.assertEqual(usage['tokens']['outputTokens'], 40)
+
     def test_a_session_that_does_not_take_a_long_request_is_ended_at_the_limit(self):
         # The stand-in reads nothing of its input until the file `go` is there, and the request is longer than a
         # pipe holds, so writing it waits for a reader: a pipe holds a few kilobytes on Windows and sixteen pages
@@ -2389,6 +2402,24 @@ class ReuseTests(SearchCase):
         self.assertTrue(text.startswith('Search of the canon · revision 2 · '), text)
         self.assertNotIn('This answer was made at', text)
 
+    def test_a_search_whose_list_of_parts_was_removed_cuts_its_parts_anew_and_reads_each_of_them(self):
+        arguments = (self.searcher(), '--file', self.request())
+        code, text = self.command(*arguments)
+        self.assertEqual(code, 0, text)
+        self.assertIn('Hits in the canon (0)', text)
+        folder, = self.folders()
+        # `cleanup` empties the folder of a finished search, the result and the list of its parts first
+        # (cleanup.sweep). Cut short after those, it leaves the request and the outcome of every part in place.
+        for name in ('result.json', 'delivered', 'parts.json'):
+            (folder / name).unlink()
+        self.assertTrue(read_json(folder / 'parts' / '01' / 'outcome.json')['ok'])
+        # The same command carries the search out again in that folder: it cuts the parts anew and has each of
+        # them read, and takes no outcome of the earlier cut for the reading of a part.
+        self.script([{'answer': answer(hits=[{'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Four.'}])}])
+        code, text = self.command(*arguments)
+        self.assertEqual((code, len(self.calls()), self.folders()), (0, 2, [folder]), text)
+        self.assertIn('Hits in the canon (1): 1 direct, 0 related', text)
+
 
 class NoticeTests(SearchCase):
     """A session whose command was ended while it waited is told by a message when its search has ended
@@ -3289,6 +3320,28 @@ END LEVEL
         self.assertFalse(kept.exists())
         self.assertEqual(list(kept.parent.glob('run-*')), [])
         self.assertTrue(read_json(kept.parent / 'outcome.json')['ok'])
+
+    def test_a_level_that_was_read_is_not_read_again_when_the_same_command_has_another_level_read(self):
+        session, output = self.writer('organizer', 'sorganizer')
+        self.describe(output, 'folder', 'Small.Sums', 'Base cases of the sum.\n')
+        self.describe(output, 'module', 'Small.Sums.Low', 'The sum for no terms and for two.\n')
+        self.purposes(output, ('Small.Sums', 'a base case'), ('Small.Sums.Low', 'the empty sum'))
+        # Two levels, each with a reader of its own. The reader of the top is had, and the CLI of the reader of
+        # the level inside Small.Sums dies in every try.
+        self.script([{'system': 'directly inside the folder Small.Sums', 'exit': 3},
+                     {'system': 'The top of the library Small.', 'answer': self.opens(['Small.Sums'])}])
+        code, text = self.command('descent-test', session, main=canon_tool_main)
+        self.assertEqual((code, len(self.calls())), (0, 1 + search.LIGHT_TRIES), text)
+        self.assertIn('2 purposes: 1 passed, 0 failed, 1 not tested.', text)
+        # The same command again has the level read that was not read. The top keeps the outcome it has: its
+        # reader is not asked again, and what it opened then is what counts now.
+        self.script([{'answer': self.opens(['Small.Sums.Low'])}])
+        code, text = self.command('descent-test', session, main=canon_tool_main)
+        self.assertEqual(code, 0, text)
+        self.assertIn('2 purposes: 2 passed, 0 failed, 0 not tested.', text)
+        later = self.calls()[1 + search.LIGHT_TRIES:]
+        self.assertEqual(len(later), 1)
+        self.assertIn('directly inside the folder Small.Sums', later[0]['system'])
 
     def test_a_reader_that_could_not_be_had_for_any_reason_leaves_a_record_and_the_command_does_not_fail(self):
         session, output = self.peer()

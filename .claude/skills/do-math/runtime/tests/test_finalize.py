@@ -495,6 +495,23 @@ class TakeTests(FinalizeCase):
         self.assertEqual(plan['removed'], self.plan['removed'])
         self.assertEqual(plan['files']['Small/Helper.lean'], self.plan['files']['Small/Helper.lean'])
 
+    def test_a_module_that_a_staying_module_imports_stays_though_none_of_its_elements_is_kept(self):
+        # A module can import another and use nothing of it. The take then keeps no element of the imported module,
+        # and the module stays all the same, less its elements: the module that imports it does not compile without it.
+        target = self.root / 'lean'
+        shutil.copytree(self.lean, target)
+        path = target / 'Small' / 'Step.lean'
+        path.write_text(path.read_text(encoding='utf-8').replace(
+            'public import Small.Defs\n', 'public import Small.Defs\npublic import Small.Extra\n'),
+            encoding='utf-8', newline='\n')
+        # The span as Lean gives it for that file: its one declaration stands one line lower.
+        span = self.index['entries']['Small.sq_step']['span']
+        span[0] += 1
+        span[2] += 1
+        plan = package.take(self.index, target, 'Small', 'Small.root', ['Small.Defs'], self.allowed)
+        self.assertEqual((plan['deleted'], plan['removed']), ([], self.plan['removed']))
+        self.assertNotIn('stray', plan['files']['Small/Extra.lean'])
+
     def test_a_theorem_that_is_not_proved_is_not_kept_for_its_attribute(self):
         self.assertIn('Small.simp_one', self.plan['kept'])
         self.index['entries']['Small.simp_one']['axioms'] = ['sorryAx']
@@ -1282,6 +1299,10 @@ class ArchiveTests(FinalizeCase):
         # The same path in the code page of the machine is no UTF-8 text, and such a file keeps its length.
         changed, as_text = package.without_account(('Result in ' + path + '\n').encode('cp949'), escaped)
         self.assertEqual((as_text, changed.decode('cp949')), (False, 'Result in C:\\Users\\******\\a.txt\n'))
+        # A file that holds a NUL byte is no text either, although its bytes are UTF-8, as those of a tar file of
+        # texts are. Such a file says where each of its parts begins, so it keeps its length in the same way.
+        self.assertEqual(package.without_account(b'notes.txt\x00C:\\Users\\quill\\work\x00', named),
+                         (b'notes.txt\x00C:\\Users\\*****\\work\x00', False))
         # A bytes pattern ignores the case of ASCII letters alone, so a letter outside ASCII is looked for in both
         # cases. A name comes composed or decomposed, and Python prints a character below U+0100 as `\xXX`.
         with patch('package.machine_account', return_value={'name': 'Zo\u00eb', 'home': '/home/Zo\u00eb', 'short': None,
@@ -1808,6 +1829,8 @@ class BuildTests(FinalizeCase):
                 problems, _ = run.build(self.instance / 'canon' / 'lean', False, None, None, None)
             # One build for each outcome: a build that ended early is asked for anew, and no other is.
             self.assertEqual((asked.call_count, len(problems)), (len(outcomes), faults), outcomes)
+            # A build that the broker refused before any compile has no module, and its problem names none.
+            self.assertFalse(any(problem.startswith('None') for problem in problems), outcomes)
 
     def test_a_broker_that_was_started_and_has_not_written_its_receipt_ends_with_the_run(self):
         # A broker writes its receipt some seconds after it was started. A run that stops within those seconds finds
@@ -1979,6 +2002,9 @@ class RefusalTests(FinalizeCase):
         self.refused('each a text that is not empty', config=self.config(authors=[{'name': 'A. Author', 'email': ''}]))
         self.refused('"reviewers" (a list of names)',
                      config=self.config(human_review={'status': 'self-assessed', 'reviewers': [{'name': 'R. Reader'}]}))
+        # A character that the paper command cannot write on the title page is refused at the start of a new run too:
+        # the paper is written after the freeze, when the configuration can no longer be changed.
+        self.refused('\uae40 (U+AE40)', config=self.config(authors=[{'name': '\uae40\ucca0\uc218'}]))
         self.refused('"parallel" is the number of sessions', config={'parallel': 0})
         self.refused('no licence text for MIT', config=self.config(licence='MIT'))
         with patch.dict(sys.modules, {'yaml': None}):
