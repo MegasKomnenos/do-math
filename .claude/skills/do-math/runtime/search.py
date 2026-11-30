@@ -29,9 +29,9 @@ and the message of a search goes into the messages/ folder of the session that a
     <key>/parts.json              a search: the parts the scope was cut into, and what each holds
     <key>/parts/<n>/system.txt    the system prompt of the part's light sessions: the instructions and the text.
                                   It is removed once the part has been read, and kept for the next command
-                                  while it has not (read_parts)
-    <key>/parts/<n>/run-<k>/      one light session: request.txt and the CLI's streams (light.run). Removed
-                                  with system.txt once the part has been read (read_parts)
+                                  while it has not (remove_read)
+    <key>/parts/<n>/run-<k>/      one light session: request.txt and the CLI's streams (light.run_turns). Removed
+                                  with system.txt once the part has been read (remove_read)
     <key>/parts/<n>/outcome.json  what the part gave, once a light session has read it or the tries are spent
     <key>/answer.txt              a search: the whole answer, which the printed answer names (render)
     <key>/result.json             what the command prints; `complete` is false while a part was not read
@@ -797,95 +797,6 @@ def until_text(moment):
     return time.strftime('%Y-%m-%d %H:%M', time.localtime(moment))
 
 
-def read_part(base, text, parse, request, home, refused):
-    """Have light sessions read one part until one answers in the form asked for: the part's outcome.
-
-    `base` is the folder of the part, which holds system.txt; each light session gets a folder run-<k>
-    in it. The outcome has `ok`, the parsed `answer` when it is ok and otherwise `reason`, and `runs`,
-    the use of each light session. A provider that refuses a session refuses the next one as well, so
-    after such a refusal no further session is started, here or for the other parts of the same work
-    (`refused`, which the parts share), and the outcome carries `unavailable`. A session that a safeguard
-    of the model stopped is tried again like one that died; when the last try ends so, the outcome
-    carries `unavailable` too."""
-    runs, reason, unavailable = [], None, None
-    for _ in range(LIGHT_TRIES):
-        if refused:
-            reason = ('not started: the provider had refused another light session of the same work '
-                      f"({refused['reason']})")
-            unavailable = refused['reason']
-            break
-        folder = base / f"run-{1 + sum(1 for path in base.iterdir() if path.name.startswith('run-'))}"
-        outcome = light.run(folder, base / 'system.txt', text, executable=request['cli'], model=request['model'],
-                            effort=request['effort'], slots=home, parallel=request['parallel'],
-                            retry_seconds=request['retry_seconds'])
-        # Into the ledger at once, and not when the work ends: the process that does the work can be ended
-        # before that, as it is with the session that started it, and a later run reads only what was not read.
-        record(home, request, usage=outcome['usage'])
-        runs.append(outcome['usage'])
-        unavailable = None
-        if outcome['refused']:
-            unavailable = outcome['refused']['reason']
-            if unavailable == 'model_refusal':
-                reason = 'a safeguard of the model stopped the light session'
-                continue
-            refused.update(outcome['refused'])
-            reason = (f'the provider refused the light session ({unavailable}); it may take sessions again '
-                      f"from about {until_text(outcome['refused']['until'])}")
-            break
-        if outcome['error']:
-            reason = outcome['error']
-            continue
-        answer = parse(outcome['text'])
-        if answer is None:
-            reason = 'the light session did not answer in the form it was asked for'
-            continue
-        return {'ok': True, 'answer': answer, 'runs': runs}
-    return {'ok': False, 'reason': reason, 'runs': runs, **({'unavailable': unavailable} if unavailable else {})}
-
-
-def read_parts(folder, texts, parses, request):
-    """Read every part that has no outcome yet, `parallel` at a time; the outcomes of all parts, and the use
-    of the light sessions that ran now.
-
-    A part that an earlier run of this work read keeps its outcome and is not read again. A part that
-    was not read then is tried again now: that is what running the same command again is for.
-
-    system.txt of a part holds the whole text of the part, and a search of the whole canon has millions of
-    characters of them. Once a part has been read, nothing reads the file again, and parts.json says what
-    the part held; so the file is removed when the reading has ended. A part that was not read keeps it,
-    for the next command to read the same text.
-
-    The folders run-<k> of a part go at the same time and on the same condition. Each holds what one light
-    session was started with and the streams of its CLI (light.run), and a search has one for every light
-    session it started. Once the part has been read, nothing reads them again: outcome.json holds what the
-    part gave and what each of its light sessions used, and the ledger has a line for each of them (record).
-    A part that was not read keeps them, as it keeps its text: the reason given for it can name the folder
-    of a light session, whose streams say what happened there (light.run)."""
-    home = folder.parent
-    bases = [folder / 'parts' / f'{number:02d}' for number in range(1, len(texts) + 1)]
-    kept = [read_json(base / 'outcome.json') if (base / 'outcome.json').is_file() else None for base in bases]
-    todo = [number for number, outcome in enumerate(kept) if outcome is None or not outcome['ok']]
-    refused = {}
-
-    def one(number):
-        outcome = read_part(bases[number], texts[number], parses[number], request, home, refused)
-        write_json(bases[number] / 'outcome.json', outcome)
-        return outcome
-
-    with ThreadPoolExecutor(max_workers=request['parallel']) as pool:
-        for number, outcome in zip(todo, pool.map(one, todo)):
-            kept[number] = outcome
-    for base, outcome in zip(bases, kept):
-        if outcome['ok']:
-            try:
-                (base / 'system.txt').unlink(missing_ok=True)
-            except OSError:  # held open by another program for a moment: a copy that stays does no harm
-                pass
-            for tried in list(base.glob('run-*')):
-                shutil.rmtree(tried, ignore_errors=True)  # what another program holds stays, as the text does
-    return kept, [run for number in todo for run in kept[number]['runs']]
-
-
 def questions_of(request):
     """The questions of a search, in the order of its request files: `text` of a request of one file, which
     is the text itself, as the program of an earlier installation wrote it, or the list of the texts."""
@@ -912,14 +823,18 @@ def joint_entry(home, sha, base):
 
 def read_turns(base, texts, parse, request, home, refused):
     """Have light sessions answer each of `texts` about the part whose folder is `base`, each in a turn of its own
-    (light.run_turns): the outcome of each text, as read_part gives one, in their order.
+    (light.run_turns): the outcome of each text, in their order.
 
-    A text whose turn gave no answer in the form asked for, or ended in an error or at a safeguard of the model,
-    is asked again in a further session, and counts as not read after LIGHT_TRIES turns. A text that a session
-    had no room or no time left for is asked in the next session without counting as tried. A refusal of the
-    provider ends the reading: no further session is started, here or for the other parts of the same work
-    (`refused`, which they share), and the texts not answered carry `unavailable`. Each session goes into the
-    ledger when it ends, with what it used."""
+    `base` holds system.txt, and each light session gets a folder run-<k> in it. An outcome has `ok`, and with
+    it the parsed `answer` when it is ok and otherwise `reason`, the sentence that says why the text was not
+    read. A text whose turn gave no answer in the form asked for, or ended in an error or at a safeguard of the
+    model, is asked again in a further session, and counts as not read after LIGHT_TRIES turns; when the last
+    of them ended at a safeguard, the outcome carries `unavailable`. A text that a session had no room or no
+    time left for is asked in the next session without counting as tried. A provider that refuses a session
+    refuses the next one as well, so a refusal of the provider ends the reading: no further session is started,
+    here or for the other parts of the same work (`refused`, which they share), and the texts not answered
+    carry `unavailable`, the reason of the refusal. Each session goes into the ledger when it ends, with what
+    it used."""
     outcomes, tries, last = [None] * len(texts), [0] * len(texts), [None] * len(texts)
     while True:
         pending = [number for number, outcome in enumerate(outcomes) if outcome is None]
@@ -927,16 +842,16 @@ def read_turns(base, texts, parse, request, home, refused):
             return outcomes
         if refused:
             for number in pending:
-                outcomes[number] = {'ok': False, 'runs': [], 'unavailable': refused['reason'],
+                outcomes[number] = {'ok': False, 'unavailable': refused['reason'],
                                     'reason': 'not started: the provider had refused another light session of the same '
                                               f"work ({refused['reason']})"}
             return outcomes
         folder = base / f"run-{1 + sum(1 for path in base.iterdir() if path.name.startswith('run-'))}"
         answered, usage, _ = light.run_turns(folder, base / 'system.txt', [texts[number] for number in pending],
                                              executable=request['cli'], model=request['model'],
-                                             effort=request['effort'], slots=None, parallel=request['parallel'],
-                                             retry_seconds=request['retry_seconds'])
-        # Into the ledger at once, as read_part writes a light session.
+                                             effort=request['effort'], retry_seconds=request['retry_seconds'])
+        # Into the ledger at once, and not when the work ends: the process that does the work can be ended
+        # before that, as it is with the session that started it, and a later run reads only what was not read.
         record(home, request, usage=usage)
         for number, turn in zip(pending, answered):
             tries[number] += 1
@@ -944,8 +859,7 @@ def read_turns(base, texts, parse, request, home, refused):
                 refused.update(turn['refused'])
                 last[number] = (f"the provider refused the light session ({turn['refused']['reason']}); it may take "
                                 f"sessions again from about {until_text(turn['refused']['until'])}")
-                outcomes[number] = {'ok': False, 'runs': [], 'reason': last[number],
-                                    'unavailable': turn['refused']['reason']}
+                outcomes[number] = {'ok': False, 'reason': last[number], 'unavailable': turn['refused']['reason']}
                 continue
             if turn['refused']:
                 last[number] = 'a safeguard of the model stopped the light session'
@@ -954,12 +868,66 @@ def read_turns(base, texts, parse, request, home, refused):
             else:
                 answer = parse(turn['text'])
                 if answer is not None:
-                    outcomes[number] = {'ok': True, 'answer': answer, 'runs': []}
+                    outcomes[number] = {'ok': True, 'answer': answer}
                     continue
                 last[number] = 'the light session did not answer in the form it was asked for'
             if tries[number] >= LIGHT_TRIES:
-                outcomes[number] = {'ok': False, 'runs': [], 'reason': last[number],
+                outcomes[number] = {'ok': False, 'reason': last[number],
                                     **({'unavailable': 'model_refusal'} if turn['refused'] else {})}
+
+
+def remove_read(bases, outcomes):
+    """Remove the text and the folders of the light sessions of each part that has been read: `bases` are the
+    folders of the parts and `outcomes` their outcomes, in the same order.
+
+    system.txt of a part holds the whole text of the part, and a search of the whole canon has millions of
+    characters of them. Once a part has been read, nothing reads the file again, and for a search parts.json
+    says what the part held; so the file is removed when the reading has ended. A part that was not read
+    keeps it, for the next command to read the same text.
+
+    The folders run-<k> of a part go at the same time and on the same condition. Each holds what one light
+    session was started with and the streams of its CLI (light.run_turns), and a part has one for every light
+    session that was started for it, in the folder of the search that made its reading (read_joint). Once
+    the part has been read, nothing reads them again: outcome.json holds what the part gave, and the ledger
+    has a line for each light session, with what it used (record). A part that was not read keeps them, as
+    it keeps its text: the reason given for it can name the folder of a light session, whose streams say
+    what happened there (light.run_turns)."""
+    for base, outcome in zip(bases, outcomes):
+        if outcome['ok']:
+            try:
+                (base / 'system.txt').unlink(missing_ok=True)
+            except OSError:  # held open by another program for a moment: a copy that stays does no harm
+                pass
+            for tried in list(base.glob('run-*')):
+                shutil.rmtree(tried, ignore_errors=True)  # what another program holds stays, as the text does
+
+
+def read_parts(folder, texts, parses, request):
+    """Read every part of a blind test that has no outcome yet, `parallel` at a time: the outcomes of all parts,
+    and whether a part was read in this run.
+
+    A part of a blind test is one level with the purposes that belong to it, which are one request. A part
+    that an earlier run of this work read keeps its outcome and is not read again. A part that was not read
+    then is tried again now: that is what running the same command again is for. Each part is read under a
+    slot, which is held from its first light session to its last, as a part of a search is read (read_joint),
+    and its request is the one text of that reading (read_turns)."""
+    home = folder.parent
+    bases = [folder / 'parts' / f'{number:02d}' for number in range(1, len(texts) + 1)]
+    kept = [read_json(base / 'outcome.json') if (base / 'outcome.json').is_file() else None for base in bases]
+    todo = [number for number, outcome in enumerate(kept) if outcome is None or not outcome['ok']]
+    refused = {}
+
+    def one(number):
+        with light.slot(home, request['parallel']):
+            outcome, = read_turns(bases[number], [texts[number]], parses[number], request, home, refused)
+        write_json(bases[number] / 'outcome.json', outcome)
+        return outcome
+
+    with ThreadPoolExecutor(max_workers=request['parallel']) as pool:
+        for number, outcome in zip(todo, pool.map(one, todo)):
+            kept[number] = outcome
+    remove_read(bases, kept)
+    return kept, bool(todo)
 
 
 def read_joint(home, sha, base, kind, request, refused):
@@ -1016,10 +984,10 @@ def read_joint(home, sha, base, kind, request, refused):
             mine_ = [(number, outcome) for (owner, number, _), outcome in zip(asked, outcomes) if owner is entry]
             failed = [outcome for _, outcome in mine_ if not outcome['ok']]
             if failed:
-                written = {'ok': False, 'reason': failed[0]['reason'], 'runs': [],
+                written = {'ok': False, 'reason': failed[0]['reason'],
                            **({'unavailable': failed[0]['unavailable']} if failed[0].get('unavailable') else {})}
             else:
-                written = {'ok': True, 'runs': [], 'searches': len(entries),
+                written = {'ok': True, 'searches': len(entries),
                            'answer': [{**hit, 'question': number} for number, outcome in mine_
                                       for hit in outcome['answer']]}
             try:
@@ -1087,16 +1055,7 @@ def read_search_parts(folder, corpus, request):
     with ThreadPoolExecutor(max_workers=max(1, min(len(todo), request['parallel']))) as pool:
         for number, outcome in zip(todo, pool.map(one, todo)):
             kept[number] = outcome
-    # As read_parts does: the text and the folders run-<k> of a part that was read go, those of a part that was
-    # not read stay. A part is read in the folder of the search that made its reading (read_joint).
-    for base, outcome in zip(bases, kept):
-        if outcome['ok']:
-            try:
-                (base / 'system.txt').unlink(missing_ok=True)
-            except OSError:  # held open by another program for a moment: a copy that stays does no harm
-                pass
-            for tried in list(base.glob('run-*')):
-                shutil.rmtree(tried, ignore_errors=True)  # what another program holds stays, as the text does
+    remove_read(bases, kept)
     return kept, bool(todo)
 
 
@@ -1104,7 +1063,7 @@ def record(home, request, usage=None, read=None):
     """Append one line to ledger.jsonl, so that what the searches and tests of an instance used can be added up.
 
     With `usage` the line is that of one light session, written as soon as the session has ended
-    (read_part): `light_sessions` 1, its tokens by kind, its cost as the CLI reported it (null where it
+    (read_turns): `light_sessions` 1, its tokens by kind, its cost as the CLI reported it (null where it
     reported none) and its seconds. Each light session therefore stands in the ledger once, whenever the
     process that started it ends: a process that is ended before its work is done has left the lines of the
     sessions that ended before it, and the run that goes on with the work starts other sessions.
@@ -2141,7 +2100,7 @@ def descent_work(folder, request):
         write_text(base / 'system.txt', BLIND + '\nBEGIN LEVEL\n' + level['listing'] + '\nEND LEVEL\n')
     texts = [PURPOSES.format(text='\n'.join(f"{number}. {item['purpose']}" for number, item in enumerate(level['purposes'], 1)),
                              count=len(level['purposes'])) for level in levels]
-    outcomes, runs = read_parts(folder, texts, [opened_of(len(level['purposes'])) for level in levels], request)
+    outcomes, ran = read_parts(folder, texts, [opened_of(len(level['purposes'])) for level in levels], request)
     results, passed, failed, untested, without = [], [], [], [], []
     for level, outcome in zip(levels, outcomes):
         if not outcome['ok']:
@@ -2176,7 +2135,7 @@ def descent_work(folder, request):
         lines.append(f"The reader of the level{'' if len(without) == 1 else 's'} {listed(without)} could not be had. "
                      + (NOT_TESTED_OPERATOR if request['caller'] == 'operator' else NOT_TESTED_SESSION))
     read = {'revision': request['revision'], 'levels': len(levels), 'purposes': count, 'levels_not_read': len(without)}
-    if runs:
+    if ran:
         record(folder.parent, request, read=read)
     return {'complete': not without, 'text': '\n'.join(lines), 'failed': len(failed),
             'tests': {'reader': {'model': request['model'], 'effort': request['effort']},

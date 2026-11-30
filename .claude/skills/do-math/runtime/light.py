@@ -1,17 +1,18 @@
-"""One light session: a call of the Claude CLI in print mode that reads a text and answers one request.
+"""One light session: a call of the Claude CLI in print mode that reads a text and answers requests about it.
 
 The search over the index of the canon and the blind descent test (search.py) read on a session's behalf
 through such calls. A light session is no session of the research. The runner does not know it, it has no
 folder under sessions/, it does not count against `max_sessions`, and nothing resumes it. It has no tools
 and no MCP servers, so it can read nothing but what it is given and can change nothing. What it is given is
-a system prompt, which holds the instructions and the text to read, and a request on its standard input.
+a system prompt, which holds the instructions and the text to read, and its requests on its standard input,
+each as a message of its own, which it answers in a turn of its own (run_turns).
 
 The text to read stands in the system prompt because the provider keeps a system prompt it has read in a
 cache. Measured on this CLI (2.1.332): a second call with the same system prompt read it from that cache,
 with the same request and with another one, and the CLI asked for a cache that lasts an hour. A part of
 the index that has not changed since an earlier search is therefore read at the price of a cached read.
 """
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 import json
 from pathlib import Path
 import re
@@ -30,14 +31,14 @@ from runtime_support import InstanceLock, popen_options, write_text
 # answer together exceed the window. The text of a part is cut so that it and this number fit (search.PART_CHARS).
 # An answer is a short JSON object, and the reasoning before it has stayed below 2,000 tokens at low effort.
 OUTPUT_TOKENS = 32_000
-# Seconds after which a light session that has not ended is ended: the longest that a session which writes
-# all it may write (OUTPUT_TOKENS) takes at the slowest rate measured, after the longest start measured. A
-# session that hangs would otherwise hold its slot, and with it the searches of the whole instance, for as
-# long as it hangs. Measured on the 7,149 light sessions of one research (CLI 2.1.332, sonnet at medium
-# effort): a session took 2 seconds and one more for each 144 tokens it wrote; the slowest wrote 59 tokens a
-# second (one in a thousand was slower than 60), and the longest took 27 seconds; the slowest start, a part
-# of 156,000 tokens read without the cache, took 12 seconds. A session that has run longer than this is
-# stuck, whatever it was given to write.
+# Seconds after a request was given to a light session at which the session is ended when it has not answered
+# the request (run_turns): the longest that a session which writes all it may write (OUTPUT_TOKENS) takes at
+# the slowest rate measured, after the longest start measured. A session that hangs would otherwise hold its
+# slot, and with it the searches of the whole instance, for as long as it hangs. Measured on the 7,149 light
+# sessions of one research (CLI 2.1.332, sonnet at medium effort): a session took 2 seconds and one more for
+# each 144 tokens it wrote; the slowest wrote 59 tokens a second (one in a thousand was slower than 60), and
+# the longest took 27 seconds; the slowest start, a part of 156,000 tokens read without the cache, took 12
+# seconds. A session that has taken longer than this over a request is stuck, whatever it was given to write.
 START_SECONDS = 12
 SLOWEST_TOKENS_PER_SECOND = 59
 LIMIT_SECONDS = START_SECONDS + OUTPUT_TOKENS // SLOWEST_TOKENS_PER_SECOND
@@ -86,8 +87,9 @@ def slot(folder, parallel, name='slot'):
     judged stale. Two threads of one process hold two slots as two processes do, since each opens the file
     for itself.
 
-    Under the name `slot` these are the slots of the light sessions (run). Under the name `turn` the
-    processes that do the work of the searches take their turns from the same folder by the same
+    Under the name `slot` these are the slots of the light sessions: the process that has a part read holds
+    one while the light sessions of that part run (search.read_joint, search.read_parts). Under the name
+    `turn` the processes that do the work of the searches take their turns from the same folder by the same
     means (search.work), so that no more than `parallel` of them hold the research of the instance in
     memory at one time.
 
@@ -119,21 +121,8 @@ def slot(folder, parallel, name='slot'):
         time.sleep(SLOT_POLL_SECONDS)
 
 
-def result_event(folder):
-    """The report with which the CLI ended the call whose streams are in `folder`, or None when it wrote none.
-
-    The CLI in print mode ends a call with one event of the type `result`. It carries the final answer as
-    text (`result`), whether the call ended in an error (`is_error`), and the use of the call
-    (`total_cost_usd`, `modelUsage`, `duration_ms`). A CLI that was ended or that died wrote none."""
-    found = None
-    for event in events(Path(folder) / 'cli.stdout.jsonl'):
-        if event.get('type') == 'result':
-            found = event
-    return found
-
-
 def usage_of(event, seconds):
-    """What a `result` event says the call used: tokens by kind, `cost_usd` and `seconds`.
+    """What a `result` event (results) says the call used: tokens by kind, `cost_usd` and `seconds`.
 
     The kinds of tokens and the cost are those that the totals of a research session count, and one
     function reads them from a report for both (retention.report_totals), so that the two can be added up
@@ -147,71 +136,9 @@ def usage_of(event, seconds):
 
 
 def error_said(event):
-    """What the CLI said of the error with which it ended a call or a turn, whole and on one line: the `result` of
-    its `result` event, the `subtype` where that event has no `result`, and "(no message)" where it has neither."""
+    """What the CLI said of the error with which it ended a turn, whole and on one line: the `result` of its
+    `result` event, the `subtype` where that event has no `result`, and "(no message)" where it has neither."""
     return ' '.join(str(event.get('result') or event.get('subtype') or '').split()) or '(no message)'
-
-
-def run(folder, system, request, *, executable, model, effort, slots, parallel, retry_seconds):
-    """Run one light session to its end and say what came of it.
-
-    `folder` becomes the session's working folder and keeps request.txt and the CLI's streams,
-    cli.stdout.jsonl and cli.stderr.log. `system` is the file with the system prompt, `request` the text
-    for the standard input. `slots` is the folder of the slot files and `parallel` their number; a slot
-    is held while the CLI runs and at no other time.
-
-    Returns a mapping with exactly one of `text`, `refused` and `error` not None:
-        text      the final answer, when the CLI ended the call with one;
-        refused   {'reason', 'until'} when the provider or the model refused the session, as
-                  retention.refusal tells it and as the runner knows a refusal: `usage_limit`,
-                  `model_requires_usage_credits` or `model_refusal`. `until` is the time, in Unix
-                  seconds, from which another session may be tried. Nothing is waited for here;
-        error     a sentence, when the CLI could not be started, ended without an answer or ended in
-                  an error of another kind, or was ended at LIMIT_SECONDS;
-    and with `exit_code` (None for a CLI that was not started or was ended here) and `usage` (usage_of)."""
-    folder = Path(folder)
-    folder.mkdir(parents=True, exist_ok=True)
-    write_text(folder / 'request.txt', request)
-    line = command(executable, model, effort, folder, system)
-    outcome = {'text': None, 'refused': None, 'error': None, 'exit_code': None, 'usage': usage_of(None, 0.0)}
-    with slot(slots, parallel):
-        started = time.time()
-        try:
-            with (folder / 'request.txt').open('rb') as inp, (folder / 'cli.stdout.jsonl').open('wb') as out, \
-                    (folder / 'cli.stderr.log').open('wb') as err:
-                process = subprocess.Popen(line.argv, cwd=line.cwd, env=environment(), stdin=inp, stdout=out,
-                                           stderr=err, shell=False, **popen_options())
-                try:
-                    outcome['exit_code'] = process.wait(timeout=LIMIT_SECONDS)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait()
-                except BaseException:  # the process that waits here is being ended: the CLI ends with it
-                    process.kill()
-                    process.wait()
-                    raise
-        except OSError as exc:
-            outcome['error'] = f'the Claude CLI could not be started: {exc}'
-            return outcome
-        seconds = time.time() - started
-    event = result_event(folder)
-    outcome['usage'] = usage_of(event, seconds)
-    refused = refusal(folder, 'claude', model, started, retry_seconds)
-    text = event.get('result') if event and event.get('is_error') is not True else None
-    if refused is not None:
-        outcome['refused'] = {'reason': refused['reason'], 'until': refused['until']}
-    elif isinstance(text, str) and text.strip():
-        outcome['text'] = text
-    elif outcome['exit_code'] is None:
-        outcome['error'] = f'the light session had not ended after {LIMIT_SECONDS} seconds and was ended'
-    elif event is None:
-        outcome['error'] = (f"the Claude CLI ended with exit code {outcome['exit_code']} and reported no result; "
-                            f'what it wrote is in {folder}')
-    elif event.get('is_error') is True:
-        outcome['error'] = f'the Claude CLI ended the session with an error: {error_said(event)}'
-    else:
-        outcome['error'] = 'the light session ended without an answer'
-    return outcome
 
 
 # The window of the model a light session reads with, in tokens, and how many characters a token is taken to
@@ -225,26 +152,44 @@ TURN_POLL_SECONDS = 0.2
 
 
 def results(folder):
-    """The `result` events the CLI has written into the streams of `folder` so far, in order."""
+    """The `result` events the CLI has written into the streams of `folder` so far, in order.
+
+    The CLI in print mode ends each turn of a call with one event of the type `result`. It carries the final
+    answer of the turn as text (`result`), whether the turn ended in an error (`is_error`), the use of the
+    call so far (`total_cost_usd`, `modelUsage`) and the time of the turn (`duration_ms`). A CLI that was
+    ended or that died during a turn wrote none for it."""
     return [event for event in events(Path(folder) / 'cli.stdout.jsonl') if event.get('type') == 'result']
 
 
-def run_turns(folder, system, requests, *, executable, model, effort, slots, parallel, retry_seconds):
+def run_turns(folder, system, requests, *, executable, model, effort, retry_seconds):
     """One light session that answers `requests`, each in a turn of its own, one after another.
+
+    `folder` becomes the session's working folder and keeps request.txt, which holds the requests, each as
+    JSON on a line of its own, and the CLI's streams, cli.stdout.jsonl and cli.stderr.log. `system` is the
+    file with the system prompt. The caller holds a slot while the session runs (slot).
 
     Several searches that wait for the same part at the same time are answered from one reading of it
     (search.read_joint). Asked in one message, the requests drew fewer hits each than each drew alone (replays
     of four recorded requests: about a third fewer in the canon); asked in turns of their own, each is answered
     by itself, and the part, which stands in the system prompt, is read from the provider's cache at each turn.
     One session also starts one CLI, which on a busy machine took about thirteen seconds of a slot beside the
-    seconds the provider took. A turn is asked once the answer to the one before has come.
+    seconds the provider took. A turn is asked once the answer to the one before has come. A level of a blind
+    test has one request, and its session one turn (search.read_parts).
 
-    Returns (answered, usage, exit_code): for each request that was asked, in order, a mapping with exactly
-    one of `text`, `refused` and `error` not None, as run gives them; what the whole session used (usage_of:
-    the CLI reports with each turn the use of the conversation so far, so the last report holds it); and the
-    exit code of the CLI, None where it was ended here. A request that the window has no more room for, or that
-    comes after a turn that failed, is not asked and has no entry: the caller asks it in another session. A
-    turn that has not been answered LIMIT_SECONDS after it was asked ends the session."""
+    Returns (answered, usage, exit_code). `answered` has, for each request that was asked, in order, a mapping
+    with exactly one of `text`, `refused` and `error` not None:
+        text      the final answer of the turn, when the CLI ended the turn with one;
+        refused   {'reason', 'until'} when the provider or the model refused the session, as
+                  retention.refusal tells it and as the runner knows a refusal: `usage_limit`,
+                  `model_requires_usage_credits` or `model_refusal`. `until` is the time, in Unix
+                  seconds, from which another session may be tried. Nothing is waited for here;
+        error     a sentence, when the CLI could not be started, ended the turn without an answer or in
+                  an error of another kind, ended before it had answered, or was ended at LIMIT_SECONDS.
+    `usage` is what the whole session used (usage_of: the CLI reports with each turn the use of the
+    conversation so far, so the last report holds it), and `exit_code` the exit code of the CLI, None where
+    it was not started or was ended here. A request that the window has no more room for, or that comes after
+    a turn that failed, is not asked and has no entry: the caller asks it in another session. A turn that has
+    not been answered LIMIT_SECONDS after it was asked ends the session."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     write_text(folder / 'request.txt', '\n'.join(json.dumps(text) for text in requests) + '\n')
@@ -253,89 +198,88 @@ def run_turns(folder, system, requests, *, executable, model, effort, slots, par
     argv[argv.index('--input-format') + 1] = 'stream-json'
     part = Path(system).stat().st_size / CHARS_PER_TOKEN
     answered, exit_code, ended, unwritten = [], None, False, False
-    with (slot(slots, parallel) if slots is not None else nullcontext()):
-        started = time.time()
-        try:
-            with (folder / 'cli.stdout.jsonl').open('wb') as out, (folder / 'cli.stderr.log').open('wb') as err:
-                process = subprocess.Popen(argv, cwd=line.cwd, env=environment(), stdin=subprocess.PIPE, stdout=out,
-                                           stderr=err, shell=False, **popen_options())
-                try:
-                    held = part  # what the conversation holds before the next request, in tokens
-                    for text in requests:
-                        if answered and held + len(text) / CHARS_PER_TOKEN + OUTPUT_TOKENS > WINDOW_TOKENS:
-                            break
-                        message = {'type': 'user', 'message': {'role': 'user', 'content': text}}
-                        deadline = time.monotonic() + LIMIT_SECONDS
-                        # Written by a thread: a pipe holds a few kilobytes, and the write of a longer message waits
-                        # until the CLI reads, which a CLI that hangs never does; the deadline covers that wait too.
-                        sent = []
+    started = time.time()
+    try:
+        with (folder / 'cli.stdout.jsonl').open('wb') as out, (folder / 'cli.stderr.log').open('wb') as err:
+            process = subprocess.Popen(argv, cwd=line.cwd, env=environment(), stdin=subprocess.PIPE, stdout=out,
+                                       stderr=err, shell=False, **popen_options())
+            try:
+                held = part  # what the conversation holds before the next request, in tokens
+                for text in requests:
+                    if answered and held + len(text) / CHARS_PER_TOKEN + OUTPUT_TOKENS > WINDOW_TOKENS:
+                        break
+                    message = {'type': 'user', 'message': {'role': 'user', 'content': text}}
+                    deadline = time.monotonic() + LIMIT_SECONDS
+                    # Written by a thread: a pipe holds a few kilobytes, and the write of a longer message waits
+                    # until the CLI reads, which a CLI that hangs never does; the deadline covers that wait too.
+                    sent = []
 
-                        def write(data=(json.dumps(message) + '\n').encode('utf-8')):
-                            try:
-                                process.stdin.write(data)
-                                process.stdin.flush()
-                                sent.append(True)
-                            except (OSError, ValueError):
-                                sent.append(False)
-
-                        writer = threading.Thread(target=write, daemon=True)
-                        writer.start()
-                        writer.join(max(0.0, deadline - time.monotonic()))
-                        if writer.is_alive():
-                            # Ended with the CLI; the write fails then, unless a process the CLI started holds the
-                            # pipe as well. The thread is not waited for, and the stream it writes to is not closed
-                            # below, since closing waits for a write that is under way: so nothing here waits on that.
-                            process.kill()
-                            ended = unwritten = True
-                        if sent != [True]:
-                            answered.append({'text': None, 'refused': None, 'error': (
-                                f'the light session had not taken the request after {LIMIT_SECONDS} seconds and was '
-                                'ended' if time.monotonic() >= deadline else
-                                'the light session ended before it took the request')})
-                            break
-                        while (len(results(folder)) <= len(answered) and process.poll() is None
-                               and time.monotonic() < deadline):
-                            time.sleep(TURN_POLL_SECONDS)
-                        found = results(folder)
-                        if len(found) <= len(answered):
-                            ended = process.poll() is None
-                            answered.append({'text': None, 'refused': None, 'error': (
-                                f'the light session had not answered after {LIMIT_SECONDS} seconds and was ended'
-                                if ended else f'the Claude CLI ended with exit code {process.poll()} and gave this '
-                                f'request no answer; what it wrote is in {folder}')})
-                            break
-                        event = found[len(answered)]
-                        reply = event.get('result') if event.get('is_error') is not True else None
-                        if not (isinstance(reply, str) and reply.strip()):
-                            answered.append({'text': None, 'refused': None, 'error': (
-                                f'the Claude CLI ended the turn with an error: {error_said(event)}'
-                                if event.get('is_error') is True else
-                                'the light session ended the turn without an answer')})
-                            break
-                        answered.append({'text': reply, 'refused': None, 'error': None})
-                        held += (len(text) + len(reply)) / CHARS_PER_TOKEN
-                    if not unwritten:
+                    def write(data=(json.dumps(message) + '\n').encode('utf-8')):
                         try:
-                            process.stdin.close()
-                        except OSError:
-                            pass
-                    if ended:
+                            process.stdin.write(data)
+                            process.stdin.flush()
+                            sent.append(True)
+                        except (OSError, ValueError):
+                            sent.append(False)
+
+                    writer = threading.Thread(target=write, daemon=True)
+                    writer.start()
+                    writer.join(max(0.0, deadline - time.monotonic()))
+                    if writer.is_alive():
+                        # Ended with the CLI; the write fails then, unless a process the CLI started holds the
+                        # pipe as well. The thread is not waited for, and the stream it writes to is not closed
+                        # below, since closing waits for a write that is under way: so nothing here waits on that.
                         process.kill()
-                        process.wait()
-                    else:
-                        try:
-                            exit_code = process.wait(timeout=60)
-                        except subprocess.TimeoutExpired:
-                            process.kill()
-                            process.wait()
-                except BaseException:  # the process that waits here is being ended: the CLI ends with it
+                        ended = unwritten = True
+                    if sent != [True]:
+                        answered.append({'text': None, 'refused': None, 'error': (
+                            f'the light session had not taken the request after {LIMIT_SECONDS} seconds and was '
+                            'ended' if time.monotonic() >= deadline else
+                            'the light session ended before it took the request')})
+                        break
+                    while (len(results(folder)) <= len(answered) and process.poll() is None
+                           and time.monotonic() < deadline):
+                        time.sleep(TURN_POLL_SECONDS)
+                    found = results(folder)
+                    if len(found) <= len(answered):
+                        ended = process.poll() is None
+                        answered.append({'text': None, 'refused': None, 'error': (
+                            f'the light session had not answered after {LIMIT_SECONDS} seconds and was ended'
+                            if ended else f'the Claude CLI ended with exit code {process.poll()} and gave this '
+                            f'request no answer; what it wrote is in {folder}')})
+                        break
+                    event = found[len(answered)]
+                    reply = event.get('result') if event.get('is_error') is not True else None
+                    if not (isinstance(reply, str) and reply.strip()):
+                        answered.append({'text': None, 'refused': None, 'error': (
+                            f'the Claude CLI ended the turn with an error: {error_said(event)}'
+                            if event.get('is_error') is True else
+                            'the light session ended the turn without an answer')})
+                        break
+                    answered.append({'text': reply, 'refused': None, 'error': None})
+                    held += (len(text) + len(reply)) / CHARS_PER_TOKEN
+                if not unwritten:
+                    try:
+                        process.stdin.close()
+                    except OSError:
+                        pass
+                if ended:
                     process.kill()
                     process.wait()
-                    raise
-        except OSError as exc:
-            return ([{'text': None, 'refused': None, 'error': f'the Claude CLI could not be started: {exc}'}],
-                    usage_of(None, 0.0), None)
-        seconds = time.time() - started
+                else:
+                    try:
+                        exit_code = process.wait(timeout=60)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait()
+            except BaseException:  # the process that waits here is being ended: the CLI ends with it
+                process.kill()
+                process.wait()
+                raise
+    except OSError as exc:
+        return ([{'text': None, 'refused': None, 'error': f'the Claude CLI could not be started: {exc}'}],
+                usage_of(None, 0.0), None)
+    seconds = time.time() - started
     found = results(folder)
     usage = usage_of(found[-1] if found else None, seconds)
     # Each turn reports its own time, where its use is the conversation's so far: the session's time is the sum.

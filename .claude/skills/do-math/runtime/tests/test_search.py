@@ -574,85 +574,36 @@ class LightTests(SearchCase):
         with self.assertRaisesRegex(ValueError, 'Claude CLI'):
             light.command('codex', 'codex/gpt', 'low', folder, folder / 'system.txt')
 
-    def run_light(self, name='one'):
-        folder = self.root / name
-        (self.root / 'system.txt').write_text('Instructions and a text.', encoding='utf-8')
-        return folder, light.run(folder, self.root / 'system.txt', 'The request.', executable=read_json(
-            self.instance / 'settings.json')['cli']['claude'], model='claude/sonnet', effort='low',
-            slots=self.root / 'slots', parallel=2, retry_seconds=5)
-
-    def test_a_light_session_returns_the_answer_and_the_use_the_cli_reported(self):
-        self.script([{'answer': '{"ok": true}'}])
-        folder, outcome = self.run_light()
-        self.assertEqual(outcome, {'text': '{"ok": true}', 'refused': None, 'error': None, 'exit_code': 0,
-                                   'usage': {'tokens': {'inputTokens': 3, 'outputTokens': 40, 'cacheReadInputTokens': 1000,
-                                                        'cacheCreationInputTokens': 200},
-                                             'cost_usd': 0.0125, 'seconds': 1.2}})
-        call, = self.calls()
-        # What the CLI was given: the options through the command file, the system prompt, the request on its
-        # standard input, the session's own folder as its working folder, and the smaller cap on what it writes.
-        self.assertEqual(call['argv'][call['argv'].index('--tools') + 1], '')
-        self.assertEqual((call['system'], call['request']), ('Instructions and a text.', 'The request.'))
-        self.assertEqual(Path(call['cwd']), folder.resolve())
-        self.assertEqual(call['output_tokens'], str(light.OUTPUT_TOKENS))
-        self.assertTrue((folder / 'cli.stdout.jsonl').is_file() and (folder / 'request.txt').is_file())
-
     def test_a_refusal_an_error_and_a_cli_that_died_are_told_apart(self):
-        # What the CLI says of an error is given whole, here more than the 300 characters it was once cut to.
-        long = ' '.join(['Prompt is too long.'] + ['The text exceeds the window.'] * 12)
-        self.assertGreater(len(long), 300)
         for name, rule, expected in (
                 ('limit', {'refuse': 'usage_limit'}, ('refused', 'usage_limit')),
                 ('credits', {'refuse': 'model_requires_usage_credits'}, ('refused', 'model_requires_usage_credits')),
                 ('safeguard', {'refuse': 'model_refusal'}, ('refused', 'model_refusal')),
-                ('died', {'exit': 3}, ('error', 'exit code 3')),
-                ('failed', {'error': long}, ('error', 'the Claude CLI ended the session with an error: ' + long)),
+                ('died', {'exit': 3}, ('error', 'the Claude CLI ended with exit code 3 and gave this request no answer')),
                 # A result of another subtype than `success` carries no text; what is said of it is its subtype.
                 ('broken', {'error_subtype': 'error_during_execution'},
-                 ('error', 'the Claude CLI ended the session with an error: error_during_execution')),
-                ('silent', {'answer': ' '}, ('error', 'ended without an answer'))):
+                 ('error', 'the Claude CLI ended the turn with an error: error_during_execution'))):
             self.script([rule])
-            folder, outcome = self.run_light(name)
+            folder, (answered, usage, code) = self.run_turns(['The request.'], name)
             kind, said = expected
-            self.assertIsNone(outcome['text'], name)
+            turn, = answered
+            self.assertIsNone(turn['text'], name)
             if kind == 'refused':
-                self.assertEqual(outcome['refused']['reason'], said, name)
-                self.assertGreater(outcome['refused']['until'], time.time(), name)
-                self.assertIsNone(outcome['error'], name)
+                self.assertEqual(turn['refused']['reason'], said, name)
+                self.assertGreater(turn['refused']['until'], time.time(), name)
+                self.assertIsNone(turn['error'], name)
             else:
-                self.assertIsNone(outcome['refused'], name)
-                self.assertIn(said, outcome['error'], name)
-        # A CLI that cannot be started is an error as well, and it held no slot when it failed.
+                self.assertIsNone(turn['refused'], name)
+                self.assertIn(said, turn['error'], name)
+        # A CLI that cannot be started is an error as well: the first request has that error and no other request
+        # an entry.
         (self.root / 'system.txt').write_text('x', encoding='utf-8')
-        outcome = light.run(self.root / 'missing', self.root / 'system.txt', 'r', executable=str(self.root / 'no-such-cli'),
-                            model='claude/sonnet', effort='low', slots=self.root / 'slots', parallel=1, retry_seconds=5)
-        self.assertIn('could not be started', outcome['error'])
-        with light.slot(self.root / 'slots', 1):
-            pass
-        # The session of turns that reads a part of a search (search.read_turns) gives its first request that error
-        # and no other request an entry, and the slot it took is free again: of two slots the first is given.
         answered, usage, code = light.run_turns(
             self.root / 'missing-turns', self.root / 'system.txt', ['r', 's'], executable=str(self.root / 'no-such-cli'),
-            model='claude/sonnet', effort='low', slots=self.root / 'slots', parallel=1, retry_seconds=5)
+            model='claude/sonnet', effort='low', retry_seconds=5)
         self.assertEqual(([(turn['text'], turn['refused']) for turn in answered], usage['tokens'], code),
                          ([(None, None)], {}, None))
         self.assertIn('could not be started', answered[0]['error'])
-        with light.slot(self.root / 'slots', 2) as number:
-            self.assertEqual(number, 0)
-
-    def test_a_light_session_that_does_not_end_is_ended_at_the_limit_and_holds_no_slot_afterwards(self):
-        # The stand-in holds its answer until the file `go` is there. The file is made when the test is over, so
-        # that no stand-in outlives it: on Windows the CLI of the test is a command file, and ending it leaves
-        # the process it started at work until then.
-        self.script([{'hold': 'go', 'answer': '{"ok": true}'}])
-        self.addCleanup((self.scenario_folder / 'go').touch)
-        with patch.object(light, 'LIMIT_SECONDS', 1):
-            folder, outcome = self.run_light()
-        self.assertEqual((outcome['text'], outcome['refused'], outcome['exit_code']), (None, None, None))
-        self.assertEqual(outcome['error'], 'the light session had not ended after 1 seconds and was ended')
-        # The slot was given back: of two slots the first is free again.
-        with light.slot(self.root / 'slots', 2) as number:
-            self.assertEqual(number, 0)
 
     def test_a_slot_is_held_by_one_holder_at_a_time(self):
         slots, order = self.root / 'slots', []
@@ -682,8 +633,7 @@ class LightTests(SearchCase):
         folder = self.root / name
         (self.root / 'system.txt').write_text('Instructions and a text.', encoding='utf-8')
         return folder, light.run_turns(folder, self.root / 'system.txt', requests, executable=read_json(
-            self.instance / 'settings.json')['cli']['claude'], model='claude/sonnet', effort='low',
-            slots=self.root / 'slots', parallel=2, retry_seconds=5)
+            self.instance / 'settings.json')['cli']['claude'], model='claude/sonnet', effort='low', retry_seconds=5)
 
     def test_a_light_session_answers_each_request_in_a_turn_of_its_own_and_in_their_order(self):
         self.answering()
@@ -699,8 +649,15 @@ class LightTests(SearchCase):
         calls = self.calls()
         self.assertEqual([(call['pid'], call['turn'], call['request']) for call in calls],
                          [(calls[0]['pid'], turn, text) for turn, text in enumerate(self.REQUESTS, 1)])
+        # What the CLI was given: the options through the command file, the system prompt, the requests as
+        # messages on its standard input, the session's own folder as its working folder, and the smaller cap on
+        # what it writes.
         argv = calls[0]['argv']
-        self.assertEqual(argv[argv.index('--input-format') + 1], 'stream-json')
+        self.assertEqual((argv[argv.index('--input-format') + 1], argv[argv.index('--tools') + 1]), ('stream-json', ''))
+        self.assertEqual({call['system'] for call in calls}, {'Instructions and a text.'})
+        self.assertEqual(Path(calls[0]['cwd']), folder.resolve())
+        self.assertEqual(calls[0]['output_tokens'], str(light.OUTPUT_TOKENS))
+        self.assertTrue((folder / 'cli.stdout.jsonl').is_file())
         self.assertEqual([json.loads(line) for line in (folder / 'request.txt').read_text(encoding='utf-8').splitlines()],
                          self.REQUESTS)
         # A turn that ends in an error ends the session, and what the CLI says of the error is given whole. The
@@ -746,10 +703,8 @@ class LightTests(SearchCase):
         self.assertEqual(answered, [{'text': 'Answer one.', 'refused': None, 'error': None},
                                     {'text': None, 'refused': None,
                                      'error': 'the light session had not answered after 15 seconds and was ended'}])
+        self.assertIsNone(code)  # the CLI was ended here
         self.assertEqual([call['request'] for call in self.calls()], self.REQUESTS[:2])
-        # The slot was given back: of two slots the first is free again.
-        with light.slot(self.root / 'slots', 2) as number:
-            self.assertEqual(number, 0)
 
     def test_a_session_that_does_not_take_a_long_request_is_ended_at_the_limit(self):
         # The stand-in reads nothing of its input until the file `go` is there, and the request is longer than the
@@ -792,8 +747,8 @@ class LightTests(SearchCase):
         with patch.object(search, 'LIGHT_TRIES', 3):
             outcomes = self.read_turns(['Question one.', 'Question two.'], {})
         self.assertEqual(outcomes, [
-            {'ok': True, 'runs': [], 'answer': [{'question': 1, 'name': 'Small.one', 'match': 'related', 'why': 'One.'}]},
-            {'ok': False, 'runs': [], 'reason': 'the light session did not answer in the form it was asked for'}])
+            {'ok': True, 'answer': [{'question': 1, 'name': 'Small.one', 'match': 'related', 'why': 'One.'}]},
+            {'ok': False, 'reason': 'the light session did not answer in the form it was asked for'}])
         # Each session asked every question that had no outcome yet; the second was given up after three tries.
         calls = self.calls()
         sessions = list(dict.fromkeys(call['pid'] for call in calls))
@@ -812,7 +767,7 @@ class LightTests(SearchCase):
         self.assertEqual((outcomes[1]['ok'], outcomes[1]['unavailable']), (False, 'usage_limit'))
         self.assertRegex(outcomes[1]['reason'], r'^the provider refused the light session \(usage_limit\); it may take '
                                                 r'sessions again from about \d{4}-\d\d-\d\d \d\d:\d\d$')
-        self.assertEqual(outcomes[2], {'ok': False, 'runs': [], 'unavailable': 'usage_limit', 'reason': (
+        self.assertEqual(outcomes[2], {'ok': False, 'unavailable': 'usage_limit', 'reason': (
             'not started: the provider had refused another light session of the same work (usage_limit)')})
         self.assertEqual(refused['reason'], 'usage_limit')
         self.assertEqual([call['request'] for call in self.calls()], ['Question one.', 'Question two.'])
@@ -1849,7 +1804,8 @@ class JointTests(SearchCase):
                 if question not in own:
                     self.assertNotIn(f'For: {question}', self.whole(text))
             outcome = read_json(folder / 'parts' / '01' / 'outcome.json')
-            self.assertEqual((outcome['ok'], outcome['searches'], outcome['runs']), (True, 2, []))
+            self.assertEqual(sorted(outcome), ['answer', 'ok', 'searches'])
+            self.assertEqual((outcome['ok'], outcome['searches']), (True, 2))
             self.assertEqual([hit['question'] for hit in outcome['answer']], [1, 2, 3])
         # The light session stands once in the ledger, under the key of the search whose process read the part,
         # with the keys of both, and with what the whole conversation used: the use that its last turn reported
@@ -1882,7 +1838,7 @@ class JointTests(SearchCase):
         # A search whose process is at work and whose outcome is written already.
         done = self.home / 's-done-r1'
         (done / 'parts' / '01').mkdir(parents=True)
-        write_json(done / 'parts' / '01' / 'outcome.json', {'ok': True, 'answer': [], 'runs': []})
+        write_json(done / 'parts' / '01' / 'outcome.json', {'ok': True, 'answer': []})
         written = (done / 'parts' / '01' / 'outcome.json').read_bytes()
         write_json(box / 's-done-r1-01.json', {'folder': str(done), 'part': 1, 'key': done.name,
                                                'questions': ['A question answered already.']})
@@ -3146,9 +3102,13 @@ END LEVEL
                          ('descent-test', work.name, 'swriter', 1, 0.0125, False))
         self.assertEqual((closing['kind'], closing['key'], closing['light_sessions'], closing['read']),
                          ('descent-test', work.name, 0, {'revision': revision, 'levels': 1, 'purposes': 1, 'levels_not_read': 0}))
-        # The level was read, so the file with its listing is kept no longer.
-        self.assertTrue(read_json(next(self.home.glob('t-*/parts/01/outcome.json')))['ok'])
+        # The level was read, so the file with its listing is kept no longer, and neither is the folder of its
+        # light session. The outcome holds what the reader gave.
+        self.assertEqual(read_json(next(self.home.glob('t-*/parts/01/outcome.json'))),
+                         {'ok': True, 'answer': {'1': ['Small.Sums.Four', 'Small.Sums.Low', 'Small.Elsewhere',
+                                                       'Small.Sums.Four']}})
         self.assertEqual(list(self.home.glob('t-*/parts/*/system.txt')), [])
+        self.assertEqual(list(self.home.glob('t-*/parts/*/run-*')), [])
         # The same test again is not taken again: the same texts and purposes have the same result.
         self.assertEqual(self.command('descent-test', session, main=canon_tool_main), (code, text))
         self.assertEqual(len(self.calls()), 1)
@@ -3238,9 +3198,12 @@ END LEVEL
             self.until(lambda: len(self.calls()) == 1)
             time.sleep(1)
             self.assertTrue(finished.thread.is_alive(), 'the command stopped waiting')
+            # The reading of the level holds a slot of the instance while its light session runs.
+            self.assertTrue(locked(self.home / 'slot-0.lock'))
             (self.scenario_folder / 'go').touch()
             code, text = finished()
             started[0].thread.join(WORK_SECONDS)
+        self.assertFalse(locked(self.home / 'slot-0.lock'))
         self.assertEqual(code, 0, text)
         self.assertIn('1 purpose: 1 passed, 0 failed, 0 not tested.\n', text)
         self.assertTrue((output / 'descriptions' / 'tests.json').is_file())
@@ -3303,10 +3266,12 @@ END LEVEL
         self.assertEqual(result, {'target': 'Small.Sums.Four', 'kind': 'module', 'level': 'Small.Sums',
                                   'text_sha': canon_index.text_sha('The value of the sum for four terms.\n'),
                                   'purpose': 'what the first four odd numbers add up to', 'unavailable': 'usage_limit'})
-        # The level was not read, so the file with its listing is kept; once it has been read, the file goes.
+        # The level was not read, so the file with its listing is kept, with the folder of the light session that
+        # the provider refused; once it has been read, both go.
         kept, = self.home.glob('t-*/parts/*/system.txt')
         system = kept.read_text(encoding='utf-8')
         self.assertIn('\nBEGIN LEVEL\nThe items directly inside the folder Small.Sums.\n', system)
+        self.assertEqual([path.name for path in kept.parent.glob('run-*')], ['run-1'])
         self.script([{'answer': self.opens(['Small.Sums.Four'])}])
         code, text = self.command('descent-test', session, main=canon_tool_main)
         self.assertEqual(code, 0, text)
@@ -3314,6 +3279,7 @@ END LEVEL
         self.assertEqual((result['opened'], result['passed']), (['Small.Sums.Four'], True))
         self.assertEqual(self.calls()[-1]['system'], system)
         self.assertFalse(kept.exists())
+        self.assertEqual(list(kept.parent.glob('run-*')), [])
         self.assertTrue(read_json(kept.parent / 'outcome.json')['ok'])
 
     def test_a_reader_that_could_not_be_had_for_any_reason_leaves_a_record_and_the_command_does_not_fail(self):
@@ -3333,12 +3299,14 @@ END LEVEL
                       'a description on which no test could be taken is published as not tested, and `index --due` '
                       'lists it for the organizers.\n', text)
         self.assertEqual(read_json(output / 'descriptions' / 'tests.json')['results'], [{**row, 'unavailable': said}])
+        # The reading that was not had gave its slot back.
+        self.assertFalse(locked(self.home / 'slot-0.lock'))
         # The CLI dies in both tries of the next command: the same, with what happened as the reason.
         self.script([{'exit': 3}])
         code, text = self.command('descent-test', session, main=canon_tool_main)
         self.assertEqual((code, len(self.calls())), (0, 4), text)
         result, = read_json(output / 'descriptions' / 'tests.json')['results']
-        self.assertIn('the Claude CLI ended with exit code 3 and reported no result', result['unavailable'])
+        self.assertIn('the Claude CLI ended with exit code 3 and gave this request no answer', result['unavailable'])
         # The command given again when the reader can be had tests the level.
         self.script([{'answer': self.opens(['Small.Sums.Four'])}])
         code, text = self.command('descent-test', session, main=canon_tool_main)
