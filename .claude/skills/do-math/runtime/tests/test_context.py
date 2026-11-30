@@ -17,7 +17,7 @@ from launch import open_messages, send_message, worker_command, worker_environme
 from message_hook import HANDED, WHOLE
 from runner import Runner, main
 from runtime_support import process_identity, read_json, write_json
-from support import InstanceCase, module_text, record_text, session_record, take
+from support import InstanceCase, comprehensive, finding, module_text, record_text, session_record, take
 
 INSTALLED = Path(__file__).resolve().parents[2]
 ROLES = ('attempt', 'explore', 'formalizer', 'peer', 'review', 'organizer')
@@ -750,9 +750,8 @@ class ContextTests(InstanceCase):
     def test_withdrawn_proof_keeps_its_explanation_visible(self):
         self.prove_root(INFORMAL)
         self.assertEqual(replay(self.instance)['root_state'], 'informal_proved')
-        self.event('v1', 'review', {'feedback': 'feedback.md', 'findings': [{
-            'concerns': [], 'status': 'confirmed', 'reason': 'The quantified domain was narrower than the statement.',
-            'invalidates': ['Small.root']}]})
+        self.event('v1', 'review', comprehensive([finding('The quantified domain was narrower than the statement.',
+                                                          invalidates=['Small.root'])]))
         model = replay(self.instance)
         render(self.instance, model, [])
         self.assertEqual(model['root_state'], 'unresolved')
@@ -792,8 +791,7 @@ class ContextTests(InstanceCase):
             self.assertEqual(engine.state['pipelines'][pipeline]['stage'], 'done')
         self.assertEqual(engine.state['sessions']['running']['status'], 'running')
         self.assertEqual(engine.state['jobs'][engine.state['sessions']['running']['job']]['status'], 'running')
-        self.event('v1', 'review', {'feedback': 'feedback.md', 'findings': [{
-            'concerns': [], 'status': 'confirmed', 'reason': 'Support withdrawn.', 'invalidates': ['Small.root']}]})
+        self.event('v1', 'review', comprehensive([finding('Support withdrawn.', invalidates=['Small.root'])]))
         engine.model = replay(self.instance)
         with patch.object(engine, 'collect'), patch.object(engine, 'ensure_broker'), patch.object(engine, 'archive'), \
              patch.object(engine, 'schedule') as schedule:
@@ -844,9 +842,9 @@ class ContextTests(InstanceCase):
                 self.assertLess(previous_end, body.index('\n# Frontier at launch\n', previous_end))
                 self.assertEqual([p.name for p in (folder / 'context/roles').iterdir()],
                                  [role + '.md'])
-                # The snapshot holds every reference a guide of a session can lead to, so a link from a guide to
-                # another one leads to a copy. The two guides written for the operator and the operator's entry
-                # point are not copied: no session guide names them.
+                # The snapshot holds every reference that a guide of the pack links, so such a link leads to a
+                # copy. The two guides written for the operator and the operator's entry point are not copied: no
+                # guide of the pack names them (context.assemble).
                 self.assertEqual(sorted(p.name for p in (folder / 'context/reference').iterdir()),
                                  sorted(p.name for p in (self.skill / 'reference').glob('*.md')
                                         if p.name not in ('operations.md', 'paper-method.md')))

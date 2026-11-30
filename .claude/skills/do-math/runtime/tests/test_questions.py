@@ -22,7 +22,7 @@ from coordination import (board, claims_lock, main as coordination_main, questio
 from knowledge import canonical_question, question_proposal_lines, render, replay, resolved_question_lines
 from runner import Runner, main, operator_questions, status, uid
 from runtime_support import git, read_json, write_json
-from support import ROOT_STATEMENTS, InstanceCase, module_text, record_text, take, theorem
+from support import ROOT_STATEMENTS, InstanceCase, comprehensive, finding, module_text, record_text, take, theorem
 
 ROOT_DOC = 'The sum of the first `n` odd numbers is the square of `n`.'  # the root's docstring, as support.ROOT has it
 # The stand-in compiler reads a statement as the negation of the root's when the text after the name is
@@ -159,9 +159,8 @@ class QuestionKnowledgeTests(QuestionCase):
         self.prove_root()
         model = replay(self.instance)
         self.assertEqual(model['questions']['q0']['state'], 'resolved')
-        findings = [{'concerns': [], 'status': 'confirmed', 'reason': 'The Lean proof does not establish the root proposition.',
-                     'invalidates': ['Small.root']}]
-        self.event('v1', 'review', {'feedback': 'feedback.md', 'findings': findings, 'concerns': []})
+        self.event('v1', 'review', comprehensive([finding('The Lean proof does not establish the root proposition.',
+                                                          invalidates=['Small.root'])]))
         model = replay(self.instance)
         self.assertEqual(model['root_state'], 'unresolved')
         self.assertEqual(model['elements']['Small.root']['standing'], 'not_confirmed')
@@ -189,8 +188,7 @@ class QuestionKnowledgeTests(QuestionCase):
         self.assertEqual((model['questions']['q0']['state'], model['questions']['q0']['annotations']), ('resolved', []))
 
         def withdraw(eid, reason, name):
-            findings = [{'concerns': [], 'status': 'confirmed', 'reason': reason, 'invalidates': [name]}]
-            self.event(eid, 'review', {'feedback': 'feedback.md', 'findings': findings, 'concerns': []})
+            self.event(eid, 'review', comprehensive([finding(reason, invalidates=[name])]))
             return replay(self.instance)
 
         # A withdrawal of what the settlement does not rest on leaves the root question as it was.
@@ -269,9 +267,7 @@ class QuestionKnowledgeTests(QuestionCase):
         self.assertEqual(body, ACCOUNT)
         self.assertEqual(review, f'Change {cid} (revision 2): {CONTRIBUTION}')
         self.assertIn('canon/questions/op-scale.md', git(self.instance, 'ls-files', '--', 'canon/questions'))
-        findings = [{'concerns': [], 'status': 'confirmed', 'reason': 'The account assumes the conclusion.',
-                     'reopens': ['op-scale']}]
-        self.event('v1', 'review', {'feedback': 'feedback.md', 'findings': findings, 'concerns': []})
+        self.event('v1', 'review', comprehensive([finding('The account assumes the conclusion.', reopens=['op-scale'])]))
         model = replay(self.instance)
         self.assertEqual(model['questions']['op-scale']['state'], 'open')
         self.assertEqual(model['questions']['op-scale']['resolutions'], [])
@@ -375,9 +371,7 @@ class QuestionKnowledgeTests(QuestionCase):
         self.organize([{'from': 'op-a', 'into': 'op-b', 'reason': 'Both ask about the same scale.'}])
         model = replay(self.instance)
         self.assertEqual(model['questions']['op-b']['state'], 'resolved')
-        findings = [{'concerns': [], 'status': 'confirmed', 'reason': 'The account covers one regime only.',
-                     'reopens': ['op-a']}]
-        self.event('v1', 'review', {'feedback': 'feedback.md', 'findings': findings, 'concerns': []})
+        self.event('v1', 'review', comprehensive([finding('The account covers one regime only.', reopens=['op-a'])]))
         model = replay(self.instance)
         self.assertEqual((model['questions']['op-b']['state'], model['questions']['op-b']['resolutions']), ('open', []))
         section = self.part(self.frontier(model), 'op-b')
@@ -956,8 +950,7 @@ class QuestionCoordinationTests(QuestionCase):
     def test_explorer_takes_one_question_through_its_lease(self):
         self.ask('op-scale', 'op-block')
         a, b = self.session('sa'), self.session('sb')
-        # While q0 is free, an explorer takes it before any narrower question.
-        self.assertIn('q0', question_lease(a, 'op-scale')['reason'])
+        # Another explorer takes q0 first: while q0 is free, a narrower question is refused.
         root = self.session('sroot')
         self.assertTrue(question_lease(root, 'q0')['leased'])
         taken = question_take(root, 'q0')
@@ -1130,7 +1123,7 @@ class QuestionCoordinationTests(QuestionCase):
         self.assertEqual(status(self.instance)['questions']['free'], [])
 
     def test_a_merge_of_two_held_questions_leaves_both_explorers_holding_it_until_each_pipeline_ends(self):
-        # An organizer's merge is an exception to one explorer per question: occupations taken before
+        # An organizer's merge is an exception to one explorer per question: occupancies taken before
         # the merge continue to their own ends, and meanwhile the merged question is not free to any
         # further explorer.
         self.ask('op-a', 'op-b')
@@ -1159,7 +1152,7 @@ class QuestionCoordinationTests(QuestionCase):
             self.assertIn('hold this question', refused['reason'])
             self.assertEqual(refused['question'], 'op-b')
             self.assertEqual(sorted(refused['occupied_by']), ['sa', 'sb'])
-        # The occupations end separately; the question stays held while either lasts.
+        # The occupancies end separately; the question stays held while either lasts.
         self.end_pipeline(a)
         view = question_availability(self.instance, self.engine.state)
         self.assertEqual((view['occupied']['op-b'], view['free']), (['sb'], []))

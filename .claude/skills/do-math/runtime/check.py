@@ -1,14 +1,13 @@
 """Check transport structure and evidence identities; sessions judge mathematics."""
 import argparse
-from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
 import re
 
 from availability import no_research_outcome, reported_availability
-from canon import (BESIDE_CANDIDATE, PREPARED, CanonError, beyond_allowed, load_change, name_path, remove_derived,
-                   tree_hash)
+from canon import (BESIDE_CANDIDATE, PREPARED, CanonError, beyond_allowed, load_change, name_path, relative_file,
+                   remove_derived, tree_hash)
 from canon_index import check_reports, folders_of
 from coordination import section_entries
 from knowledge import ROOT_QUESTION, canonical_question, has_proof, is_statement, replay, settle
@@ -45,7 +44,8 @@ def text(value, name):
     return value
 
 
-# The ID rule of questions, concerns and proposals. The questions command applies it to operator questions as well.
+# The ID rule of questions, concerns, proposals and approach entries. The questions command applies it to operator
+# questions as well.
 IDENTIFIER = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]*')
 
 
@@ -67,7 +67,6 @@ def array(value, name):
 
 
 def file(root, name):
-    from canon import relative_file
     try:
         return relative_file(root, name)
     except CanonError as exc:
@@ -164,9 +163,19 @@ def settled_apart(model, declaration):
 
     A statement that is settled here is settled through proofs that do not rest on that declaration.
     The standings are computed again on a copy of the model, by the computation that made it
-    (knowledge.settle)."""
-    trial = deepcopy(model)
-    trial['verdicts'][declaration] = {'element': declaration, 'correct': 'not_confirmed', 'accepted': False}
+    (knowledge.settle). The copy holds anew the table of the verdicts, where the declaration is given a
+    proof that is not confirmed, and what the computation writes: the keys of the model, each element with
+    its lists of concerns and findings, and each question. What the computation only reads, the copy shares
+    with the model. The runner asks this inside a pass, once for each replaced proof that alone settles its
+    statement (Runner.finish, Runner.advance_build), and copying the whole model of a research of 7,474
+    elements took twelve seconds each time."""
+    trial = {**model,
+             'verdicts': {**model['verdicts'],
+                          declaration: {'element': declaration, 'correct': 'not_confirmed', 'accepted': False}},
+             'elements': {name: {**element, 'concerns': list(element['concerns']),
+                                 'findings': list(element['findings'])}
+                          for name, element in model['elements'].items()},
+             'questions': {qid: dict(question) for qid, question in model['questions'].items()}}
     settle(trial)
     return trial['elements']
 

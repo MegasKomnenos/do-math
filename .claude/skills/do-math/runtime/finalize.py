@@ -43,7 +43,7 @@ from paper import produce
 from package import write_json, write_text  # they make a file's folder and write its lines with LF ends
 from runtime_support import (contain_session_processes, first_commit, git, popen_options, read_json, remove_tree,
                              rename_directory)
-from settings import validate
+from settings import load_settings, validate
 
 RUNTIME = Path(__file__).resolve().parent
 SKILL = RUNTIME.parent
@@ -601,7 +601,7 @@ class Run:
             # start takes that paper up. So a run whose paper is still to be written is not continued without one.
             if '4-paper' not in self.state['steps']:
                 self.tex_found()
-            self.settings = validate(read_json(self.work / 'settings.json'))
+            self.settings = load_settings(self.work)
             self.sessions = Sessions(self.work, self.work, self.config['parallel'], gate=self.gate)
             self.sessions.event('resume', steps=list(self.state['steps']))
             return
@@ -617,7 +617,7 @@ class Run:
             raise Refusal('"authors": a "name", an "address" or an "email" has characters for which the paper command '
                           'has no TeX command: ' + ', '.join(strange) + paper.UNWRITABLE)
         try:
-            settings = validate(read_json(instance / 'settings.json'))
+            settings = load_settings(instance)
         except (OSError, ValueError) as error:
             raise Refusal(f"the settings of the instance are not valid: {error}")
         reduced = package.reduced_settings(settings)
@@ -681,13 +681,13 @@ class Run:
             raise Refusal("the package keeps the modules that the root's module imported in the first commit as they "
                           'were posed, and the research at the commit ' + commit[:12] + ' does not have them so: '
                           + '; '.join(changed))
-        cache = instance / 'runner' / 'lean' / 'cache'
+        cache = Paths(instance).cache
         if cache.is_dir():
             # The broker of a runner that is still at work writes each file of this folder under another name first,
             # one that begins with a dot or ends in .tmp, and then moves it into place (lean_broker.cache_module,
             # runtime_support.write_json). Such a file is no part of an entry and can be gone or held when the copy
             # comes to it. An entry counts only with all its files in place, and those are the seed.
-            shutil.copytree(cache, self.work / 'runner' / 'lean' / 'cache', dirs_exist_ok=True,
+            shutil.copytree(cache, Paths(self.work).cache, dirs_exist_ok=True,
                             ignore=shutil.ignore_patterns('.*', '*.tmp'))
         measured = package.challenge_measure(package.challenge_text(self.work / 'first' / 'lean', definitions, posed_module))
         self.state = {'run': {'instance': str(instance), 'name': self.name, 'commit': commit, 'first': first,
@@ -2554,18 +2554,27 @@ class Run:
             '## The choices', '', 'Every choice the run made, with its reason, is in `decisions.md` beside this file.', '']))
         # The run is at its end here, so what cannot be deleted stops nothing and is named in the report. Windows
         # refuses to delete a file that another program holds open, and a folder that holds one.
-        left = []
+        left, state_left = [], False
         # state.json is deleted first. Without it a start that finds the package in solved/ refuses, as after any
-        # run that ended. With it and without the files deleted here, that start would enter this end and fail.
+        # run that ended. With it and without the files deleted here, that start would take the run up and fail on
+        # a file that is gone. So where state.json cannot be deleted, nothing else is: that start then enters this
+        # end with everything the end reads, and deletes again.
         for path in sorted(self.work.iterdir(), key=lambda path: path.name != 'state.json'):
             if path.name not in KEPT_AT_END:
                 try:
                     remove_tree(path) if path.is_dir() else path.unlink()
                 except OSError as error:
                     left.append(f'- `{path.name}`: {error}')
+                    if path.name == 'state.json':
+                        state_left = True
+                        break
         if left:
             write_text(self.work / 'report.md', package.read_text(self.work / 'report.md') + '\n'.join([
                 '', '## What could not be deleted', '',
+                'The package is complete. `state.json` could not be deleted, because another program held it when the '
+                'run came to its end, so the other temporary files of the run were left in the work folder with it. '
+                'Start the same command again with the same arguments: it enters the end again and deletes them.'
+                if state_left else
                 'The package is complete. These temporary files of the run are still in the work folder, because another '
                 'program held them when the run came to its end. Delete them by hand.', '', *left, '']))
 
@@ -2636,10 +2645,10 @@ class Run:
                 self.step('1-selection', ['source', 'first'], [lib + '0-selected'], self.selection)
                 self.step('2.1-take', [lib + '0-selected', 'first'], [lib + '1-taken'], self.take)
                 self.step('2.2-review', [lib + '0-selected', lib + '1-taken'], [lib + '2-review'], self.review)
-                self.step('2.3-simplify', [lib + '0-selected', lib + '1-taken', lib + '2-review'], [lib + '3-parts'],
-                          self.simplify)
-                self.step('2.4-merge', [lib + '1-taken', lib + '3-parts'], [lib + '4-merged'], self.merge)
-                self.step('2.4-arrange', [lib + '1-taken', lib + '2-review', lib + '3-parts', lib + '4-merged'],
+                self.step('2.3-simplify', [lib + '0-selected', 'first', lib + '1-taken', lib + '2-review'],
+                          [lib + '3-parts'], self.simplify)
+                self.step('2.4-merge', ['first', lib + '1-taken', lib + '3-parts'], [lib + '4-merged'], self.merge)
+                self.step('2.4-arrange', ['first', lib + '1-taken', lib + '2-review', lib + '3-parts', lib + '4-merged'],
                           [lib + '4-arranged'], self.arrange)
                 self.step('2.5-records', ['source', lib + '4-arranged'], [lib + '5-records'], self.records)
                 self.step('2.6-draft', ['source', lib + '0-selected', lib + '4-arranged', lib + '5-records'],
@@ -2647,7 +2656,7 @@ class Run:
                 folded = lib + '6-folded/'
                 self.step('2.6-sources', [lib + '4-arranged', lib + '5-records', 'draft'], [lib + '6-sources'],
                           self.search_sources)
-                self.step('2.6-foldback', [lib + '4-arranged', lib + '5-records', 'draft', lib + '6-sources'],
+                self.step('2.6-foldback', ['first', lib + '4-arranged', lib + '5-records', 'draft', lib + '6-sources'],
                           [lib + '6-parts', folded + 'lean', folded + 'index.json', folded + 'foldback.json'], self.foldback)
                 self.step('2.6-records', [lib + '4-arranged', lib + '5-records', 'draft', lib + '6-sources', folded + 'lean',
                                           folded + 'index.json', folded + 'foldback.json'],
@@ -2671,8 +2680,8 @@ class Run:
             if failed:
                 raise failed[0]
             self.step('5-documents', ['source', lib + '0-selected', lib + '4-arranged', folded + 'index.json',
-                                      'freeze.json', 'paper', 'history/entries', 'history/archive.json', 'package/lean',
-                                      'package/records', 'package/knowledge', 'package/history',
+                                      'freeze.json', 'draft', 'paper', 'history/entries', 'history/archive.json',
+                                      'package/lean', 'package/records', 'package/knowledge', 'package/history',
                                       'package/dependency-map', 'package/paper'],
                       ['facts.json', 'findings.json', 'package/LICENSE', 'package/README.md', 'package/MANIFEST.sha256'],
                       self.documents)

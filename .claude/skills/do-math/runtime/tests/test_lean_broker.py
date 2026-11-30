@@ -647,14 +647,11 @@ class BrokerTests(BrokerFixture):
         # The same closure is not calibrated twice.
         second = self.submit(self.session_file("s1", "B.lean"), expect_mb=40)
         self.until(lambda: self.finished(second))
-        self.assertEqual(sum(j["kind"] == "calibration" for j in self.broker.state["jobs"].values()), 1)
+        self.assertEqual(len(self.calibrations()), 1)
         # The broker is the parent of every job host and takes the exit of each one that has ended. A host left
         # untaken stays a zombie on POSIX, and an open handle on Windows, for as long as the broker lives. Three
         # hosts have run here; the last ends just after it has written its exit, so a later poll takes it.
         self.until(lambda: not self.broker.hosts)
-
-    def calibrations(self):
-        return [job for job in self.broker.state["jobs"].values() if job["kind"] == "calibration"]
 
     def test_a_module_file_and_a_plain_file_with_the_same_imports_have_baselines_of_their_own(self):
         # A `module` file reads only the public part of what it imports and loads less of it than a plain file
@@ -924,7 +921,7 @@ class BrokerTests(BrokerFixture):
         self.assertIsNone(self.broker.calibration.baseline(job["closure"]))
         self.assertEqual(self.broker.calibration.entry(job["closure"])["failed"]["exit_code"], 1)
         self.assertEqual((job["status"], job["exit_code"], job["waiting_for"]), ("finished", 1, None))
-        self.assertEqual(sum(j["kind"] == "calibration" for j in self.broker.state["jobs"].values()), 1)
+        self.assertEqual(len(self.calibrations()), 1)
         self.assertEqual(job["reserve"]["certain_mb"], 40)  # no baseline: the whole estimate is reserved
         self.assertIn("unknown module", (self.paths.job(job_id) / "stdout.log").read_text(encoding="utf-8"))
 
@@ -935,7 +932,7 @@ class BrokerTests(BrokerFixture):
         job_id = self.submit(self.session_file("s1"), expect_mb=40)
         self.until(lambda: self.finished(job_id))
         job = self.broker.state["jobs"][job_id]
-        calibrations = [j for j in self.broker.state["jobs"].values() if j["kind"] == "calibration"]
+        calibrations = self.calibrations()
         self.assertEqual([(j["status"], j["exit_code"]) for j in calibrations], [("failed", None)])
         self.assertIsNone(self.broker.calibration.entry(job["closure"]))  # nothing recorded: a later compile calibrates again
         self.assertEqual((job["status"], job["exit_code"]), ("failed", None))
@@ -1133,7 +1130,7 @@ class BrokerTests(BrokerFixture):
                          ("finished", 0, self.broker.state["environment_key"]))
         self.assertNotEqual(fresh["closure"], stale["closure"])
         self.assertEqual(self.broker.state["jobs"][blocker]["exit_code"], 0)
-        calibrations = [j for j in self.broker.state["jobs"].values() if j["kind"] == "calibration"]
+        calibrations = self.calibrations()
         self.assertEqual(sorted(j["closure"] for j in calibrations), sorted([stale["closure"], fresh["closure"]]))
         self.assertIn("NEW-EPOCH", (self.paths.job(again) / "stdout.log").read_text(encoding="utf-8"))
 
@@ -1514,7 +1511,7 @@ class BuildTests(BrokerFixture):
         module = self.built(root, [target])["modules"]["Target"]
         self.assertEqual((module["status"], module["exit_code"]), ("finished", 0))  # compiled, not taken from the cache
         self.assertNotEqual(module["key"], first["modules"]["Target"]["key"])
-        calibrations = [j for j in self.broker.state["jobs"].values() if j["kind"] == "calibration"]
+        calibrations = self.calibrations()
         self.assertEqual(len({j["closure"] for j in calibrations}), 2)  # the imports were measured again
 
     def test_fresh_review_target_recompiles_while_unchanged_dependency_is_cached(self):
@@ -2207,7 +2204,7 @@ class LauncherTests(BrokerFixture):
         self.assertEqual(job["closure"], through_lake)
         launch = runtime_support.read_json(self.paths.job(job_id) / "launch.json")
         self.assertEqual(launch["argv"][:len(self.LAKE)], self.LAKE)
-        calibrations = [j for j in self.broker.state["jobs"].values() if j["kind"] == "calibration"]
+        calibrations = self.calibrations()
         self.assertEqual([(j["closure"], j["direct"]) for j in calibrations], [(through_lake, False)])
         self.assertEqual(self.broker.calibration.entry(through_lake)["excess_mb"], [job["measured"]["excess_mb"]])
         self.assertIsNone(self.broker.calibration.entry(queued))

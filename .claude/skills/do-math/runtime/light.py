@@ -295,7 +295,4 @@ def run_turns(folder, system, requests, *, executable, model, effort, retry_seco
         # A refusal stands for the turn it stopped; the turns answered before it stand.
         answered = [turn for turn in answered if turn['text'] is not None] + [
             {'text': None, 'refused': {'reason': refused['reason'], 'until': refused['until']}, 'error': None}]
-    if not answered:
-        answered = [{'text': None, 'refused': None, 'error': f'the Claude CLI ended with exit code {exit_code} and '
-                                                              f'answered no request; what it wrote is in {folder}'}]
     return answered, usage, exit_code

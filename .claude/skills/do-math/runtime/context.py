@@ -63,8 +63,9 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
     (context / 'roles').mkdir()
     # References are snapshots too: editing installed guidance does not change a
     # running session's instructions when it follows a reference later. The documents of OPERATOR_REFERENCES are
-    # not copied: no guide of a session names or links to them and no program reads a copy of them, so a copy
-    # would only add their size to every session folder.
+    # not copied: no guide of the pack names or links to them and no program reads a copy of them, so a copy
+    # would only add their size to every session folder. The copy of lean-broker.md, which lean.md offers as
+    # written for the operator and not needed to compile, links operations.md, and that link leads to no copy.
     for source in (skill / 'reference').glob('*.md'):
         if source.name not in OPERATOR_REFERENCES:
             shutil.copyfile(source, context / 'reference' / source.name)
@@ -179,6 +180,11 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
         # reads for the same task (search.unpublished_work). Where no folder holds one, the paragraph says that
         # no file stands at the path, where it would otherwise name a missing file as the place to start.
         held = next((folder / place for folder in reversed(chain) if (folder / place).is_file()), None)
+        # What the paragraph says of a last session that was cut off before its folder held a report, in the last
+        # two cases below: whether or not an earlier folder holds one, the rest of the paragraph follows this.
+        unreported = ('The last of them was cut off before its folder held a report, so no file stands at '
+                      f'{report}, and what that session did is in the files it wrote, as far as they hold it, '
+                      'and beyond them only in the record of its conversation, conversation.md in its folder. ')
         if not cut:
             stands = ('The state in which the last of them left the work is in its report, '
                       f'{report}, as far as that session came to write it; start there, and search the canon for '
@@ -197,20 +203,16 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
                       'check against it what the earlier sessions left and what the last one left in its work/ '
                       'and in that record, before you take up work of your own.' + also)
         elif held is not None:
-            stands = ('The last of them was cut off before its folder held a report, so no file stands at '
-                      f'{report}, and what that session did is in the files it wrote, as far as they hold it, '
-                      'and beyond them only in the record of its conversation, conversation.md in its folder. '
-                      f'The last report of the task is {held}, which an earlier session left. Start from that '
+            stands = (unreported
+                      + f'The last report of the task is {held}, which an earlier session left. Start from that '
                       'report, and search the canon for what it says comes next before you take that up. Of what '
                       'the sessions of the task left, you read only that report with the output/ of its folder, '
                       'which is the hand-over here; your sub-agents check against it what the sessions before '
                       'that one left and what the last one left in its work/ and in that record, before you take '
                       'up work of your own.' + also)
         else:
-            stands = ('The last of them was cut off before its folder held a report, so no file stands at '
-                      f'{report}, and what that session did is in the files it wrote, as far as they hold it, '
-                      'and beyond them only in the record of its conversation, conversation.md in its folder. '
-                      'Of what the sessions of the task left, you read only the hand-over of the last of '
+            stands = (unreported
+                      + 'Of what the sessions of the task left, you read only the hand-over of the last of '
                       'them, which here is no more than what its output/ holds; your sub-agents check against it '
                       'what the earlier sessions left and what the last one left in its work/ and in that record, '
                       'before you take up work of your own, and what they bring you shows where the task stands. '

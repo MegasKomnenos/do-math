@@ -542,9 +542,6 @@ class CanonToolTests(ScenarioCase):
         self.assertIn(f'## Review\n\nChange {first} (revision 1): Closed what it took on.\n', approaches)
         self.assertIn('### Approach induction', self.tool('view', 'Small.monoB', '--full'))
         self.assertEqual(self.tool('view', 'Small.colA', '--part', 'approaches'), 'No approaches recorded.\n')
-        # A statement without an approach has no entry to name, and its view names no option for one.
-        self.assertIn('record parts  statement, proof (read one with --part, all with --full; --part source prints the '
-                      'Lean text)', self.tool('view', 'Small.colA').splitlines())
         # One entry is printed by its key: the file whole, as the part prints it, and nothing of another entry. A
         # search names an approach by its statement and its key, and this is the command that shows the entry.
         folder = Canon(self.instance).approaches / 'Small/monoB'

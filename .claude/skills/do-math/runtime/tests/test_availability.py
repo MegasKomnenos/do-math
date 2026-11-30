@@ -15,7 +15,7 @@ from ending import authorize
 from knowledge import replay
 from runner import Runner, main
 from runtime_support import read_json, write_json
-from support import SUM_SUCC, SUM_ZERO, ScenarioCase, module_text, record_text, take, theorem
+from support import SUM_SUCC, SUM_ZERO, ScenarioCase, comprehensive, finding, module_text, record_text, take, theorem
 
 
 class AvailabilityTests(ScenarioCase):
@@ -237,8 +237,7 @@ class AvailabilityTests(ScenarioCase):
         self.assertFalse(self.runner.attempt_dispatch_ready())
         # A finding withdraws that proof. The root is work that remains again, which is a new opportunity
         # although the same sections still stand on it.
-        self.event('v1', 'review', {'feedback': 'feedback.md', 'concerns': [], 'findings': [{
-            'concerns': [], 'status': 'confirmed', 'reason': 'The step fails at zero.', 'invalidates': ['Small.root']}]})
+        self.event('v1', 'review', comprehensive([finding('The step fails at zero.', invalidates=['Small.root'])]))
         self.runner.model = replay(self.instance)
         self.assertEqual(self.runner.model['remaining'], ['Small.root'])
         self.assertTrue(self.runner.attempt_dispatch_ready())
@@ -359,7 +358,7 @@ class AvailabilityTests(ScenarioCase):
 class OpeningTests(unittest.TestCase):
     """availability.opening_since on views written by hand; no instance is needed."""
 
-    def test_opening_is_new_remaining_work_or_an_ended_occupation(self):
+    def test_opening_is_new_remaining_work_or_an_ended_occupancy(self):
         observed = {'elements': {'Small.root': ['a', 'b'], 'Small.sumZero': ['c']}}
         self.assertIsNone(opening_since(observed, observed))
         # A further section, or an element that is no longer work that remains, opens nothing.

@@ -685,6 +685,19 @@ def remove_request(path):
     return True
 
 
+def build_result(build):
+    """The record of a build that has ended, as its result.json holds it and as the state file holds it from then on.
+
+    It holds what is read after the build (report_build, canon.build_outcome, check.audit_formal, and
+    broker_status from the state file): the record without `sources`, and of each module's row its key, job,
+    status, exit code, reason and measurements. The rest of a row is read only while the build runs, from the
+    state the broker holds, and a build of a canon has a row for every module of the canon. A result.json or a
+    state file that an earlier broker wrote holds the whole record; what is read of either is the same."""
+    rows = {name: {key: row[key] for key in ("key", "job", "status", "exit_code", "reason", "measured") if key in row}
+            for name, row in build["modules"].items()}
+    return {**{key: value for key, value in build.items() if key != "sources"}, "modules": rows}
+
+
 class Broker:
     def __init__(self, instance, log_path=None):
         self.paths = Paths(instance)
@@ -724,8 +737,9 @@ class Broker:
         """Write the calibration table and the library's sizes if they changed, and the state when it is due.
 
         The state holds every job and build that has not ended and those that ended lately (prune),
-        a build with a row for every module it reached. The whole of it is written each time, and
-        the broker measures and starts nothing meanwhile. So a change waits until STATE_SECONDS have
+        a build with a row for every module it reached. The whole of it is written each time, a build
+        that has ended in the form of its result.json (build_result), and the broker measures and
+        starts nothing meanwhile. So a change waits until STATE_SECONDS have
         passed since the last write, with these exceptions, which are written at once (`now`) or at
         the end of the poll (`urgent`):
 
@@ -743,7 +757,12 @@ class Broker:
         if self.library:
             self.library.save()
         if self.dirty and (now or self.urgent or time.monotonic() - self.written_at >= STATE_SECONDS):
-            write_json_compact(self.paths.state, self.state)  # without indentation, for its size
+            # A build that has ended is written as its result.json holds it. Nothing reads the rest of its rows
+            # once it is over, and in one running instance the builds that had ended, written whole, were
+            # most of the file.
+            builds = {build_id: build if build["status"] in ACTIVE else build_result(build)
+                      for build_id, build in self.state["builds"].items()}
+            write_json_compact(self.paths.state, {**self.state, "builds": builds})  # without indentation, for its size
             self.dirty = self.urgent = False
             self.written_at = time.monotonic()
         if not self.dirty:
@@ -1120,13 +1139,8 @@ class Broker:
         self.settle_build(build)
 
     def settle_build(self, build):
-        """Close a build after its modules end, retaining an explicit build cancellation.
-
-        The result.json written here holds what is read after the build (report_build, canon.build_outcome,
-        check.audit_formal): the record without `sources`, and of each module's row its key, job, status, exit
-        code, reason and measurements. The rest of a row is read only while the build runs, from the state, and
-        a build of a canon has a row for every module of the canon. A result.json that an earlier broker wrote
-        holds the whole record; what is read of either is the same."""
+        """Close a build after its modules end, retaining an explicit build cancellation, and write its record
+        into its result.json (build_result)."""
         if build["status"] not in ACTIVE:
             return
         modules = build["modules"]
@@ -1145,10 +1159,7 @@ class Broker:
             build["status"] = modules[broken]["status"]
             build["reason"] = f"module {broken} {modules[broken]['status']}: {modules[broken].get('reason')}"
         build["finished_at"] = time.time()
-        rows = {name: {key: row[key] for key in ("key", "job", "status", "exit_code", "reason", "measured") if key in row}
-                for name, row in modules.items()}
-        write_json(self.paths.build(build["id"]) / "result.json",
-                   {**{key: value for key, value in build.items() if key != "sources"}, "modules": rows})
+        write_json(self.paths.build(build["id"]) / "result.json", build_result(build))
         self.dirty = True
         self.log(event="build_" + build["status"], build=build["id"], session=build["session"], reason=build["reason"])
 

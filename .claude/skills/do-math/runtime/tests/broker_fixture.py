@@ -166,6 +166,10 @@ class BrokerFixture(unittest.TestCase):
     def jobs(self, *statuses):
         return [j for j in self.broker.state["jobs"].values() if j["status"] in statuses]
 
+    def calibrations(self):
+        """The calibration compiles that the broker under test has created."""
+        return [job for job in self.broker.state["jobs"].values() if job["kind"] == "calibration"]
+
     def until(self, condition, limit=60):
         deadline = time.monotonic() + limit
         while time.monotonic() < deadline:

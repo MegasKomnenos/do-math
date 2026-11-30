@@ -2061,7 +2061,8 @@ class CheckAppliedTests(unittest.TestCase):
         self.new['entries']['Small.root'].update(lean_proof='sorry', axioms=['sorryAx'])
         errors = self.check(organizer=True)['errors']
         self.assertTrue(any(re.search('after retiring Small.root_alt, the proof of Small.root does not name what '
-                                      'the retired proof named', e) for e in errors), errors)
+                                      'the retired proof named, or differs from it in whether it is complete in Lean', e)
+                            for e in errors), errors)
 
     def test_a_retired_written_proof_needs_its_text_in_the_record_of_the_statement(self):
         # The alternative's proof was written in its record and ended in sorry in Lean. Under the
@@ -2426,8 +2427,8 @@ class WrittenPartTests(TempCase):
         write(self.canon.approaches / 'Small/root/induction.md', APPROACH)
         write(self.canon.approaches / 'Small/root/direct.md', APPROACH)
         write(self.canon.approaches / 'Small/other/kept.md', APPROACH)
-        # The runner regenerates records.json, which lists the approaches of each element, when this says
-        # that approaches were moved (runner.py, publish).
+        # The runner writes into records.json, which lists the approaches of each element, the entries the folder
+        # of the statement then holds, when this says that approaches were moved (Runner.publish).
         self.assertTrue(retire_approaches(self.canon, 'Small.root', 15))
         self.assertFalse((self.canon.approaches / 'Small/root').exists())
         self.assertEqual(self.files(self.canon.history), ['Small/root/000015-approaches/direct.md',

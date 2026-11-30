@@ -35,4 +35,4 @@ Build before you end, as the section "Compiling" describes, with `lean/` as the 
 
 `output/lean/<file>` for each file you changed, at its path under `lean/`, complete. Return no file you did not change.
 
-The form of this step has no field for a remark. If you could not bring the build to pass, return the files in which you restored and deleted what you found to be needed, provided each still has the form that the program accepts. The program builds what you return, and its report to the person who repairs the cause names the modules that still fail.
+The form of this step has no field for a remark. If you could not bring the build to pass, return the files in which you restored and deleted what you found to be needed, provided each still has the form that the program accepts. The program builds what you return, and its report to the user names the modules that still fail.

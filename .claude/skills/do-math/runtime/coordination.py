@@ -161,8 +161,6 @@ def question_availability(instance, state=None, model=None, rows=None):
     leases = question_lease_table(instance, state, model)
     free = [qid for qid, q in model['questions'].items()
             if q['canonical'] == qid and q['state'] == 'open' and qid not in occupied and qid not in leases]
-    # Only an explorer still producing, or still waiting to launch, can go on to choose; an
-    # exploration that reached peer without a question will never take one.
     choosing = [row['pipeline'] for row in rows
                 if row['role'] == 'explore' and not row['question'] and row['stage'] in ('producing', 'queued')]
     return {'free': free, 'occupied': occupied, 'choosing': choosing}
@@ -484,7 +482,7 @@ def question_blocked(model, rows, table, question, pipeline, sid):
     already held it keeps it through its peer and review, since occupancy is read from declarations.
 
     After an organizer merges two held questions, both explorations hold the merged one; neither
-    occupation is cut short, and no further explorer can take the question while either lasts."""
+    occupancy is cut short, and no further explorer can take the question while either lasts."""
     if model['questions'][question]['state'] != 'open':
         if question == ROOT_QUESTION:
             return ('Question ' + ROOT_QUESTION + ' is resolved: the root is formally settled, as the frontier shows. '

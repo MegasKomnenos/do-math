@@ -177,7 +177,7 @@ def claude_answer(event: dict) -> bool:
     """Whether a Claude stream event is a response that a model gave to the session itself.
 
     A message that the CLI writes itself, as it does to report an error of the API, names the
-    model `<synthetic>`. An event of an agent the session delegated to names the tool call that
+    model `<synthetic>`. An event of a sub-agent names the tool call that
     started the agent. The usage-limit detection below, retention.refusal and
     command_sessions.stopped_by_safeguard read this rule here."""
     message = event.get("message")
@@ -205,9 +205,9 @@ def detect_usage_limit(
 
     A Claude refusal counts when no response of a model to the session itself follows it in
     the stream. The CLI writes an error of the API into the stream where it occurs, that of a
-    delegated agent included, and the turn can go on after it: in the streams of one research a
+    sub-agent included, and the turn can go on after it: in the streams of one research a
     turn of a session went on to its end after such an error of its own, and another after a
-    refusal that a delegated agent met. A response that follows shows that the turn went on, so
+    refusal that a sub-agent met. A response that follows shows that the turn went on, so
     the refusal before it did not end the turn and keeps no session from the provider. A
     provider that is at its limit refuses the session's next request as well, and that refusal
     is then the last.

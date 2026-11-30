@@ -102,6 +102,24 @@ class BrokerSavesItsState(BrokerFixture):
         self.assertEqual(self.broker.state["jobs"][job_id]["status"], "finished")
         self.assertEqual(self.broker.state["jobs"][job_id]["exit_code"], saved["jobs"][job_id]["exit_code"])
 
+    def test_a_build_that_has_ended_is_written_as_its_result_holds_it(self):
+        # A build's record has a row for every module it reached. Once the build is over, the state serves `status`
+        # alone with it, for KEEP_BUILD_SECONDS, and the state is written again at every start and end of a compile.
+        # So the file holds of such a build what its result.json holds, while the broker keeps the record it has.
+        self.start_broker()
+        root = self.tree()
+        record = self.built(root, [root / "D.lean"])
+        self.assertEqual(record["status"], "finished", record)
+        self.broker.dirty = True
+        self.broker.save(now=True)
+        written = self.on_disk()["builds"][record["id"]]
+        self.assertEqual(written, runtime_support.read_json(self.paths.build(record["id"]) / "result.json"))
+        self.assertNotIn("olean", written["modules"]["D"])
+        self.assertIn("olean", record["modules"]["D"])
+        with patch.object(lean_broker, "broker_alive", return_value={}):
+            listed = {build["id"]: build["modules"] for build in lean_broker.broker_status(self.paths)["builds"]}
+        self.assertEqual(listed[record["id"]]["finished"], 4)
+
 
 class WhenTheStateIsWritten(BrokerFixture):
     threads_budget = 1  # one compile at a time: while one runs, every later one stays queued

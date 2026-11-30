@@ -41,7 +41,10 @@ planning session's account of how the chosen papers are written), parts/ (the ab
 sections as they stand), state.json, sessions/ and typeset/, narrow/ while a narrow repair is under
 way (the parts as they were read, and the texts that are put back), and resolve/ while the stage
 `resolve` is under way (the plan and the parts that its session returned, and under before/ those
-that the manuscript had until then). --typeset-only does not use the collection.
+that the manuscript had until then). A run that is given a title page keeps a copy of it as
+title-page.json, and a run from a draft keeps a copy of the draft as draft.json. With --draft,
+<out> receives draft.json and no paper, and the sketches and the verdicts on them are kept in
+sketch/. --typeset-only does not use the collection.
 
 --draft makes the draft of a paper and no paper (Paper.draft). --from-draft <folder> writes the
 paper from a draft (read_draft, extract, carried_plan, Paper.plan_from_draft).
@@ -70,10 +73,12 @@ already holds.
 Exit codes: 0 the paper is complete, or with --draft the draft is; 1 refused or failed; 2 produced
 with findings left open (the last `end` event of log.json names them under "open"): a numbered
 statement that differs from its element or whose present text was not compared, a sentence of
-running text that no element covers, a line wider than the text block, a machine check or a
-typesetting that failed; 3 the manuscript is complete and no TeX command was available. What the
-readings found and the stage `resolve` closed with a reason, the text being left as it was, is
-under "kept" in that event and does not make the exit code 2.
+running text, or a formula of a proof to which text outside that proof refers, that no element
+covers, a sentence about a cited work that no quotation supports, a line wider than the text
+block or a displayed formula without the room it needs, a machine check or a typesetting that
+failed; 3 the manuscript is complete and no TeX command was available. What the readings found
+and the stage `resolve` closed with a reason, the text being left as it was, is under "kept" in
+that event and does not make the exit code 2.
 """
 import argparse
 from contextlib import contextmanager, nullcontext
@@ -1417,7 +1422,8 @@ def render_brief(materials, plan, section, layout=None, draft=None):
     full of the section's own elements, in dependence order; and, by their statements, the elements of
     other sections that those name, each with the place where the paper has it and the notation under
     which the paper knows it. With `draft`, the draft that the paper is written from, it also holds
-    the statements and the formulas of the section as they were drafted (drafted_lines)."""
+    the statements and the formulas of the section as they were drafted (drafted_lines) and the
+    results of the section that a cited general theorem contains (instance_lines)."""
     layout = layout or Layout(materials, plan)
     sid, elements = section['id'], layout.elements
     full, cited = layout.full[sid], layout.cited[sid]
@@ -3629,7 +3635,8 @@ class Paper(Sessions):
         return list(section.get('exemplars') or []) if self.collection is not None else []
 
     def planning_kit(self):
-        """The files of the session that plans: the digest, the record of every element, and the whole collection."""
+        """The files of the session that plans: the method, the writing preferences, the digest, the record of
+        every element, and the whole collection with its list."""
         return {'paper-method.md': method_before_checks(), 'user-writing-preferences.md': read_file(PREFERENCES),
                 'materials-digest.md': render_digest(self.materials),
                 **{name: text for name, text in self.records().items() if name.startswith('elements/')},
@@ -3637,8 +3644,9 @@ class Paper(Sessions):
                 **{f'exemplars/{key}.tex': text for key, text in self.papers.items()}}
 
     def kit(self, section):
-        """The files of a session that writes or repairs one section: its brief, the records, the account of the
-        chosen papers and the papers the plan names for the section."""
+        """The files of a session that writes or repairs one section: the method, the writing preferences, its
+        brief, the plan and the records, and, when there is a collection, the account of the chosen papers with
+        the papers the plan names for the section."""
         files = {'paper-method.md': method_before_checks(), 'user-writing-preferences.md': read_file(PREFERENCES),
                  'brief.md': render_brief(self.materials, self.plan, section, self.layout, self.sketched),
                  'plan.json': self.plan_text(), **self.records()}
@@ -4721,16 +4729,12 @@ class Paper(Sessions):
                     problems.append(TITLE_KEPT)
                 if problems:
                     raise Unusable(['output/plan.json: ' + problem for problem in problems])
-            parts = {}
-            for name in ['abstract'] + [section['id'] for section in plan['sections']]:
-                path = output / (name + '.tex')
-                if path.is_file() and read_file(path).strip():
-                    parts[name] = read_file(path)
-                elif name in self.parts:
-                    parts[name] = self.parts[name]
-                else:
-                    problems.append(f'output/plan.json has the section `{name}`, and its part output/{name}.tex was not '
-                                    'written')
+            names = ['abstract'] + [section['id'] for section in plan['sections']]
+            written = written_parts(output, names)
+            parts = {name: written.get(name, self.parts.get(name)) for name in names
+                     if name in written or name in self.parts}
+            problems += [f'output/plan.json has the section `{name}`, and its part output/{name}.tex was not written'
+                         for name in names if name not in parts]
             if problems:
                 raise Unusable(problems)
             if plan == self.plan and parts == self.parts and any(r['action'] == 'revised' for r in response):
@@ -4817,9 +4821,10 @@ class Paper(Sessions):
         found = {section['id']: [] for section in sections}
         found.update({section['id']: result for section, result in zip(covered, results)})
         found = {sid: findings for sid, findings in found.items() if findings is not None}
-        self.event('coverage', round=1 + sum(event['event'] == 'coverage' for event in self.log),
-                   sections=[section['id'] for section in covered],
-                   uncovered=[finding for findings in found.values() for finding in findings])
+        if covered:  # where no section has running text nothing was compared, and the log receives no event
+            self.event('coverage', round=1 + sum(event['event'] == 'coverage' for event in self.log),
+                       sections=[section['id'] for section in covered],
+                       uncovered=[finding for findings in found.values() for finding in findings])
         return found
 
     def cover_section(self, section, entries, tex, spans):
@@ -4917,8 +4922,9 @@ class Paper(Sessions):
         abstract with the first section. What is reported is entered in `closed` and stays in the
         paper: no repair follows, as none follows for a numbered statement that such a repair changed.
         The log says which sections are due: those of the parts that a `repair` event names after
-        the first `closing` event, unless a later `coverage` event names the section. A run that had
-        no closing pass launches nothing here."""
+        the first `closing` event, unless a later `coverage` event names the section. No event names
+        a section without running text, so such a section stays due, and each later call finds again
+        that it has nothing to compare. A run that had no closing pass launches nothing here."""
         begun = next((number for number, event in enumerate(self.log) if event['event'] == 'closing'), len(self.log))
         home = part_homes(self.plan)
         due = set()
@@ -5482,11 +5488,13 @@ class Paper(Sessions):
 
         What was done is in `closed`, which the last `end` event of the log carries: for each passage
         that was removed its text and the element that came nearest, for each statement that was
-        restated its text before and after, the difference, and the verdict after, and for each
-        passage that the last comparison of the running text reported what that comparison says of
-        it. A statement is restated once in a run. The open list is then empty, unless the manuscript
-        is left failing its machine checks or its typesetting, or holds findings of the readings,
-        which only a run made before the stage `resolve` existed leaves open."""
+        restated its text before and after, the difference, and the verdict after, and of the step
+        `last` each statement that was found to differ with the difference, each line that is still
+        too wide as the typesetting reports it, and each passage that the comparison of the running
+        text reported with what that comparison says of it. A statement is restated once in a run.
+        The open list is then empty, unless the manuscript is left failing its machine checks or its
+        typesetting, or holds findings of the readings, which only a run made before the stage
+        `resolve` existed leaves open."""
         tex, spans, rows = self.assemble()
         fresh = [row for row in rows if row['comparison']['verdict'] == 'not compared']
         if fresh:

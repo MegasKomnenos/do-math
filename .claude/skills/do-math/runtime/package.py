@@ -2,9 +2,10 @@
 
 Every function here reads files and writes files, and none launches a session or decides the order
 of the work; `finalize.py` calls them, and a test can call each alone. They are grouped as the
-stages use them: the research as Git has it, the take of step 1, the checks of a library, the lists
-of records, the views, the build files and the registry's files of the freeze, the knowledge archive
-and the ledger of the history, and the documents with the stand-alone check of the package.
+stages use them: the research as Git has it, the modules of a library, the take of step 1, the
+checks of a library, the views, the lists of records, the parts of a library, the texts a session is
+given, the build files and the registry's files of the freeze, the knowledge archive and the ledger
+of the history, the documents, and the stand-alone check of the package.
 """
 import bz2
 import gzip
@@ -1112,7 +1113,10 @@ def formalization(title, decision, bibliography, config, licence, models, librar
     review = config['human_review']
     if review['status'] == 'none':
         status = {'status': 'agent-reviewed', 'reviewers': [],
-                  'notes': 'The review sessions of do-math judged every proof that the research published. AI sessions '
+                  'notes': 'The review sessions of do-math judged every proof that the research published, except a '
+                           'proof that a session added while it organized the library, for instance to show that two '
+                           'definitions agree: such a proof was published without a review, once Lean had found it '
+                           'complete from the axioms that the research allowed. AI sessions '
                            'then made the library of this package from the library of the research: they removed what '
                            'the presented proof does not use, and they may have simplified proofs, derived the '
                            'proposition from the main theorem, or added declarations that the paper states. Lean '
@@ -1801,9 +1805,13 @@ def provenance_lines(given):
 
 def readme_text(facts, root_words, root_statement, main_statement, outline, obtained, check_output, config, licence,
                 fails, cited_rows, origin, instances=(), not_done=()):
-    """`README.md` of a package. The two prose sections come from a session; every other sentence is written here.
+    """`README.md` of a package. The two prose sections come from a session of the documents stage. The result in
+    words and the texts of `origin` come from earlier stages, and the notes of a review by a person from the
+    configuration. Every other sentence is the program's.
 
-    `origin` is what `provenance` returns; its texts are the selection's and stand under the result.
+    `root_words` is the result in words: the selection's sentence and, where the record of the root has a
+    statement, the proposition as that record states it (finalize.Run.documents). `origin` is what `provenance`
+    returns; its texts are the selection's and stand under the result.
     `instances` are the statements that the paper proves from a cited general theorem, as the
     correspondence file lists them. `not_done` are the checks of the run that were not made, each
     in a sentence."""
@@ -1850,8 +1858,11 @@ def readme_text(facts, root_words, root_statement, main_statement, outline, obta
               '- The research, the library, the records, the paper and this document were produced by AI sessions run '
               f"by do-math. The sessions that made this package from the research ran on {facts['models']}. do-math is "
               'a program that conducts mathematical research in Lean: its sessions state and prove in Lean, other '
-              'sessions review each publication, and what is published enters the library with its records, each '
-              'proof with the judgment of its review, whether or not that review confirmed the proof. '
+              'sessions review that work before it is published, and what is published enters the library with its '
+              'records, each proof with the judgment of its review, whether or not that review confirmed the proof. '
+              'One kind of proof is published without a review: a proof that a session adds while it organizes the '
+              'library, for instance to show that two definitions agree. Lean has to find such a proof complete '
+              'from the axioms that the research allows. '
               f'{human}',
               '- Not checked: the files under `lean/` that are prepared for a formal-proof registry, which the last '
               "section of this document describes. That registry's verifier was not run on them, and the "

@@ -5041,6 +5041,22 @@ class CoverageTests(PaperCase):
                                          {'kind': 'uncovered', **REPORTED, 'quote': added,
                                           'asserts': 'The sums are not negative.'}])
 
+    def test_a_section_without_running_text_that_a_repair_changed_in_the_closing_pass_leaves_no_coverage_event(self):
+        reason = 'The bound is the content of Lemma 2.1.'
+        self.taken_up(('uncovered', reason), lambda: self.assertEqual(self.run_paper(asserting(kept=reason)), 2))
+        launched, compared = len(self.calls()), self.events('coverage')
+        # The session that takes the sentence out also drops the heading of the proof in the section `proof`, which
+        # consists of that one proof. The repair that the machine checks then ask for puts the heading back.
+        script = good()
+        script['remove'] = [{'output/tools.tex': TOOLS,
+                             'output/proof.tex': PROOF.replace('[Proof of Theorem~\\ref{thm:main}]', '')}]
+        script['repair:machine'] = [{'output/proof.tex': PROOF}]
+        self.assertEqual(self.close(script), 0)
+        self.assertEqual((self.events('repair')[-1]['changed'], self.part('proof')), (['proof'], PROOF))
+        # The section has no running text, so no session compares it, and the log receives no `coverage` event.
+        self.assertEqual(self.kinds(launched), [('remove', None), ('repair', 'machine-proof'), *PLACED])
+        self.assertEqual(self.events('coverage'), compared)
+
     def test_what_one_repair_left_uncovered_is_taken_out_and_the_run_ends_without_a_person(self):
         reason = 'The bound is the content of Lemma 2.1.'
         self.taken_up(('uncovered', reason), lambda: self.assertEqual(self.run_paper(asserting(kept=reason)), 2))

@@ -25,9 +25,10 @@ draws only those in its window. The words on a line name its folded steps where 
 card, and count them where the names would.
 
 No font is read or embedded: text widths are estimated from character classes, which is why cards
-keep a margin, and the drawing typesets no formula. The colours are given in the order the cards
-stand in, which already makes neighbours differ. One router puts every line on a track or a lane, so
-nothing is left to push apart. The checks of the lines on the finished geometry are tests, in
+keep a margin, and the drawing typesets no formula. The thin lines that leave one card have one
+colour: a colour of the palette, made lighter where the card is a definition. The palette is given
+out to those cards in the order they stand in, so two cards that follow each other in that order
+take different colours of it. The checks of the lines on the finished geometry are tests, in
 tests/test_depmap.py.
 """
 from bisect import bisect_right, insort

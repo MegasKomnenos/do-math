@@ -154,9 +154,6 @@ class EstimatedBaselines(BrokerFixture):
         job = self.broker.state["jobs"][job_id]
         return job, self.broker.calibration.entry(job["closure"])
 
-    def calibrations(self):
-        return [j for j in self.broker.state["jobs"].values() if j["kind"] == "calibration"]
-
     def test_a_set_between_measured_sizes_is_estimated_and_not_measured(self):
         self.line()
         job, entry = self.run_job("Mathlib.New", 250.0, alloc_mb=40)

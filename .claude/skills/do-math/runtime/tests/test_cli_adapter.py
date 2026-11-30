@@ -160,9 +160,9 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(self.detect("claude", rows).source, "fallback")
 
     def test_a_claude_refusal_that_a_response_to_the_session_follows_did_not_end_the_turn(self):
-        # The CLI writes an error of the API into the stream where it occurs, that of a delegated agent included,
+        # The CLI writes an error of the API into the stream where it occurs, that of a sub-agent included,
         # and the turn can go on after it. The forms below are those of such a turn's stream: a response of a model
-        # names that model, a message of the CLI's own names `<synthetic>`, and an event of a delegated agent names
+        # names that model, a message of the CLI's own names `<synthetic>`, and an event of a sub-agent names
         # the tool call that started the agent.
         def response(model="claude-model", parent=None, **extra):
             return {"type": "assistant", "parent_tool_use_id": parent,
@@ -177,7 +177,7 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(self.detect("claude", [early, response(), late]).retry_at, NOW + 1800)
         self.assertEqual(self.detect("claude", [response(), early]).retry_at, NOW + 86400)
         # What follows the refusal without being a response of a model to the session leaves it in force: the
-        # response to a delegated agent, a message of the CLI's own, an error of the API, and the result of the turn.
+        # response to a sub-agent, a message of the CLI's own, an error of the API, and the result of the turn.
         for later in (response(parent="toolu_1"), response(model="<synthetic>"),
                       response(model="<synthetic>", is_api_error_message=True, api_error="stream_idle_timeout"),
                       {"type": "assistant", "message": {"content": "A step."}}, result):

@@ -6,7 +6,7 @@ here starts Lean to read. `prepare` and `verify` build through the instance's Le
 """
 import argparse
 import json
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import sys
 
 import canon_index
@@ -16,6 +16,7 @@ from canon import (BESIDE_CANDIDATE, EXTRACTION, PREPARED, Canon, CanonError, ap
                    load_change, name_path, read_approaches, read_question_account, read_record, remove_derived,
                    required_pairs, sha256_text, split_review, start_build, tree_hash, update_index, wait_build,
                    with_importers, with_review, written_base)
+from coordination import board
 from knowledge import (REMAINING, STANDINGS, canonical_question, frontier_lines, frontier_notes, has_proof,
                        is_statement, question_lines, question_proposal_lines, replay, resolved_question_lines)
 from runtime_support import read_json, write_json
@@ -215,7 +216,6 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
         # The proof the element has now came in after the finding (knowledge.proof_changed).
         earlier = ', about an earlier proof' if name in finding['earlier'] else ''
         lines.append(f"later review  {finding['source']} ({finding['status']}{earlier}): {finding['reason']}")
-    from coordination import board
     for row in board(instance, model=model):
         for section in row['sections']:
             if section['element'] in (name, element['statement_of']):
@@ -341,14 +341,13 @@ def module_names(folder):
                   for path in folder.rglob('*.lean') if path.is_file()) if folder.is_dir() else []
 
 
-def modules_after(candidate, change, index, role, organization):
-    """The names of the modules of the canon as a change leaves it: those of the index and those the change
-    adds, and for an organizer also the modules of its rearrangement, without the modules it deletes."""
-    added = ['.'.join(PurePosixPath(relative).with_suffix('').parts) for relative in change['modules']]
-    modules = set(index['modules']) | set(added)
-    if role == 'organizer':
-        modules = (modules | set(module_names(Path(candidate) / 'rewrite/lean'))) - set(organization.get('delete', []))
-    return modules
+def modules_after(candidate, modules, deleted):
+    """The names of the modules of the canon as a change leaves it: `modules`, those the canon has, and those whose
+    files the candidate carries, a peer's under lean/ and an organizer's also under rewrite/lean/, without
+    `deleted`, the modules an organizer's change deletes."""
+    candidate = Path(candidate)
+    return (set(modules) | set(module_names(candidate / 'lean'))
+            | set(module_names(candidate / 'rewrite/lean'))) - set(deleted)
 
 
 def description_errors(candidate, change, index, role, organization, instance, session):
@@ -371,8 +370,8 @@ def description_errors(candidate, change, index, role, organization, instance, s
     candidate = Path(candidate)
     described = canon_index.candidate_descriptions(candidate)
     path = lambda kind, name: 'descriptions/' + canon_index.KINDS[kind] + '/' + '/'.join(name.split('.')) + '.md'
-    added = ['.'.join(PurePosixPath(relative).with_suffix('').parts) for relative in change['modules']]
-    created, modules = set(added), modules_after(candidate, change, index, role, organization)
+    added = module_names(candidate / 'lean')
+    created, modules = set(added), modules_after(candidate, index['modules'], organization.get('delete', []))
     if role == 'organizer':
         created |= set(module_names(candidate / 'rewrite/lean')) - set(index['modules'])
     errors = [f"the module {name} has no line; write {path('module', name)}, one paragraph that says what the "
@@ -435,10 +434,11 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
     With `descriptions`, the descriptions of the change are checked as well (description_errors) and the
     result names them, with the revision of the canon they are prepared against, and, for a change that
     carries a description of a module or folder the canon already has, with the reports now listed against
-    the descriptions it carries (`open_reports`). `prepare` asks for that of a session whose input.json says it was launched with the
-    guides that ask for descriptions. For every other caller nothing is asked of them and the result has the
-    keys it always had: a session launched before those guides, review's `verify` and the publication take
-    a candidate without a line as they did."""
+    the descriptions it carries (`open_reports`). `prepare` asks for that of a session whose input.json says it
+    was launched with the guides that ask for descriptions. For every other caller nothing is asked of them and the
+    result has the keys it always had: a session launched before those guides and review's `verify` take a candidate
+    without a line as they did. The publication applies a candidate itself (Runner.advance_build) and asks for no line
+    either."""
     canon = Canon(instance)
     meta = read_json(Path(instance) / 'instance.json')
     settings = read_json(Path(instance) / 'settings.json')
@@ -483,7 +483,7 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
             carried = (carrying['modules'] & existing['modules']) | (carrying['folders'] & existing['folders'])
             if carried:
                 summary = canon_index.read_summary(instance)
-                left = modules_after(candidate, change, index, role, organization)
+                left = modules_after(candidate, index['modules'], organization.get('delete', []))
                 after = {'modules': left, 'folders': set(canon_index.folders_of(left))}
 
                 def answered(report):
@@ -706,18 +706,17 @@ def main(argv=None):
                 raise CanonError(f'the blind descent test cannot be run: runtime/search.py could not be loaded ({exc})') from None
             return search.descent_test_command(args.session, args.timeout)
         if args.command in ('prepare', 'verify'):
-            _, inp, instance = context(args.session)
+            _, _, instance = context(args.session)
             expect = args.expect_mb or read_json(instance / 'settings.json')['lean']['calibration_expect_mb']
             return (prepare if args.command == 'prepare' else verify)(args.session, expect, args.timeout)
         if args.command == 'checkout':
             print(json.dumps(checkout(args.session, args.target)))
             return 0
-        _, inp, instance = context(args.session)
+        _, _, instance = context(args.session)
         # Read once: the model is made from the index, and `view` takes an element's place in the source from it.
         index = Canon(instance).load_index()
         model = replay(instance, index)
         if args.command == 'frontier':
-            from coordination import board
             text = '\n'.join([f"Root: {model['root']} · state: {model['root_state']} · revision {model['sequence']}", '']
                              + frontier_lines(model, board(instance, model=model)) + frontier_notes(model)
                              + ['', f"Elements of this view that are work that remains: {len(model['remaining'])}. "

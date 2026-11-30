@@ -169,7 +169,7 @@ def conversation(source, destination, native, *, append=False, label=None, note=
             elif native and kind == 'attachment':
                 # What reaches a Claude session while it is at work in a turn is recorded by the CLI as an
                 # attachment, and as no message. A notification is one of the type queued_command: the report
-                # of a delegated agent that finished meanwhile, and the notice that a command left in the
+                # of a sub-agent that finished meanwhile, and the notice that a command left in the
                 # background has ended. A message of the runner or of the operator, which the session's hook
                 # hands it (message_hook.py), is one of the type hook_additional_context, with the text in a list.
                 item = event.get('attachment')
@@ -283,7 +283,7 @@ def usage(session, provider):
 
     A call of the CLI ends with a report, and the file keeps the last report of each turn as the stream
     gave it. Claude reports the cost and, for each model, the token counts of the whole conversation up
-    to that point: the turns before it are in them, and so are the agents the session delegated to,
+    to that point: the turns before it are in them, and so are the session's sub-agents,
     which the `usage` of the same event leaves out. The totals are therefore those of the last turn
     that has a report, and no sum over the turns. The cost is the CLI's own estimate: do-math holds no
     prices, and a report without a cost, as every report of Codex is, leaves the cost None. The reports
@@ -381,7 +381,7 @@ def capture(session, provider):
     note = ("Where a tool result below shows only a preview, the full output is in the file it names, in the "
             "Claude CLI's folder for this conversation. This session keeps a copy of that folder, with those "
             "output files, as " + ', '.join(name + '/' for name in companions)
-            + '. The conversations of any agents that the session delegated to are under subagents/ in that '
+            + '. The conversations of any sub-agents of the session are under subagents/ in that '
             'copy until the work of the session has finished processing, and from then on inside '
             'subagents.tar.xz in this folder, under the same paths.') if companions else None
     if sources:
@@ -440,7 +440,7 @@ def refusal(folder, provider, model, started, retry_seconds):
     A refusal of the model, and Claude's notice that a model requires usage credits, count on the condition on
     which a refusal of the provider counts (cli_adapter.detect_usage_limit): no response of a model to the
     session itself follows it in the stream. The CLI writes the notice into the stream where it occurs, also
-    when an agent the session delegated to met it under another model, and a call can go on after the result
+    when a sub-agent of the session met it under another model, and a call can go on after the result
     of a turn that the model refused (model_refused). A response that follows shows that the turn went on
     under the session's model."""
     folder = Path(folder)

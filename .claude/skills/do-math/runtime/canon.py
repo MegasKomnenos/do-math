@@ -14,8 +14,10 @@ Layout under <instance>/canon/:
     questions/<id>.md      the understanding so far of a question
     evidence/<Name>/       files a record refers to (computations, data)
     history/<Name>/        what a replacement left behind: the difference and where it went
+    history/questions/<id>/  what the replacement of a question's understanding left behind
     bibliography.bib       the sources of every result taken from the literature
     index.json             the structural index, extracted by machine at each publication
+    records.json           what the records declare about their elements, gathered at each publication
     descriptions/          the lines of the modules and the descriptions of the folders (canon_index.py)
 """
 import difflib
@@ -26,7 +28,7 @@ from pathlib import Path, PurePosixPath
 import re
 import shutil
 
-from runtime_support import alive, first_commit, git, read_json, remove_file, remove_tree, replace_file, write_text
+from runtime_support import first_commit, git, read_json, remove_file, remove_tree, replace_file, runner_alive, write_text
 
 EXTRACT_MODULE = 'DoMathExtract'
 ROW_MARK = '@@canon '
@@ -774,10 +776,9 @@ def copy_canon(instance, target, revision):
     except OSError as exc:
         failed = exc
     publication = read_json(instance / 'runner/state.json').get('publication') or {}
-    receipt = instance / 'runner/process.json'
     installing = (publication.get('stage') == 'commit' and not publication.get('installed')
                   and bool(publication.get('changed') or publication.get('removed'))
-                  and receipt.exists() and alive(read_json(receipt)['process']))
+                  and runner_alive(instance))
     if installing or canon.load_index()['revision'] != revision:
         shutil.rmtree(target, ignore_errors=True)
         raise CanonError('a publication was put into the canon, or was being put there, while this command read '
@@ -1303,7 +1304,8 @@ def check_applied(old, new, change, records_by_path, existing_record, allowed_ax
               != sorted({moved.get(u, u) for u in before['uses']} - {item['into']})
               or after['lean_proof'] != before['lean_proof']):
             errors.append(f"after retiring {item['alternative']}, the proof of {item['into']} does not name what "
-                          'the retired proof named; a retirement moves a proof and does not change it')
+                          'the retired proof named, or differs from it in whether it is complete in Lean; a '
+                          'retirement moves a proof and does not change it')
     # The names that a module of a peer's change declares although the canon has them in another module.
     clashing = set()
     for name in sorted(set(new['entries']) & set(old['entries'])):

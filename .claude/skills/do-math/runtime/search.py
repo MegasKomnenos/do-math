@@ -43,7 +43,7 @@ and the message of a search goes into the messages/ folder of the session that a
                                   so that the answer is printed to it and no message is sent (waiting_on)
     <key>/worker.lock, worker.log the process that does the work holds the lock while it lives
     ledger.jsonl                  one line for each light session, with what it used, and one line for each run
-                                  of that process in which a light session ran, with what was read (record)
+                                  of that process that began with a part still to read, with what was read (record)
     ledger.jsonl.lock             held by the one writer that appends a line to the ledger at a time (append_lines)
     joint/<sha>/<key>-<n>.json    a search that waits for a reading of the part whose text has that identity,
                                   with its questions (read_search_parts)
@@ -66,13 +66,13 @@ import traceback
 
 import canon_index
 from canon import Canon, CanonError, name_path, parse_record, path_name, read_approaches
-from canon_tool import context, head, module_names, standing
+from canon_tool import context, head, modules_after, standing
 from cli_adapter import build_command, provider_for_model
-from knowledge import is_statement, replay
+from knowledge import event_names, is_statement, replay
 from launch import receives_messages, send_message
 import light
 from runtime_support import (InstanceLock, alive, append_lines, popen_options, process_identity, read_json, remove_file,
-                             write_json, write_text)
+                             runner_alive, write_json, write_text)
 from settings import load_settings, validate
 
 # The most characters of the index, of unpublished work or of the history that one light session is given.
@@ -119,7 +119,7 @@ NONE_YET = {'folder': '(no description yet)', 'module': '(no line yet)'}
 READER = '''You are a reader for a mathematical research project. The project keeps what it has established in a library of Lean declarations, which it calls the canon. Each declaration, together with its written record, is an element of the canon. The researchers of the project cannot read the whole canon, so before they work something out they ask whether the project already holds it. You answer such requests for one part of what the project holds.
 '''
 REQUEST_SAID = '''
-The user message holds one or more requests, each under its number. A request says what a researcher needs, in the researcher's own words, sometimes with a Lean statement. The requests can come from different researchers, and each stands by itself: judge each one as if it were the only one. A researcher has usually not seen the names or the wording of what you are given. A request and the text may therefore speak of the same mathematics in different words, in different notation, with different names for the same object, or in formulations that are equivalent without looking alike.
+Each user message holds one request. A request says what a researcher needs, in the researcher's own words, sometimes with a Lean statement. Further requests can follow, each in a message of its own. The requests can come from different researchers, and each stands by itself: judge each one as if it were the only one, and name what matches it also where you named it for an earlier request. A researcher has usually not seen the names or the wording of what you are given. A request and the text may therefore speak of the same mathematics in different words, in different notation, with different names for the same object, or in formulations that are equivalent without looking alike.
 '''
 MATCHES = '''
 Judge by the mathematics and not by shared words. Something matches when it is, or may well be, one of these:
@@ -189,15 +189,15 @@ What is asked
 
 For each request, find the elements of this part that the researcher should look at before doing the work the request describes.
 ''' + MATCHES + '''
-Name every element of this part that matches a request, for each request the closest first. If nothing in this part matches, give an empty list; that is an ordinary answer.
+Name every element of this part that matches the request, the closest first. If nothing in this part matches, give an empty list; that is an ordinary answer.
 
 The form of your answer
 
 Answer with one JSON object and nothing else: no text before it or after it, and no code fence.
 
-{"hits": [{"request": <the number of the request>, "name": "<the full name of the element, copied exactly from its line>", "match": "<direct or related>", "why":"<one sentence: what the element states, and how that bears on the request>"}]}
+{"hits": [{"name": "<the full name of the element, copied exactly from its line>", "match": "<direct or related>", "why":"<one sentence: what the element states, and how that bears on the request>"}]}
 
-Give one row for each request and each element that matches it: an element that matches two requests has a row for each. With no match: {"hits": []}
+Give one row for each element that matches. With no match: {"hits": []}
 
 Copy each name character for character. A name that is not a name of the canon is discarded.
 ''',
@@ -206,15 +206,15 @@ What is asked
 
 For each request, find the places in this work that the researcher should look at before doing the work the request describes: results, constructions and definitions, and also approaches that were tried, with where they stopped.
 ''' + MATCHES + '''
-Name every place that matches a request, for each request the closest first. If nothing matches, give an empty list; that is an ordinary answer.
+Name every place that matches the request, the closest first. If nothing matches, give an empty list; that is an ordinary answer.
 
 The form of your answer
 
 Answer with one JSON object and nothing else: no text before it or after it, and no code fence.
 
-{"unpublished": [{"request": <the number of the request>, "session": "<the session ID, copied exactly>", "where": "<where in that session's work: the heading or the part of the report, or the name of the declaration>", "match": "<direct or related>", "why":"<one sentence: what stands there, and how that bears on the request>"}]}
+{"unpublished": [{"session": "<the session ID, copied exactly>", "where": "<where in that session's work: the heading or the part of the report, or the name of the declaration>", "match": "<direct or related>", "why":"<one sentence: what stands there, and how that bears on the request>"}]}
 
-Give one row for each request and each place that matches it. With no match: {"unpublished": []}
+Give one row for each place that matches. With no match: {"unpublished": []}
 
 Copy each session ID character for character. An ID that is not one of those given is discarded.
 ''',
@@ -223,15 +223,15 @@ What is asked
 
 For each request, find the elements whose earlier texts, as given here, hold something the researcher should look at before doing the work the request describes: an earlier statement or proof, or an approach that was tried.
 ''' + MATCHES + '''
-Name every element that matches a request, for each request the closest first. If nothing matches, give an empty list; that is an ordinary answer.
+Name every element that matches the request, the closest first. If nothing matches, give an empty list; that is an ordinary answer.
 
 The form of your answer
 
 Answer with one JSON object and nothing else: no text before it or after it, and no code fence.
 
-{"hits": [{"request": <the number of the request>, "name": "<the element, copied exactly from the line that opens its text>", "match": "<direct or related>", "why":"<one sentence: what the earlier text holds, and how that bears on the request>"}]}
+{"hits": [{"name": "<the element, copied exactly from the line that opens its text>", "match": "<direct or related>", "why":"<one sentence: what the earlier text holds, and how that bears on the request>"}]}
 
-Give one row for each request and each element that matches it. With no match: {"hits": []}
+Give one row for each element that matches. With no match: {"hits": []}
 
 Copy each name character for character. A name that is not one of those given is discarded.
 ''',
@@ -247,25 +247,25 @@ Judge by the mathematics and not by shared words. Say of every approach you name
 
 Something that only belongs to the same broad topic does not match. When you are unsure whether an approach matches, include it as related: the researcher loses little by reading one approach too many and loses hours by repeating one that is recorded. Read the whole text to its end before you answer.
 
-Name every approach that matches a request, for each request the closest first. If nothing matches, give an empty list; that is an ordinary answer.
+Name every approach that matches the request, the closest first. If nothing matches, give an empty list; that is an ordinary answer.
 
 The form of your answer
 
 Answer with one JSON object and nothing else: no text before it or after it, and no code fence.
 
-{"hits": [{"request": <the number of the request>, "name": "<the element, copied exactly from the line that opens its approaches>", "approach": "<the key of the approach, copied exactly from the line that begins it>", "match": "<direct or related>", "why":"<one sentence: what the approach tried and where it stopped, and how that bears on the request>"}]}
+{"hits": [{"name": "<the element, copied exactly from the line that opens its approaches>", "approach": "<the key of the approach, copied exactly from the line that begins it>", "match": "<direct or related>", "why":"<one sentence: what the approach tried and where it stopped, and how that bears on the request>"}]}
 
-Give one row for each request and each approach that matches it. With no match: {"hits": []}
+Give one row for each approach that matches. With no match: {"hits": []}
 
 Copy each name and each key character for character. An approach that is not one of those given is discarded.
 ''',
 }
-# The user message of one turn of a light session of a search: the request it answers, as request 1 (request_text).
-REQUEST = '''The requests stand between the two lines below, each under its number. {count}
+# The user message of one turn of a light session of a search: the request it answers (request_text).
+REQUEST = '''The request stands between the two lines below.
 
-BEGIN REQUESTS
+BEGIN REQUEST
 {text}
-END REQUESTS
+END REQUEST
 
 Answer with the JSON object alone, in the form your instructions give.
 '''
@@ -675,7 +675,7 @@ def approach_units(instance, model, modules):
     return units
 
 
-def build_parts(instance, request, model, state=None):
+def build_parts(instance, request, model, state):
     """Cut what a search reads into parts: (what parts.json holds, the text of each part).
 
     `state` is the runner's state that was read with the model (current_research); it says which work is
@@ -714,7 +714,6 @@ def build_parts(instance, request, model, state=None):
         parts.append({'kind': 'approaches', 'elements': sorted({tag for tag, _ in part['held']})})
         texts.append(part['text'])
     owner = None
-    state = read_json(instance / 'runner' / 'state.json') if state is None else state
     sessions, units = unpublished_work(instance, state, request.get('own'))
     for part in pack_whole(units, PART_CHARS, 0, lambda session: session):
         parts.append({'kind': 'unpublished', 'sessions': sorted({tag for tag, _ in part['held']})})
@@ -817,9 +816,8 @@ def questions_of(request):
 
 
 def request_text(question):
-    """The user message of one turn of a light session of a search: the question it answers, as request 1
-    (REQUEST)."""
-    return REQUEST.format(count='There is one request.', text='Request 1\n' + question)
+    """The user message of one turn of a light session of a search: the question it answers (REQUEST)."""
+    return REQUEST.format(text=question)
 
 
 def part_sha(text, request):
@@ -917,7 +915,7 @@ def remove_read(bases, outcomes):
 
 def read_parts(folder, texts, parses, request):
     """Read every part of a blind test that has no outcome yet, `parallel` at a time: the outcomes of all parts,
-    and whether a part was read in this run.
+    and whether this run began with a part still to read.
 
     A part of a blind test is one level with the purposes that belong to it, which are one request. A part
     that an earlier run of this work read keeps its outcome and is not read again. A part that was not read
@@ -1011,8 +1009,8 @@ def read_joint(home, sha, base, kind, request, refused):
 
 
 def read_search_parts(folder, corpus, request):
-    """Read every part of a search that has no outcome yet: the outcomes of all parts, and whether a part was
-    read in this run, by this process or by another's joint reading.
+    """Read every part of a search that has no outcome yet: the outcomes of all parts, and whether this run began
+    with a part still to read, whether this process, another's joint reading or nobody then read it.
 
     A part that an earlier run of this search read keeps its outcome and is not read again; one that was not
     read is tried again now. Each part waiting to be read leaves a file under joint/<sha of its text>/, and a
@@ -1072,12 +1070,13 @@ def record(home, request, usage=None, read=None):
     process that started it ends: a process that is ended before its work is done has left the lines of the
     sessions that ended before it, and the run that goes on with the work starts other sessions.
 
-    With `read` the line closes a run of the work in which a part was read, by a light session of its own or
-    by a joint reading of another search: it says what the search or the test has read by then, and it carries
-    no use, `light_sessions` 0 and nothing else to add. A run in which nothing was read leaves no line. A light
-    session of a joint reading stands in the ledger once, under the key of the search that made the reading,
-    with the keys of every search it answered under `for`; a search that another's readings answered whole
-    stands in it by its line of what was read.
+    With `read` the line closes a run of the work that began with a part still to read (read_search_parts,
+    read_parts), whether a light session of its own, a joint reading of another search or nobody then read that
+    part: it says what the search or the test has read by then, and it carries no use, `light_sessions` 0 and
+    nothing else to add. A run that found every part read leaves no line. A light session of a joint reading
+    stands in the ledger once, under the key of the search that made the reading, with the keys of every search
+    it answered under `for`; a search that another's readings answered whole stands in it by its line of what
+    was read.
 
     Every line names the search or the test by its `key`, so that each is counted once however many lines
     it has (runner.search_usage). A line is written by one call, under a lock that lets one writer append
@@ -1198,7 +1197,7 @@ def entries_of(canon, name):
     return entries
 
 
-def render(request, corpus, outcomes, model, whole=None):
+def render(request, corpus, outcomes, model, whole):
     """The answer of a search: (the whole answer as text, the answer the command prints, read, hits).
 
     A search of several request files answers each by itself: the answer has a part for each question, in the
@@ -1340,8 +1339,7 @@ def render(request, corpus, outcomes, model, whole=None):
         return f"- {hit['name']} · in {elements[hit['name']]['module']} — {hit['why']}"
 
     whole_lines, brief_lines = list(first), list(first)
-    if whole:
-        brief_lines += [f'The whole answer, with the line of every element and the reason for every hit: {whole}', '']
+    brief_lines += [f'The whole answer, with the line of every element and the reason for every hit: {whole}', '']
     if tried_hits:
         whole_lines += [ENTRIES, '']
         brief_lines += [ENTRIES, '']
@@ -1431,13 +1429,13 @@ def publication_under_way(instance, history=False):
     publication out of its state. With `history`, for a search that reads the history, a publication
     whose event file is written is therefore being put in place until the state names no publication."""
     state = read_json(instance / 'runner' / 'state.json')
-    events = instance / 'knowledge' / 'events'
+    published = event_names(instance)
     publication = state.get('publication')
     if not publication:
-        return state, (len(list(events.glob('*.json'))), None, None), False
+        return state, (len(published), None, None), False
     installed = bool(publication.get('installed'))
-    recorded = (events / (publication['event']['id'] + '.json')).exists()
-    return (state, (len(list(events.glob('*.json'))), publication['event']['id'], installed),
+    recorded = publication['event']['id'] + '.json' in published
+    return (state, (len(published), publication['event']['id'], installed),
             recorded and (history or not installed))
 
 
@@ -1447,9 +1445,9 @@ def runner_at_work(instance):
     it within one pass (Runner.publish), so a publication that is being put in place while a runner lives is
     put in place, and one that no runner carries stays as it is until a runner is started."""
     try:
-        return alive(read_json(Path(instance) / 'runner' / 'process.json')['process'])
+        return runner_alive(instance)
     except (OSError, ValueError, KeyError, TypeError):
-        return False  # no runner was ever started in this instance, or its record cannot be read
+        return False  # its start record cannot be read
 
 
 def current_research(instance, published, history=False):
@@ -1705,9 +1703,9 @@ def search_command(session, file, folders=(), history=False, timeout=None, model
     folders = sorted(set(folders))
     if folders:
         scope_modules(Canon(instance).load_index()['modules'], folders)
-    # Every publication adds one file here, so the number changes whenever the canon does. The process that
+    # Every publication adds one event file, so the number changes whenever the canon does. The process that
     # does the work replays the research and puts the revision it read into the answer.
-    published = len(list((instance / 'knowledge' / 'events').glob('*.json')))
+    published = len(event_names(instance))
     caller = inp['session']
     own = None if inp['role'] == 'operator' else own_pipeline(read_json(instance / 'runner' / 'state.json'), caller)
     # A request of one file keeps the key the program of an earlier installation gave the same request, so that a
@@ -1719,7 +1717,7 @@ def search_command(session, file, folders=(), history=False, timeout=None, model
     paths = [str(Path(path).resolve()) for path in files]
     request = {'kind': 'search', 'key': folder.name, 'instance': str(instance), 'caller': caller,
                'file': paths[0], 'files': paths, **asked, 'published': published, **config}
-    told = session if inp['role'] != 'operator' and not out and receives_messages(session) else None
+    told = session if inp['role'] != 'operator' and receives_messages(session) else None
     listening, reached = listener()
     # The message is kept back only while a command waits that can tell whether it is still read (listener).
     with waiting_on(folder, told if reached else None):
@@ -2058,9 +2056,7 @@ def levels_of(instance, candidate, model):
     summary = canon_index.read_summary(instance)
     overlay = canon_index.candidate_descriptions(candidate)
     deleted = deleted_modules(candidate)
-    # The modules whose files the candidate carries: a peer's under lean/, an organizer's also under rewrite/lean/.
-    names = (set(model['modules']) | set(module_names(candidate / 'lean'))
-             | set(module_names(candidate / 'rewrite/lean'))) - deleted
+    names = modules_after(candidate, model['modules'], deleted)
     present = {'module': names, 'folder': set(canon_index.folders_of(names))}
     levels = {}
     for number, item in enumerate(read_purposes(candidate), 1):

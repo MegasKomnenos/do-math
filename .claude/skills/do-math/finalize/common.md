@@ -28,7 +28,7 @@ The program reads `output/` once, when your process has ended. It does not read 
 
 - Every file under `output/` is complete when you end. Write an output file when its content is settled, and read it once more before you end. A JSON file has to parse and to have the form your instruction quotes, with the fields that form shows and no others, since a field the form does not list is not read.
 - What you could not do is said in the output, in the field the form has for it. An empty list means that you looked at everything and found nothing, so it must not stand for work you did not reach.
-- When the program cannot use what a session left, it launches one more session for the same task and tells it why. There is no third. For most steps the run then stops until a person has repaired the cause. If your prompt ends with such reasons, they come from the program's check of the earlier output, which the program has put into `previous-output/`.
+- When the program cannot use what a session left, it launches one more session for the same task and tells it why. There is no third. For most steps the run then stops until a person starts it again. If your prompt ends with such reasons, they come from the program's check of the earlier output, which the program has put into `previous-output/`.
 
 Everything you write is in English.
 

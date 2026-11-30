@@ -882,6 +882,8 @@ class RegistryTests(FinalizeCase):
         self.assertEqual(data['review']['status'], 'agent-reviewed')
         # Fidelity is what the selection wrote of the Lean statement, and not the explanation of the root's record.
         self.assertEqual(data['fidelity'], {'divergences': 'The Lean sum starts at index 0; the empty sum is 0.'})
+        # The notes name the proofs of the research that were published without a review.
+        self.assertIn('except a proof that a session added while it organized the library', data['review']['notes'])
         self.assertIn('No person reviewed', data['review']['notes'])
         self.assertEqual(data['automation']['methods'][0]['method'], 'autonomous')
         self.assertEqual(data['automation']['methods'][0]['framework'], 'do-math')
@@ -2302,9 +2304,13 @@ class RunTests(FinalizeCase):
         # The models are those of the sessions that made the package; nothing is said of the models of the research.
         self.assertIn('The sessions that made this package from the research ran on ', readme)
         self.assertIn('It compares: Small.root, Small.sq_step.', readme)
-        # The configuration of this run states a review by a person. The README states it as it was given, where
-        # the README of a run without one says that no person reviewed the proof.
+        # The README says which proofs of a research are published without a review. The configuration of this run
+        # states a review by a person, and the README states it after that as it was given, where the README of a
+        # run without one says that no person reviewed the proof.
         self.assertIn('each proof with the judgment of its review, whether or not that review confirmed the proof. '
+                      'One kind of proof is published without a review: a proof that a session adds while it '
+                      'organizes the library, for instance to show that two definitions agree. Lean has to find such '
+                      'a proof complete from the axioms that the research allows. '
                       'Review by a person: self-assessed, by R. Reader. The Lean statement was read against the '
                       'proposition.\n', readme)
         self.assertNotIn('No person reviewed the proof', readme)
@@ -2594,6 +2600,11 @@ class RunTests(FinalizeCase):
             self.assertEqual(self.run_command(plan, config=self.config()), 2, self.said)
         self.assertIn('The run stopped at the step `2.4-arrange`', (self.work / 'report.md').read_text(encoding='utf-8'))
         self.assertEqual(read_json(self.work / 'lib' / '3-parts' / 'parts.json'), {'accepted': ['core', 'aux'], 'discarded': []})
+        # A step that builds the library holds its definition modules against the files of the first commit, so
+        # `first` is among the products whose hash the step compared before it began.
+        steps = read_json(self.work / 'state.json')['steps']
+        self.assertEqual([steps[sid]['read'].get('first') for sid in ('2.3-simplify', '2.4-merge')],
+                         [steps['0-start']['products']['first']] * 2)
         # The library with both parts does not pass the check of the merge, so the parts are added one at a time under
         # that check: the part that brought the open proof is discarded, and the run goes on with the other.
         self.assertEqual(read_json(self.work / 'lib' / '4-merged' / 'merge.json'), {'merged': ['core'], 'discarded': ['aux']})
@@ -2737,6 +2748,32 @@ class RunTests(FinalizeCase):
         # The run has ended. The next start refuses as after any run that ended, although files of the run are left.
         self.assertEqual(self.run_command(config=self.config()), 1)
         self.assertIn(f'{self.solved} exists', self.said)
+
+    def test_a_state_that_cannot_be_deleted_at_the_end_keeps_the_files_of_the_run_for_the_start_that_ends_it(self):
+        self.from_the_records()
+        real = Path.unlink
+
+        def held(path, missing_ok=False):
+            if path == self.work / 'state.json':
+                raise PermissionError(13, 'The file is in use by another program', str(path))
+            real(path, missing_ok=missing_ok)
+
+        # At the end of this start another program holds state.json, which Windows then refuses to delete.
+        with patch.object(Path, 'unlink', autospec=True, side_effect=held):
+            self.assertEqual(self.run_command(script(), config=self.config()), 0, self.said)
+        report = (self.work / 'report.md').read_text(encoding='utf-8')
+        self.assertIn('The package is in place: `solved/odd/`', report)
+        self.assertIn('## What could not be deleted', report)
+        self.assertIn('- `state.json`: ', report)
+        self.assertIn('Start the same command again with the same arguments', report)
+        # With the state kept, a start takes the run up again, so nothing that such a start reads was deleted.
+        self.assertLessEqual({'state.json', 'settings.json', 'source', 'freeze.json', 'facts.json', 'lib', 'paper'},
+                             {path.name for path in self.work.iterdir()})
+        # That start enters the end again, deletes what the first could not, and leaves what any run leaves.
+        self.assertEqual(self.run_command(config=self.config()), 0, self.said)
+        self.assertNotIn('## What could not be deleted', (self.work / 'report.md').read_text(encoding='utf-8'))
+        self.assertEqual(sorted(path.name for path in self.work.iterdir()), ['decisions.md', 'log.json', 'report.md'])
+        self.assertEqual((self.repository / 'README.md').read_text(encoding='utf-8').count('(solved/odd/README.md)'), 1)
 
     def test_an_interrupt_of_the_command_ends_the_session_of_the_history_that_runs_beside_the_library(self):
         # The stand-in of a session waits for the lock of the scenario, which this test holds, so the first session

@@ -38,6 +38,24 @@ You can register a further section, on the same element or another, when pursuin
 
 You may find nothing on the frontier that you can take on: other sessions' sections may already cover all the work that remains, whole or in parts, or the remaining statements may have been settled while you were reading. The choice described above reaches beyond the frontier, which shows only what some proof of the root reaches, so the judgment that there is nothing for you to take on takes account of what you have already met outside it while choosing. The canon can hold open statements that no proof of the root uses yet, such as a conjecture left as a lead; you meet them by a search, through the index, in the modules where they are filed, through the objects they speak of and through the understanding so far of the questions. Work there that you judge to serve the root is yours to take on like any other, and insight or a general pattern can serve it without being a step in a proof of it, as the common introduction says under "Working directly on the central difficulty"; research that does not serve it stays outside the attempt's purpose. A free part for which you do not yet see an approach is different from having nothing to take on. It is available work, and finding a way into it is the research an attempt is launched to do, because the absence of an idea at the moment is not the exhaustion of means. Use the `no_research` outcome in [Retained work](../reference/retained-work.md) only when you have found no work to take on, have registered no section and have done nothing beyond assessing availability; that guide gives the outcome's format and how the session then closes. The `no_research` outcome can also carry a report that all the work that remains is occupied; lacking an approach yourself does not establish that broader judgment. Explorations pursue the open questions and later attempts the work that remains. Your launch does not ask you to make work where you found none that serves the root.
 
+### Reporting that all the work that remains is occupied
+
+Your session outcome says what you did; an availability report says whether another attempt could find work to take on among the work the frontier shows, and it says nothing of statements outside the frontier. The report is part of your `no_research` outcome, as in the example below. The runner and the transport check read the `availability` field only beside that disposition, and not in the ordinary outcome of a session that undertook research. You can add this report when you have determined that the sections other pipelines hold cover all the work that remains for the root:
+
+```json
+{
+  "disposition": "no_research",
+  "availability": {
+    "status": "all_unresolved_work_occupied",
+    "snapshot": "<availability_snapshot returned by commands.updates>"
+  }
+}
+```
+
+Read the current `commands.updates` result and copy its `availability_snapshot` token into the report. When an attempt runs that command, the command saves the elements of the work that remains together with the sections registered on each, as they were when you examined them, and the token identifies that snapshot. These are the elements that `list --remaining` returns: the frontier's elements whose proof is not accepted, and those whose proof names a statement that has since been refuted. You judge whether those sections cover the work. The runner checks whether that state has changed; it does not prove coverage or interpret a prose explanation.
+
+An accepted report makes the runner wait before launching further attempts. A stale or invalid report does not, and it cannot prevent a valid `no_research` outcome from closing your session. The transport check reports invalid fields or snapshot tokens so you can correct them before exiting.
+
 ## Think with initiative and mathematical purpose
 
 Be proactive in your mathematical thinking. Develop your own understanding of what makes a route promising, where its difficulty lies and what might change how the problem is posed. Earlier suggestions and familiar techniques can enlarge that understanding, but the judgment of what to pursue is yours. Advice is useful when you have understood why it applies here; citing it does not discharge that responsibility.

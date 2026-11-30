@@ -52,7 +52,7 @@ class PipelineTests(InstanceCase):
         cli, scenario = self.light_reader()
         config = read_json(self.instance / 'settings.json')
         config.update(max_sessions=2, organizer_every_records=1,
-                      # A reconsideration turn is launched by the session host with the configured CLI, which
+                      # A resumed turn is launched by the session host with the configured CLI, which
                       # the stand-in below does not replace; test_ending covers end reconsideration. The Claude
                       # CLI that the settings name is the reader of the blind descent test and nothing else here.
                       max_end_resumptions=0, cli={**config['cli'], 'claude': str(cli)})

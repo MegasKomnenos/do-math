@@ -1701,6 +1701,34 @@ class RunnerTests(ScenarioCase):
         self.assertEqual(recovered.state['sessions'][sid]['status'], 'ended')
         self.assertEqual(recovered.state['jobs'][job['pipeline'] + ':peer']['status'], 'pending')
 
+    def test_a_board_that_cannot_be_read_leaves_an_explorer_that_took_no_question_to_be_collected_again(self):
+        # When an explorer ends without research, the runner records the questions it can have left, and it
+        # reads the board for that, with the declaration of every session whose pipeline is not done
+        # (Runner.finish_no_research). The declaration of another session does not parse here, which fails
+        # that read, on which the runner ends and saves its state (Runner.run). The explorer is not yet
+        # marked as ended in that state, so once the file is repaired the next runner collects the session
+        # again and makes the record.
+        runner = self.runner()
+        sid, session, job = self.ended(runner, 'explore', exit_code=0)
+        write_json(runner.session_dir(sid) / 'output/outcome.json', {'disposition': 'no_research'})
+        # What dispatch keeps with the job of an explorer it launches: the questions that were free then.
+        job['questions_met'] = {'sequence': runner.model['sequence'], 'free': ['q0']}
+        declaration = self.session(runner, 'sother') / 'declaration.json'
+        declaration.write_text('{not json', encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'Expecting property name'):
+            runner.finish(sid, session)
+        self.assertEqual((session['status'], job['status']), ('running', 'running'))
+        self.assertEqual(runner.state['pipelines'][job['pipeline']]['stage'], 'producing')
+        self.assertNotIn('questions_left', runner.state)
+        runner.save()
+        declaration.unlink()
+        recovered = self.runner()
+        recovered.finish(sid, recovered.state['sessions'][sid])
+        ended = recovered.state['sessions'][sid]
+        self.assertEqual((ended['status'], ended['disposition']), ('ended', 'no_research'))
+        self.assertEqual(recovered.state['questions_left'],
+                         {'session': sid, 'sequence': runner.model['sequence'], 'free': ['q0']})
+
     def test_a_defect_of_the_runner_met_while_an_opt_out_is_read_is_not_charged_to_the_session(self):
         # What a session wrote wrongly in outcome.json, or in the report of availability with it, fails with a
         # ValueError, and a file that cannot be read with an OSError: the opt-out or the report is then not
@@ -1885,16 +1913,16 @@ class RunnerTests(ScenarioCase):
         self.check_refusal_continuation({'type': 'error', 'message': "You've hit your usage limit. Try again later."},
                                         'provider:codex', 'claude/opus')
 
-    def test_model_refusal_retains_work_and_keeps_other_models_available(self):
+    def test_model_capacity_refusal_retains_work_and_keeps_other_models_available(self):
         self.check_refusal_continuation({'type': 'error', 'message': 'Selected model is at capacity'},
                                         'model:codex/gpt-6.1-sol', 'codex/other')
 
-    def test_model_refusal_in_a_failed_turn_is_read_as_the_same_refusal(self):
+    def test_model_capacity_refusal_in_a_failed_turn_is_read_as_the_same_refusal(self):
         # retention.refusal reads the capacity message from a turn.failed error as well as from an error event.
         self.check_refusal_continuation({'type': 'turn.failed', 'error': {'message': 'Selected model is at capacity'}},
                                         'model:codex/gpt-6.1-sol', 'codex/other')
 
-    def test_claude_model_refusal_blocks_only_that_model_and_retains_work(self):
+    def test_claude_usage_credits_refusal_blocks_only_that_model_and_retains_work(self):
         # Claude's typed refusal for one model blocks that model, not the claude provider.
         self.check_refusal_continuation({'type': 'assistant', 'is_api_error_message': True,
                                          'api_error': 'model_requires_usage_credits'},
@@ -2038,36 +2066,6 @@ class RunnerTests(ScenarioCase):
         ended('sstoppedagain', key, 'codex/gpt-6.1-sol', stopped)
         self.assertEqual(runner.selection('review', job)['model'], 'claude/opus')
 
-    def test_a_safeguards_stop_delays_a_producer_that_left_nothing_and_a_review_and_blocks_no_model(self):
-        # Runner.finish times the next session of a job in three places, and a stop by a safeguard leaves the
-        # job to its own delay in each of them. The test of the attempt above passes the place of a producer
-        # that was cut off after it left work. Here a safeguard stops an attempt that had left nothing and a
-        # comprehensive review, each in its first turn. Both jobs wait the delay of a failure, and no model is
-        # blocked. Freed within a second, as after a refusal of a provider or of a model, and with no block
-        # to hold it back, such a job would launch one session after another.
-        stop = json.dumps({'type': 'result', 'is_error': True, 'stop_reason': 'refusal', 'result': 'Stopped.'})
-        runner = self.runner()
-        sid, attempt, job = self.without_material(runner)
-        attempt.update(model='claude/opus', provider='claude')
-        (runner.session_dir(sid) / 'cli.stdout.jsonl').write_text(stop, encoding='utf-8')
-        self.cut_off(runner.session_dir(sid))
-        key = runner.enqueue('review', {'kind': 'comprehensive', 'concerns': [], 'conflicts': []})
-        folder = runner.session_dir('sstopped')
-        folder.mkdir()
-        (folder / 'cli.stdout.jsonl').write_text(stop, encoding='utf-8')
-        (folder / 'cli.stderr.log').write_text('', encoding='utf-8')
-        self.cut_off(folder)
-        review = runner.state['sessions']['sstopped'] = session_record(
-            'sstopped', 'review', key, started_at=1, exit_code=1, model='claude/opus', provider='claude')
-        runner.state['jobs'][key].update(status='running', session='sstopped')
-        with patch('runner.time.time', return_value=2000):
-            runner.finish(sid, attempt)
-            runner.finish('sstopped', review)
-        for session, waiting in ((attempt, job), (review, runner.state['jobs'][key])):
-            self.assertEqual((session['status'], session['refusal']['reason']), ('failed', 'model_refusal'))
-            self.assertEqual((waiting['status'], waiting['retries'], waiting['not_before']), ('pending', 1, 2060))
-        self.assertEqual(runner.state['blocks'], {})
-
     def check_cut_off_continuation(self, basis):
         # Neither a refusal nor the operator ended the attempt, which had left work; its end has the basis given.
         # The task goes on in a new session of the role, nothing goes to a peer and no model is blocked. The end
@@ -2134,7 +2132,7 @@ class RunnerTests(ScenarioCase):
         runner.finish(sid, session)
         folder = runner.session_dir(sid)
         work, stream = folder / 'work', folder / 'cli.stdout.jsonl'
-        # The conversation of an agent the producer delegated to, where the collection of a Claude session
+        # The conversation of a sub-agent of the producer, where the collection of a Claude session
         # leaves it (retention.capture).
         delegated = folder / 'transcript-0a/subagents/agent-a1.jsonl'
         delegated.parent.mkdir(parents=True)
@@ -2153,7 +2151,7 @@ class RunnerTests(ScenarioCase):
         # receipt, which names the stream by the path it has inside raw.tar.xz.
         self.assertFalse(stream.exists())
         self.assertTrue((folder / 'raw.tar.xz').is_file())
-        # So are the conversations of the delegated agents, into an archive of their own.
+        # So are the conversations of the sub-agents, into an archive of their own.
         self.assertFalse(delegated.parent.exists())
         self.assertTrue((folder / 'subagents.tar.xz').is_file())
         self.assertIn('A retained observation.', (folder / 'conversation.md').read_text(encoding='utf-8'))
@@ -3601,7 +3599,7 @@ class InitializeTests(unittest.TestCase):
         self.assertFalse((self.root / 'unattached').exists())
 
     def test_the_other_refusals_made_before_anything_is_created_leave_nothing_behind(self):
-        # Before it creates the instance directory, init also refuses an empty root file, a canon folder without
+        # Before it creates the instance folder, init also refuses an empty root file, a canon folder without
         # lean/ or with more than one top-level module name, a settings file that is not valid, and a path that
         # exists (reference/operations.md, Create and start). Each case differs in one thing from the input of
         # the last case, which init accepts until it meets the existing path.

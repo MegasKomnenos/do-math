@@ -248,7 +248,8 @@ def change_event(model, event, files):
 
 
 def organization_event(model, event, files):
-    """An organizer's change. What it adds was proved in Lean from the allowed axioms and enters accepted."""
+    """An organizer's change. A statement it adds was proved in Lean from the allowed axioms and enters accepted.
+    A definition it adds has no proof, and its verdict says so."""
     data, applied = files['organization.json'], files['applied.json']
     oid = event['id']
     modules_brought(model, applied, event['sequence'])
@@ -258,9 +259,15 @@ def organization_event(model, event, files):
             model['question_aliases'][source] = target
             model['questions'][target]['resolutions'] += model['questions'][source]['resolutions']
     for name in applied['added']:
-        model['verdicts'][name] = {'element': name, 'correct': 'confirmed', 'accepted': True, 'change': oid,
-                                   'sequence': event['sequence'],
-                                   'reason': 'Proved in Lean from the allowed axioms; added by the organizer.'}
+        # Lean's check of a proof stands where review's judgment of it would. A definition has no proof, so it
+        # takes the verdict that a definition has after a review (check.py), with the reason that no review
+        # judged it. A name that is no element any more is a statement: only another proof is ever retired.
+        proved = name not in model['elements'] or is_statement(model['elements'][name])
+        model['verdicts'][name] = {
+            'element': name, 'correct': 'confirmed' if proved else 'not_applicable', 'accepted': proved,
+            'change': oid, 'sequence': event['sequence'],
+            'reason': ('Proved in Lean from the allowed axioms; added by the organizer.' if proved else
+                       'A definition; added by the organizer, and no review has judged it.')}
     for item in applied.get('retired', []):
         # The proof that stood under the alternative's name now stands under the statement's own.
         verdict = model['verdicts'].pop(item['alternative'], None)
@@ -510,7 +517,12 @@ def settle(model):
     names is settled. A statement with several proofs is settled as soon as one of them is.
     A statement and its negation that both carry settled proofs are contested, and nothing rests on
     either until a review locates the failure. Definitions and library declarations have no standing
-    and do not enter the computation."""
+    and do not enter the computation.
+
+    The computation sets keys of the model, of each element and of each question, and appends to each
+    element's lists of concerns and findings. It writes nothing else. check.settled_apart computes on a
+    model that shares everything else with the one it was given, so where this function comes to write
+    anything else, the copy made there is extended with it."""
     elements = model['elements']
     allowed = set(model['allowed_axioms'])
     proofs = {}
@@ -955,14 +967,15 @@ def escape(text):
     return str(text).replace('<', '&lt;').replace('>', '&gt;')
 
 
-def render(instance, model, board, leases=None, research=True):
+def render(instance, model, board, leases=None, research=True, state=None):
     """Write the derived views of an instance.
 
     frontier.md and board.md show who holds what, so they follow the board. index.md, folders.md and
     state.json hold the research alone: folders.md is the folder level of the index of the canon, made from
     the model and the summary of the descriptions (canon_index.folder_level). A caller whose model is the one
     these three were last written from passes `research=False`, and they are then left as they are, neither
-    built nor read."""
+    built nor read. `state` is the runner's state, from which the frontier takes the comprehensive reviews
+    of each concern; a caller that holds it passes it, and it is read from runner/state.json otherwise."""
     instance = Path(instance)
     base = instance / 'knowledge'
 
@@ -976,7 +989,7 @@ def render(instance, model, board, leases=None, research=True):
             pass
         write_text(path, content)
 
-    state = read_json(instance / 'runner/state.json')
+    state = state or read_json(instance / 'runner/state.json')
     investigations = [j for j in state['jobs'].values() if j['role'] == 'review' and j['task']['kind'] == 'comprehensive']
 
     def investigation(cid):

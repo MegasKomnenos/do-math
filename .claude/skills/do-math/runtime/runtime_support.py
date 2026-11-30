@@ -168,7 +168,8 @@ def holds_json(path, value):
 
 
 def write_text(path, content):
-    """Publish a complete UTF-8 file with the same Windows sharing retry."""
+    """Publish a complete UTF-8 file in one step, as write_json publishes a state file (_write_chunks): readers see
+    either complete version, and the replacement is retried while Windows refuses it (replace_file)."""
     _write_chunks(path, (content,))
 
 
@@ -454,6 +455,14 @@ def alive(identity):
 
 
 
+def runner_alive(instance):
+    """Whether a runner of the instance lives: the process that the start record of its latest runner names,
+    runner/process.json (Runner.run). An instance in which no runner was ever started has no such record."""
+    receipt = Path(instance) / "runner/process.json"
+    return receipt.exists() and alive(read_json(receipt)["process"])
+
+
+
 def terminate_process(identity):
     """Verify creation identity on the same handle used to terminate the process."""
     if os.name == "nt":
@@ -584,7 +593,12 @@ def contain_session_processes():
     so the job that once let the Lean broker leave let every computation run from the session's
     shell leave too. The shared broker is therefore never started from inside a session
     (lean_broker.ensure_broker); the runner starts it outside every session's job.
-    Returns a short status for the session folder; failure leaves the session uncontained."""
+    The paper command and the finalize pipeline call this for their own process as well, where paper.py and
+    finalize.py are run as programs: the sessions such a command launches then end with the command, and so
+    does the compile service of the pipeline, which the pipeline starts inside this job without the request
+    to leave it (finalize.Run.ensure_broker).
+    Returns a short status. The session host keeps it in the session folder (session_host) and the two
+    commands do not read it; failure leaves the caller uncontained."""
     global _SESSION_JOB
     if os.name != "nt":
         return {"contained": False, "reason": "not windows"}
@@ -689,10 +703,10 @@ def remove_tree(path):
     """Remove a directory tree that its caller has finished with.
 
     Windows refuses to remove a read-only file or directory. Git creates its object files read-only,
-    and shutil.copytree keeps the flag in its copy. No caller needs the tree it removes: a folder of a finished
-    session whose files are in its verified archive, a staging copy of files that remain where they were
-    copied from, a folder that the finalize command made and makes again or has finished with, the
-    fixture of a test. The flag protects nothing there, so it is cleared where Windows refuses. Windows refuses
+    and shutil.copytree keeps the flag in its copy. No caller needs the tree it removes: it is, for example, a
+    folder of a finished session whose files are in its verified archive, a staging copy of files that remain
+    where they were copied from, a folder that the finalize command made and makes again or has finished with,
+    or the fixture of a test. The flag protects nothing there, so it is cleared where Windows refuses. Windows refuses
     in the same way a file or directory that another process holds for a moment, and the removal then waits
     for it as the removal of one file does (_retried)."""
     def clear_read_only(function, name, error):
@@ -786,7 +800,7 @@ def archive_raw(session):
 
 
 def archive_subagents(session):
-    """Replace the conversations of the agents that a finished session delegated to with subagents.tar.xz,
+    """Replace the conversations of a finished session's sub-agents with subagents.tar.xz,
     verified as archive_work verifies work/.
 
     The Claude CLI writes the conversation of each such agent under subagents/ in the folder it keeps beside

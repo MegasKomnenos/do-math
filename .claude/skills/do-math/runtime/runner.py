@@ -36,7 +36,7 @@ from runtime_support import (EmergencyMemory, InstanceLock, alive, append_lines,
                              archive_work, available_memory,
                              copy_to_disk, file_stamp, first_commit, git,
                              popen_options, process_identity, read_json, read_json_cached, remove_tree,
-                             remove_unfinished_writes, rename_directory, replace_file, session_host,
+                             remove_unfinished_writes, rename_directory, replace_file, runner_alive, session_host,
                              terminate_process, write_json, write_json_compact, write_text)
 from settings import PRODUCERS, defaults, load_settings, validate
 # The functions that use context and lean_broker, here and in canon, import them at that point.
@@ -528,7 +528,7 @@ class Runner:
         The task of a producing session that was cut off after it left work, without a decision of its own and
         without the operator's cancellation, goes on in the same way (finish). `reason` says what cut it off,
         and that is a failure: the job is retried as after any other (retry), its count of retries rises, and
-        `availability` is that of retry, which finish gives where a refusal of a provider or of a model cut
+        `availability` is that of retry, which finish gives where a refusal that sets a block cut
         the session off. After such a refusal the job is free again within a second, and the block that the
         refusal set on its provider or its model decides when and on which model the next session is launched
         (selection). After any other cut-off, a stop by a safeguard among them, which sets no block (finish),
@@ -612,7 +612,7 @@ class Runner:
                 del self.state['blocks'][key]
             if recovered:
                 self.save()
-        # Whether a refusal of a provider or of a model ended the session: such a refusal has set a block, which
+        # Whether a refusal that sets a block, on a provider or on a model, ended the session: the block
         # times the job's next session, where a stop by a safeguard leaves the job to its own delay (retry).
         refused = bool(s.get('refusal')) and s['refusal']['reason'] != 'model_refusal'
         if (s.get('end_check', {}).get('authorization') or {}).get('basis') in (HANDED_OVER, CONTEXT_LIMIT):
@@ -1516,7 +1516,7 @@ class Runner:
             self.model = replay(self.instance, current)
         self.attempt_dispatch_ready()
         render(self.instance, self.model, board(self.instance, self.state, self.model),
-               lease_table(self.instance, self.state, self.model))
+               lease_table(self.instance, self.state, self.model), state=self.state)
         if not git(self.instance, 'log', '-1', '--format=%H', '--', 'knowledge/' + event['folder']):
             # The commit takes in whatever stands under the two folders. A runner that ended inside a write left
             # there the file it was writing beside its destination, and that file is no part of the research.
@@ -1761,10 +1761,7 @@ class Runner:
                     'baseline': current, 'probe_session': None,
                     'reason': 'all_unresolved_work_occupied'}
                 session['availability_report'] = {'status': 'accepted'}
-        session.update(status='ended', disposition='no_research')
-        job['status'] = 'done'
-        self.state['pipelines'][job['pipeline']].update(stage='done', disposition='no_research')
-        met = job.pop('questions_met', None)
+        met, left = job.get('questions_met'), None
         if met:
             # An explorer ends here when it found no free question, and also when it left every free one
             # (roles/explore.md). It does not say which, and a question it left stays free. The questions
@@ -1773,8 +1770,17 @@ class Runner:
             # these are free and nothing has been published since this one was launched (question_slot).
             # The sequence is that of the launch: a publication made while the explorer ran can have come
             # after it read the questions.
-            self.state['questions_left'] = {'session': sid, 'sequence': met['sequence'],
-                                            'free': sorted(set(met['free']) & set(self.question_view()['free']))}
+            # The free questions are read before the session is marked as ended, as the declaration of a
+            # producer is read before the producer is marked complete (finish): a failed read ends the
+            # runner, and in the state it then saves (run) the session is still to be collected.
+            left = {'session': sid, 'sequence': met['sequence'],
+                    'free': sorted(set(met['free']) & set(self.question_view()['free']))}
+        session.update(status='ended', disposition='no_research')
+        job['status'] = 'done'
+        self.state['pipelines'][job['pipeline']].update(stage='done', disposition='no_research')
+        if met:
+            del job['questions_met']
+            self.state['questions_left'] = left
         self.archive_due = True
         self.save()
 
@@ -1981,7 +1987,7 @@ class Runner:
         if signature != self.last_board:
             # A change of the board leaves the research as it is. The views that hold the research alone were
             # written when this runner last made its model (publish), or are written here on its first pass.
-            render(self.instance, self.model, rows, leases, research=self.last_board is None)
+            render(self.instance, self.model, rows, leases, research=self.last_board is None, state=self.state)
             self.last_board = signature
 
     def ingest_inputs(self):
@@ -2247,8 +2253,8 @@ def search_usage(instance):
     one, written when the session ended: its `kind`, `search` or `descent-test`, the `key` of the search or
     test it belongs to, `light_sessions` 1, the session's tokens by kind (`tokens`), its cost as the CLI
     reported it (`cost_usd`, null where it reported none) and its time (`seconds`). Each run of the process
-    that does the work, where a light session ran in it, has one more, which says what had been read by
-    then (`read`) and adds no use. A search whose parts were not all read is gone on with by the next
+    that does the work, where it began with a part still to read, has one more, which says what had been read
+    by then (`read`) and adds no use. A search whose parts were not all read is gone on with by the next
     identical command, in another run with lines of its own. So `searches` and `descent_tests` count the
     different keys, each search and each test once, and the other figures are sums over all lines;
     `without_cost` is the number of lines without a reported cost, which are light sessions.
@@ -2293,12 +2299,10 @@ def search_usage(instance):
 def status(instance):
     instance = Path(instance).resolve()
     state = read_json(instance / 'runner/state.json')
-    path = instance / 'runner/process.json'
-    receipt = read_json(path) if path.exists() else None
     model = replay(instance)
     from lean_broker import Paths, broker_status
     rows = board(instance, state, model)
-    return {'instance': str(instance), 'runner_alive': bool(receipt and alive(receipt['process'])),
+    return {'instance': str(instance), 'runner_alive': runner_alive(instance),
             'root_state': model['root_state'], 'finished': state['finished'],
             # Whether the formally settled root still states what the first commit fixed (Runner.check_root);
             # nothing until the root is formally settled and a runner has seen it.
@@ -2322,11 +2326,11 @@ def archive_finished(instance):
             finished = cleanup.finished_sessions(state)
             for sid in state['sessions']:
                 if sid in finished:
-                    # The work folder, the raw conversation and the conversations of the delegated agents are packed
+                    # The work folder, the raw conversation and the conversations of the sub-agents are packed
                     # apart, so that a failure of one does not keep the others in place. Nothing reads a stream
                     # after the runner has collected its session: the readable conversation and the record of what
                     # the session used are written then (Runner.finish, Runner.collect), and a session comes here
-                    # only after that. The conversations of the delegated agents are copied into the session
+                    # only after that. The conversations of the sub-agents are copied into the session
                     # folder in that same collection (retention.capture), and no program reads the copy.
                     for pack in (archive_work, archive_raw, archive_subagents):
                         try:
@@ -2418,7 +2422,8 @@ def main(argv=None):
         elif args.command == 'render':
             with InstanceLock(instance / 'runner/lock'):
                 state, model = read_json(instance / 'runner/state.json'), replay(instance)
-                render(instance, model, board(instance, state, model), lease_table(instance, state, model))
+                render(instance, model, board(instance, state, model), lease_table(instance, state, model),
+                       state=state)
         elif args.command == 'kill-session':
             state = read_json(instance / 'runner/state.json')
             if args.session not in state['sessions']:

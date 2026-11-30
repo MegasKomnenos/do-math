@@ -1,4 +1,4 @@
-"""Configuration for fresh research instances."""
+"""The settings of a research instance: their defaults and the check of a settings file."""
 from copy import deepcopy
 import math
 import os
