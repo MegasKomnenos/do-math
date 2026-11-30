@@ -18,6 +18,7 @@ from availability import availability_view
 from canon import Canon
 from coordination import (board, claims_lock, lease, lease_table, main as coordination_main, message, release,
                           section, updates, wait)
+from ending import authorize
 from knowledge import STANDINGS, canonical_question, formalizable, render, replay, rests_on, root_settlement, root_solved
 from lean_broker import Paths, broker_alive, broker_status, cached_entry, ensure_broker, job_record
 from runner import Runner, archive_finished, initialize, main, start, status
@@ -144,9 +145,12 @@ class KnowledgeTests(ScenarioCase):
             """The change with the verdicts taken out of its published assessment, where the replay reads them.
 
             The transport check passes no assessment that leaves a proof of the candidate unjudged, so the
-            change is published with a verdict and the file is changed afterwards."""
+            change is published with a verdict and the file is changed afterwards. The runtime never changes
+            a published folder, and the runner's copy of the published events holds the assessment as it was
+            published (knowledge.carried_events). That copy is removed, so the replay reads the folder."""
             path = self.instance / 'knowledge/changes' / change / 'assessment.json'
             write_json(path, {**read_json(path), 'elements': []})
+            (self.instance / 'runner/events.jsonl').unlink()
             return change
 
         # Review declined the replacement: the canon keeps its proof, and that proof keeps its verdict.
@@ -925,11 +929,13 @@ class CoordinationTests(ScenarioCase):
         self.assertIn('gave up its place', ended['reason'])
         self.assertEqual(self.table(), {'Small.sumZero': (['sholder'], []), 'Small.sumSucc': (['smover'], [])})
 
-    def test_a_waiting_command_reads_the_research_again_only_when_the_runner_has_saved_its_state(self):
+    def test_a_waiting_command_reads_the_runner_state_again_once_it_is_saved_and_the_research_only_once_it_has_changed(self):
         # A waiting command looks once a second, and in a long run the canon's index and the runner's state
         # are megabytes. What the commands of sessions change without the runner, the leases and the
-        # sections, is read at every look; the research and the runner's state are read again once the
-        # runner has saved its state. Only the pause is replaced, so the test waits for nothing.
+        # sections, is read at every look. The runner's state is read again once the runner has saved it,
+        # and the research is built again only where a publication has changed it since the model was built
+        # (coordination.Research). Here the runner saves its state without a publication. Only the pause is
+        # replaced, so the test waits for nothing.
         from types import SimpleNamespace
         runner = self.runner()
         a, b = (self.session(runner, sid) for sid in ('sa', 'sb'))
@@ -951,13 +957,134 @@ class CoordinationTests(ScenarioCase):
         with patch('coordination.time', SimpleNamespace(time=time.time, monotonic=time.monotonic, sleep=pause)), \
                 patch('coordination.replay', wraps=replay) as read:
             served = wait(b, 'Small.root', timeout=60)
+        # Four looks: the next two after the first find the runner's state as it was, and the fourth reads
+        # what the runner saved, in which the holder's session has ended.
         self.assertEqual((served['leased'], served['holders'], len(pauses)), (True, ['sb'], 3))
-        # Four looks: the first reads the research, the next two find the runner's state as it was, and the
-        # fourth reads again what the runner saved.
-        self.assertEqual(read.call_count, 2)
+        # The research was built once, before the first look. Nothing was published while the command
+        # waited, so the fourth look found the model still standing and did not build it again.
+        self.assertEqual(read.call_count, 1)
         # The first look put sb into the queue and wrote the table. The next two found sb still waiting and
         # left the file as the first look had written it.
         self.assertEqual(len(set(pauses)), 1)
+
+    def lock_free(self):
+        """Whether no command holds the coordination lock at this moment. While one holds it, a second
+        handle on the lock file is refused, in the same process as well."""
+        try:
+            with patch('coordination.CLAIM_LOCK_SECONDS', 0), claims_lock(self.instance):
+                return True
+        except RuntimeError:
+            return False
+
+    def test_a_command_builds_the_research_outside_the_lock_and_again_under_it_only_when_a_publication_came_between(self):
+        # A coordination command builds the research before it takes the lock, and under the lock it asks
+        # whether what a replay reads is as it was when the build began (coordination.Research). The root of
+        # this instance is settled, so its lease is refused. While the first command builds, after the build
+        # has read the research, a comprehensive review that withdraws the confirmation of the root's proof
+        # is published. The command decides under the lock, so it decides against the research with that
+        # review: it builds once more, under the lock, and the lease is given.
+        self.direct()
+        runner = self.runner()
+        a = self.session(runner, 'sa')
+        self.assertIn('settled', lease(a, 'Small.root')['reason'])
+        builds = []
+        meanwhile = [lambda: self.event('v1', 'review', comprehensive([
+            finding('The induction step fails.', invalidates=['Small.root'])]))]
+
+        def build(instance):
+            builds.append(self.lock_free())
+            model = replay(instance)
+            if meanwhile:
+                meanwhile.pop()()
+            return model
+
+        with patch('coordination.replay', side_effect=build):
+            taken = lease(a, 'Small.root')
+            self.assertEqual((taken['leased'], taken['holders'], builds), (True, ['sa'], [True, False]))
+            # Nothing is published while the next commands build: each builds once, outside the lock.
+            self.assertEqual(updates(a)['revision'], 2)
+            self.assertTrue(release(a, 'Small.root')['released'])
+        self.assertEqual(builds, [True, False, True, True])
+
+    def open_root(self):
+        """The scenario `direct` after a comprehensive review has withdrawn the confirmation of the root's
+        proof: the root is not settled, and its lease can be taken."""
+        self.direct()
+        self.event('v1', 'review', comprehensive([finding('The induction step fails.', invalidates=['Small.root'])]))
+
+    def settle_root(self, eid):
+        """A comprehensive review that restores the confirmation of the root's proof, which settles the root."""
+        self.event(eid, 'review', comprehensive([finding('The step holds after all.', status='cleared',
+                                                         validates=['Small.root'])]))
+
+    def test_a_waiting_command_builds_the_research_again_outside_the_lock_once_a_publication_has_changed_it(self):
+        # sb waits for the lease of the root, which sa holds. During the first pause a review that settles the
+        # root is published, and the runner saves its state, as it does at the end of every publication. The
+        # next look finds the state saved and the research changed. It builds nothing while it holds the lock:
+        # the command leaves the lock, builds the research and looks again at once. That look refuses the
+        # wait, because no work remains on a settled statement. Only the pause is replaced.
+        from types import SimpleNamespace
+        self.open_root()
+        runner = self.runner()
+        a, b = (self.session(runner, sid) for sid in ('sa', 'sb'))
+        self.assertTrue(lease(a, 'Small.root')['leased'])
+        builds, pauses = [], []
+
+        def build(instance):
+            builds.append(self.lock_free())
+            return replay(instance)
+
+        def pause(seconds):
+            pauses.append(seconds)
+            self.assertLess(len(pauses), 2, 'the waiting command did not read what was published')
+            self.settle_root('v2')
+            runner.save()
+
+        with patch('coordination.time', SimpleNamespace(time=time.time, monotonic=time.monotonic, sleep=pause)), \
+                patch('coordination.replay', side_effect=build):
+            refused = wait(b, 'Small.root', timeout=60)
+        self.assertEqual((refused['leased'], len(pauses)), (False, 1))
+        self.assertIn('settled', refused['reason'])
+        # Two builds, the one before the first look and the one after the publication, each with the lock free.
+        self.assertEqual(builds, [True, True])
+        self.assertEqual(self.table(), {'Small.root': (['sa'], [])})
+
+    def test_a_waiting_command_builds_under_the_lock_when_the_research_changes_again_while_it_builds_outside(self):
+        # As in the test above, a review that settles the root is published during the first pause. While the
+        # waiting command then builds the research outside the lock, a further review withdraws the
+        # confirmation again. The look that follows finds the model it has just built out of date and builds
+        # under the lock, so that it decides against the research as it stands: the root is open, and sb
+        # keeps its place. During the second pause sa gives the lease up, and the next look gives it to sb.
+        from types import SimpleNamespace
+        self.open_root()
+        runner = self.runner()
+        a, b = (self.session(runner, sid) for sid in ('sa', 'sb'))
+        self.assertTrue(lease(a, 'Small.root')['leased'])
+        builds, pauses = [], []
+
+        def build(instance):
+            builds.append(self.lock_free())
+            model = replay(instance)
+            if len(builds) == 2:
+                self.event('v3', 'review', comprehensive([finding('The step fails at one.', invalidates=['Small.root'])]))
+            return model
+
+        def pause(seconds):
+            pauses.append(seconds)
+            self.assertLess(len(pauses), 3, 'the waiting command did not take the lease that was given up')
+            if len(pauses) == 1:
+                self.settle_root('v2')
+                runner.save()
+            else:
+                self.assertTrue(release(a, 'Small.root')['released'])
+
+        with patch('coordination.time', SimpleNamespace(time=time.time, monotonic=time.monotonic, sleep=pause)), \
+                patch('coordination.replay', side_effect=build):
+            served = wait(b, 'Small.root', timeout=60)
+        self.assertEqual((served['leased'], served['holders'], len(pauses)), (True, ['sb'], 2))
+        # The build before the first look and the build after the publication were made with the lock free,
+        # the third under the lock, and the fourth is the build of sa's release.
+        self.assertEqual(builds, [True, True, False, True])
 
     def test_element_commands_answer_through_the_command_line_with_the_documented_exit_codes(self):
         # Attempts and peers reach these commands only through the argv in input.json.
@@ -1696,10 +1823,19 @@ class RunnerTests(ScenarioCase):
                 runner.finish(third, runner.state['sessions'][third])
         self.assertEqual((job['status'], job['retries'], job['not_before']), ('pending', 1, 1060))
 
-    def check_refusal_handoff(self, row, expected_key, expected_model, model='codex/gpt-6.1-sol',
-                              peers=('codex/gpt-6.1-sol', 'codex/other', 'claude/opus')):
+    def cut_off(self, folder):
+        """The end that a host authorizes when a refusal, a failed invocation or a cancellation ended the turn
+        of its session (ending.supervise)."""
+        authorize(folder, {'maximum': 3, 'resumptions': 0, 'request': None}, 'runner', 'interrupted',
+                  'Execution ended by cancellation, failure or provider/model refusal.')
+
+    def check_refusal_continuation(self, row, expected_key, expected_model, model='codex/gpt-6.1-sol',
+                                   models=('codex/gpt-6.1-sol', 'codex/other', 'claude/opus')):
+        # A refusal cut off an attempt that had left work. Its task goes on from its files in a new session of
+        # the role, as after a hand-over, and nothing goes to a peer. The refusal blocks what it names, and the
+        # next session takes the first model of the role's list that the block does not hold back.
         runner = self.runner()
-        runner.settings['roles']['peer'] = [{'model': name, 'effort': 'xhigh'} for name in peers]
+        runner.settings['roles']['attempt'] = [{'model': name, 'effort': 'xhigh'} for name in models]
         write_json(self.instance / 'settings.json', runner.settings)
         sid, session, job = self.ended(runner, 'attempt')
         # The refused session ran under this model; the row is its provider's refusal in the CLI stream.
@@ -1707,43 +1843,158 @@ class RunnerTests(ScenarioCase):
         folder = runner.session_dir(sid)
         with (folder / 'cli.stdout.jsonl').open('a', encoding='utf-8') as stream:
             stream.write('\n' + json.dumps(row) + '\n')
+        self.cut_off(folder)
         with patch('runner.time.time', return_value=2000):
             runner.finish(sid, session)
             self.assertEqual(set(runner.state['blocks']), {expected_key})
             self.assertGreater(runner.state['blocks'][expected_key]['until'], 2000)
-            self.assertEqual((session['status'], job['status']), ('ended', 'done'))
-            self.assertEqual(job['retries'], 0)
+            # A refusal is a failure of the job, which the block on what refused it times.
+            self.assertEqual((session['status'], job['status'], job['retries'], job['not_before']),
+                             ('failed', 'pending', 1, 2001))
+            self.assertEqual(job['task']['continues'], [str(folder)])
             self.assertEqual(read_json(folder / 'termination.json')['cause'], 'refusal')
             self.assertTrue((folder / 'work/notes.md').is_file())
             pipeline = runner.state['pipelines'][job['pipeline']]
-            self.assertEqual(pipeline['stage'], 'peer')
-            peer = runner.state['jobs'][pipeline['id'] + ':peer']
-            self.assertEqual(peer['task']['source'], str(folder))
-            self.assertEqual(peer['status'], 'pending')
-            self.assertEqual(runner.selection('peer')['model'], expected_model)
+            self.assertEqual(pipeline['stage'], 'producing')
+            self.assertNotIn(pipeline['id'] + ':peer', runner.state['jobs'])
+            self.assertEqual(runner.selection('attempt', job)['model'], expected_model)
             recovered = self.runner()
             self.assertEqual(set(recovered.state['blocks']), {expected_key})
-            self.assertEqual(recovered.selection('peer')['model'], expected_model)
+            self.assertEqual(recovered.selection('attempt', recovered.state['jobs'][job['id']])['model'],
+                             expected_model)
 
     def test_provider_refusal_retains_work_and_falls_back_across_providers(self):
-        self.check_refusal_handoff({'type': 'error', 'message': "You've hit your usage limit. Try again later."},
-                                   'provider:codex', 'claude/opus')
+        self.check_refusal_continuation({'type': 'error', 'message': "You've hit your usage limit. Try again later."},
+                                        'provider:codex', 'claude/opus')
 
     def test_model_refusal_retains_work_and_keeps_other_models_available(self):
-        self.check_refusal_handoff({'type': 'error', 'message': 'Selected model is at capacity'},
-                                   'model:codex/gpt-6.1-sol', 'codex/other')
+        self.check_refusal_continuation({'type': 'error', 'message': 'Selected model is at capacity'},
+                                        'model:codex/gpt-6.1-sol', 'codex/other')
 
     def test_model_refusal_in_a_failed_turn_is_read_as_the_same_refusal(self):
         # retention.refusal reads the capacity message from a turn.failed error as well as from an error event.
-        self.check_refusal_handoff({'type': 'turn.failed', 'error': {'message': 'Selected model is at capacity'}},
-                                   'model:codex/gpt-6.1-sol', 'codex/other')
+        self.check_refusal_continuation({'type': 'turn.failed', 'error': {'message': 'Selected model is at capacity'}},
+                                        'model:codex/gpt-6.1-sol', 'codex/other')
 
     def test_claude_model_refusal_blocks_only_that_model_and_retains_work(self):
         # Claude's typed refusal for one model blocks that model, not the claude provider.
-        self.check_refusal_handoff({'type': 'assistant', 'is_api_error_message': True,
-                                    'api_error': 'model_requires_usage_credits'},
-                                   'model:claude/opus', 'claude/sonnet', model='claude/opus',
-                                   peers=('claude/opus', 'claude/sonnet', 'codex/gpt-6.1-sol'))
+        self.check_refusal_continuation({'type': 'assistant', 'is_api_error_message': True,
+                                         'api_error': 'model_requires_usage_credits'},
+                                        'model:claude/opus', 'claude/sonnet', model='claude/opus',
+                                        models=('claude/opus', 'claude/sonnet', 'codex/gpt-6.1-sol'))
+
+    def test_a_task_that_a_safeguard_stopped_goes_on_in_a_new_session_on_another_model(self):
+        # A safeguard of the AI system stopped a turn of a Claude attempt that had left work: the result of the
+        # turn is an error with the stop reason "refusal" and no response follows it (retention.refusal). The
+        # task goes on in a new session of the role. The same task on the same model can be stopped again, so
+        # that session is launched on another model of the list, also once the block on the stopped model has
+        # passed and every other job may use that model again. Its pack says that the session before it was
+        # cut off, and not by what.
+        runner = self.runner()
+        runner.settings['roles']['attempt'] = [{'model': name, 'effort': 'xhigh'}
+                                              for name in ('claude/fable', 'codex/gpt-6.1-sol', 'claude/opus')]
+        write_json(self.instance / 'settings.json', runner.settings)
+        sid, session, job = self.ended(runner, 'attempt')
+        session.update(model='claude/fable', provider='claude')
+        folder = runner.session_dir(sid)
+        (folder / 'cli.stdout.jsonl').write_text('\n'.join(json.dumps(row) for row in (
+            {'type': 'assistant', 'message': {'model': 'claude-fable', 'role': 'assistant',
+                                              'content': [{'type': 'text', 'text': 'At work.'}]}},
+            {'type': 'result', 'is_error': True, 'stop_reason': 'refusal', 'result': 'Stopped.'})),
+            encoding='utf-8')
+        self.cut_off(folder)
+        with patch('runner.time.time', return_value=2000):
+            runner.finish(sid, session)
+        self.assertEqual(session['refusal']['reason'], 'model_refusal')
+        self.assertEqual((job['status'], job['task']['continues']), ('pending', [str(folder)]))
+        self.assertNotIn(job['pipeline'] + ':peer', runner.state['jobs'])
+        with patch('runner.time.time', return_value=2000 + 10 ** 6):
+            self.assertEqual(runner.selection('attempt')['model'], 'claude/fable')
+            self.assertEqual(runner.selection('attempt', job)['model'], 'codex/gpt-6.1-sol')
+            with patch('runner.subprocess.Popen') as host:
+                host.return_value.pid = runner.identity['pid']
+                self.assertTrue(runner.dispatch(job['id']))
+        self.assertEqual(runner.state['sessions'][job['session']]['model'], 'codex/gpt-6.1-sol')
+        pack = (runner.session_dir(job['session']) / 'pack.md').read_text(encoding='utf-8')
+        self.assertIn(f'The last of them was cut off. Its report, {folder / "output/report.md"},', pack)
+
+    def test_the_models_a_safeguard_stopped_a_job_on_are_passed_over_while_another_remains(self):
+        # The rule holds for every role, and it reads the sessions of the job alone: a review job here, with a
+        # session that a safeguard stopped on the first model of the list.
+        runner = self.runner()
+        key = runner.enqueue('review', {'kind': 'comprehensive', 'concerns': []})
+        job = runner.state['jobs'][key]
+        stopped = {'key': 'model:claude/opus', 'until': 0, 'reason': 'model_refusal', 'source': 'backoff'}
+
+        def ended(sid, job_key, model, refusal):
+            runner.state['sessions'][sid] = session_record(sid, 'review', job_key, status='failed', model=model,
+                                                           provider=model.split('/', 1)[0], refusal=refusal)
+
+        ended('sstopped', key, 'claude/opus', stopped)
+        self.assertEqual(runner.selection('review', job)['model'], 'codex/gpt-6.1-sol')
+        self.assertEqual(runner.selection('review')['model'], 'claude/opus')
+        # While the rest of the list is blocked the job waits, though the model it passes over is available.
+        runner.state['blocks']['provider:codex'] = {'until': time.time() + 600, 'reason': 'usage_limit'}
+        self.assertIsNone(runner.selection('review', job))
+        del runner.state['blocks']['provider:codex']
+        # A session of the job that another refusal ended, and a session of another job that a safeguard
+        # stopped, pass nothing over.
+        ended('scapacity', key, 'codex/gpt-6.1-sol', {**stopped, 'reason': 'model_capacity'})
+        ended('sother', runner.enqueue('organizer', {'batch': []}), 'codex/gpt-6.1-sol', stopped)
+        self.assertEqual(runner.selection('review', job)['model'], 'codex/gpt-6.1-sol')
+        # Once a safeguard has stopped a session of the job on every model of the list, none is passed over.
+        ended('sstoppedagain', key, 'codex/gpt-6.1-sol', stopped)
+        self.assertEqual(runner.selection('review', job)['model'], 'claude/opus')
+
+    def check_cut_off_continuation(self, basis):
+        # Neither a refusal nor the operator ended the attempt, which had left work; its end has the basis given.
+        # The task goes on in a new session of the role, nothing goes to a peer and no model is blocked. The end
+        # is a failure, so the job waits the delay of one, and the wait doubles when the session that continues
+        # the task is cut off as well.
+        runner = self.runner()
+        sid, session, job = self.ended(runner, 'attempt')
+        folder = runner.session_dir(sid)
+        authorize(folder, {'maximum': 3, 'resumptions': 0, 'request': None}, 'runner', basis, 'Cut off.')
+        with patch('runner.time.time', return_value=1000):
+            runner.finish(sid, session)
+        self.assertEqual((session['status'], job['status'], job['retries'], job['not_before']),
+                         ('failed', 'pending', 1, 1060))
+        self.assertEqual(job['task']['continues'], [str(folder)])
+        self.assertNotIn('previous_error', job['task'])
+        self.assertEqual(runner.state['blocks'], {})
+        self.assertEqual(runner.state['pipelines'][job['pipeline']]['stage'], 'producing')
+        self.assertNotIn(job['pipeline'] + ':peer', runner.state['jobs'])
+        with patch('runner.subprocess.Popen') as host:
+            host.return_value.pid = runner.identity['pid']
+            self.assertTrue(runner.dispatch(job['id']))
+        second = job['session']
+        successor = runner.session_dir(second)
+        (successor / 'work/notes.md').write_text('More of the argument.', encoding='utf-8')
+        authorize(successor, {'maximum': 3, 'resumptions': 0, 'request': None}, 'runner', basis, 'Cut off.')
+        with patch('runner.time.time', return_value=2000):
+            runner.finish(second, runner.state['sessions'][second])
+        self.assertEqual((job['status'], job['retries'], job['not_before']), ('pending', 2, 2120))
+        self.assertEqual(job['task']['continues'], [str(folder), str(successor)])
+
+    def test_a_producer_cut_off_after_it_left_work_goes_on_in_a_new_session_after_the_delay_of_a_failure(self):
+        # The turn failed, or the host was lost, and the host or the runner authorized the end as an interruption.
+        self.check_cut_off_continuation('interrupted')
+
+    def test_a_producer_whose_conversation_could_not_be_resumed_goes_on_in_a_new_session(self):
+        # The session neither decided to end nor could go on.
+        self.check_cut_off_continuation('resume_unavailable')
+
+    def test_a_producer_that_kill_session_ended_after_it_left_work_goes_to_a_peer(self):
+        # A cancellation is the operator's decision, so the work goes to a peer as it stands.
+        runner = self.runner()
+        sid, session, job = self.ended(runner, 'attempt')
+        folder = runner.session_dir(sid)
+        (folder / 'CANCEL').touch()
+        self.cut_off(folder)
+        runner.finish(sid, session)
+        self.assertEqual((session['status'], job['status']), ('ended', 'done'))
+        self.assertNotIn('continues', job['task'])
+        self.assertEqual(runner.state['jobs'][job['pipeline'] + ':peer']['task']['source'], str(folder))
 
     def test_default_pool_and_provider_fallback(self):
         runner = self.runner()

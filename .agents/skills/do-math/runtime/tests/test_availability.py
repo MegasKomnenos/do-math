@@ -11,6 +11,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).res
 from availability import opening_since, snapshot_token
 from check import check_session
 from coordination import updates
+from ending import authorize
 from knowledge import replay
 from runner import Runner, main
 from runtime_support import read_json, write_json
@@ -203,8 +204,17 @@ class AvailabilityTests(ScenarioCase):
                     session['exit_code'] = 1
                 elif kind == 'refused':
                     session['refusal'] = {'reason': 'usage_limit'}
+                cut = kind in ('interrupted', 'refused')
+                if cut:
+                    # What the host records of a turn that a failure or a refusal ended (ending.supervise).
+                    authorize(folder, {'maximum': 3, 'resumptions': 0, 'request': None}, 'runner', 'interrupted',
+                              'Execution ended by cancellation, failure or provider/model refusal.')
                 self.runner.finish(sid, session)
-                self.assertEqual(self.runner.state['pipelines'][job['pipeline']]['stage'], 'peer')
+                # The opt-out is not taken. The task of a session that was cut off goes on in a new session of
+                # its role, and the work of any other goes to a peer.
+                self.assertNotIn('disposition', session)
+                self.assertEqual(self.runner.state['pipelines'][job['pipeline']]['stage'], 'producing' if cut else 'peer')
+                self.assertEqual(job['task'].get('continues'), [str(folder)] if cut else None)
 
     def test_new_work_and_reopening_trigger_but_an_accepted_proof_does_not(self):
         self.occupied()

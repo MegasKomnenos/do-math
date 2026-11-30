@@ -2,21 +2,17 @@
 
 Run as `light_cli.py <scenario folder> <the options a light session's CLI is given>` it reads the system
 prompt from the file that --system-prompt-file names, finds in <scenario>/script.json what to do, and writes
-the stream that the Claude CLI writes in print mode. It is given its requests in one of two ways, as the CLI is:
-
-- With `--input-format stream-json` (light.run_turns) it reads its standard input line by line. Each line
-  that is a JSON user message, {"type": "user", "message": {"role": "user", "content": <text>}}, is a turn:
-  the stand-in answers it with one `result` event before it reads the next line, and it ends at the end of
-  its input. As the CLI does, the `result` event of a turn reports the use of the conversation so far
-  (`modelUsage` and `total_cost_usd` add up from turn to turn) and the time of that turn alone (`duration_ms`).
-- Otherwise (light.run, the blind test) it reads the whole of its standard input as one request, answers it
-  with one `result` event and ends.
+the stream that the Claude CLI writes in print mode. It is given its requests as the CLI of a light session is
+(light.run_turns), with `--input-format stream-json`: it reads its standard input line by line. Each line that
+is a JSON user message, {"type": "user", "message": {"role": "user", "content": <text>}}, is a turn: the
+stand-in answers it with one `result` event before it reads the next line, and it ends at the end of its
+input. As the CLI does, the `result` event of a turn reports the use of the conversation so far (`modelUsage`
+and `total_cost_usd` add up from turn to turn) and the time of that turn alone (`duration_ms`).
 
 script.json is a list of rules, tried in order for each request. A rule applies when the text of `system`,
-if it has one, occurs in the system prompt, and the text of `request`, if it has one, occurs in the request
-(with stream-json input, the text of the turn's message); with `times` it applies only to the first so many
-requests it matches, so that a later rule answers the next. The first rule that applies says what the
-request is given, by one of
+if it has one, occurs in the system prompt, and the text of `request`, if it has one, occurs in the request,
+the text of the turn's message; with `times` it applies only to the first so many requests it matches, so
+that a later rule answers the next. The first rule that applies says what the request is given, by one of
     "answer": <text>      the request is answered with this text as the final answer
     "refuse": <reason>    the provider or the model refuses: usage_limit, model_requires_usage_credits, model_refusal
     "exit": <code>        the CLI ends at once with this exit code and reports no result
@@ -25,11 +21,11 @@ request is given, by one of
 and it may carry "hold": <file name>: the request is recorded (below) and then waits, before the CLI writes
 anything for it, until that file is there under the scenario folder (up to a minute), so a test finds the
 record of a request that is being held. A rule with "deaf": <file name> instead is read once, when the CLI
-starts with stream-json input: where its `system` occurs in the system prompt, the CLI reads nothing of its
-input until that file is
-there (up to a minute), as a CLI that hangs before it reads, and then goes on as without the rule. A request that no rule applies to is answered with an empty list of hits. Without
-stream-json input the CLI ends after its one request, with exit code 1 after a refusal or an error; with it,
-the CLI goes on to the next line of its input, unless the rule was `exit`.
+starts: where its `system` occurs in the system prompt, the CLI reads nothing of its input until that file is
+there (up to a minute), as a CLI that hangs before it reads, and then goes on as without the rule. A request
+that no rule applies to is answered with an empty list of hits. After a request the CLI goes on to the next
+line of its input, unless the rule was `exit`, and at the end of its input it ends with the exit code of its
+last request: 1 after a refusal or an error, and otherwise 0.
 
 Each request leaves <scenario>/calls/<time>-<pid>-<turn>.json, named so that the records sort by the time at
 which they were written: the arguments, the working folder, the system prompt, the request, the rule that
@@ -134,7 +130,6 @@ def answer(scenario, argv, system, request, beside, number):
 
 def main(scenario, argv):
     sys.stdin.reconfigure(encoding='utf-8')
-    turns = '--input-format' in argv and argv[argv.index('--input-format') + 1] == 'stream-json'
     system = Path(argv[argv.index('--system-prompt-file') + 1]).read_text(encoding='utf-8')
     for name in ('calls', 'running'):
         (scenario / name).mkdir(exist_ok=True)
@@ -142,8 +137,6 @@ def main(scenario, argv):
     mark.touch()
     beside = len(list((scenario / 'running').iterdir()))
     try:
-        if not turns:
-            return answer(scenario, argv, system, sys.stdin.read(), beside, 1)[1]
         for rule in json.loads((scenario / 'script.json').read_text(encoding='utf-8')):
             if 'deaf' in rule and rule.get('system', '') in system:
                 deadline = time.time() + 60

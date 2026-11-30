@@ -1581,8 +1581,7 @@ class QuestionDispatchTests(QuestionCase):
     def test_an_exploration_that_reached_peer_without_a_question_is_not_choosing(self):
         runner = self.runner()
         sid, session, job, folder = self.ended_explorer(runner, None)
-        # An interrupted explorer with retained material goes to peer even though it took no question.
-        session['exit_code'] = 1
+        # An explorer that ended with retained material goes to peer even though it took no question.
         runner.finish(sid, session)
         self.assertEqual(runner.state['pipelines'][job['pipeline']]['stage'], 'peer')
         self.assertIsNone(runner.state['jobs'][job['pipeline'] + ':peer']['task']['question'])

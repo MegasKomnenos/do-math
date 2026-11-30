@@ -140,19 +140,35 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
               'your role chooses its own.', '',
               '```json', json.dumps({'task': shown}, ensure_ascii=False, indent=2), '```', '']
     if task.get('continues'):
-        # The job's last session handed the task over, or its conversation reached the limit of its window
-        # (Runner.hand_over). The session reads here what `continues` is and where the work stands.
-        report = Path(task['continues'][-1]) / ('output/report.md' if role in PRODUCERS else 'work/report.md')
-        parts += ['You continue a task on which earlier sessions of your role worked. Each of them ended because '
-                  'its conversation was nearly full while its work was not done. `continues` in the assignment '
-                  'above lists their session folders, oldest first. The state in which the last of them left the '
-                  f'work is in its report, {report}, as far as that session came to write it; start there, and '
-                  'search the canon for what it says comes next before you take that up. Of what the sessions of '
-                  'the task left, you read only the hand-over of the last of them; where `continues` lists more '
-                  'than one folder, your sub-agents check what the earlier sessions left against that hand-over '
-                  'before you take up work of your own. "Handing a task over to a new session" in '
-                  'context/reference/retained-work.md describes what you are given and read, how that check is '
-                  'made, why the canon comes first here as well, and what your own report is to hold.', '']
+        # The job's last session handed the task over, its conversation reached the limit of its window, or it
+        # was a producing session that was cut off after it left work (Runner.hand_over, Runner.finish). The
+        # session reads here what `continues` is and where the work stands. Of a session that was cut off it
+        # reads that it was, and not what cut it off, which changes nothing in its work. The authorization
+        # in end-check.json says which it was: the runner continues a cut-off session's task on these two bases.
+        last = Path(task['continues'][-1])
+        report = last / ('output/report.md' if role in PRODUCERS else 'work/report.md')
+        ended = read_json(last / 'end-check.json') if (last / 'end-check.json').is_file() else {}
+        cut = (ended.get('authorization') or {}).get('basis') in ('interrupted', 'resume_unavailable')
+        parts += ['You continue a task on which earlier sessions of your role worked. Each of them ended while its '
+                  'work was not done: its conversation was nearly full, or it was cut off before it could hand the '
+                  'task over. `continues` in the assignment above lists their session folders, oldest first. '
+                  + (f'The last of them was cut off. Its report, {report}, holds the work as it stood when that '
+                     'session last wrote it, which can be the report it took over from the session before it, '
+                     'unchanged, and what the session did after that is only in the files it wrote, as far as '
+                     'they hold it. Start from that report, and search the canon for what it says comes next '
+                     'before you take that up. Of what the sessions of the task left, you read only the '
+                     'hand-over of the last of them, which here is that report with its output/; your sub-agents '
+                     'check against it what the earlier sessions left and what the last one left in its work/, '
+                     'before you take up work of your own.' if cut else
+                     'The state in which the last of them left the work is in its report, '
+                     f'{report}, as far as that session came to write it; start there, and search the canon for '
+                     'what it says comes next before you take that up. Of what the sessions of the task left, you '
+                     'read only the hand-over of the last of them; where `continues` lists more than one folder, '
+                     'your sub-agents check what the earlier sessions left against that hand-over before you take '
+                     'up work of your own.')
+                  + ' "Handing a task over to a new session" in context/reference/retained-work.md describes what '
+                  'you are given and read, how that check is made, why the canon comes first here as well, and '
+                  'what your own report is to hold.', '']
     for name in documents:
         source = context / name
         body = source.read_text(encoding='utf-8-sig')

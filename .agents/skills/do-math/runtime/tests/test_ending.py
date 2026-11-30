@@ -440,7 +440,7 @@ class EndingTests(InstanceCase):
         # with an OSError; the next turn is told either, as in the test above. A KeyError comes from the program's
         # own code, and no file of a session causes it. The host ends with it and resumes nothing, and the runner
         # collects the session as one whose host was lost
-        # (test_host_loss_is_recorded_as_interruption_and_retained_work_reaches_peer).
+        # (test_host_loss_is_recorded_as_interruption_and_the_task_goes_on_in_a_new_session).
         _, _, directory = self.prepare(maximum=1)
         with patch('ending.no_research_outcome', side_effect=KeyError('sections')), \
                 patch('ending.worker_command', side_effect=self.command) as resume, self.assertRaises(KeyError):
@@ -810,7 +810,9 @@ class EndingTests(InstanceCase):
                 (directory / 'CANCEL').touch()
                 thread.join(10)
 
-    def test_host_loss_is_recorded_as_interruption_and_retained_work_reaches_peer(self):
+    def test_host_loss_is_recorded_as_interruption_and_the_task_goes_on_in_a_new_session(self):
+        # The loss of the host is no decision of the session, so its task goes on from its files in a new
+        # session of the role, and nothing goes to a peer.
         engine, sid, directory = self.prepare()
         write_json(directory / 'end-check.json', {'maximum': 3, 'resumptions': 0,
                    'status': 'running', 'request': None, 'authorization': None})
@@ -819,7 +821,9 @@ class EndingTests(InstanceCase):
         s.update(host=None, cli=None, exit_code=None)
         engine.finish(sid, s)
         self.assertEqual(s['end_check']['authorization']['basis'], 'interrupted')
-        self.assertEqual(engine.state['pipelines'][engine.state['jobs'][s['job']]['pipeline']]['stage'], 'peer')
+        job = engine.state['jobs'][s['job']]
+        self.assertEqual((s['status'], job['status'], job['task']['continues']), ('failed', 'pending', [str(directory)]))
+        self.assertEqual(engine.state['pipelines'][job['pipeline']]['stage'], 'producing')
 
     def told(self, role='attempt', config=None):
         """A session on Claude that receives messages, as the runner launches one, with the scripted CLI."""
@@ -876,8 +880,10 @@ class EndingTests(InstanceCase):
         row = board(self.instance, engine.state)[0]
         self.assertEqual((row['session'], row['elements']), (job['session'], ['Small.root']))
         self.assertEqual(read_json(successor / 'input.json')['task']['continues'], [str(directory)])
-        # The pack tells the new session where the report of the session before it is.
+        # The pack tells the new session where the report of the session before it is, a session that handed the
+        # task over and was not cut off.
         self.assertIn(str(directory / 'output/report.md'), (successor / 'pack.md').read_text(encoding='utf-8'))
+        self.assertNotIn('The last of them was cut off', (successor / 'pack.md').read_text(encoding='utf-8'))
         # The task is handed over a second time. It then lists both folders, oldest first, and the session
         # that follows is pointed at the report of the second session and not at that of the first.
         second = job['session']
