@@ -24,7 +24,7 @@ The peer turns this material into a candidate. It enters the cases of that last 
 
 State mathematical dependencies where the argument uses them. Identify an element of the canon by its Lean name and explain how you use it. A reference for motivation or history is different from a premise.
 
-Keep scratch work in `work/` and what the peer should treat as your results in `output/`, and link both from the report. Preserve corrected calculations and abandoned arguments when they explain what was learned. For a long computation, keep inputs, code, outputs and the actual execution result. For Lean, name the folder of your working copy, the files you added or changed, the builds you ran and what each returned. Do not label a compilation successful merely because a wait command returned.
+Keep scratch work in `work/` and what the peer should treat as your results in `output/`, and link both from the report. Preserve corrected calculations and abandoned arguments when they explain what was learned. For a long computation, keep inputs, code, outputs and the actual execution result. What you estimated before a computation and which other ways to its result you weighed stands in the report at the place where the report gives that computation, written before the computation started, as the common introduction asks under "Weighing a computation before you run it". On a task that has been handed over, it stands with the computation in your own file of the notebook, by the division that "Handing a task over to a new session" below describes. For Lean, name the folder of your working copy, the files you added or changed, the builds you ran and what each returned. Do not label a compilation successful merely because a wait command returned.
 
 ## Working Lean files
 

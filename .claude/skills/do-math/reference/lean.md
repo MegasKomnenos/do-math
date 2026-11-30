@@ -10,7 +10,7 @@ The imported library can be read as well as imported, and a session reads its so
 
 To check a file a session has written, Lean reads it from top to bottom, loads every module the file imports, elaborates each definition and theorem in turn, and reports errors, warnings and the output of commands such as `#print axioms`. This document calls that whole run of Lean over one file a compile, and the process that performs it a Lean process.
 
-A compile takes time, and with Mathlib it takes a lot of it. Most of that time is spent at the start, loading the imported modules: a file that imports all of Mathlib reads several gigabytes of compiled library from disk before it looks at the first theorem, and that alone has taken seven minutes when those files were not yet in the operating system's cache. Time, though, only delays a result: a slow compile does not harm anything else that is running.
+A compile takes time, and with Mathlib it takes a lot of it. Most of that time is spent at the start, loading the imported modules: a file that imports all of Mathlib reads several gigabytes of compiled library from disk before it looks at the first theorem, and that alone has taken seven minutes when those files were not yet in the operating system's cache. A slow compile, though, only comes later: it does not harm anything else that is running.
 
 Memory is different. A compile that takes more memory than the machine has left pushes the machine into swapping, or gets itself or some other process killed, and every session on the machine suffers. A Lean process uses memory in two ways.
 
@@ -22,7 +22,7 @@ Private memory is paid once per running compile, and it is the sum over all runn
 
 On Windows the result is that compiles mostly run one at a time, because with many sessions running little more memory is left free than one compile holds, and a compile costs a session the wait for its turn as well as its own running time; when many sessions compile at once, the wait is the longer part.
 
-Two things follow for a session. Lean cannot be kept loaded to answer quick questions, since a loaded process holds its gigabytes for as long as it lives; reading the canon therefore goes through the canon command, which starts no Lean process, as [The canon](canon.md) explains. And compiles are affordable when they are made at natural points of the work: what is short is the number of compiles that can run at once, not the total time available.
+Two things follow for a session. Lean cannot be kept loaded to answer quick questions, since a loaded process holds its gigabytes for as long as it lives; reading the canon therefore goes through the canon command, which starts no Lean process, as [The canon](canon.md) explains. And compiles are affordable when they are made at natural points of the work: what is short is the number of compiles that can run at once.
 
 ## The Lean broker
 
