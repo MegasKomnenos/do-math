@@ -181,8 +181,8 @@ class AvailabilityTests(ScenarioCase):
         self.assertEqual(len(self.runner.state['jobs']), 1)
 
     def test_claimed_or_interrupted_work_cannot_opt_out(self):
-        for kind in ('claimed', 'interrupted', 'refused', 'occupied_question', 'explorer_reports_availability',
-                     'other_disposition'):
+        for kind in ('claimed', 'interrupted', 'refused', 'failed_at_the_limit', 'refused_after_a_decision',
+                     'occupied_question', 'explorer_reports_availability', 'other_disposition'):
             with self.subTest(kind=kind):
                 explorer = kind in ('occupied_question', 'explorer_reports_availability')
                 sid, session, job = self.attempt('explore' if explorer else 'attempt')
@@ -200,15 +200,25 @@ class AvailabilityTests(ScenarioCase):
                 elif kind == 'other_disposition':
                     # Only no_research closes the pipeline; any other disposition leaves the research for peer.
                     write_json(folder / 'output/outcome.json', {'disposition': 'research_done'})
-                elif kind == 'interrupted':
+                elif kind in ('interrupted', 'failed_at_the_limit'):
                     session['exit_code'] = 1
-                elif kind == 'refused':
+                elif kind in ('refused', 'refused_after_a_decision'):
                     session['refusal'] = {'reason': 'usage_limit'}
                 cut = kind in ('interrupted', 'refused')
                 if cut:
                     # What the host records of a turn that a failure or a refusal ended (ending.supervise).
                     authorize(folder, {'maximum': 3, 'resumptions': 0, 'request': None}, 'runner', 'interrupted',
                               'Execution ended by cancellation, failure or provider/model refusal.')
+                elif kind == 'failed_at_the_limit':
+                    # The last turn ended at the output cap with no resumption left, and the host recorded the
+                    # limit and no interruption: the exit code alone keeps the opt-out from being taken.
+                    authorize(folder, {'maximum': 0, 'resumptions': 0, 'request': None}, 'runner', 'resumption_limit',
+                              'The configured maximum of end-reconsideration resumptions has been reached.')
+                elif kind == 'refused_after_a_decision':
+                    # The session had answered with a decision of its own before the provider refused a request,
+                    # and the host ended it on that decision: the refusal alone keeps the opt-out from being taken.
+                    authorize(folder, {'maximum': 3, 'resumptions': 0, 'request': None}, 'worker', 'task_completed',
+                              'The task is done.')
                 self.runner.finish(sid, session)
                 # The opt-out is not taken. The task of a session that was cut off goes on in a new session of
                 # its role, and the work of any other goes to a peer.

@@ -47,7 +47,7 @@ The default allowed axioms are `propext`, `Classical.choice` and `Quot.sound`. `
 
 ## Create, confirm, start and hand the run over
 
-[Operations](reference/operations.md) gives, under "Create and start", the commands that create the instance on a path that does not exist, submit any initial conditions, start the runner and confirm that it is alive, and what to tell the user before you end the operator conversation.
+[Operations](reference/operations.md) gives, under "Create and start", the commands that create the instance on a path that does not exist, submit any initial conditions, start the runner and confirm that it is alive, what a run does on the machine and draws from the user's accounts, which you tell the user before `start` because the permission for it is the user's to give, and what to tell the user before you end the operator conversation.
 
 [Operations](reference/operations.md) describes, under "Attempts that find no work", the attempts and explorers that end without peer or review because they found no work to take on, under "Session hosts and continuation turns" the resumptions of a session by its host, and under "Context, continuation and acceptance settings" the setting `max_end_resumptions`.
 

@@ -564,7 +564,7 @@ class Run:
             except ValueError as error:  # the library cannot be built as it stands: no module, a file outside the root
                 return [str(error)], None
         if not outcome['ok']:
-            return [f"{e['module']}: {e['status']}" + (f" ({e['reason']})" if e.get('reason') else '')
+            return [f"{e['module'] or 'build'}: {e['status']}" + (f" ({e['reason']})" if e.get('reason') else '')
                     + (f", exit code {e['exit_code']}" if e.get('exit_code') else '') + ('\n' + e['output'] if e['output'] else '')
                     for e in outcome['errors']], None
         if not extract:
@@ -618,6 +618,15 @@ class Run:
             return
         if self.solved.exists():
             raise Refusal(f'{self.solved} exists')
+        # The name, the address and the email of an author go to the title page of the paper, where the paper command
+        # writes them in ASCII and leaves a character for which it has no TeX command as it is (paper.tex_plain). The
+        # TeX command may fail on such a character, and the paper is written after the freeze, when the
+        # configuration of the run can no longer be changed. So a new run refuses it here, as the paper command
+        # refuses it in a title page file.
+        strange = paper.unwritable(self.config['authors'])
+        if strange:
+            raise Refusal('"authors": a "name", an "address" or an "email" has characters for which the paper command '
+                          'has no TeX command: ' + ', '.join(strange) + paper.UNWRITABLE)
         try:
             settings = validate(read_json(instance / 'settings.json'))
         except (OSError, ValueError) as error:

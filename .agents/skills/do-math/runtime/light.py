@@ -149,6 +149,10 @@ def error_said(event):
 WINDOW_TOKENS = 200_000
 CHARS_PER_TOKEN = 2.5
 TURN_POLL_SECONDS = 0.2
+# Seconds for which the CLI of a light session is waited for once its input has been closed, after its last
+# request was answered or a turn failed. A CLI ends by itself at the end of its input. One that has not ended
+# by then is ended here: what it answered stands, and the slot that its caller holds comes free (run_turns).
+END_SECONDS = 60
 
 
 def results(folder):
@@ -268,7 +272,7 @@ def run_turns(folder, system, requests, *, executable, model, effort, retry_seco
                     process.wait()
                 else:
                     try:
-                        exit_code = process.wait(timeout=60)
+                        exit_code = process.wait(timeout=END_SECONDS)
                     except subprocess.TimeoutExpired:
                         process.kill()
                         process.wait()

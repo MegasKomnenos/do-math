@@ -306,6 +306,19 @@ def with_review(text, review):
     return body if not review else body + '\n## ' + REVIEW_SECTION + '\n\n' + review.strip() + '\n'
 
 
+def beneath_sections(text):
+    """A text as it can stand inside a section of a sectioned file: each of its lines that begins with `## `
+    is made a heading one level deeper.
+
+    Outside a code block such a line opens a section (parse_sectioned), and the line `## Review` ends an
+    approach entry also inside one (split_review). An entry with a section it does not have is refused, and
+    a refused entry of the canon is left out wherever the entries are read (read_approaches). The runner
+    writes the entry of a proof that review declined from texts that sessions wrote for other places, the
+    description of the change, the written proof and review's reason (Runner.record_declined), so it passes
+    each of them through this."""
+    return re.sub(r'^## ', '### ', text, flags=re.MULTILINE)
+
+
 def read_question_account(canon, question):
     """Read the published account together with its review, including the publication stamp."""
     path = canon.questions / (question + '.md')

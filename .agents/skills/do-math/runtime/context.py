@@ -62,9 +62,9 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
     (context / 'reference').mkdir(parents=True)
     (context / 'roles').mkdir()
     # References are snapshots too: editing installed guidance does not change a
-    # running session's instructions when it follows a reference later. The guides written for the operator are
-    # not copied: no guide of a session names or links to them and no program reads a copy of them, and together
-    # with SKILL.md they were two fifths of what this folder held in every session.
+    # running session's instructions when it follows a reference later. The documents of OPERATOR_REFERENCES are
+    # not copied: no guide of a session names or links to them and no program reads a copy of them, so a copy
+    # would only add their size to every session folder.
     for source in (skill / 'reference').glob('*.md'):
         if source.name not in OPERATOR_REFERENCES:
             shutil.copyfile(source, context / 'reference' / source.name)
@@ -144,28 +144,81 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
         # was a producing session that was cut off after it left work (Runner.hand_over, Runner.finish). The
         # session reads here what `continues` is and where the work stands. Of a session that was cut off it
         # reads that it was, and not what cut it off, which changes nothing in its work. The authorization
-        # in end-check.json says which it was: the runner continues a cut-off session's task on these two bases.
-        last = Path(task['continues'][-1])
-        report = last / ('output/report.md' if role in PRODUCERS else 'work/report.md')
-        ended = read_json(last / 'end-check.json') if (last / 'end-check.json').is_file() else {}
-        cut = (ended.get('authorization') or {}).get('basis') in ('interrupted', 'resume_unavailable')
+        # in end-check.json says which it was. A task is continued on four bases, and only `handed_over` is a
+        # decision of the session. On the other three it was cut off: on `context_limit` its conversation
+        # reached the limit of its window before it had written a valid decision (ending.CONTEXT_LIMIT), and
+        # `interrupted` and `resume_unavailable` are the bases on which the runner continues the task of a
+        # producing session (Runner.finish). Such a session wrote no hand-over, so its report is as it last
+        # wrote it, or its folder holds none, and what it did after that is only in the files it wrote.
+        chain = [Path(folder) for folder in task['continues']]
+        place = 'output/report.md' if role in PRODUCERS else 'work/report.md'
+
+        def cut_off(folder):
+            ended = read_json(folder / 'end-check.json') if (folder / 'end-check.json').is_file() else {}
+            return (ended.get('authorization') or {}).get('basis') in ('context_limit', 'interrupted',
+                                                                       'resume_unavailable')
+
+        report = chain[-1] / place
+        # The sessions at the end of the list that were cut off, one directly after another. A session that
+        # continues a task has its sub-agents check what a session that was cut off before it left in its work/
+        # and in its conversation, and carries what they find into its own file. Where that session was cut off
+        # in its turn, nothing says that the check was made or carried over, so the paragraph names every
+        # session of that run and the session launched here has the check made of each of them.
+        cut = 0
+        while cut < len(chain) and cut_off(chain[-1 - cut]):
+            cut += 1
+        also = ('' if cut < 2 else
+                (' The session before it was cut off as well, so your sub-agents check in the same way what '
+                 'that session left' if cut == 2 else
+                 f' The {cut - 1} sessions before it were cut off as well, one directly after another, so your '
+                 'sub-agents check in the same way what each of them left')
+                + ' in its work/ and in the record of its conversation.')
+        # The last report of the task. A session that continues a task carries the report of the session before
+        # it over in its first minutes, and one that was cut off before that left none in its folder. The report
+        # to start from is then that of the last earlier folder that holds one, which a search of the canon
+        # reads for the same task (search.unpublished_work). Where no folder holds one, the paragraph says that
+        # no file stands at the path, where it would otherwise name a missing file as the place to start.
+        held = next((folder / place for folder in reversed(chain) if (folder / place).is_file()), None)
+        if not cut:
+            stands = ('The state in which the last of them left the work is in its report, '
+                      f'{report}, as far as that session came to write it; start there, and search the canon for '
+                      'what it says comes next before you take that up. Of what the sessions of the task left, you '
+                      'read only the hand-over of the last of them; where `continues` lists more than one folder, '
+                      'your sub-agents check what the earlier sessions left against that hand-over before you take '
+                      'up work of your own.')
+        elif held == report:
+            stands = (f'The last of them was cut off. Its report, {report}, holds the work as it stood when that '
+                      'session last wrote it, which can be the report it took over from the session before it, '
+                      'unchanged. What the session did after that is in the files it wrote, as far as they hold '
+                      'it, and beyond them only in the record of its conversation, conversation.md in its folder. '
+                      'Start from that report, and search the canon for what it says comes next '
+                      'before you take that up. Of what the sessions of the task left, you read only the '
+                      'hand-over of the last of them, which here is that report with its output/; your sub-agents '
+                      'check against it what the earlier sessions left and what the last one left in its work/ '
+                      'and in that record, before you take up work of your own.' + also)
+        elif held is not None:
+            stands = ('The last of them was cut off before its folder held a report, so no file stands at '
+                      f'{report}, and what that session did is in the files it wrote, as far as they hold it, '
+                      'and beyond them only in the record of its conversation, conversation.md in its folder. '
+                      f'The last report of the task is {held}, which an earlier session left. Start from that '
+                      'report, and search the canon for what it says comes next before you take that up. Of what '
+                      'the sessions of the task left, you read only that report with the output/ of its folder, '
+                      'which is the hand-over here; your sub-agents check against it what the sessions before '
+                      'that one left and what the last one left in its work/ and in that record, before you take '
+                      'up work of your own.' + also)
+        else:
+            stands = ('The last of them was cut off before its folder held a report, so no file stands at '
+                      f'{report}, and what that session did is in the files it wrote, as far as they hold it, '
+                      'and beyond them only in the record of its conversation, conversation.md in its folder. '
+                      'Of what the sessions of the task left, you read only the hand-over of the last of '
+                      'them, which here is no more than what its output/ holds; your sub-agents check against it '
+                      'what the earlier sessions left and what the last one left in its work/ and in that record, '
+                      'before you take up work of your own, and what they bring you shows where the task stands. '
+                      'Search the canon for what it shows comes next before you take that up.' + also)
         parts += ['You continue a task on which earlier sessions of your role worked. Each of them ended while its '
                   'work was not done: its conversation was nearly full, or it was cut off before it could hand the '
                   'task over. `continues` in the assignment above lists their session folders, oldest first. '
-                  + (f'The last of them was cut off. Its report, {report}, holds the work as it stood when that '
-                     'session last wrote it, which can be the report it took over from the session before it, '
-                     'unchanged, and what the session did after that is only in the files it wrote, as far as '
-                     'they hold it. Start from that report, and search the canon for what it says comes next '
-                     'before you take that up. Of what the sessions of the task left, you read only the '
-                     'hand-over of the last of them, which here is that report with its output/; your sub-agents '
-                     'check against it what the earlier sessions left and what the last one left in its work/, '
-                     'before you take up work of your own.' if cut else
-                     'The state in which the last of them left the work is in its report, '
-                     f'{report}, as far as that session came to write it; start there, and search the canon for '
-                     'what it says comes next before you take that up. Of what the sessions of the task left, you '
-                     'read only the hand-over of the last of them; where `continues` lists more than one folder, '
-                     'your sub-agents check what the earlier sessions left against that hand-over before you take '
-                     'up work of your own.')
+                  + stands
                   + ' "Handing a task over to a new session" in context/reference/retained-work.md describes what '
                   'you are given and read, how that check is made, why the canon comes first here as well, and '
                   'what your own report is to hold.', '']

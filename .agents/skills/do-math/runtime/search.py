@@ -93,15 +93,14 @@ PART_FILL = 0.8
 # characters a token, 20,000 characters are 8,000 tokens. How many questions one light session answers, each
 # in a turn of its own, follows from the room its window has left and not from this number (light.run_turns).
 REQUEST_CHARS = 20_000
-# Light sessions for one part before the part counts as not read: a CLI that died, a session that a
-# safeguard stopped and an answer that is not in the form asked for are each tried once more.
+# Turns in which one text is asked about a part before it counts as not read there (read_turns): a question
+# of a search, or the purposes of one level of a blind test. A text whose turn ended in an error, as when the
+# CLI died, or at a safeguard of the model, or gave no answer in the form asked for, is asked once more, in a
+# further light session. A part that several questions wait for can so take more light sessions than this.
 LIGHT_TRIES = 2
 WAIT_POLL_SECONDS = 0.2
 # How often a command that waits for a search looks whether the shell that gave it is still there (listener).
 LISTENING_SECONDS = 2.0
-# Whether a part whose text is the same for several searches at work is read once for all their questions
-# (read_joint). False reads the parts of each search by themselves.
-JOINT = True
 # How often a search that waits for another's reading of a part looks again whether that reading has ended.
 JOINT_POLL_SECONDS = 0.5
 # For so long the process that does the work asks for its lock. A command that looks whether the work is
@@ -581,12 +580,14 @@ def unpublished_work(instance, state=None, own=None):
         attributes = {'session': sid, 'role': pipeline['role'], 'stage': stage}
         report = instance / 'sessions' / sid / 'output' / 'report.md'
         if stage == 'producing' and not report.is_file():
-            # A session that continues a handed-over task starts with an empty output/ and carries the report of
-            # the session before it over in its first minutes; until then that earlier report holds the work.
+            # A session that continues a task starts with an empty output/ and carries the report of the session
+            # before it over in its first minutes; until then the latest report of the task holds the work. That is
+            # the report of the last earlier session that has one: a session that was cut off before it carried
+            # the report over stands in `continues` as well and left none (Runner.finish).
             job = state['jobs'].get((state['sessions'].get(sid) or {}).get('job')) or {}
             earlier = (job.get('task') or {}).get('continues') or []
-            if earlier:
-                report = Path(earlier[-1]) / 'output' / 'report.md'
+            reports = (Path(folder) / 'output' / 'report.md' for folder in reversed(earlier))
+            report = next((path for path in reports if path.is_file()), report)
         entry = sessions[sid] = {'role': pipeline['role'], 'stage': stage, 'report': None, 'candidate': None}
         if report.is_file():
             entry['report'] = str(report)
@@ -750,9 +751,8 @@ def hits_of(kind):
     those that state what was asked only on the light session's word.
 
     A light session is asked one request in each turn (read_joint), so every row answers that request,
-    whatever number it carries and also without one, as the answer of a light session given the instructions
-    of an earlier installation is. Each row has `question` 1, and read_joint gives it the number that its
-    question has in its own search."""
+    whatever number it carries and also without one. Each row has `question` 1, and read_joint gives it the
+    number that its question has in its own search."""
     key, name = ('unpublished', 'session') if kind == 'unpublished' else ('hits', 'name')
 
     def parse(text):
@@ -1007,9 +1007,7 @@ def read_search_parts(folder, corpus, request):
     of its reading and reads it for every search that waits for it then (read_joint); when another process is
     reading it, the thread waits for that reading to end, and finds its outcome written when its question was
     among those read, or reads the part itself. The system frees the lock of a process that ends or dies, and
-    the file of its question stays, so a reading that is cut off is made by the next one.
-
-    With JOINT false no other search joins a reading of this search's parts."""
+    the file of its question stays, so a reading that is cut off is made by the next one."""
     home = folder.parent
     parts = corpus['parts']
     questions = questions_of(request)
@@ -1019,14 +1017,7 @@ def read_search_parts(folder, corpus, request):
     refused = {}
     for number in todo:
         (bases[number] / 'outcome.json').unlink(missing_ok=True)  # a failed outcome of an earlier run
-        # A part cut by the program of an earlier installation carries no identity, and its text asks for no
-        # number of a request: it is read for this search alone.
-        sha = parts[number].get('sha') or part_sha((bases[number] / 'system.txt').read_text(encoding='utf-8')
-                                                   + '\n' + folder.name, request)
-        if not JOINT:
-            sha = part_sha(sha + '\n' + folder.name, request)
-        parts[number]['sha'] = sha
-        entry = joint_entry(home, sha, bases[number])
+        entry = joint_entry(home, parts[number]['sha'], bases[number])
         entry.parent.mkdir(parents=True, exist_ok=True)
         write_json(entry, {'folder': str(folder), 'part': number + 1, 'questions': questions, 'key': folder.name})
 
@@ -1510,6 +1501,11 @@ def search_work(folder, request):
             for number, (part, text) in enumerate(zip(corpus['parts'], texts), 1):
                 base = folder / 'parts' / f'{number:02d}'
                 base.mkdir(parents=True, exist_ok=True)
+                # A part that is cut now has not been read. `cleanup` removes the list of the parts of a finished
+                # search before the parts (cleanup.sweep); cut short there, or refused a file, it leaves the outcomes
+                # of the earlier cut under these numbers, and the unpublished work has changed since, so the part
+                # that now has a number can hold another text than the one its outcome was given for.
+                (base / 'outcome.json').unlink(missing_ok=True)
                 whole = (READER + GIVEN[part['kind']] + REQUEST_SAID + ASKED[part['kind']]
                          + '\nBEGIN PART\n' + text + '\nEND PART\n')
                 part['sha'] = part_sha(whole, request)
@@ -1760,7 +1756,10 @@ def search_folder(home, request_key, published):
     `<key>-r<n>`, with `-<k>` added where that name was taken by an earlier search of the same request at the
     same number. Each search therefore has a key of its own in the ledger (runner.search_usage counts the
     searches by their keys)."""
-    found = [path for path in home.glob(request_key + '-r*') if path.is_dir()]
+    # A folder without a request.json is no search: `cleanup` has emptied it and left its answer (cleanup.sweep),
+    # or its command was ended before it wrote the request. An emptied folder has the time of its emptying, so
+    # taken for the latest it would stand before a search of the same request that began earlier and is at work.
+    found = [path for path in home.glob(request_key + '-r*') if (path / 'request.json').is_file()]
     if found:
         latest = max(found, key=made_at)
         if (working(latest) or began_at(latest) == published
@@ -1865,8 +1864,8 @@ def taken(folder):
 
 def notice(result, entry, answer, asked=None):
     """The text of the message that tells a session that its search has ended. `asked` is the search's
-    request.json: the request files it names may hold other questions by now. Every direct hit is named, for
-    each question of the search."""
+    request.json: the request files it names may hold other questions by now. For each question of the search
+    the hits of every section are counted, and every direct hit in the canon and in unpublished work is named."""
     asked = asked or {}
     files = asked.get('files') or [entry['file']]
     lines = ['A search of the canon that was given from your session folder has ended. This message only tells you '
@@ -2249,8 +2248,8 @@ def submit(folder, request, listening=None):
     command with the same request is given it, and nothing is read again. A result that is not complete, one
     in which a part was not read or the work ended in an error, is given once, to the command that finds it
     first; the next command starts the work again, and the process reads only what was not read
-    (read_parts). So a part that the provider refused is not lost to the same request for good, and each
-    command still costs at most one try of it."""
+    (read_search_parts, read_parts). So a part that the provider refused is not lost to the same request for
+    good, and each command still costs at most one try of it."""
     folder.mkdir(parents=True, exist_ok=True)
     result, delivered = folder / 'result.json', folder / 'delivered'
 

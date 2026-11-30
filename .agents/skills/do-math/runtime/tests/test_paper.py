@@ -997,18 +997,20 @@ class TypesettingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
             text = ('\\documentclass{amsart}\n\\begin{document}\n\\[ a = b \\] % tight\n\\[ c = d \\] % wide\n'
-                    'A sentence. % nearly\n\\end{document}\n')
+                    'A sentence. % nearly\n\\[ e = f \\] % squeezed\n\\end{document}\n')
             (folder / 'paper.tex').write_text(text, encoding='utf-8', newline='\n')
             recipe = paper.tex_recipe(TEX)
             self.assertEqual(paper.typeset(folder, recipe), [])
-            # The display that the manuscript's own log reports is left to wide_lines; the other one is found here.
+            # The display that wide_lines reports from the manuscript's own log is left to it. The other two are found
+            # here: one that this log does not report, and one that it reports as wider by less than wide_lines counts.
             self.assertEqual(paper.wide_lines(folder / 'paper.log'),
                              ['paper.tex, line 4: TeX set a line 69pt wider than the text block'])
             made = (folder / 'paper.pdf').read_bytes()
             found = paper.tight_displays(folder, recipe)
-            self.assertEqual(len(found), 1)
-            self.assertRegex(found[0], r'^paper\.tex, line 3: the displayed formula that ends here is 12pt wider than '
-                                       r'the room it has on its line')
+            self.assertEqual([entry.split(':')[0] for entry in found], ['paper.tex, line 3', 'paper.tex, line 6'])
+            for entry in found:
+                self.assertRegex(entry, r'^paper\.tex, line \d: the displayed formula that ends here is 12pt wider than '
+                                        r'the room it has on its line')
             # What is measured is the manuscript with lines added in front of \begin{document}, on its own line, so
             # that a line of the one is the same line of the other; the PDF of the manuscript is not touched.
             measured = (folder / 'displays' / 'paper.tex').read_text(encoding='utf-8')
@@ -3648,6 +3650,26 @@ class TitlePageTests(unittest.TestCase):
         with self.assertRaisesRegex(paper.Stop, 'cannot be read as JSON'):
             paper.read_title_page(page)
 
+    def test_a_letter_outside_ascii_becomes_its_tex_command_and_a_character_without_one_is_named(self):
+        # A Latin letter with one accent becomes the accent command with the letter, also where the text gives the
+        # accent as a character of its own, and a letter that TeX has a command for becomes that command; an i
+        # under an accent loses its dot.
+        for text, written in (('Paul Erd\u0151s', r'Paul Erd\H{o}s'),
+                              ('Universit\u00e9 de Gen\u00e8ve', r"Universit\'{e} de Gen\`{e}ve"),
+                              ('Ji\u0159\u00ed', r"Ji\v{r}\'{\i}"), ('\u0141\u00f3d\u017a', r"{\L}\'{o}d\'{z}"),
+                              ('Fran\u00e7ois, Stra\u00dfe & Co', r'Fran\c{c}ois, Stra{\ss}e \& Co'),
+                              ('Cafe\u0301', r"Caf\'{e}")):
+            self.assertEqual(paper.tex_plain(text), written)
+        self.assertIn('\\author{Paul Erd\\H{o}s}\n', paper.assemble(PLAN, PARTS, [{'name': 'Paul Erd\u0151s'}])[0])
+        # The script has no command for a letter of another script or for a letter with an ogonek. Such a character
+        # stays as it is in the text, and it is named, once, among those of the name, the address and the email.
+        authors = [{'name': '\uae40\ucca0\uc218'},
+                   {'name': 'Stanis\u0142aw \u015awi\u0105tek', 'address': 'Krak\u00f3w, \uae40', 'orcid': '\uc774'}]
+        self.assertEqual(paper.unwritable(authors),
+                         ['\u0105 (U+0105)', '\uae40 (U+AE40)', '\uc218 (U+C218)', '\ucca0 (U+CCA0)'])
+        self.assertEqual(paper.unwritable([{'name': 'Stanis\u0142aw', 'address': 'Krak\u00f3w'}]), [])
+        self.assertEqual(paper.tex_plain('\u015awi\u0105tek'), "\\'{S}wi\u0105tek")
+
     def test_the_classification_and_the_key_words_stand_before_the_abstract_when_they_are_given(self):
         folder = Path(tempfile.mkdtemp(prefix='do-math-title-'))
         self.addCleanup(shutil.rmtree, folder, True)
@@ -4253,6 +4275,15 @@ class FromDraftTests(PaperCase):
         self.assertEqual(code, 1)
         self.assertIn(f'the title page {page} holds {{"authors": [...]}}', said)
         self.assertFalse(self.out.exists())
+        # A title page with a character for which the script has no TeX command is refused as well, with the character
+        # named, whether a run is begun with it or a finished manuscript is typeset with it.
+        write_json(page, {'authors': [{'name': '\uae40\ucca0\uc218'}]})
+        for arguments in (['--title-page', str(page), '--tex', *TEX],
+                          ['--typeset-only', '--title-page', str(page), '--tex', *TEX]):
+            code, said = self.said(arguments)
+            self.assertEqual(code, 1)
+            self.assertIn('\uae40 (U+AE40)', said)
+            self.assertFalse(self.out.exists())
         code, said = self.said(['--title-page', str(page), '--open-findings'])
         self.assertEqual(code, 1)
         self.assertIn('--open-findings keeps the author line that the folder holds', said)
@@ -4872,13 +4903,19 @@ class CoverageTests(PaperCase):
         # The first session for the introduction names an entry and an element that do not exist.
         script['cover:intro'] = [{'output/coverage.json': json.dumps([{**UNCOVERED, 'entry': 9, 'nearest': 'Small.nothing'}])},
                                  {'output/coverage.json': '[]'}]
+        # The first session for the section `tools` gives the sentence it reports in other words than the text has.
+        script['cover:tools'].insert(0, {'output/coverage.json': json.dumps([{**UNCOVERED, 'quote': 'The bound $S_n \\ge n$ is sharp.'}])})
         self.assertEqual(self.run_paper(script), 0)
-        self.assertEqual(self.kinds(7), [*COMPARED, ('cover', 'intro'), ('cover', 'intro'), ('cover', 'tools'),
+        self.assertEqual(self.kinds(7), [*COMPARED, ('cover', 'intro'), ('cover', 'intro'), ('cover', 'tools'), ('cover', 'tools'),
                                          ('repair', 'narrow-coverage-tools'), ('changes', None), ('cover', 'tools'), *PLACED])
         # The session of a section has the running text of the section as a list, the records in full of the
         # section's elements and every other element by what it says, and the manuscript.
-        again, covering = self.calls('cover')[1:3]
+        again, covering, requoted = self.calls('cover')[1:4]
         self.assertIn('"nearest", the name of an element as elements.md gives it', again['prompt'])
+        # A reported passage is later found in the manuscript by the words quoted for it, so a report whose quotation
+        # the text does not have word for word goes back, with the entry it names.
+        self.assertIn('"quote" is copied exactly from the text of its entry', requoted['prompt'])
+        self.assertIn('it is not in the entries 2', requoted['prompt'])
         self.assertEqual(covering['given'], sorted(['paper-method.md', 'paper.tex', 'prompt.txt', 'records.md', 'session.json',
                                                     'text.json', 'elements.md'] + RECORD_FILES[3:]))
         # Of the method it has what every session has that is given the method as a file.

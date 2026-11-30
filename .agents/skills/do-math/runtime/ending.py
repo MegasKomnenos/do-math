@@ -17,8 +17,9 @@ from retention import context_limit, conversation_identity, events, model_blocke
 from runtime_support import (alive, file_stamp, popen_options, process_identity, read_json, replace_file,
                              terminate_process, write_json, write_text)
 
-# A review and an organizer end with their output, an assessment or an organization, and write no end
-# decision. When a turn of theirs ends and that output does not pass the transport check, the host
+# A review and an organizer end with their output, an assessment or an organization, and write an end
+# decision only to hand their task over (CONTEXT_MESSAGE). When a turn of theirs ends without such a
+# decision and that output does not pass the transport check, the host
 # resumes the same conversation with what the check found, instead of leaving the whole assignment to a
 # new session: the turn of a reviewer can end while the sub-reviewers it delegated to are still at work.
 OUTPUT_ROLES = ('review', 'organizer')
@@ -375,26 +376,43 @@ def supervise(session, launch):
         limit = output_limit(folder, policy['provider']) if failed else None
         if failed and limit is None and receives_messages(session) and context_limit(folder, policy['provider']):
             # The conversation is full. With compaction off the CLI shortens nothing, so no further turn of
-            # this conversation can do anything. A producing session or a peer may have written its decision
-            # before the request that was refused, and the decision is then its answer all the same: the
-            # refused request took nothing from its files. A review and an organizer end on a decision only
-            # where it hands the task over, which is what follows here in any case. Without a valid decision
-            # the files are as the session left them, and the runner starts a new session of the role from
-            # them. A session that is sent no message has its compaction and does not end in this way; for it
-            # the turn failed as any other.
+            # this conversation can do anything. The session may have written its decision before the request
+            # that was refused, and the decision is then its answer all the same, read as at the end of a turn
+            # below: the refused request took nothing from its files. A review and an organizer end on a
+            # decision only where it hands the task over. Their task goes on in a new session with or without
+            # one, but the pack of that session tells a hand-over from a cut-off by the basis written here
+            # (context.assemble), and has the work/ and the conversation of a session that was cut off checked.
+            # Without a valid decision the files are as the session left them, and the runner starts a new
+            # session of the role from them. A session that is sent no message has its compaction and does not
+            # end in this way; for it the turn failed as any other.
             decision = None
-            if state['request'] is not None and policy['role'] not in OUTPUT_ROLES:
+            output_role = policy['role'] in OUTPUT_ROLES
+            if state['request'] is not None and (not output_role or 'context' in state['request']):
                 decision, problem = end_decision(submitted, state['request'])
                 write_json(folder / 'decision-check.json', {'decision': decision, 'error': problem})
-            if decision is not None:
+            if decision is not None and (not output_role or decision['basis'] == HANDED_OVER):
                 authorize(session, state, 'worker', decision['basis'], decision['explanation'])
             else:
                 authorize(session, state, 'runner', CONTEXT_LIMIT,
                           'The conversation reached the limit of its context window; the CLI refused its next request.')
             return result
         if cancelled or signal or (result['exit_code'] != 0 and limit is None):
-            authorize(session, state, 'runner', 'interrupted',
-                      'Execution ended by cancellation, failure or provider/model refusal.')
+            # A turn can fail, or its provider or model refuse a request, after the session has answered the
+            # request of the turn: the decision is written, and the request for what the session says after it
+            # fails. That request took nothing from the session's files, so the decision is its answer all the
+            # same, read as at the end of a turn below and as at the limit of the window above. Without such an
+            # answer the session ended without a decision of its own, which is an interruption (Runner.finish);
+            # so is the operator's cancellation, whatever the session wrote.
+            decision = None
+            output_role = policy['role'] in OUTPUT_ROLES
+            if not cancelled and state['request'] is not None and (not output_role or 'context' in state['request']):
+                decision, problem = end_decision(submitted, state['request'])
+                write_json(folder / 'decision-check.json', {'decision': decision, 'error': problem})
+            if decision is not None and (not output_role or decision['basis'] == HANDED_OVER):
+                authorize(session, state, 'worker', decision['basis'], decision['explanation'])
+            else:
+                authorize(session, state, 'runner', 'interrupted',
+                          'Execution ended by cancellation, failure or provider/model refusal.')
             return result
         output_role = policy['role'] in OUTPUT_ROLES
         rejected = None

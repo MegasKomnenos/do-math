@@ -12,13 +12,14 @@ import traceback
 import uuid
 
 from canon import (EXTRACT_MODULE, EXTRACTION, Canon, CanonError, apply_lean, apply_rearrangement, apply_written,
-                   build_outcome, candidate_records, check_applied, check_definition_modules, check_written_bases,
-                   copy_tree, declaration_text, definition_modules, drop_modules,
+                   beneath_sections, build_outcome, candidate_records, check_applied, check_definition_modules,
+                   check_written_bases, copy_tree, declaration_text, definition_modules, drop_modules,
                    empty_index, history_entry, library_modules, load_change, module_file, name_path, parse_record,
                    read_approaches, read_index,
                    read_record, record_file, remove_derived, required_pairs, retire_approaches, sha256_text, start_build,
                    statement_differences, sync_tree, update_index, wait_build, with_importers)
-from check import CANDIDATE_CHANGED, IDENTIFIER, PREPARED, check_session, regular_tree, taken_question_ids, tree_hashes
+from check import (CANDIDATE_CHANGED, IDENTIFIER, PREPARED, check_session, regular_tree, retirement_check, stays_settled,
+                   taken_question_ids, tree_hashes, unaccepted)
 import cleanup
 from cli_adapter import provider_for_model
 from launch import open_messages, receives_messages, send_message, worker_command
@@ -28,7 +29,7 @@ from coordination import (ACTIVE_STATUSES, board, claims_lock, lease_table, ques
 from availability import (availability_view, no_research_outcome, opening_since,
                           reported_availability)
 from knowledge import (ROOT_QUESTION, canonical_question, carry_events, formalizable, instance_metadata,
-                       record_summary, refuting_proofs, render, replay, root_settlement, root_solved)
+                       record_summary, refuting_proofs, render, replay, replay_stamp, root_settlement, root_solved)
 from retention import capture, model_blocked, refusal, usage
 from ending import CONTEXT_LIMIT, HANDED_OVER, authorize, turn_directory
 from runtime_support import (EmergencyMemory, InstanceLock, alive, append_lines, archive_raw, archive_subagents,
@@ -135,7 +136,7 @@ def initialize(instance, root_file, canon_folder, root_declaration, settings_fil
     root's objects and state the root, records/ with a record for every declaration in them, and
     optionally bibliography.bib. The library is compiled here, through the instance's own broker, and
     its structural index extracted; an instance whose root does not compile is not created."""
-    from lean_broker import Paths, broker_alive
+    from lean_broker import Paths, broker_alive, started_brokers, terminate_tree
     instance = Path(instance).resolve()
     root = Path(root_file).read_bytes()
     if not root.decode('utf-8-sig').strip():
@@ -193,20 +194,28 @@ def initialize(instance, root_file, canon_folder, root_declaration, settings_fil
         outcome = wait_build(instance, build)
         if not outcome['ok']:
             raise ValueError('the canon does not compile: ' + '; '.join(
-                f"{e['module']}: {e['status']} {e.get('reason') or ''} {e['output']}" for e in outcome['errors']))
+                f"{e['module'] or 'build'}: {e['status']} {e.get('reason') or ''} {e['output']}" for e in outcome['errors']))
         index = update_index(empty_index(), outcome['rows'], outcome['pairs'], stage, 0)
         checked = check_applied(empty_index(), index, {'replace': [], 'retire': []}, records, lambda name: False,
                                 config['lean']['allowed_axioms'])
     finally:
         # No session exists yet; the runner starts the broker it needs when it runs. The broker is gone
         # before this command returns or refuses, so that a refused instance's folder can be removed at once:
-        # a process that is still ending keeps its log file open.
-        info = broker_alive(paths)
+        # a process that is still ending keeps its log file open. A broker writes its receipt some seconds
+        # after it was started, and the build above refuses when none is alive at the end of its wait
+        # (lean_broker.ensure_broker): the broker it started has no receipt then. So the brokers that this
+        # command started are ended as well, as the finalize command ends its own (lean_broker.started_brokers,
+        # finalize.Run.stop_broker), each with the processes it started: on Windows a virtual environment's
+        # python.exe is a redirector, and the broker is its child process.
+        info, started = broker_alive(paths), started_brokers(paths)
         if info:
             terminate_process(info['process'])
-            deadline = time.monotonic() + 30
-            while alive(info['process']) and time.monotonic() < deadline:
-                time.sleep(0.1)
+        for process in started:
+            terminate_tree(process.pid)
+        deadline = time.monotonic() + 30
+        while ((info and alive(info['process'])) or any(process.poll() is None for process in started)) \
+                and time.monotonic() < deadline:
+            time.sleep(0.1)
     entry = index['entries'].get(root_declaration)
     if entry is None or entry['kind'] != 'theorem' or not entry['prop']:
         checked['errors'].append(f'the root declaration {root_declaration} is not a theorem of the canon')
@@ -252,11 +261,33 @@ class Runner:
         self.broker_attempt = 0
         self.build_seen = None  # the build of a publication whose record this runner has read (advance_build)
         self.reserve = None
+        self.stamp_research()
         self.model = replay(self.instance)
         self.last_board = None
         self.settings_stamp = None
         self.archiver = None
         self.archive_due = False
+
+    def stamp_research(self):
+        """Note, before a reading of the research begins, the value by which it is told later whether anything
+        that a replay reads has changed since (knowledge.replay_stamp).
+
+        The runner notes it before each of its readings. For as long as a value taken later equals it, the
+        model that the reading gave is the one a replay would return (held_research). Where the value cannot
+        be taken it is None, which no value taken later equals."""
+        try:
+            self.read_at = replay_stamp(self.instance)
+        except OSError:
+            self.read_at = None
+
+    def held_research(self):
+        """The model this runner holds, where it is still what a replay would return. None otherwise: where
+        something that a replay reads has changed since the reading of that model began (stamp_research), or
+        where that cannot be told."""
+        try:
+            return self.model if replay_stamp(self.instance) == self.read_at else None
+        except OSError:
+            return None
 
     def save(self):
         # Without indentation (write_json_compact): the state holds every session the instance has had, so in
@@ -299,17 +330,24 @@ class Runner:
         A safeguard of the AI system that stopped a session of the job (retention.refusal, the reason
         `model_refusal`) can stop the same task again on the same model, and each stop lengthens the block on
         that model, which holds back every other job that would use it. The models on which a safeguard
-        stopped a session of the job are therefore passed over for its next session, and the first available
-        model among the rest of the list is taken; while those are all blocked, the job waits. Where a
-        safeguard has stopped a session of the job on every model of the list, none is left to pass over,
-        and the first available model is taken. A job keeps its key through the sessions that hand its task
-        on and through its retries (hand_over, retry), so its sessions are the ones whose `job` names it."""
+        stopped a session of the job are therefore passed over for its next session while another model of
+        the list can be launched: the first available model among the rest of the list is taken. Where none
+        of the rest can be launched, because each of them is blocked or because a safeguard has stopped a
+        session of the job on every model of the list, the first available model among those passed over is
+        taken, and the job waits only while every model of the list is blocked. The block that such a stop
+        sets on a model lasts retry_max_seconds at most (finish, backoff), where the block of a provider
+        after a usage limit lasts until its reset: a job that waited for the rest of the list alone would
+        hold the sections or the question of its task until then. The price is that the task can be
+        stopped on that model again. A job keeps its key through the sessions that hand its task on and
+        through its retries (hand_over, retry), so its sessions are the ones whose `job` names it."""
         now = time.time()
         listed = self.settings['roles'].get(role, self.settings['models'])
         stopped = {s['model'] for s in self.state['sessions'].values()
                    if s.get('job') == job['id'] and (s.get('refusal') or {}).get('reason') == 'model_refusal'
                    } if job else set()
-        for item in [item for item in listed if item['model'] not in stopped] or listed:
+        # The models the job does not pass over come first. Within each of the two groups the order is that of
+        # the list: sorted keeps the order of items whose keys are equal.
+        for item in sorted(listed, key=lambda item: item['model'] in stopped):
             if not model_blocked(self.state['blocks'], provider_for_model(item['model']), item['model'], now):
                 return item
         return None
@@ -499,10 +537,13 @@ class Runner:
 
         The task of a producing session that was cut off after it left work, without a decision of its own and
         without the operator's cancellation, goes on in the same way (finish). `reason` says what cut it off,
-        and that is a failure: the job is retried as after any other (retry), so it waits, its count of retries
-        rises and the wait doubles while its sessions go on being cut off, and `availability` is that of retry.
-        A task that is cut off again and again therefore does not launch one session after another without a
-        wait. Only the folder in `continues` differs from a retry, and it is added before the state is saved."""
+        and that is a failure: the job is retried as after any other (retry), its count of retries rises, and
+        `availability` is that of retry, which finish gives where a refusal cut the session off. After a
+        refusal the job is free again within a second, and the block that the refusal set on its provider or
+        its model decides when and on which model the next session is launched (selection). After any other
+        cut-off the job waits the delay of a failure, which doubles while its sessions go on being cut off,
+        so such a task does not launch one session after another without a wait. Only the folder in
+        `continues` differs from a retry, and it is added before the state is saved."""
         earlier = job['task'].setdefault('continues', [])
         path = str(self.session_dir(session['id']))
         if path not in earlier:
@@ -517,6 +558,10 @@ class Runner:
                 previous.append(session['id'])
         session['status'] = 'ended'
         job.update(status='pending', session=None, not_before=0, retries=0)
+        # The error that a failure of an earlier session left on the job (retry) goes with the count: `status`
+        # shows a pending job with its error, and this job waits for no failure. The session that failed keeps
+        # the error as its `reason`.
+        job.pop('last_error', None)
         self.save()
 
     def finish(self, sid, s):
@@ -634,9 +679,12 @@ class Runner:
         # Any other end authorization by the host ends the session normally, even when its last turn stopped
         # at the output-token cap with a nonzero exit: a peer's own decision, the host's check of a review's
         # or an organizer's output, and for all three the resumption limit or an unavailable resumption.
-        # The output then goes to the transport check.
-        failed = s.get('exit_code') != 0 and not (authorization and not interrupted)
-        stopped = bool(failed or s.get('refusal') or s.get('launch_error') or interrupted)
+        # The output then goes to the transport check. A peer's own decision ends its session in this way also
+        # where the provider or the model refused the request after it (ending.supervise): the refusal has
+        # set its block above, and it does not turn the peer into one that was stopped.
+        ended = bool(authorization) and not interrupted
+        failed = s.get('exit_code') != 0 and not ended
+        stopped = bool(failed or s.get('launch_error') or interrupted or (s.get('refusal') and not ended))
         # A peer's resumed turn is one in which it judges its ending again: an earlier turn of it had ended, and
         # the host has recorded the request of the resumed turn, whose `round` is the number of that turn. When
         # the host records that such a turn failed, by a refusal, a failed invocation or a CLI that did not start,
@@ -648,7 +696,10 @@ class Runner:
         # that turn ended.
         asked = (s.get('end_check', {}).get('request') or {}).get('round', 0) > 0
         kept = stopped and s['role'] == 'peer' and asked and not (session / 'CANCEL').exists()
-        errors = check_session(session) if kept or not stopped else []
+        # The check reads the research. Where the model this runner holds is still what a replay would return,
+        # the check takes it (held_research): a second model, built for the check, would stand in memory
+        # beside it and take the seconds of a replay each time a peer, a review or an organizer is collected.
+        errors = check_session(session, self.held_research()) if kept or not stopped else []
         if stopped and (errors or not kept):
             reason = (s.get('launch_error') or (s.get('refusal') or {}).get('reason') or
                       (f"processing session ended without successful completion (exit_code={s.get('exit_code')!r})"
@@ -942,9 +993,10 @@ class Runner:
 
         The peer's own approach entry for the statement serves when the candidate carries one. Where it
         carries none, the entry is made here from the candidate's description, the declined written
-        proof and review's reason, each taken as it stands. Like every approach entry, it names the
-        sessions whose originals hold the work, the producer and the peer, and it carries review's
-        assessment of what the change contributed."""
+        proof and review's reason, each taken as it stands apart from the lines that would open a section
+        of the entry (canon.beneath_sections). Like every approach entry, it names the sessions whose
+        originals hold the work, the producer and the peer, and it carries review's assessment of what
+        the change contributed."""
         canon = Canon(self.instance)
         event = publication['event']
         elements = self.model['elements']
@@ -965,12 +1017,13 @@ class Runner:
             record = candidate / 'records' / (name_path(name) + '.md')
             proof = parse_record(record.read_text(encoding='utf-8-sig'))['sections'].get('Proof') if record.is_file() else ''
             offered = f'\n\nThe proof as it was offered:\n\n{proof}' if proof else ''
+            idea = beneath_sections(f"{change['title'].strip()}. {change['description'].strip()}{offered}")
             target.parent.mkdir(parents=True, exist_ok=True)
             write_text(target, f"---\ntitle: Proof offered by change {event['id']} and not put in place\n"
                                f"sessions: {sessions}\n---\n\n"
-                               f"## Idea\n\n{change['title'].strip()}. {change['description'].strip()}{offered}\n\n"
+                               f"## Idea\n\n{idea}\n\n"
                                '## Established\n\nNothing of it took the place of the proof the canon has.\n\n'
-                               f"## Where it stops\n\n{verdict['reason'].strip()}\n\n"
+                               f"## Where it stops\n\n{beneath_sections(verdict['reason'].strip())}\n\n"
                                f"## Review\n\nChange {event['id']} (revision {event['sequence']}): "
                                f"{assessment['contribution'].strip()}\n")
 
@@ -1105,8 +1158,34 @@ class Runner:
                 check_written_bases(canon, change, receipt.get('written_bases', {}))
                 changed = apply_lean(stage / 'lean', candidate, change, index, receipt.get('bases'),
                                      self.model['library'])
+                if not organizer:
+                    # What the peer's output and the review's assessment were checked for (check.change_check,
+                    # check.assessment_check), asked again of the research as it now is, for the proofs that
+                    # review put in place. While the candidate waited for its review and for its turn here, a
+                    # statement can have come to be settled through the proof the candidate replaces alone, and
+                    # a statement the new proof names can have stopped being settled; the statement would then
+                    # no longer stay settled under the new proof. And the review was asked to confirm and accept
+                    # such a proof, with the theorems of the candidate it rests on, only where the statement was
+                    # settled through the old proof alone when the review ended.
+                    rows = read_json(self.session_dir(publication['session']) / 'output/assessment.json')['elements']
+                    for item in change['replace']:
+                        stays_settled(self.model, receipt, item['declaration'])
+                        withheld = unaccepted(self.model, receipt, rows, item['declaration'])
+                        if withheld:
+                            raise ValueError(
+                                f"{item['declaration']} has come to hold the proof through which a settled statement "
+                                'is settled since this candidate was reviewed, and its review did not both confirm '
+                                f"and accept {', '.join(withheld)}; a new proof takes the place of that proof only "
+                                'under those verdicts, so that the statement stays settled')
                 removed = []
                 if organizer:
+                    # What the organizer's output was checked for (check.organization_check), asked again of the
+                    # research as it now is. While the output waited for its turn here, a publication can have
+                    # given the statement's own declaration a proof that stands higher than the alternative's,
+                    # or have withdrawn the confirmation of the alternative's; the retirement would then put
+                    # the lower proof in the place of the higher one.
+                    for item in change['retire']:
+                        retirement_check(self.model, item)
                     written, removed = apply_rearrangement(
                         stage / 'lean', candidate, read_json(candidate / 'organization.json').get('delete', []))
                     changed = sorted(set(changed) | set(written))
@@ -1384,6 +1463,7 @@ class Runner:
         # The model from before the publication is let go first, as where the runner reads the research again
         # (run): held through the reading, the runner would carry two models of the research at once.
         self.model = None
+        self.stamp_research()
         self.model = replay(self.instance, current)
         # When a statement has an accepted proof, under any of its declarations, the approaches tried on it
         # go to its history. Any publication can bring that about: a change that adds or replaces the proof,
@@ -1395,10 +1475,15 @@ class Runner:
         # entries that are gone, and the repeat moves nothing, so the summary is written again as well when
         # it still lists entries on such a statement.
         stale = set()
+        # The folders under canon/approaches that hold an entry, found in one walk of that tree. Only such a
+        # folder has entries to move (retire_approaches), and there are few of them, while this loop passes
+        # every accepted proof of the canon at every publication.
+        held = {path.parent for path in canon.approaches.rglob('*.md')}
         for name, element in self.model['elements'].items():
             if element['standing'] == 'accepted':
                 for target in {name, element['statement_of']}:
-                    if (retire_approaches(canon, target, event['sequence'])
+                    if ((canon.approaches / name_path(target) in held
+                         and retire_approaches(canon, target, event['sequence']))
                             or self.model['elements'][target]['approaches']):
                         stale.add(target)
         if stale:
@@ -1416,6 +1501,7 @@ class Runner:
             write_json(summary_file, summary)
             # Let go first, as above.
             self.model = None
+            self.stamp_research()
             self.model = replay(self.instance, current)
         self.attempt_dispatch_ready()
         render(self.instance, self.model, board(self.instance, self.state, self.model),
@@ -1466,11 +1552,15 @@ class Runner:
         a command reads from its folder each event that the file does not hold (knowledge.carried_events).
         So where the file cannot be written, the error is left in status for the operator and the runner
         goes on, as with the reports it keeps of a candidate (keep_reports). The events that are missing
-        from the file are added when a runner next starts (run)."""
+        from the file are added when a runner next starts (run). The state is saved with the error, because
+        status reads the saved state: after the call at a runner's start a pass saves the state only once
+        something in it has changed, and the pass that follows a lack of memory begins from the saved
+        state (run)."""
         try:
             carry_events(self.instance, names)
         except OSError as exc:
             self.state['last_error'] = {'at': time.time(), 'error': f'runner/events.jsonl was not written: {exc}'}
+            self.save()
 
     def write_descriptions(self, summary):
         """Put the gathered summary of the descriptions in place, where it differs from the one that is there.
@@ -2032,11 +2122,18 @@ class Runner:
             # from a version of this code that did not write it, and the last one where that runner ended
             # between writing an event and appending it (publish). The reading below then takes the events
             # from the file.
+            # The time of the start record is taken before the file of the events is written. An error of
+            # that writing is recorded under last_error with its own time (carry_events), and the operator
+            # tells what this runner recorded from what an earlier runner left by comparing that time with
+            # the `at` of the start record (reference/operations.md). Taken where the record is written,
+            # after the research has been read, `at` would be later than such an error.
+            started = time.time()
             self.carry_events()
+            self.stamp_research()
             self.model = replay(self.instance)
             self.reserve = EmergencyMemory()
             self.archive_due = True
-            write_json(self.instance / 'runner/process.json', {'process': self.identity, 'token': token, 'at': time.time()})
+            write_json(self.instance / 'runner/process.json', {'process': self.identity, 'token': token, 'at': started})
             print(json.dumps({'started': self.identity, 'token': token, 'instance': str(self.instance)}), flush=True)
             while True:
                 try:
@@ -2060,6 +2157,7 @@ class Runner:
                         # The model of the pass that failed is let go first, as at the start above: memory has
                         # just run short, and the reading would otherwise hold two models at once.
                         self.model = None
+                        self.stamp_research()
                         self.model = replay(self.instance)
                         self.last_board = None
                     if self.tick():

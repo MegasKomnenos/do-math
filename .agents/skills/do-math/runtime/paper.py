@@ -86,6 +86,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import unicodedata
 
 from canon import BIB_ENTRY, Canon, read_question_account, read_record, sha256_text
 from canon_tool import lean_text
@@ -187,6 +188,7 @@ LABEL = re.compile(r'\\label\{([^}]*)\}')
 SECTION_ID = re.compile(r'[a-z][a-z0-9-]*')
 from package import MSC as MSC_CODE  # a code of the MSC 2020, such as 05A15; the pipeline holds its selection to the same form
 from package import said as shortened  # a text on one line, cut at a word where it is longer than the length given
+from package import TEX_LETTERS, TEX_MARKS  # TeX's commands for letters and for accents, which package.plain reads back
 LABEL_FORM = re.compile(r'[a-z]+:[a-z0-9-]+')
 OVERFULL = re.compile(r'Overfull \\hbox \(([0-9.]+)pt too wide\) '
                       r'(?:detected at line (\d+)|in (?:paragraph|alignment) at lines (\d+)--(\d+))')
@@ -1613,9 +1615,60 @@ TEX_SPECIAL = {'\\': r'\textbackslash{}', '{': r'\{', '}': r'\}', '&': r'\&', '%
                '_': r'\_', '~': r'\textasciitilde{}', '^': r'\textasciicircum{}'}
 
 
+# What a text of the title page may hold beside ASCII, each with the TeX command that prints it: a mark that a
+# letter carries, with its accent command, and a letter that TeX has a command for. They are the commands that
+# package.plain reads back into letters, without the ogonek: OT1, the font encoding of amsart when the preamble
+# loads none, has no command for that accent.
+ACCENT_COMMANDS = {mark: accent for accent, mark in TEX_MARKS.items() if accent != 'k'}
+LETTER_COMMANDS = {letter: command for command, letter in TEX_LETTERS.items()}
+
+
+def tex_letter(char):
+    r"""The TeX command that prints a character outside ASCII, or None when the script has none for it.
+
+    It has one for a letter of LETTER_COMMANDS, as `{\ss}`, and for a Latin letter that carries one mark of
+    ACCENT_COMMANDS, as `\H{o}`. Under an accent that stands above the letter, i and j are written without their
+    dot, as `\'{\i}`; the cedilla and the dot below stand under the letter, which keeps its dot."""
+    if char in LETTER_COMMANDS:
+        return '{\\' + LETTER_COMMANDS[char] + '}'
+    letter, *marks = unicodedata.normalize('NFD', char)
+    if len(marks) != 1 or marks[0] not in ACCENT_COMMANDS or not (letter.isascii() and letter.isalpha()):
+        return None
+    accent = ACCENT_COMMANDS[marks[0]]
+    return '\\' + accent + '{' + ('\\' + letter if letter in 'ij' and accent not in 'cd' else letter) + '}'
+
+
 def tex_plain(text):
-    """A text that is no LaTeX, such as a name or an address of the title page, as LaTeX that prints it."""
-    return ''.join(TEX_SPECIAL.get(char, char) for char in collapsed(text))
+    r"""A text that is no LaTeX, such as a name or an address of the title page, as LaTeX that prints it.
+
+    A character that TeX reads as a command is written so that it is printed, and a letter outside ASCII as the
+    TeX command that prints it (tex_letter), as in `Erd\H{o}s`: the method has the parts written so, in order
+    that every TeX engine typesets them. An accent that the text gives as a character of its own is first joined
+    to its letter. A character for which the script has no command stays as it is (unwritable)."""
+    return ''.join(TEX_SPECIAL.get(char) or tex_letter(char) or char
+                   for char in unicodedata.normalize('NFC', collapsed(text)))
+
+
+def unwritable(authors):
+    """The characters in the names, the addresses and the emails of these authors for which the script has no TeX
+    command, each once and with its code point, as in "<character> (U+0105)", in the order of the code points.
+
+    `tex_plain` leaves such a character as it is, in author lines that no repair session changes, and a TeX
+    command that cannot typeset it stops the run with nothing that a session can correct. So whoever takes
+    authors for a run refuses them for it before the run begins: `main` a title page file, and the finalize
+    pipeline the authors of its configuration (finalize.Run.start). Authors that a run already has are not
+    refused: the copy of the title page in its folder (Paper.__init__), and what the pipeline passes on to
+    `produce` at each of its starts."""
+    texts = (author[key] for author in authors for key in ('name', 'address', 'email') if key in author)
+    found = {char for text in texts for char in unicodedata.normalize('NFC', collapsed(text))
+             if ord(char) > 127 and tex_letter(char) is None}
+    return [f'{char} (U+{ord(char):04X})' for char in sorted(found)]
+
+
+# What a refusal says after it has named such characters.
+UNWRITABLE = ('. The author lines are written in ASCII, so that every TeX engine typesets them: a Latin letter with '
+              'one accent, or a letter that TeX has a command for, such as the sharp s, becomes that command. Give the '
+              'text without these characters, and a name in another script in Latin letters')
 
 
 def read_title_page(path):
@@ -2021,9 +2074,11 @@ TIGHT = re.compile(r'Overfull \\hbox \(([0-9.]+)pt too wide\) detected at line (
 def tight_displays(folder, recipe):
     """The displayed formulas of the typeset manuscript in `folder` that have less room than they need.
 
-    Each is given by the line of paper.tex at which it ends. A display that the log of the manuscript itself
-    reports as too wide is left to `wide_lines`. When the second typesetting fails or does not finish, nothing is
-    reported: the manuscript itself was typeset, and this measurement adds to that and decides nothing about it."""
+    Each is given by the line of paper.tex at which it ends. A display that `wide_lines` reports from the log of the
+    manuscript itself, as wider than the text block by more than WIDE_PT, is left to it. One that this log reports as
+    wider by less is measured here like the others: it stands out a little with its spaces closed up. When the second
+    typesetting fails or does not finish, nothing is reported: the manuscript itself was typeset, and this measurement
+    adds to that and decides nothing about it."""
     folder = Path(folder)
     measured = folder / 'displays'
     measured.mkdir(exist_ok=True)
@@ -2038,7 +2093,7 @@ def tight_displays(folder, recipe):
         return []
     logs = [path.read_text(encoding='utf-8', errors='replace') if path.is_file() else ''
             for path in (folder / 'paper.log', measured / 'paper.log')]
-    known = {line for _, line in TIGHT.findall(logs[0])}
+    known = {line for width, line in TIGHT.findall(logs[0]) if float(width) > WIDE_PT}
     found = {}
     for width, line in TIGHT.findall(logs[1]):
         if float(width) > WIDE_PT and line not in known:
@@ -6163,6 +6218,13 @@ def main(argv=None):
         if args.title_page and args.open_findings is not None:
             raise Stop('--title-page goes with a run and with --typeset-only; --open-findings keeps the author line that '
                        'the folder holds')
+        if args.title_page:
+            # A title page that the command line names is refused for a character that the script cannot write for
+            # TeX, before the run begins (unwritable). A file that cannot be read stops the command here as well.
+            strange = unwritable(read_title_page(args.title_page))
+            if strange:
+                raise Stop(f'the title page {args.title_page} has characters for which the command has no TeX '
+                           'command: ' + ', '.join(strange) + UNWRITABLE)
         choice = {'model': args.model, 'effort': args.effort}
         # A dry run writes nothing, so it may be given beside a command that is at work in the folder; no other may.
         with nullcontext() if args.dry_run else alone(args.out):

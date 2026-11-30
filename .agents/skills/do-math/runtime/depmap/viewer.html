@@ -674,11 +674,16 @@ __SVG__
     if (e.kind === 'alternative') return here === e.target ? 'a proof of this statement, drawn as its own card' : 'the statement that this card proves';
     if (e.kind === 'refutation') return here === e.target ? 'refutes the root: its statement is the negation of the root' : 'the root, which this statement refutes';
     var body = unit[e.target].role === 'definition' ? 'definition' : 'proof';
-    if (e.kind === 'direct') return 'named in the ' + body + (e.proof.via.length ? ', and reached through ' + foldedNames(e.proof.via) : '');
-    if (e.kind === 'contracted') return 'the ' + body + ' reaches it through ' + foldedNames(e.via);
-    var text = 'mentioned in the statement' + (e.via.length ? ' through ' + foldedNames(e.via) : '');
-    if (e.proof) text += e.proof.direct ? '; named in the ' + body : '; the ' + body + ' reaches it through ' + foldedNames(e.proof.via);
-    return text;
+    // A line holds two relations, that of the proof and that of the statement, and each is told whole: direct,
+    // through folded steps, or both. The page of a folded step lists a line that holds the step in either.
+    function told(found, direct, through) {
+      if (!found) return '';
+      var steps = found.via.length ? foldedNames(found.via) : '';
+      return found.direct ? direct + (steps ? ', and reached through ' + steps : '') : through + steps;
+    }
+    var proof = told(e.proof, 'named in the ' + body, 'the ' + body + ' reaches it through ');
+    var statement = told(e.statement, 'mentioned in the statement', 'mentioned in the statement through ');
+    return e.kind === 'mention' ? statement + (proof ? '; ' + proof : '') : proof + (statement ? '; ' + statement : '');
   }
   function foldedNames(names) {
     return names.map(function (n) { return (data.folded[n] || {}).label || n; }).join(', ');

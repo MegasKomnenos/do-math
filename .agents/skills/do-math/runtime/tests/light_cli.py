@@ -22,10 +22,12 @@ and it may carry "hold": <file name>: the request is recorded (below) and then w
 anything for it, until that file is there under the scenario folder (up to a minute), so a test finds the
 record of a request that is being held. A rule with "deaf": <file name> instead is read once, when the CLI
 starts: where its `system` occurs in the system prompt, the CLI reads nothing of its input until that file is
-there (up to a minute), as a CLI that hangs before it reads, and then goes on as without the rule. A request
-that no rule applies to is answered with an empty list of hits. After a request the CLI goes on to the next
-line of its input, unless the rule was `exit`, and at the end of its input it ends with the exit code of its
-last request: 1 after a refusal or an error, and otherwise 0.
+there (up to a minute), as a CLI that hangs before it reads, and then goes on as without the rule. A rule with
+"linger": <file name> is read once as well, at the end of the input: where its `system` occurs in the system
+prompt, the CLI does not end until that file is there (up to a minute), as a CLI that hangs after it has
+answered. A request that no rule applies to is answered with an empty list of hits. After a request the CLI
+goes on to the next line of its input, unless the rule was `exit`, and at the end of its input it ends with
+the exit code of its last request: 1 after a refusal or an error, and otherwise 0.
 
 Each request leaves <scenario>/calls/<time>-<pid>-<turn>.json, named so that the records sort by the time at
 which they were written: the arguments, the working folder, the system prompt, the request, the rule that
@@ -65,8 +67,6 @@ def message_text(line):
     if not isinstance(event, dict) or event.get('type') != 'user':
         return None
     content = (event.get('message') or {}).get('content')
-    if isinstance(content, list):
-        content = ''.join(block.get('text', '') for block in content if isinstance(block, dict))
     return content if isinstance(content, str) else None
 
 
@@ -75,7 +75,8 @@ def answer(scenario, argv, system, request, beside, number):
     records = [json.loads(path.read_text(encoding='utf-8')) for path in sorted((scenario / 'calls').glob('*.json'))]
     applied = None
     for index, rule in enumerate(json.loads((scenario / 'script.json').read_text(encoding='utf-8'))):
-        if 'deaf' not in rule and rule.get('system', '') in system and rule.get('request', '') in request:
+        if ('deaf' not in rule and 'linger' not in rule and rule.get('system', '') in system
+                and rule.get('request', '') in request):
             if 'times' not in rule or sum(record['rule'] == index for record in records) < rule['times']:
                 applied = index, rule
                 break
@@ -147,7 +148,14 @@ def main(scenario, argv):
         while True:
             line = sys.stdin.readline()
             if not line:
-                return code  # the end of the input ends the conversation
+                # The end of the input ends the conversation, at once unless a rule has the CLI linger.
+                for rule in json.loads((scenario / 'script.json').read_text(encoding='utf-8')):
+                    if 'linger' in rule and rule.get('system', '') in system:
+                        deadline = time.time() + 60
+                        while not (scenario / rule['linger']).exists() and time.time() < deadline:
+                            time.sleep(0.02)
+                        break
+                return code
             request = message_text(line)
             if request is None:
                 continue

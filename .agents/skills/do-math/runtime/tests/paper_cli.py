@@ -8,7 +8,8 @@ test can tell the PDF of one text from that of another. In the log, a line of th
 `% wide` is reported as set
 69pt wider than the text block and one with `% nearly` as 2.5pt wider, in the words of TeX. A line with
 `% tight` is reported as 12.5pt too wide only when the manuscript carries the lines with which the paper
-command measures the room of the displays.
+command measures the room of the displays. A line with `% squeezed` is reported as 2.5pt too wide without
+those lines and as 12.5pt too wide with them.
 
 The script of a scenario gives, for a key, what the sessions with that key write, one entry for each
 session in turn and the last entry for every later one. A session looks for `<kind>:<section>`, then,
@@ -115,6 +116,11 @@ def stand_in_tex(arguments):
         # displays and not in the manuscript's own; the lines the script adds for the measuring name \paper@equation.
         if '% tight' in line and '\\paper@equation' in text:
             log += [f'Overfull \\hbox (12.5pt too wide) detected at line {number}', '[]']
+        # A display that still stands out a little with its spaces closed up shows in both, by less in the
+        # manuscript's own.
+        if '% squeezed' in line:
+            width = '12.5pt' if '\\paper@equation' in text else '2.5pt'
+            log += [f'Overfull \\hbox ({width} too wide) detected at line {number}', '[]']
     Path('paper.log').write_text('\n'.join(log) + '\n', encoding='utf-8')
     # The PDF carries the digest of the text it was made from, as the PDF that TeX makes depends on the manuscript.
     digest = hashlib.sha256(text.encode('utf-8')).hexdigest()
