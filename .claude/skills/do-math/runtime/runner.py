@@ -328,17 +328,16 @@ class Runner:
         list that no block holds back (model_blocked), or None, on which the job waits.
 
         A safeguard of the AI system that stopped a session of the job (retention.refusal, the reason
-        `model_refusal`) can stop the same task again on the same model, and each stop lengthens the block on
-        that model, which holds back every other job that would use it. The models on which a safeguard
-        stopped a session of the job are therefore passed over for its next session while another model of
-        the list can be launched: the first available model among the rest of the list is taken. Where none
-        of the rest can be launched, because each of them is blocked or because a safeguard has stopped a
-        session of the job on every model of the list, the first available model among those passed over is
-        taken, and the job waits only while every model of the list is blocked. The block that such a stop
-        sets on a model lasts retry_max_seconds at most (finish, backoff), where the block of a provider
-        after a usage limit lasts until its reset: a job that waited for the rest of the list alone would
-        hold the sections or the question of its task until then. The price is that the task can be
-        stopped on that model again. A job keeps its key through the sessions that hand its task on and
+        `model_refusal`) stopped that session over what it was working on. The stop says nothing about the
+        model or its provider, so it sets no block and holds back no other job (finish). The same task can
+        be stopped again on the same model, so the models on which a safeguard stopped a session of the job
+        are passed over for its next session while another model of the list can be launched: the first
+        available model among the rest of the list is taken. Where none of the rest can be launched,
+        because each of them is blocked or because a safeguard has stopped a session of the job on every
+        model of the list, the first available model among those passed over is taken, and the job waits
+        only while every model of the list is blocked: a job that waited for the rest of the list alone
+        could hold the sections or the question of its task until a provider's reset. The price is that the
+        task can be stopped on that model again. A job keeps its key through the sessions that hand its task on and
         through its retries (hand_over, retry), so its sessions are the ones whose `job` names it."""
         now = time.time()
         listed = self.settings['roles'].get(role, self.settings['models'])
@@ -538,11 +537,12 @@ class Runner:
         The task of a producing session that was cut off after it left work, without a decision of its own and
         without the operator's cancellation, goes on in the same way (finish). `reason` says what cut it off,
         and that is a failure: the job is retried as after any other (retry), its count of retries rises, and
-        `availability` is that of retry, which finish gives where a refusal cut the session off. After a
-        refusal the job is free again within a second, and the block that the refusal set on its provider or
-        its model decides when and on which model the next session is launched (selection). After any other
-        cut-off the job waits the delay of a failure, which doubles while its sessions go on being cut off,
-        so such a task does not launch one session after another without a wait. Only the folder in
+        `availability` is that of retry, which finish gives where a refusal of a provider or of a model cut
+        the session off. After such a refusal the job is free again within a second, and the block that the
+        refusal set on its provider or its model decides when and on which model the next session is launched
+        (selection). After any other cut-off, a stop by a safeguard among them, which sets no block (finish),
+        the job waits the delay of a failure, which doubles while its sessions go on being cut off, so such
+        a task does not launch one session after another without a wait. Only the folder in
         `continues` differs from a retry, and it is added before the state is saved."""
         earlier = job['task'].setdefault('continues', [])
         path = str(self.session_dir(session['id']))
@@ -587,7 +587,11 @@ class Runner:
             last_turn = turn_directory(session, s.get('end_check', {}).get('resumptions', 0))
             signal = refusal(last_turn, s['provider'], s['model'],
                              s.get('invocation_started_at', s['started_at']), self.settings['retry_seconds'])
-            if signal:
+            # A stop by a safeguard concerns the session it stopped, and neither its model nor its provider:
+            # it sets no block, so no other job waits for it. The session keeps the signal as its `refusal`,
+            # by which the job passes that model over (selection), and the job waits its own delay (retry).
+            blocking = bool(signal) and signal['reason'] != 'model_refusal'
+            if blocking:
                 previous = self.state['blocks'].get(signal['key'], {})
                 # The count rises when this invocation began after the wait of the earlier refusal had passed.
                 # A session already in flight when that block was set is refused by the same outage: as its
@@ -600,7 +604,7 @@ class Runner:
                                                       'exit_code': s.get('exit_code'), 'refusal': signal,
                                                       'at': time.time()})
             if signal:
-                if previous.get('until', 0) <= signal['until']:
+                if blocking and previous.get('until', 0) <= signal['until']:
                     self.state['blocks'][signal['key']] = signal
                 s['refusal'] = signal
             s['retention'] = retention
@@ -617,6 +621,9 @@ class Runner:
                 del self.state['blocks'][key]
             if recovered:
                 self.save()
+        # Whether a refusal of a provider or of a model ended the session: such a refusal has set a block, which
+        # times the job's next session, where a stop by a safeguard leaves the job to its own delay (retry).
+        refused = bool(s.get('refusal')) and s['refusal']['reason'] != 'model_refusal'
         if (s.get('end_check', {}).get('authorization') or {}).get('basis') in (HANDED_OVER, CONTEXT_LIMIT):
             # The session's conversation was nearly full, or full, and its task is not done (ending.py). The
             # task goes on in a new session of the role, and nothing goes to a peer or to review yet.
@@ -644,7 +651,7 @@ class Runner:
                 counted = s.get('launch_error') or (s.get('exit_code') is not None
                                                     and not (session / 'CANCEL').exists())
                 self.retry(job, s, s.get('launch_error') or 'session ended without retained research material',
-                           availability=bool(counted))
+                           availability=bool(counted) and (refused or not s.get('refusal')))
                 return
             authorization = s.get('end_check', {}).get('authorization') or {}
             if (authorization.get('basis') in ('interrupted', 'resume_unavailable')
@@ -657,7 +664,7 @@ class Runner:
                 # session that reached max_end_resumptions, the operator's bound on its turns.
                 self.hand_over(job, s, (s.get('refusal') or {}).get('reason') or
                                f"{authorization['explanation']} (exit_code={s.get('exit_code')!r})",
-                               availability=bool(s.get('refusal')))
+                               availability=refused)
                 return
             # Finish the reads of the producer's declaration before marking the producer complete, as for the
             # candidate of a peer below: a failed read must remain collectable after the fatal-error save.
@@ -681,7 +688,8 @@ class Runner:
         # or an organizer's output, and for all three the resumption limit or an unavailable resumption.
         # The output then goes to the transport check. A peer's own decision ends its session in this way also
         # where the provider or the model refused the request after it (ending.supervise): the refusal has
-        # set its block above, and it does not turn the peer into one that was stopped.
+        # set its block above, or none where a safeguard stopped the turn, and it does not turn the peer into
+        # one that was stopped.
         ended = bool(authorization) and not interrupted
         failed = s.get('exit_code') != 0 and not ended
         stopped = bool(failed or s.get('launch_error') or interrupted or (s.get('refusal') and not ended))
@@ -705,7 +713,7 @@ class Runner:
                       (f"processing session ended without successful completion (exit_code={s.get('exit_code')!r})"
                        if failed else authorization['explanation']))
             self.retry(job, s, reason,
-                       availability=bool(s.get('refusal') or s.get('launch_error')))
+                       availability=bool(refused or s.get('launch_error')))
             return
         if errors:
             if (s['role'] == 'review' and job['task']['kind'] == 'candidate'

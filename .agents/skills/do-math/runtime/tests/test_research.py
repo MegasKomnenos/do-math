@@ -1924,6 +1924,11 @@ class RunnerTests(ScenarioCase):
         with patch('runner.time.time', return_value=2000):
             runner.finish(sid, session)
         self.assertEqual(session['refusal']['reason'], 'model_refusal')
+        # The stop concerns that session alone: no model is blocked, so no other job waits, and the job waits
+        # the delay of a failure of its own.
+        self.assertEqual(runner.state['blocks'], {})
+        self.assertEqual(runner.selection('attempt')['model'], 'claude/fable')
+        self.assertEqual((job['retries'], job['not_before']), (1, 2060))
         self.assertEqual((job['status'], job['task']['continues']), ('pending', [str(folder)]))
         self.assertNotIn(job['pipeline'] + ':peer', runner.state['jobs'])
         with patch('runner.time.time', return_value=2000 + 10 ** 6):
@@ -1959,8 +1964,11 @@ class RunnerTests(ScenarioCase):
         # where a block holds that model back as well.
         runner.state['blocks']['provider:codex'] = {'until': time.time() + 600, 'reason': 'usage_limit'}
         self.assertEqual(runner.selection('review', job)['model'], 'claude/opus')
-        runner.state['blocks']['model:claude/opus'] = {**stopped, 'until': time.time() + 600}
+        runner.state['blocks']['model:claude/opus'] = {'until': time.time() + 600, 'reason': 'model_capacity'}
         self.assertIsNone(runner.selection('review', job))
+        # A block that an earlier program set for a safeguard's stop keeps no session from the model.
+        runner.state['blocks']['model:claude/opus'] = {**stopped, 'until': time.time() + 600}
+        self.assertEqual(runner.selection('review', job)['model'], 'claude/opus')
         runner.state['blocks'].clear()
         # A session of the job that another refusal ended, and a session of another job that a safeguard
         # stopped, pass nothing over.

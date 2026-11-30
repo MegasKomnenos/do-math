@@ -478,5 +478,10 @@ def model_blocked(blocks, provider, model, now):
     of the model, as the signal of refusal above names it, and lasts until its `until`. The runner
     dispatches no session to a model while either block lasts (Runner.selection), and a session host
     waits as long before it resumes one (ending.wait_to_resume). Both read this rule here, so the two
-    processes cannot come to differ."""
-    return any(blocks.get(key, {}).get('until', 0) > now for key in ('provider:' + provider, 'model:' + model))
+    processes cannot come to differ.
+
+    A stop by a safeguard (the reason `model_refusal`) concerns the one session it stopped, and the runner
+    sets no block for it (Runner.finish). A state written by an earlier program can still hold such a block,
+    and it keeps no session from the model."""
+    return any(blocks.get(key, {}).get('until', 0) > now and blocks[key].get('reason') != 'model_refusal'
+               for key in ('provider:' + provider, 'model:' + model))
