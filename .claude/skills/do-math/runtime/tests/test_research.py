@@ -145,9 +145,12 @@ class KnowledgeTests(ScenarioCase):
             """The change with the verdicts taken out of its published assessment, where the replay reads them.
 
             The transport check passes no assessment that leaves a proof of the candidate unjudged, so the
-            change is published with a verdict and the file is changed afterwards."""
+            change is published with a verdict and the file is changed afterwards. The runtime never changes
+            a published folder, and the runner's copy of the published events holds the assessment as it was
+            published (knowledge.carried_events). That copy is removed, so the replay reads the folder."""
             path = self.instance / 'knowledge/changes' / change / 'assessment.json'
             write_json(path, {**read_json(path), 'elements': []})
+            (self.instance / 'runner/events.jsonl').unlink()
             return change
 
         # Review declined the replacement: the canon keeps its proof, and that proof keeps its verdict.
@@ -926,11 +929,13 @@ class CoordinationTests(ScenarioCase):
         self.assertIn('gave up its place', ended['reason'])
         self.assertEqual(self.table(), {'Small.sumZero': (['sholder'], []), 'Small.sumSucc': (['smover'], [])})
 
-    def test_a_waiting_command_reads_the_research_again_only_when_the_runner_has_saved_its_state(self):
+    def test_a_waiting_command_reads_the_runner_state_again_once_it_is_saved_and_the_research_only_once_it_has_changed(self):
         # A waiting command looks once a second, and in a long run the canon's index and the runner's state
         # are megabytes. What the commands of sessions change without the runner, the leases and the
-        # sections, is read at every look; the research and the runner's state are read again once the
-        # runner has saved its state. Only the pause is replaced, so the test waits for nothing.
+        # sections, is read at every look. The runner's state is read again once the runner has saved it,
+        # and the research is built again only where a publication has changed it since the model was built
+        # (coordination.Research). Here the runner saves its state without a publication. Only the pause is
+        # replaced, so the test waits for nothing.
         from types import SimpleNamespace
         runner = self.runner()
         a, b = (self.session(runner, sid) for sid in ('sa', 'sb'))
@@ -952,13 +957,134 @@ class CoordinationTests(ScenarioCase):
         with patch('coordination.time', SimpleNamespace(time=time.time, monotonic=time.monotonic, sleep=pause)), \
                 patch('coordination.replay', wraps=replay) as read:
             served = wait(b, 'Small.root', timeout=60)
+        # Four looks: the next two after the first find the runner's state as it was, and the fourth reads
+        # what the runner saved, in which the holder's session has ended.
         self.assertEqual((served['leased'], served['holders'], len(pauses)), (True, ['sb'], 3))
-        # Four looks: the first reads the research, the next two find the runner's state as it was, and the
-        # fourth reads again what the runner saved.
-        self.assertEqual(read.call_count, 2)
+        # The research was built once, before the first look. Nothing was published while the command
+        # waited, so the fourth look found the model still standing and did not build it again.
+        self.assertEqual(read.call_count, 1)
         # The first look put sb into the queue and wrote the table. The next two found sb still waiting and
         # left the file as the first look had written it.
         self.assertEqual(len(set(pauses)), 1)
+
+    def lock_free(self):
+        """Whether no command holds the coordination lock at this moment. While one holds it, a second
+        handle on the lock file is refused, in the same process as well."""
+        try:
+            with patch('coordination.CLAIM_LOCK_SECONDS', 0), claims_lock(self.instance):
+                return True
+        except RuntimeError:
+            return False
+
+    def test_a_command_builds_the_research_outside_the_lock_and_again_under_it_only_when_a_publication_came_between(self):
+        # A coordination command builds the research before it takes the lock, and under the lock it asks
+        # whether what a replay reads is as it was when the build began (coordination.Research). The root of
+        # this instance is settled, so its lease is refused. While the first command builds, after the build
+        # has read the research, a comprehensive review that withdraws the confirmation of the root's proof
+        # is published. The command decides under the lock, so it decides against the research with that
+        # review: it builds once more, under the lock, and the lease is given.
+        self.direct()
+        runner = self.runner()
+        a = self.session(runner, 'sa')
+        self.assertIn('settled', lease(a, 'Small.root')['reason'])
+        builds = []
+        meanwhile = [lambda: self.event('v1', 'review', comprehensive([
+            finding('The induction step fails.', invalidates=['Small.root'])]))]
+
+        def build(instance):
+            builds.append(self.lock_free())
+            model = replay(instance)
+            if meanwhile:
+                meanwhile.pop()()
+            return model
+
+        with patch('coordination.replay', side_effect=build):
+            taken = lease(a, 'Small.root')
+            self.assertEqual((taken['leased'], taken['holders'], builds), (True, ['sa'], [True, False]))
+            # Nothing is published while the next commands build: each builds once, outside the lock.
+            self.assertEqual(updates(a)['revision'], 2)
+            self.assertTrue(release(a, 'Small.root')['released'])
+        self.assertEqual(builds, [True, False, True, True])
+
+    def open_root(self):
+        """The scenario `direct` after a comprehensive review has withdrawn the confirmation of the root's
+        proof: the root is not settled, and its lease can be taken."""
+        self.direct()
+        self.event('v1', 'review', comprehensive([finding('The induction step fails.', invalidates=['Small.root'])]))
+
+    def settle_root(self, eid):
+        """A comprehensive review that restores the confirmation of the root's proof, which settles the root."""
+        self.event(eid, 'review', comprehensive([finding('The step holds after all.', status='cleared',
+                                                         validates=['Small.root'])]))
+
+    def test_a_waiting_command_builds_the_research_again_outside_the_lock_once_a_publication_has_changed_it(self):
+        # sb waits for the lease of the root, which sa holds. During the first pause a review that settles the
+        # root is published, and the runner saves its state, as it does at the end of every publication. The
+        # next look finds the state saved and the research changed. It builds nothing while it holds the lock:
+        # the command leaves the lock, builds the research and looks again at once. That look refuses the
+        # wait, because no work remains on a settled statement. Only the pause is replaced.
+        from types import SimpleNamespace
+        self.open_root()
+        runner = self.runner()
+        a, b = (self.session(runner, sid) for sid in ('sa', 'sb'))
+        self.assertTrue(lease(a, 'Small.root')['leased'])
+        builds, pauses = [], []
+
+        def build(instance):
+            builds.append(self.lock_free())
+            return replay(instance)
+
+        def pause(seconds):
+            pauses.append(seconds)
+            self.assertLess(len(pauses), 2, 'the waiting command did not read what was published')
+            self.settle_root('v2')
+            runner.save()
+
+        with patch('coordination.time', SimpleNamespace(time=time.time, monotonic=time.monotonic, sleep=pause)), \
+                patch('coordination.replay', side_effect=build):
+            refused = wait(b, 'Small.root', timeout=60)
+        self.assertEqual((refused['leased'], len(pauses)), (False, 1))
+        self.assertIn('settled', refused['reason'])
+        # Two builds, the one before the first look and the one after the publication, each with the lock free.
+        self.assertEqual(builds, [True, True])
+        self.assertEqual(self.table(), {'Small.root': (['sa'], [])})
+
+    def test_a_waiting_command_builds_under_the_lock_when_the_research_changes_again_while_it_builds_outside(self):
+        # As in the test above, a review that settles the root is published during the first pause. While the
+        # waiting command then builds the research outside the lock, a further review withdraws the
+        # confirmation again. The look that follows finds the model it has just built out of date and builds
+        # under the lock, so that it decides against the research as it stands: the root is open, and sb
+        # keeps its place. During the second pause sa gives the lease up, and the next look gives it to sb.
+        from types import SimpleNamespace
+        self.open_root()
+        runner = self.runner()
+        a, b = (self.session(runner, sid) for sid in ('sa', 'sb'))
+        self.assertTrue(lease(a, 'Small.root')['leased'])
+        builds, pauses = [], []
+
+        def build(instance):
+            builds.append(self.lock_free())
+            model = replay(instance)
+            if len(builds) == 2:
+                self.event('v3', 'review', comprehensive([finding('The step fails at one.', invalidates=['Small.root'])]))
+            return model
+
+        def pause(seconds):
+            pauses.append(seconds)
+            self.assertLess(len(pauses), 3, 'the waiting command did not take the lease that was given up')
+            if len(pauses) == 1:
+                self.settle_root('v2')
+                runner.save()
+            else:
+                self.assertTrue(release(a, 'Small.root')['released'])
+
+        with patch('coordination.time', SimpleNamespace(time=time.time, monotonic=time.monotonic, sleep=pause)), \
+                patch('coordination.replay', side_effect=build):
+            served = wait(b, 'Small.root', timeout=60)
+        self.assertEqual((served['leased'], served['holders'], len(pauses)), (True, ['sb'], 2))
+        # The build before the first look and the build after the publication were made with the lock free,
+        # the third under the lock, and the fourth is the build of sa's release.
+        self.assertEqual(builds, [True, True, False, True])
 
     def test_element_commands_answer_through_the_command_line_with_the_documented_exit_codes(self):
         # Attempts and peers reach these commands only through the argv in input.json.

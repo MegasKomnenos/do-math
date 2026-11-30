@@ -6,6 +6,7 @@ tests publish small real candidates and then read the canon, the event and the G
 candidate that cannot be published is followed to the replacement peer that receives it.
 """
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -14,13 +15,15 @@ import sys
 import unittest
 from unittest.mock import patch
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
+import knowledge
 import runner as runtime
 from canon import Canon, declaration_text, parse_approach, tree_hash
 from canon_tool import build_candidate, verify
 from check import carried_by, change_check, check_report, check_session
 from knowledge import replay
 from runtime_support import git, read_json, write_json
-from support import InstanceCase, ROOT, SUM_ZERO, module_text, record_text, session_record, theorem
+from support import (InstanceCase, ROOT, SUM_ZERO, comprehensive, finding, module_text, record_text, session_record,
+                     theorem)
 
 DOC = '/-- The sum of the first `n` odd numbers is the square of `n`. -/\n'
 STATEMENT = 'theorem root (n : Nat) : oddSum n = n * n := by\n'
@@ -1043,6 +1046,205 @@ class InterruptedPublicationTests(PublicationCase):
         self.assertEqual((questions / 'op-b.md').read_text(encoding='utf-8'), text)
         self.assertFalse((self.canon().history / 'questions').exists())
         self.assertEqual(self.leftovers(), [])
+
+
+class CarriedEventsTests(PublicationCase):
+    """runner/events.jsonl, the runner's copy of what a replay reads of each published event
+    (knowledge.carried_events). The runner writes it at each publication and at its start, and a replay
+    returns the same model with the file as without it, whatever state the file is in."""
+    REPORT = {'description': 'Small.Root', 'element': 'Small.root', 'purpose': 'the closed form of the sum'}
+
+    def carried(self):
+        return self.instance / 'runner/events.jsonl'
+
+    def lines(self):
+        return [json.loads(line) for line in self.carried().read_bytes().splitlines()]
+
+    def names(self):
+        return [entry['name'] for entry in self.lines()]
+
+    def reading(self):
+        """A replay: the model, and how many events it read from their folders and not from the runner's copy."""
+        with patch('knowledge.read_event', wraps=knowledge.read_event) as read:
+            return replay(self.instance), read.call_count
+
+    def review(self, data):
+        """Publish the assessment of a comprehensive review as the runner does when the review's session ends."""
+        engine = runtime.Runner(self.instance, self.skill)
+        sid = runtime.uid('s')
+        output = engine.session_dir(sid) / 'output'
+        output.mkdir(parents=True)
+        write_json(output / 'assessment.json', data)
+        (output / 'feedback.md').write_text('What the tracing found.', encoding='utf-8')
+        key = engine.enqueue('review', {'kind': 'comprehensive', 'concerns': [], 'conflicts': [],
+                                        'requested_elements': ['Small.root'], 'purpose': 'A check of the root.'})
+        job = engine.state['jobs'][key]
+        engine.state['sessions'][sid] = session_record(sid, 'review', key)
+        job.update(status='running', session=sid)
+        engine.prepare_publication(sid, job, 'review')
+        self.drain(engine)
+        return job['record']
+
+    def every_kind(self):
+        """An instance in which a runner has published an event of every kind: a change whose folder holds the
+        peer's reports of the index, a change whose folder holds none, an organizer's publication, an operator
+        publication of questions and a comprehensive review. Published once per test process."""
+        def build():
+            folder = self.candidate(understanding={'q0.md': 'The sum grows by one odd number at a time.\n'}, prepare=False)
+            (folder / 'descriptions').mkdir()
+            write_json(folder / 'descriptions/reports.json', [self.REPORT])
+            self.prepare(folder)
+            self.publish(folder, role='explore', question='q0')
+            self.publish(self.candidate(
+                modules={'Small/Parts.lean': module_text(theorem('sumZero', SUM_ZERO))},
+                records={'Small/sumZero.md': record_text('The empty sum is zero.', weight='unit',
+                                                         proof='A sum without terms is zero.')}))
+            self.organize()
+            self.questions('qlayers', [{'id': 'op-layers', 'statement': 'Why does each odd number complete a square?',
+                                        'grounds': 'The closed form is known and the reason is not.'}])
+            self.review(comprehensive(
+                [finding('The empty sum was taken for granted.', invalidates=['Small.sumZero'])],
+                [{'id': 'c1', 'targets': ['Small.root'], 'reason': 'A boundary case needs checking.',
+                  'evidence': 'The case n = 0.'}]))
+        self.scenario('every kind', build)
+
+    def test_a_replay_returns_the_same_model_whatever_the_runner_s_copy_of_the_events_holds(self):
+        self.every_kind()
+        events = self.events()
+        self.assertEqual([event['kind'] for event in events], ['change', 'change', 'organization', 'questions', 'review'])
+        reported, plain = events[0]['id'], events[1]['id']
+        whole = self.carried().read_bytes()
+        # The runner wrote one line for each event, and a replay with the whole file reads no event's folder.
+        self.assertEqual(self.names(), [event['id'] + '.json' for event in events])
+        model, read = self.reading()
+        self.assertEqual(read, 0)
+        # Each kind of event has left in the model what a replay takes from its folder.
+        self.assertEqual(model['index_reports'], [{'change': reported, 'by': 'peer', 'sequence': 1, **self.REPORT}])
+        self.assertEqual((model['elements']['Small.sumZero']['verdict']['change'], model['organized']),
+                         (plain, sorted([reported, plain])))
+        self.assertEqual((model['questions']['op-layers']['origin'], model['sequence']), ('operator', 5))
+        self.assertEqual(([found['status'] for found in model['findings']], list(model['concerns'])),
+                         (['confirmed'], [events[4]['id'] + '/c1']))
+        # A file the folder can lack is carried as its content where the folder holds it, and named as
+        # absent where it does not.
+        by_name = {entry['name']: entry for entry in self.lines()}
+        self.assertEqual((by_name[reported + '.json']['files']['index_reports.json'], by_name[reported + '.json']['absent']),
+                         ([self.REPORT], []))
+        self.assertEqual(('index_reports.json' in by_name[plain + '.json']['files'], by_name[plain + '.json']['absent']),
+                         (False, ['index_reports.json']))
+
+        def with_file(content):
+            if content is None:
+                self.carried().unlink()
+            else:
+                self.carried().write_bytes(content)
+            return self.reading()
+
+        cut = whole[:len(whole) // 2]
+        self.assertNotIn(cut[-1:], (b'\n', b''))
+        incomplete = dict(by_name[reported + '.json'], files={
+            name: content for name, content in by_name[reported + '.json']['files'].items() if name != 'index_reports.json'})
+        unlisted = dict(by_name[plain + '.json'], name='gone.json',
+                        event=dict(by_name[plain + '.json']['event'], id='gone', sequence=9))
+        for state, content, from_folders in (
+                ('no file', None, 5),
+                ('an empty file', b'', 5),
+                ('the first half of the file, cut inside a line', cut, 5 - cut.count(b'\n')),
+                ('the last line cut', whole[:-20], 1),
+                ('the last line cut, and a line appended after it', whole[:-20] + b'\n' + whole.splitlines()[-1] + b'\n', 0),
+                ('every event twice', whole + whole, 0),
+                ('lines that are no events', b'\n' + b'\x00' * 64 + b'\n[]\n{"name": "x"}\nnull\n'
+                 b'{"event": {"kind": "review"}, "files": {"assessment.json": {"findings": []}}}\n' + whole, 0),
+                ('a line for an event that knowledge/events does not list',
+                 whole + json.dumps(unlisted).encode('ascii') + b'\n', 0),
+                # The line of the first change says nothing of index_reports.json: neither its content nor that
+                # the folder has none. The event is read from its folder, where the peer's report stands.
+                ('a line that neither carries an optional file nor names it as absent',
+                 b''.join(json.dumps(incomplete if entry['name'] == reported + '.json' else entry).encode('ascii') + b'\n'
+                          for entry in self.lines()), 1)):
+            with self.subTest(state=state):
+                self.assertEqual(with_file(content), (model, from_folders))
+
+    def test_a_publication_appends_its_event_and_a_starting_runner_adds_the_events_the_file_lacks(self):
+        self.assertFalse(self.carried().exists())
+        cid, _ = self.note('The sum grows by one odd number at a time.')
+        # The line holds the event file and the files of the event's folder that a replay reads, as they
+        # stand there.
+        [entry] = self.lines()
+        folder = self.instance / 'knowledge/changes' / cid
+        self.assertEqual(entry, {'name': cid + '.json', 'event': read_json(self.instance / 'knowledge/events' / (cid + '.json')),
+                                 'files': {name: read_json(folder / name)
+                                           for name in ('applied.json', 'assessment.json', 'change.json')},
+                                 'absent': ['index_reports.json']})
+        # An event without a line: a runner started from a version of this code that did not write the file
+        # published it, or a runner ended between writing the event and appending it. The event is written
+        # here by hand, as a replay reads one.
+        self.event('vhand', 'review', comprehensive(concerns=[
+            {'id': 'c1', 'targets': ['Small.root'], 'reason': 'A boundary case needs checking.', 'evidence': 'The case n = 0.'}]))
+        self.assertEqual(self.names(), [cid + '.json'])
+        model, read = self.reading()
+        self.assertEqual((read, list(model['concerns'])), (1, ['vhand/c1']))
+
+        def start():
+            # A runner as `run` starts it. Only the pass is stood in for, and it ends the runner at once.
+            runner = runtime.Runner(self.instance, self.skill)
+            with patch.object(runner, 'tick', return_value=True), patch('builtins.print'):
+                runner.run()
+            return runner
+
+        start()
+        self.assertEqual(self.names(), [cid + '.json', 'vhand.json'])
+        self.assertEqual(self.lines()[1]['files'], {'assessment.json': read_json(self.instance / 'knowledge/reviews/vhand/assessment.json')})
+        self.assertEqual(self.reading(), (model, 0))
+        # A runner that finds every event in the file adds nothing.
+        start()
+        self.assertEqual(self.names(), [cid + '.json', 'vhand.json'])
+        # An instance whose file is gone has it written whole at the next start.
+        self.carried().unlink()
+        start()
+        self.assertEqual(self.names(), [cid + '.json', 'vhand.json'])
+        self.assertEqual(self.reading(), (model, 0))
+
+    def test_a_reader_inside_a_publication_has_the_research_from_before_it_with_the_file_as_without(self):
+        # The runner writes the event of a publication, appends it to its copy of the events and only then puts
+        # the publication's index in place. It ends here before the index is in place. A reader that comes then
+        # finds the event listed and the index from before it, and has the research as it stood before the
+        # publication (knowledge.in_canon), whether it takes the event from the runner's copy or from the folder.
+        before = replay(self.instance)
+        folder = self.candidate(modules={'Small/Parts.lean': module_text(theorem('sumZero', SUM_ZERO))},
+                                records={'Small/sumZero.md': record_text('The empty sum is zero.', weight='unit',
+                                                                         proof='A sum without terms is zero.')})
+        ended = RuntimeError('simulated end of the runner')
+        with patch('runner.Runner.install_canon', side_effect=ended), self.assertRaisesRegex(RuntimeError, 'simulated'):
+            self.publish(folder)
+        [event] = self.events()
+        self.assertEqual((event['kind'], event['sequence'], self.names()), ('change', 1, [event['id'] + '.json']))
+        inside, read = self.reading()
+        self.assertEqual((read, inside['sequence'], 'Small.sumZero' in inside['elements']), (0, 0, False))
+        self.assertEqual(inside, before)
+        whole = self.carried().read_bytes()
+        self.carried().unlink()
+        self.assertEqual(self.reading(), (before, 1))
+        self.carried().write_bytes(whole)
+        # The runner that follows carries the publication to its end. It finds the event written and does not
+        # append it a second time.
+        self.drain(runtime.Runner(self.instance, self.skill))
+        self.assertEqual(self.names(), [event['id'] + '.json'])
+        after, read = self.reading()
+        self.assertEqual((read, after['sequence'], after['elements']['Small.sumZero']['standing']), (0, 1, 'accepted'))
+        self.carried().unlink()
+        self.assertEqual(self.reading(), (after, 1))
+
+    def test_a_publication_goes_on_when_the_runner_s_copy_of_the_events_cannot_be_written(self):
+        # Nothing the runner does next depends on the file, so a write of it that fails is left in status for
+        # the operator and the publication is carried to its end (Runner.carry_events).
+        with patch('runner.carry_events', side_effect=PermissionError(13, 'Permission denied')) as asked:
+            cid, engine = self.note('The sum grows by one odd number at a time.')
+        self.assertEqual(asked.call_args.args, (engine.instance, [cid + '.json']))
+        self.assertIn('runner/events.jsonl was not written', read_json(self.instance / 'runner/state.json')['last_error']['error'])
+        self.assertFalse(self.carried().exists())
+        model, read = self.reading()
+        self.assertEqual((read, model['sequence'], list(model['changes'])), (1, 1, [cid]))
 
 
 class ReviewedCandidateTests(PublicationCase):

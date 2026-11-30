@@ -27,8 +27,8 @@ from coordination import (ACTIVE_STATUSES, board, claims_lock, lease_table, ques
                           question_entry, section_entries)
 from availability import (availability_view, no_research_outcome, opening_since,
                           reported_availability)
-from knowledge import (ROOT_QUESTION, canonical_question, formalizable, instance_metadata, record_summary,
-                       refuting_proofs, render, replay, root_settlement, root_solved)
+from knowledge import (ROOT_QUESTION, canonical_question, carry_events, formalizable, instance_metadata,
+                       record_summary, refuting_proofs, render, replay, root_settlement, root_solved)
 from retention import capture, model_blocked, refusal, usage
 from ending import CONTEXT_LIMIT, HANDED_OVER, authorize, turn_directory
 from runtime_support import (EmergencyMemory, InstanceLock, alive, append_lines, archive_raw, archive_subagents,
@@ -1314,6 +1314,10 @@ class Runner:
         event_path = self.instance / 'knowledge/events' / (event['id'] + '.json')
         if not event_path.exists():
             write_json(event_path, event)
+            # The event and its folder go into the one file from which the commands read the published events
+            # (knowledge.carried_events). A runner that ends between the two lines leaves the event out of
+            # that file, and the next runner adds it at its start (run).
+            self.carry_events([event_path.name])
         # The canon's index as this pass leaves it in place, where the pass holds it: the replays below take it
         # and do not read the file once more. None where the pass has not read it.
         current = None
@@ -1453,6 +1457,20 @@ class Runner:
         self.state['complete'] = root_solved(self.model)
         self.archive_due = True
         self.save()
+
+    def carry_events(self, names=None):
+        """Append to runner/events.jsonl the events of the event files `names`, or, without `names`, every
+        published event that the file lacks (knowledge.carry_events).
+
+        Nothing the runner does next depends on that file: it is a copy of what stands under knowledge/, and
+        a command reads from its folder each event that the file does not hold (knowledge.carried_events).
+        So where the file cannot be written, the error is left in status for the operator and the runner
+        goes on, as with the reports it keeps of a candidate (keep_reports). The events that are missing
+        from the file are added when a runner next starts (run)."""
+        try:
+            carry_events(self.instance, names)
+        except OSError as exc:
+            self.state['last_error'] = {'at': time.time(), 'error': f'runner/events.jsonl was not written: {exc}'}
 
     def write_descriptions(self, summary):
         """Put the gathered summary of the descriptions in place, where it differs from the one that is there.
@@ -2009,6 +2027,12 @@ class Runner:
             # carry two models of the research at once.
             self.state = read_json(self.state_path)
             self.model = None
+            # The file from which the commands read the published events is brought up with them first
+            # (knowledge.carried_events): it lacks every event where the runner before this one was started
+            # from a version of this code that did not write it, and the last one where that runner ended
+            # between writing an event and appending it (publish). The reading below then takes the events
+            # from the file.
+            self.carry_events()
             self.model = replay(self.instance)
             self.reserve = EmergencyMemory()
             self.archive_due = True

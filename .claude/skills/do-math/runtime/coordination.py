@@ -14,7 +14,7 @@ from pathlib import Path
 import time
 import uuid
 from availability import availability_view, retain_snapshot
-from knowledge import ROOT_QUESTION, canonical_question, is_statement, replay
+from knowledge import ROOT_QUESTION, canonical_question, is_statement, replay, replay_stamp
 from runtime_support import InstanceLock, alive, file_stamp, read_json, read_json_cached, write_json
 
 CLAIM_LOCK_SECONDS = 30.0
@@ -30,6 +30,46 @@ def claims_lock(instance):
     """One coordination change at a time per instance; the OS releases the lock if its holder dies."""
     return InstanceLock(Path(instance) / 'runner' / 'claims.lock', wait=CLAIM_LOCK_SECONDS,
                         refusal='another coordination change is still in progress; run the command again')
+
+
+class Research:
+    """The research that a coordination command decides against: built before the command takes the
+    instance's lock, and confirmed under it.
+
+    Every coordination command needs the research state, and building it reads megabytes in a long research
+    and takes seconds (knowledge.replay). Built under the lock, it would hold back the coordination command
+    of every other session for that time. So a command builds the model first and then takes the lock, and
+    under the lock it asks whether anything that a replay reads has changed since the build began
+    (knowledge.replay_stamp). The stamp is taken before the build begins: one taken after it would already
+    hold a change that came while the build was reading, and would then compare equal under the lock. Where
+    the two stamps are equal, the model is the one that a replay made under the lock would return, so the
+    command decides against the research as it stands at that moment. Where they differ, a publication came
+    between, and the model is built once more, under the lock, as it would be if nothing had been built
+    beforehand.
+
+    The commands of several sessions can therefore build at the same moment, each in its own process, as the
+    commands that read the canon do."""
+
+    def __init__(self, instance):
+        self.instance, self.model = instance, None
+        self.build()
+
+    def build(self):
+        # The model of an earlier build is let go first: held through the replay, the command would carry
+        # two models of the research at once.
+        self.model = None
+        self.stamp = replay_stamp(self.instance)
+        self.model = replay(self.instance)
+
+    def stands(self):
+        """Whether nothing that a replay reads has changed since the build of this model began."""
+        return replay_stamp(self.instance) == self.stamp
+
+    def held(self):
+        """The model of the research as it stands now. Called under the instance's lock."""
+        if not self.stands():
+            self.build()
+        return self.model
 
 
 def session_live(state, sid):
@@ -239,8 +279,9 @@ def lease(session, name, kind=ELEMENT_LEASES):
     """Take the lease of an element, or of a question (question_lease), if no one holds it. A refusal records nothing."""
     inp, instance = kind.context(session)
     sid = inp['session']
+    research = Research(instance)
     with claims_lock(instance):
-        model, state = replay(instance), read_json(instance / 'runner/state.json')
+        model, state = research.held(), read_json(instance / 'runner/state.json')
         name = kind.known(model, name)
         rows, table = board(instance, state, model), kind.table(instance, state, model)
         reason = kind.blocked(model, rows, table, name, inp.get('pipeline'), sid)
@@ -264,19 +305,34 @@ def wait(session, name, timeout=None, kind=ELEMENT_LEASES):
     inp, instance = kind.context(session)
     sid = inp['session']
     deadline = None if timeout is None else time.monotonic() + timeout
-    stamp = model = state = None
-    looked = False
+    stamp = model = state = research = None
+    fresh = looked = False
     while True:
+        if research is None:
+            # Built here, before the lock is taken, and `fresh` until a look under the lock has used it.
+            research, fresh = Research(instance), True
         with claims_lock(instance):
             # The canon's index and the runner's state grow to megabytes in a long run, and this loop looks
             # once a second while it holds the lock that every coordination command takes. The runner saves
-            # its state when a session starts or ends and at the end of every publication, so the research
-            # and that state are read again only when that file has changed, as a waiting host reads it
-            # (ending.wait_to_resume). The sections and the leases, which the commands of sessions change
-            # without the runner, are read at every look.
+            # its state when a session starts or ends and at the end of every publication, so that state is
+            # read again only when its file has changed, as a waiting host reads it (ending.wait_to_resume),
+            # and only then is it asked whether the research still stands as the model has it
+            # (Research.stands). The sections and the leases, which the commands of sessions change without
+            # the runner, are read at every look.
             current = file_stamp(instance / 'runner/state.json')
             if current != stamp:
-                stamp, model, state = current, replay(instance), read_json(instance / 'runner/state.json')
+                if not research.stands():
+                    if not fresh:
+                        # A publication has changed the research since the model was built. The model is
+                        # let go and the lock is left, and the research is built again before the next look,
+                        # which follows at once. This look has changed nothing.
+                        research = model = None
+                        continue
+                    # The research changed again while it was being built outside the lock. It is built
+                    # under the lock this time, as in every other command (Research.held).
+                    research.build()
+                stamp, model, state = current, research.model, read_json(instance / 'runner/state.json')
+            fresh = False
             name = kind.known(model, name)
             rows, table = board(instance, state, model), kind.table(instance, state, model)
             reason = kind.blocked(model, rows, table, name, inp.get('pipeline'), sid)
@@ -325,8 +381,9 @@ def release(session, name, kind=ELEMENT_LEASES):
     """Give up the lease of an element, or of a question (question_release), or leave its queue, without
     registering a section or taking the question."""
     inp, instance = kind.context(session)
+    research = Research(instance)
     with claims_lock(instance):
-        model, state = replay(instance), read_json(instance / 'runner/state.json')
+        model, state = research.held(), read_json(instance / 'runner/state.json')
         name = kind.known(model, name)
         table = kind.table(instance, state, model)
         entry = table.get(name, {'holders': [], 'queue': []})
@@ -362,8 +419,9 @@ def section(session, element, request_file):
     if not whole and not (isinstance(statement, str) and statement.strip()):
         raise ValueError('a section needs its exact "statement", "new" for a statement not yet in the canon, '
                          'or "whole": true for the whole element')
+    research = Research(instance)
     with claims_lock(instance):
-        model, state = replay(instance), read_json(instance / 'runner/state.json')
+        model, state = research.held(), read_json(instance / 'runner/state.json')
         element = known(model, element)
         rows, table = board(instance, state, model), lease_table(instance, state, model)
 
@@ -494,8 +552,9 @@ def question_take(session, question):
     while q0 is free, or a second question."""
     inp, instance = question_context(session)
     sid = inp['session']
+    research = Research(instance)
     with claims_lock(instance):
-        model, state = replay(instance), read_json(instance / 'runner/state.json')
+        model, state = research.held(), read_json(instance / 'runner/state.json')
         question = known_question(model, question)
         rows, table = board(instance, state, model), question_lease_table(instance, state, model)
 
@@ -524,8 +583,9 @@ def updates(session):
     session = Path(session).resolve()
     inp = read_json(session / 'input.json')
     instance = Path(inp['instance'])
+    research = Research(instance)
     with claims_lock(instance):
-        model = replay(instance)
+        model = research.held()
         state = read_json(instance / 'runner/state.json')
         rows = board(instance, state, model)
         snapshot = (retain_snapshot(session, availability_view(

@@ -6,11 +6,12 @@ order they were published. From these the standing of every element, the frontie
 the root are computed afresh on each replay, so no session writes them.
 """
 from copy import deepcopy
+import json
 from pathlib import Path
 
 from canon import Canon, beyond_allowed, name_path, read_approaches, read_record
 import canon_index
-from runtime_support import holds_json, read_bytes, read_json, write_json, write_text
+from runtime_support import append_lines, file_stamp, holds_json, read_bytes, read_json, write_json, write_text
 
 ROOT_QUESTION = 'q0'
 ROOT_QUESTION_STATEMENT = 'The root problem itself, taken as a whole.'
@@ -182,11 +183,9 @@ def modules_brought(model, applied, sequence):
             model['module_since'].setdefault(model['elements'][name]['module'], sequence)
 
 
-def change_event(model, event, folder):
+def change_event(model, event, files):
     """A reviewed change: its elements enter with the verdicts review wrote for them."""
-    applied = read_json(folder / 'applied.json')
-    assessment = read_json(folder / 'assessment.json')
-    change = read_json(folder / 'change.json')
+    applied, assessment, change = files['applied.json'], files['assessment.json'], files['change.json']
     cid = event['id']
     modules_brought(model, applied, event['sequence'])
     # What the peer and the review reported of the index: a description that did not lead a session to an
@@ -196,8 +195,7 @@ def change_event(model, event, folder):
     # is written or confirmed against a revision of the canon that held this change, which is that sequence
     # or a later one (canon_index.open_reports). That a later publication carries the description does not
     # take the report off: the description can have been written before the report existed.
-    reported = folder / 'index_reports.json'
-    for by, reports in (('peer', read_json(reported) if reported.is_file() else []),
+    for by, reports in (('peer', files['index_reports.json'] if 'index_reports.json' in files else []),
                         ('review', assessment.get('index_reports', []))):
         for report in reports:
             model['index_reports'].append({'change': cid, 'by': by, 'sequence': event['sequence'],
@@ -249,10 +247,9 @@ def change_event(model, event, folder):
     apply_findings(model, assessment.get('findings', []), cid)
 
 
-def organization_event(model, event, folder):
+def organization_event(model, event, files):
     """An organizer's change. What it adds was proved in Lean from the allowed axioms and enters accepted."""
-    data = read_json(folder / 'organization.json')
-    applied = read_json(folder / 'applied.json')
+    data, applied = files['organization.json'], files['applied.json']
     oid = event['id']
     modules_brought(model, applied, event['sequence'])
     for merge in data.get('merge_questions', []):
@@ -277,9 +274,9 @@ def organization_event(model, event, folder):
     model['organized'] = sorted(set(model['organized']) | set(data['batch']))
 
 
-def assessment_event(model, event, folder):
+def assessment_event(model, event, files):
     """A comprehensive review: its concerns and findings, and what it reported of the index."""
-    assessment = read_json(folder / 'assessment.json')
+    assessment = files['assessment.json']
     add_concerns(model, assessment.get('concerns', []), event['id'])
     apply_findings(model, assessment['findings'], event['id'], followup=False)
     # What the review reported of the index, kept as the reports of a change are (change_event) and listed
@@ -297,16 +294,16 @@ def assessment_event(model, event, folder):
                                            'purpose': report['purpose']})
 
 
-def questions_event(model, event, folder):
+def questions_event(model, event, files):
     """Questions placed on the frontier by the operator, outside the peer and review path."""
-    data = read_json(folder / 'questions.json')
+    data = files['questions.json']
     for item in data['questions']:
         model['questions'].setdefault(item['id'], {
             'id': item['id'], 'statement': item['statement'], 'grounds': item['grounds'],
             'source': event['id'], 'origin': data['source'], 'resolutions': []})
 
 
-def in_canon(instance, model, event):
+def in_canon(model, event, files):
     """Whether the index the model was made from holds the library as this published event left it.
 
     The runner writes the event of a publication before it puts the publication's index in place, and that
@@ -314,8 +311,134 @@ def in_canon(instance, model, event):
     comes between the two has the event of a change to the library and the index from before it."""
     if event['kind'] not in ('change', 'organization') or model['revision'] >= event['sequence']:
         return True
-    applied = read_json(instance / 'knowledge' / event['folder'] / 'applied.json')
+    applied = files['applied.json']
     return not (applied['added'] or applied['replaced'] or applied.get('retired'))
+
+
+# What a replay reads in the folder of a published event, by the kind of the event (change_event,
+# assessment_event, organization_event, questions_event, in_canon). Every folder of a kind holds the files
+# of EVENT_FILES. The folder of a change holds index_reports.json as well where the peer's candidate carried
+# reports of the index, and has no file of that name otherwise (Runner.publish).
+EVENT_FILES = {'change': ('applied.json', 'assessment.json', 'change.json'), 'review': ('assessment.json',),
+               'organization': ('organization.json', 'applied.json'), 'questions': ('questions.json',)}
+OPTIONAL_EVENT_FILES = {'change': ('index_reports.json',)}
+# The file in which the runner keeps, for each published event, a copy of what read_event gives (carried_events).
+CARRIED_EVENTS = 'runner/events.jsonl'
+
+
+def event_names(instance):
+    """The names of the event files of an instance, which say what has been published."""
+    return sorted(path.name for path in (Path(instance) / 'knowledge/events').glob('*.json'))
+
+
+def read_event(instance, name):
+    """A published event as a replay takes it, read from the event file `name` and from the event's folder.
+
+    `event` is the content of the event file. `files` maps each file that a replay reads of such a folder to
+    its content, where the folder holds the file, and `absent` names the optional files that the folder does
+    not hold. A name that stands in neither was not looked for."""
+    instance = Path(instance)
+    event = read_json(instance / 'knowledge/events' / name)
+    folder = instance / 'knowledge' / event['folder']
+    files = {file: read_json(folder / file) for file in EVENT_FILES[event['kind']]}
+    absent = []
+    for file in OPTIONAL_EVENT_FILES.get(event['kind'], ()):
+        if (folder / file).is_file():
+            files[file] = read_json(folder / file)
+        else:
+            absent.append(file)
+    return {'name': name, 'event': event, 'files': files, 'absent': absent}
+
+
+def carried_entries(instance):
+    """The lines of runner/events.jsonl that hold a published event whole, each as read_event gave it.
+
+    A line is whole when it parses, names its event file and, for an event of its kind, carries every file
+    that a replay reads of the folder and carries or names as absent every optional one. Every other line is
+    passed over: what an append that was cut left behind, an empty line, and a line that lacks a file which
+    a replay reads of such a folder. A file that is not there or cannot be read has no lines."""
+    try:
+        with (Path(instance) / CARRIED_EVENTS).open('rb') as stream:
+            for line in stream:
+                try:
+                    entry = json.loads(line)
+                    kind, files = entry['event']['kind'], entry['files']
+                    whole = (isinstance(entry['name'], str) and all(file in files for file in EVENT_FILES[kind])
+                             and all(file in files or file in entry['absent']
+                                     for file in OPTIONAL_EVENT_FILES.get(kind, ())))
+                except (ValueError, KeyError, TypeError):
+                    continue
+                if whole:
+                    yield entry
+    except OSError:
+        return
+
+
+def carried_events(instance):
+    """The published events that runner/events.jsonl holds whole, by the names of their event files.
+
+    A replay reads the event file of every publication and several files of its folder. In a long research
+    that is more than a thousand small files, and opening them takes longer than reading the megabytes they
+    hold. The runner therefore keeps a copy of them in one file: one line for each published event, which
+    holds what read_event gave, the content of those files as it stands in them and nothing made from it.
+    The runner appends the line of a publication once it has written the event file, and at its start it
+    adds the events the file lacks (carry_events, Runner.publish, Runner.run). No command of a session writes
+    the file.
+
+    The file is a copy, and the research is what stands under knowledge/. A replay takes the list of the
+    events from the names of the event files alone. It takes an event from here only where its line is whole
+    (carried_entries), and reads every other event from its file and its folder (replay). The folder of an
+    event and its event file are written once, and nothing changes them afterwards (Runner.publish), so a
+    whole line holds what a reading of the folder gives. A replay therefore returns the same model with this
+    file as without it: where the file is missing or short, where it ends in a line that was cut, where it
+    holds an event twice, and where it holds a line for an event that knowledge/events does not list. An
+    instance whose runner was started from an earlier version of this code, and a copy of an instance without
+    its runner/ folder, are read from the folders."""
+    return {entry['name']: entry for entry in carried_entries(instance)}
+
+
+def carry_events(instance, names=None):
+    """Append to runner/events.jsonl the events of the event files `names`; without `names`, every published
+    event that the file does not hold whole.
+
+    Only the runner calls this, and one runner at a time works on an instance (Runner.run). A line is
+    written in ASCII, so the only line end in it is its own. It is written through append_lines, so a line
+    that an earlier append left cut stands by itself and takes no later line with it."""
+    instance = Path(instance)
+    if names is None:
+        held = {entry['name'] for entry in carried_entries(instance)}
+        names = [name for name in event_names(instance) if name not in held]
+    lines = [json.dumps(read_event(instance, name)) + '\n' for name in names]
+    if lines:
+        append_lines(instance / CARRIED_EVENTS, ''.join(lines).encode('ascii'))
+
+
+def replay_stamp(instance):
+    """A value that differs whenever something that a replay of the instance reads has changed.
+
+    A replay reads instance.json, settings.json, the canon's index and the summary of the records (new_model),
+    and the event file and the folder of every publication (replay). Each of the first four is replaced as a
+    whole (runtime_support.write_json), so its stamp tells one version of it from the next (file_stamp); None
+    stands for a file that is not there. The folder of a publication is put in place whole before its event
+    file is written, and nothing changes or removes either afterwards (Runner.publish). So the names of the
+    event files stand for everything a replay reads under knowledge/, and no file of a folder is looked at.
+    The value costs four file-system lookups and one listing of knowledge/events, which holds one file for
+    each publication. runner/events.jsonl is no part of it, because a replay returns the same model with that
+    file as without it (carried_events).
+
+    A caller that takes this value before it begins a replay, and finds it equal afterwards, holds the model
+    that a replay begun at that later moment would return: nothing the replay read changed while it ran
+    (coordination.Research)."""
+    instance = Path(instance)
+
+    def stamp(path):
+        try:
+            return file_stamp(path)
+        except FileNotFoundError:
+            return None
+
+    return ([stamp(instance / name) for name in ('instance.json', 'settings.json', 'canon/index.json',
+                                                 'canon/records.json')], event_names(instance))
 
 
 def replay(instance, index=None):
@@ -323,15 +446,19 @@ def replay(instance, index=None):
     (Canon.load_index): the file grows with the library, so a command that needs both reads it once."""
     instance = Path(instance)
     model = new_model(instance, index)
-    events = sorted((read_json(p) for p in (instance / 'knowledge/events').glob('*.json')), key=lambda e: e['sequence'])
+    # The list of the events is the names of the event files. Each event is taken from the runner's copy
+    # where that holds it whole, and from its own file and folder otherwise (carried_events).
+    carried = carried_events(instance)
+    events = sorted((carried.get(name) or read_event(instance, name) for name in event_names(instance)),
+                    key=lambda item: item['event']['sequence'])
     # Publications are made one at a time, so only the last event can be ahead of the index. It is left out
     # until the index has it: the model is then the research as it stood before that publication.
-    if events and not in_canon(instance, model, events[-1]):
+    if events and not in_canon(model, events[-1]['event'], events[-1]['files']):
         events.pop()
-    for event in events:
-        folder = instance / 'knowledge' / event['folder']
+    for item in events:
+        event = item['event']
         {'change': change_event, 'review': assessment_event, 'organization': organization_event,
-         'questions': questions_event}[event['kind']](model, event, folder)
+         'questions': questions_event}[event['kind']](model, event, item['files'])
         model['sequence'] = event['sequence']
     model['module_since'] = {module: model['module_since'].get(module, 0) for module in model['modules']}
     settle(model)
