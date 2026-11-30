@@ -263,8 +263,8 @@ class PublicationTests(PublicationCase):
             summary = read_json(canon.root / 'records.json')
             self.assertEqual(set(summary), set(index['entries']))
             self.assertEqual((summary['Small.root']['weight'], summary['Small.root']['proof'],
-                              summary['Small.root']['approaches'], summary['Small.root']['path']),
-                             ('unit', True, ['induction'], 'records/Small/root.md'))
+                              summary['Small.root']['approaches']),
+                             ('unit', True, ['induction']))
             self.assertEqual((summary['Small.oddSum_succ']['description'], summary['Small.oddSum_succ']['short']),
                              ('Passing from n to n + 1 adds the odd number 2n + 1 to the sum.', 'next odd number'))
         with self.subTest('records are written, and a replaced record leaves its difference in the history'):
@@ -1248,6 +1248,29 @@ class CarriedEventsTests(PublicationCase):
         model, read = self.reading()
         self.assertEqual((read, model['sequence'], list(model['changes'])), (1, 1, [cid]))
 
+    def test_an_error_of_the_copy_at_a_runner_s_start_is_saved_at_once_and_dated_after_the_start_record(self):
+        # A runner adds the events its copy lacks before its first pass (Runner.run), and a pass saves the
+        # state only once something in it has changed, while status reads the saved state. So the error of a
+        # write that fails there is saved where it is recorded. Its time is later than the `at` of the start
+        # record, because the operator tells what the present runner recorded from what an earlier runner
+        # left by comparing the two (reference/operations.md). The write and the pass are stood in for, and
+        # the clock shows a later second each time it is read.
+        runner = runtime.Runner(self.instance, self.skill)
+        seconds = [1000.0]
+
+        def clock():
+            seconds[0] += 1.0
+            return seconds[0]
+
+        with patch('runner.carry_events', side_effect=PermissionError(13, 'Permission denied')) as asked, \
+                patch('runner.time.time', side_effect=clock), \
+                patch.object(runner, 'tick', return_value=True), patch('builtins.print'):
+            runner.run()
+        self.assertEqual(asked.call_args.args, (runner.instance, None))
+        error = read_json(self.instance / 'runner/state.json')['last_error']
+        self.assertIn('runner/events.jsonl was not written', error['error'])
+        self.assertGreater(error['at'], read_json(self.instance / 'runner/process.json')['at'])
+
 
 class ReviewedCandidateTests(PublicationCase):
     """What the runner does with a candidate when its review ends: Runner.finish and the paths from it."""
@@ -1836,6 +1859,27 @@ theorem twice (n : Nat) : oddSum n + oddSum n = 2 * (n * n) := by
             self.assertIsNone(record)
             self.assert_sent_to_a_replacement_peer(engine, waiting, 'Small.Alt', before, events)
 
+    def test_a_retirement_is_made_again_once_the_proof_it_would_displace_has_come_to_stand_higher(self):
+        # When the organizer's output is checked the root has no proof under its own name, so the accepted
+        # alternative, a written proof, can go into it. A change that waits in the queue ahead of that output
+        # gives the root a proof under its own name that is complete in Lean, and review accepts it. At the
+        # organizer's turn the retirement would put the written proof in the place of that one. The runner makes
+        # the check of the retirement again on the research as it now is: the canon keeps both proofs, and a
+        # replacement organizer receives the reason.
+        cid, engine = self.alternative_proof()
+        sid, output = self.retirement(engine, cid)
+        self.prepare(output, role='organizer')
+        formal = self.candidate(replace={'Small.root': DOC + STATEMENT + '  rfl'})
+        with patch.object(InstanceCase, 'drain'):
+            self.publish(formal, engine=engine, expect=False)  # queued, and not carried further
+        job = self.finish(engine, sid)
+        self.assertEqual((job['status'], engine.state['sessions'][sid]['status']), ('pending', 'failed'))
+        self.assertIn('Small.root_alt would take the place of a proof of Small.root that stands higher',
+                      job['last_error'])
+        root = replay(self.instance)['elements']['Small.root']
+        self.assertEqual((root['lean_proof'], root['standing'], root['proofs']),
+                         ('complete', 'accepted', ['Small.root', 'Small.root_alt']))
+
     def test_a_retired_record_that_went_to_the_history_is_not_moved_again(self):
         # The retirement is interrupted twice while it is installed. The first runner writes the event and the
         # written part, with which the record of the retired alternative goes to the history, and ends before the
@@ -2268,6 +2312,32 @@ class TransportCheckTests(PublicationCase):
         self.assertEqual(self.canon_bytes(), before)
         twin = replay(self.instance)['elements']['Small.twin']
         self.assertEqual((twin['lean_proof'], twin['uses'], twin['statement_settled']), ('sorry', [], True))
+
+    def test_a_replacement_review_did_not_accept_goes_to_a_new_peer_once_its_proof_alone_settles_the_statement(self):
+        self.settled_canon()
+        # While Small.twinAlt keeps Small.twin settled, the check of the review asks no verdict of a new proof
+        # that takes the place of the proof of Small.twin: here that proof is complete in Lean and names nothing,
+        # and review leaves it undetermined. A change that waits in the queue ahead of the candidate gives
+        # Small.twinAlt a proof that names a statement without a proof, so when the candidate's turn comes
+        # Small.twin is settled through its own proof alone. The runner asks again what the check of the review
+        # asks in that case: the proof the canon has stays, and a new peer receives the reason.
+        ahead = self.candidate(replace={
+            'Small.twinAlt': theorem('twinAlt', SETTLED['twin'][0], ['open3'], doc=TWIN_ALT)})
+        with patch.object(InstanceCase, 'drain'):
+            self.publish(ahead, engine=self.engine, expect=False)  # queued, and not carried further
+        folder = self.candidate(replace={'Small.twin': settled_text('twin')})
+        undetermined = self.verdicts(folder, **{'Small.twin': {'correct': 'undetermined', 'accepted': False}})
+        record, engine = self.publish(folder, undetermined, engine=self.engine, expect=False)
+        self.assertIsNone(record)
+        self.assertEqual(carried_by(engine.model, 'Small.twin'), {'settled'})
+        job = self.review_job(engine, folder)
+        peers = [j for j in engine.state['jobs'].values()
+                 if j['role'] == 'peer' and j['pipeline'] == job['pipeline'] and j['status'] == 'pending']
+        self.assertEqual((job['status'], len(peers)), ('cancelled', 1))
+        self.assertIn('its review did not both confirm and accept Small.twin', peers[0]['task']['previous_error'])
+        elements = replay(self.instance)['elements']
+        self.assertEqual((elements['Small.twinAlt']['uses'], elements['Small.twin']['lean_proof'],
+                          elements['Small.twin']['statement_settled']), (['Small.open3'], 'sorry', True))
 
     def test_the_proof_of_a_statement_that_is_not_settled_is_replaced_under_a_section_as_before(self):
         self.settled_canon()

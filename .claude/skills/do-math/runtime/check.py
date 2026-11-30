@@ -181,6 +181,23 @@ def named_additions(receipt, declaration):
     return found
 
 
+def unaccepted(model, receipt, rows, declaration):
+    """Of the new proof of one declaration and the theorems of the candidate on which it rests (named_additions),
+    those that an assessment does not both confirm and accept; none where no statement is settled, or formal,
+    through the proof of that declaration alone (carried_by).
+
+    This is the condition of stays_settled that review's verdicts decide and no machine can. `rows` are the
+    elements of the assessment. The check of the assessment asks it of the research as it is when the review
+    ends (assessment_check). A statement can come to be settled through that proof alone afterwards, while the
+    candidate waits for its publication, and the review was then not asked for these verdicts, so the runner
+    asks it again when it applies the candidate (Runner.advance_build)."""
+    if not carried_by(model, declaration):
+        return []
+    given = {row['element']: row for row in rows}
+    return [name for name in [declaration, *named_additions(receipt, declaration)]
+            if given[name].get('correct') != 'confirmed' or given[name].get('accepted') is not True]
+
+
 def stays_settled(model, receipt, declaration):
     """A settled statement's proof is replaced only by a proof under which the statement stays settled.
 
@@ -196,8 +213,9 @@ def stays_settled(model, receipt, declaration):
     and the rest of the candidate is published (Runner.effective_change).
 
     The research can change while a candidate waits for its review and for its publication, so the runner asks
-    this again of the research as it is when it applies the candidate, and a candidate that no longer passes
-    goes to a replacement peer with the reason (Runner.advance_build)."""
+    this again of the research as it is when it applies the candidate, and with it whether the assessment
+    confirms and accepts what the statement then needs (unaccepted). A candidate that no longer passes goes to
+    a replacement peer with the reason (Runner.advance_build)."""
     carried = carried_by(model, declaration)
     if not carried:
         return
@@ -392,21 +410,20 @@ def assessment_check(data, root, candidate, model, instance, sid):
                 # replaces only those, and the others are recorded among the approaches tried.
                 need(type(row.get('replaces')) is bool,
                      f"{row['element']} already has a proof in the canon; say with \"replaces\" whether the new one takes its place")
-                if row['replaces'] and carried_by(model, row['element']):
-                    # A statement that is settled through this proof alone stays settled only under an accepted
-                    # proof that rests on settled statements. The theorems of this candidate on which the new proof
-                    # rests (named_additions) have their verdicts from this assessment and from no other, and the
-                    # check of the peer's candidate found what their proofs name of the canon settled (stays_settled).
-                    need(row['correct'] == 'confirmed' and row['accepted'],
-                         f"{row['element']} holds the proof through which a settled statement is settled; a new proof takes "
-                         'its place only when you confirm and accept it, so answer "replaces": false otherwise')
-                    given = {x['element']: x for x in rows}
-                    for name in named_additions(receipt, row['element']):
-                        need(given[name].get('correct') == 'confirmed' and given[name].get('accepted') is True,
-                             f"{row['element']} holds the proof through which a settled statement is settled, and its "
-                             f'new proof rests on {name}, which this candidate adds; the new proof takes the place of '
-                             f'the old one only when you confirm and accept {name} as well, so answer "replaces": '
-                             'false otherwise')
+                # A statement that is settled through this proof alone stays settled only under an accepted proof
+                # that rests on settled statements (unaccepted). The theorems of this candidate on which the new
+                # proof rests (named_additions) have their verdicts from this assessment and from no other, and the
+                # check of the peer's candidate found what their proofs name of the canon settled (stays_settled).
+                withheld = unaccepted(model, receipt, rows, row['element']) if row['replaces'] else []
+                need(row['element'] not in withheld,
+                     f"{row['element']} holds the proof through which a settled statement is settled; a new proof takes "
+                     'its place only when you confirm and accept it, so answer "replaces": false otherwise')
+                if withheld:
+                    raise Invalid(
+                        f"{row['element']} holds the proof through which a settled statement is settled, and its "
+                        f'new proof rests on {withheld[0]}, which this candidate adds; the new proof takes the place '
+                        f'of the old one only when you confirm and accept {withheld[0]} as well, so answer '
+                        '"replaces": false otherwise')
         else:
             need(row.get('replaces') is None,
                  f"{row['element']} is added by the candidate; \"replaces\" is asked only of a proof that would take "
@@ -478,6 +495,26 @@ def comprehensive_check(data, root, model):
     index_reports_check(data, set(model['modules']), set(model['elements']), 'of the canon')
 
 
+def retirement_check(model, item):
+    """One entry of `retire` in an organizer's change: the alternative is another proof of the statement it goes
+    into, and its proof does not stand lower than the proof it displaces.
+
+    The proof under the statement's own name leaves the source, and no review has compared the two. The check is
+    made of the organizer's output (organization_check). A publication that is made while that output waits for
+    its turn can give the statement's own declaration a proof that stands higher, or withdraw the confirmation
+    of the alternative's, so the runner makes it again of the research as it is when it applies the change, and
+    a change that no longer passes goes to a replacement organizer with the reason (Runner.advance_build)."""
+    need(model['elements'].get(item['alternative'], {}).get('statement_of') == item['into'],
+         f"{item['alternative']} is not another proof of {item['into']}")
+    moving, leaving = model['elements'][item['alternative']], model['elements'][item['into']]
+    rank = lambda e: (('no_proof', 'not_confirmed', 'held', 'accepted').index(e['standing']),
+                      e['lean_proof'] == 'complete')
+    need(rank(moving) >= rank(leaving),
+         f"{item['alternative']} would take the place of a proof of {item['into']} that stands higher; "
+         'a retirement keeps the proof with the higher standing, and of two proofs with the same standing '
+         'the one that is complete in Lean')
+
+
 def organization_check(data, root, model, batch):
     """An organizer's output: the batch it answers for, question merges, and optionally a change of its own.
 
@@ -517,17 +554,7 @@ def organization_check(data, root, model, batch):
              '"index_reports" in its assessment. An organizer that finds a description which does not lead to an '
              'element rewrites that description in its own change; remove the file and prepare the change again')
         for item in change['retire']:  # load_change has confirmed the form of each entry
-            need(model['elements'].get(item['alternative'], {}).get('statement_of') == item['into'],
-                 f"{item['alternative']} is not another proof of {item['into']}")
-            # The proof under the statement's own name leaves the source, so the one that takes its
-            # place may not stand lower than it: no review has compared the two.
-            moving, leaving = model['elements'][item['alternative']], model['elements'][item['into']]
-            rank = lambda e: (('no_proof', 'not_confirmed', 'held', 'accepted').index(e['standing']),
-                              e['lean_proof'] == 'complete')
-            need(rank(moving) >= rank(leaving),
-                 f"{item['alternative']} would take the place of a proof of {item['into']} that stands higher; "
-                 'a retirement keeps the proof with the higher standing, and of two proofs with the same standing '
-                 'the one that is complete in Lean')
+            retirement_check(model, item)
 
 
 def pipeline_sections(instance, state, pipeline, model, session):

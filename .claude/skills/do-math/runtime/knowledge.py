@@ -1063,8 +1063,7 @@ def record_summary(instance, index):
         summary[name] = {'weight': meta['weight'], 'short': meta.get('short'), 'proves': meta.get('proves'),
                          'refutes': meta.get('refutes'), 'source': meta.get('source'),
                          'description': ' '.join(sections['Description'].split()),
-                         'proof': bool(sections.get('Proof')), 'statement': bool(sections.get('Statement')),
+                         'proof': bool(sections.get('Proof')),
                          'approaches': (sorted(read_approaches(canon, name))
-                                        if canon.approaches / name_path(name) in held else []),
-                         'path': 'records/' + name_path(name) + '.md'}
+                                        if canon.approaches / name_path(name) in held else [])}
     return summary

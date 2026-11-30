@@ -18,8 +18,8 @@ from canon import (EXTRACT_MODULE, EXTRACTION, Canon, CanonError, apply_lean, ap
                    read_approaches, read_index,
                    read_record, record_file, remove_derived, required_pairs, retire_approaches, sha256_text, start_build,
                    statement_differences, sync_tree, update_index, wait_build, with_importers)
-from check import (CANDIDATE_CHANGED, IDENTIFIER, PREPARED, check_session, regular_tree, stays_settled,
-                   taken_question_ids, tree_hashes)
+from check import (CANDIDATE_CHANGED, IDENTIFIER, PREPARED, check_session, regular_tree, retirement_check, stays_settled,
+                   taken_question_ids, tree_hashes, unaccepted)
 import cleanup
 from cli_adapter import provider_for_model
 from launch import open_messages, receives_messages, send_message, worker_command
@@ -558,6 +558,10 @@ class Runner:
                 previous.append(session['id'])
         session['status'] = 'ended'
         job.update(status='pending', session=None, not_before=0, retries=0)
+        # The error that a failure of an earlier session left on the job (retry) goes with the count: `status`
+        # shows a pending job with its error, and this job waits for no failure. The session that failed keeps
+        # the error as its `reason`.
+        job.pop('last_error', None)
         self.save()
 
     def finish(self, sid, s):
@@ -1155,15 +1159,33 @@ class Runner:
                 changed = apply_lean(stage / 'lean', candidate, change, index, receipt.get('bases'),
                                      self.model['library'])
                 if not organizer:
-                    # What the peer's output was checked for (check.change_check), asked again of the research
-                    # as it now is, for the proofs that review put in place. While the candidate waited for its
-                    # review and for its turn here, a statement can have come to be settled through the proof
-                    # the candidate replaces alone, and a statement the new proof names can have stopped being
-                    # settled; the statement would then no longer stay settled under the new proof.
+                    # What the peer's output and the review's assessment were checked for (check.change_check,
+                    # check.assessment_check), asked again of the research as it now is, for the proofs that
+                    # review put in place. While the candidate waited for its review and for its turn here, a
+                    # statement can have come to be settled through the proof the candidate replaces alone, and
+                    # a statement the new proof names can have stopped being settled; the statement would then
+                    # no longer stay settled under the new proof. And the review was asked to confirm and accept
+                    # such a proof, with the theorems of the candidate it rests on, only where the statement was
+                    # settled through the old proof alone when the review ended.
+                    rows = read_json(self.session_dir(publication['session']) / 'output/assessment.json')['elements']
                     for item in change['replace']:
                         stays_settled(self.model, receipt, item['declaration'])
+                        withheld = unaccepted(self.model, receipt, rows, item['declaration'])
+                        if withheld:
+                            raise ValueError(
+                                f"{item['declaration']} has come to hold the proof through which a settled statement "
+                                'is settled since this candidate was reviewed, and its review did not both confirm '
+                                f"and accept {', '.join(withheld)}; a new proof takes the place of that proof only "
+                                'under those verdicts, so that the statement stays settled')
                 removed = []
                 if organizer:
+                    # What the organizer's output was checked for (check.organization_check), asked again of the
+                    # research as it now is. While the output waited for its turn here, a publication can have
+                    # given the statement's own declaration a proof that stands higher than the alternative's,
+                    # or have withdrawn the confirmation of the alternative's; the retirement would then put
+                    # the lower proof in the place of the higher one.
+                    for item in change['retire']:
+                        retirement_check(self.model, item)
                     written, removed = apply_rearrangement(
                         stage / 'lean', candidate, read_json(candidate / 'organization.json').get('delete', []))
                     changed = sorted(set(changed) | set(written))
@@ -1530,11 +1552,15 @@ class Runner:
         a command reads from its folder each event that the file does not hold (knowledge.carried_events).
         So where the file cannot be written, the error is left in status for the operator and the runner
         goes on, as with the reports it keeps of a candidate (keep_reports). The events that are missing
-        from the file are added when a runner next starts (run)."""
+        from the file are added when a runner next starts (run). The state is saved with the error, because
+        status reads the saved state: after the call at a runner's start a pass saves the state only once
+        something in it has changed, and the pass that follows a lack of memory begins from the saved
+        state (run)."""
         try:
             carry_events(self.instance, names)
         except OSError as exc:
             self.state['last_error'] = {'at': time.time(), 'error': f'runner/events.jsonl was not written: {exc}'}
+            self.save()
 
     def write_descriptions(self, summary):
         """Put the gathered summary of the descriptions in place, where it differs from the one that is there.
@@ -2096,12 +2122,18 @@ class Runner:
             # from a version of this code that did not write it, and the last one where that runner ended
             # between writing an event and appending it (publish). The reading below then takes the events
             # from the file.
+            # The time of the start record is taken before the file of the events is written. An error of
+            # that writing is recorded under last_error with its own time (carry_events), and the operator
+            # tells what this runner recorded from what an earlier runner left by comparing that time with
+            # the `at` of the start record (reference/operations.md). Taken where the record is written,
+            # after the research has been read, `at` would be later than such an error.
+            started = time.time()
             self.carry_events()
             self.stamp_research()
             self.model = replay(self.instance)
             self.reserve = EmergencyMemory()
             self.archive_due = True
-            write_json(self.instance / 'runner/process.json', {'process': self.identity, 'token': token, 'at': time.time()})
+            write_json(self.instance / 'runner/process.json', {'process': self.identity, 'token': token, 'at': started})
             print(json.dumps({'started': self.identity, 'token': token, 'instance': str(self.instance)}), flush=True)
             while True:
                 try:

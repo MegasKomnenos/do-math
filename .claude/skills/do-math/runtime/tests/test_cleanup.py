@@ -539,6 +539,22 @@ class CleanupTests(BrokerFixture):
         code, done = self.command()
         self.assertEqual((code, done['removed']), (0, NOTHING), done)
 
+    def test_an_emptied_folder_does_not_stand_before_a_search_of_the_same_request_that_is_at_work(self):
+        # An emptied folder keeps its name and its answer, and its own time becomes that of the emptying. A search
+        # of the same request that began before the cleaning and is still at work has an earlier time. The same
+        # command, given again, is given that search, and the emptied folder is left as the cleaning left it.
+        (self.instance / 'control/STOP').touch()
+        home, key = self.paths.instance / 'runner/search', 's-' + 'f' * 16
+        emptied = self.searched(key + '-r2', 'operator')
+        at_work = self.searched(key + '-r3', 'operator', answer=False)
+        for name in ('result.json', 'delivered'):
+            (at_work / name).unlink()  # its work has not ended
+        with runtime_support.InstanceLock(at_work / 'worker.lock', 'search'):
+            code, done = self.command()
+            self.assertEqual((code, done['removed']['search']['folders'], done['kept']['search']), (0, 1, 1), done)
+            self.assertEqual(search.search_folder(home, key, 3), at_work)
+        self.assertEqual([path.name for path in emptied.iterdir()], ['answer.txt'])
+
     # -- work that begins while the command runs -----------------------------------------------------------
 
     def test_work_that_begins_after_the_first_reading_is_met_by_a_second_reading_and_by_the_brokers_lock(self):

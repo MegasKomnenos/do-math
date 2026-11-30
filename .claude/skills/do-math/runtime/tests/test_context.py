@@ -341,6 +341,58 @@ class ContextTests(InstanceCase):
         self.assertEqual(shown, {'task': {'kind': 'candidate', 'candidate': task['candidate']}})
         self.assertIn('without `candidate_hashes`', lead)
 
+    def test_a_task_whose_last_sessions_were_cut_off_starts_from_the_last_report_and_names_each_of_them(self):
+        # A session that continues a task starts from the report of the session before it. A session that was
+        # cut off before it had carried that report over left none: the pack then names the last report that an
+        # earlier session of the task left. And where the sessions before the last were cut off as well, one
+        # directly after another, the pack says so, because the session after such a one was itself cut off and
+        # may not have checked what that one left in its work/ and in its conversation
+        # (reference/retained-work.md, "Checking the hand-over against the earlier sessions"). The folders are
+        # those of ended sessions as the host leaves them: the basis of the authorization in end-check.json, and
+        # the report where the session wrote or carried one.
+        def ended(name, basis, report):
+            folder = self.session(name)
+            write_json(folder / 'end-check.json', {'authorization': {'basis': basis}})
+            if report:
+                (folder / 'output/report.md').write_text('Where the task stands.', encoding='utf-8')
+            return folder
+
+        handed, wrote = ended('handed', 'handed_over', True), ended('wrote', 'interrupted', True)
+        early, again = ended('early', 'interrupted', False), ended('again', 'context_limit', False)
+
+        def lead(name, *earlier):
+            folder = self.session(name)
+            self.pack(folder, 'attempt', {'continues': [str(path) for path in earlier]})
+            return self.lead(folder)
+
+        # One session was cut off before it carried the report over: the report of the session before it.
+        text = lead('after-one', handed, early)
+        self.assertIn(f'so no file stands at {early / "output/report.md"},', text)
+        self.assertIn(f'The last report of the task is {handed / "output/report.md"}, which an earlier session left.',
+                      text)
+        self.assertNotIn('cut off as well', text)
+        # Three sessions were cut off one after another, and only the first of them left a report.
+        text = lead('after-three', handed, wrote, early, again)
+        self.assertIn(f'so no file stands at {again / "output/report.md"},', text)
+        self.assertIn(f'The last report of the task is {wrote / "output/report.md"}, which an earlier session left.',
+                      text)
+        self.assertIn('The 2 sessions before it were cut off as well', text)
+        # The last session left a report, and the one before it was cut off as well.
+        text = lead('after-two', handed, early, wrote)
+        self.assertIn(f'The last of them was cut off. Its report, {wrote / "output/report.md"},', text)
+        self.assertIn('The session before it was cut off as well', text)
+        self.assertNotIn('The last report of the task is', text)
+        # No folder of the task holds a report: no file is named as the place to start.
+        text = lead('after-none', early, again)
+        self.assertIn('what they bring you shows where the task stands', text)
+        self.assertIn('The session before it was cut off as well', text)
+        self.assertNotIn('The last report of the task is', text)
+        # A session that handed the task over was not cut off, whatever the sessions before it were.
+        text = lead('after-handed', early, handed)
+        self.assertIn(f'is in its report, {handed / "output/report.md"},', text)
+        self.assertNotIn('The last of them was cut off', text)
+        self.assertNotIn('cut off as well', text)
+
     def test_the_commands_of_input_json_run_once_their_placeholders_are_replaced(self):
         # A session has nothing but these argument arrays, so each kind is run as a session runs it.
         engine = Runner(self.instance, self.skill)

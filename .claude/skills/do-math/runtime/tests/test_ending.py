@@ -707,7 +707,13 @@ class EndingTests(InstanceCase):
         self.assertNotIn(s['exit_code'], (0, None))
         s.update(host=None, cli=None)
         engine.finish(sid, s)
-        self.assertEqual(engine.state['pipelines'][engine.state['jobs'][s['job']]['pipeline']]['stage'], 'peer')
+        # A cancellation is the operator's decision: the work goes to a peer as it stands, and the task is not
+        # given to a new session of the role.
+        job = engine.state['jobs'][s['job']]
+        self.assertEqual((s['status'], job['status']), ('ended', 'done'))
+        self.assertNotIn('continues', job['task'])
+        self.assertEqual(engine.state['pipelines'][job['pipeline']]['stage'], 'peer')
+        self.assertEqual(engine.state['jobs'][job['pipeline'] + ':peer']['task']['source'], str(directory))
 
     def test_cancelled_peer_resumption_gets_a_replacement_instead_of_review(self):
         engine, sid, directory = self.prepare(role='peer')
@@ -1093,6 +1099,22 @@ class EndingTests(InstanceCase):
         _, _, directory = self.told(role='review', config={'context_at': [0], 'context_basis': 'task_completed'})
         authorization = self.run_host(directory)['authorization']
         self.assertEqual((authorization['source'], authorization['basis']), ('runner', 'output_checked'))
+        # A review that had written the decision which hands its task over, and whose next request then no longer
+        # fitted the window, has handed the task over all the same, as a producing session has ended on its answer
+        # there (test_a_decision_written_before_the_turn_met_the_limit_of_the_window_ends_the_session): the review
+        # that continues the assignment is given its report and is not told that this one was cut off.
+        engine, sid, directory = self.told(role='review', config={'context_at': [0], 'context_basis': 'handed_over',
+                                                                  'context_limit_at': [0], 'assess_at': 9})
+        authorization = self.run_host(directory)['authorization']
+        self.assertEqual((authorization['source'], authorization['basis']), ('worker', 'handed_over'))
+        self.assertEqual(read_json(directory / 'decision-check.json')['decision']['basis'], 'handed_over')
+        s, job = self.collected(engine, sid, directory)
+        self.assertEqual((s['exit_code'], s['status'], job['status']), (1, 'ended', 'pending'))
+        self.assertEqual(job['task']['continues'], [str(directory)])
+        self.assertTrue(self.relaunch(engine, lambda: engine.dispatch(job['id'])))
+        pack = (engine.session_dir(job['session']) / 'pack.md').read_text(encoding='utf-8')
+        self.assertIn(str(directory / 'work/report.md'), pack)
+        self.assertNotIn('The last of them was cut off', pack)
 
 
 class EndingConfigurationTests(unittest.TestCase):

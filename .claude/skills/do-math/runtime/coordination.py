@@ -488,7 +488,7 @@ def question_blocked(model, rows, table, question, pipeline, sid):
     if model['questions'][question]['state'] != 'open':
         if question == ROOT_QUESTION:
             return ('Question ' + ROOT_QUESTION + ' is resolved: the root is formally settled, as the frontier shows. '
-                    'It is not occupied any more.')
+                    'It is no longer taken up.')
         return 'This question is resolved; read its resolution instead of occupying it.'
     holders = [r['session'] or r['pipeline'] for r in rows
                if r['role'] == 'explore' and r['pipeline'] != pipeline and r['question'] == question]

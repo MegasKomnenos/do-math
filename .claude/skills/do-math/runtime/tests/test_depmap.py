@@ -56,7 +56,7 @@ def write_canon(folder, rows):
                          'lean_proof': 'complete' if formal else 'sorry'}
         records[name] = {'weight': row['weight'], 'short': row['short'], 'proves': row['proves'], 'refutes': row.get('refutes'),
                          'source': row.get('source'), 'description': 'What ' + name + ' is.', 'proof': row['proof'] == 'informal',
-                         'statement': False, 'approaches': [], 'path': 'records/' + name.replace('.', '/') + '.md'}
+                         'approaches': []}
         if theorem and row['proof']:
             verdicts.append({'element': name, 'correct': 'not_confirmed' if row['standing'] == 'not_confirmed' else 'confirmed',
                              'accepted': row['standing'] == 'accepted', 'reason': 'Read by review.'})
@@ -1009,6 +1009,19 @@ class Page(MapCase):
                 page.goto((Path(inherited.name) / 'dependency_map.html').resolve().as_uri() + '#node=Lib.root')
                 page.reload()
                 self.assertEqual(page.evaluate(seen)['kept'], ['Lib.a', 'Lib.root', 'constructor'])
+                # The panel tells each relation of a line whole. Here the definition is mentioned in the root's
+                # statement itself and through a folded definition, and the lemma is named in the root's proof and
+                # mentioned in its statement: the panel of the root names the folded step, and says both of the lemma.
+                both = tempfile.TemporaryDirectory()
+                self.addCleanup(both.cleanup)
+                depmap.write(self.map([statement('Lib.root', 'unit', uses=['Lib.a'], mentions=['Lib.object', 'Lib.derived', 'Lib.a']),
+                                       statement('Lib.a', 'unit'), definition('Lib.derived', uses=['Lib.object']),
+                                       definition('Lib.object', 'unit')]), both.name)
+                page.goto((Path(both.name) / 'dependency_map.html').resolve().as_uri() + '#node=Lib.root')
+                page.reload()
+                told = page.inner_text('#part-above + ul')
+                self.assertIn('mentioned in the statement, and reached through derived', told)
+                self.assertIn('named in the proof; mentioned in the statement', told)
                 # On the map of a refuted root each end of the refutation line says what the other end is to it.
                 against = self.map([statement('Lib.root', 'unit', proof=None), statement('Lib.notRoot', 'unit', refutes='Lib.root')])
                 other = tempfile.TemporaryDirectory()

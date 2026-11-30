@@ -485,9 +485,11 @@ def sweep(paths, found):
     The result and the list of the parts go first (ANSWERED) and request.json last. Cut short in between, the
     folder still names its caller to the next survey, and to the same command it is a search without an answer,
     which that command carries out again; the list of the parts goes before the parts, so that such a command
-    cuts them anew and finds none of them without its text. A part under joint/ is looked at again before it
-    goes, since a search can have come to wait on it since the survey (idle_part), and its folder is removed only
-    while it is empty.
+    cuts them anew and finds none of them without its text. The outcomes of the parts that had been read stay
+    under parts/ after such a cut, and that command removes the outcome under the number of each part it cuts
+    (search.search_work), so it takes none for the reading of a part cut since. A part under joint/ is looked at
+    again before it goes, since a search can have come to wait on it since the survey (idle_part), and its folder
+    is removed only while it is empty.
 
     A file or folder that the system refuses to remove, as Windows does while another process holds it, stays
     and is listed; nothing waits for it. An entry whose manifest is refused stays whole, and so does a folder

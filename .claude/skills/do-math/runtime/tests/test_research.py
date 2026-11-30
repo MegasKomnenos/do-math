@@ -1833,7 +1833,8 @@ class RunnerTests(ScenarioCase):
             write_json(runner.session_dir(second) / 'end-check.json',
                        {'resumptions': 0, 'authorization': {'basis': 'handed_over'}})
             runner.finish(second, runner.state['sessions'][second])
-            self.assertEqual((job['status'], job['retries']), ('pending', 0))
+            # The error that the first session's failure left on the job goes with the count of failures.
+            self.assertEqual((job['status'], job['retries'], job.get('last_error')), ('pending', 0, None))
             self.assertTrue(runner.dispatch(job['id']))
             third = job['session']
             with patch('runner.time.time', return_value=1000):
@@ -2012,18 +2013,6 @@ class RunnerTests(ScenarioCase):
     def test_a_producer_whose_conversation_could_not_be_resumed_goes_on_in_a_new_session(self):
         # The session neither decided to end nor could go on.
         self.check_cut_off_continuation('resume_unavailable')
-
-    def test_a_producer_that_kill_session_ended_after_it_left_work_goes_to_a_peer(self):
-        # A cancellation is the operator's decision, so the work goes to a peer as it stands.
-        runner = self.runner()
-        sid, session, job = self.ended(runner, 'attempt')
-        folder = runner.session_dir(sid)
-        (folder / 'CANCEL').touch()
-        self.cut_off(folder)
-        runner.finish(sid, session)
-        self.assertEqual((session['status'], job['status']), ('ended', 'done'))
-        self.assertNotIn('continues', job['task'])
-        self.assertEqual(runner.state['jobs'][job['pipeline'] + ':peer']['task']['source'], str(folder))
 
     def test_default_pool_and_provider_fallback(self):
         runner = self.runner()

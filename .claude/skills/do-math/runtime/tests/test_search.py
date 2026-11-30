@@ -1944,42 +1944,6 @@ class JointTests(SearchCase):
         self.assertNotIn('Incomplete', text)
         self.assertEqual(len(self.calls()), 2 * search.LIGHT_TRIES + 1)
 
-    def apart(self):
-        """Two searches of one question each, given side by side so that a joint reading would take both
-        (side_by_side), in a test in which each must be read by itself: each must be read by a light session of its
-        own from the same text, and be given its own hit. The names of the folders joint/<identity>/ in which
-        their questions waited, in their order."""
-        self.script([{'request': 'two odd', 'answer': answer(hits=[{'request': 1, 'name': 'Small.sumTwo', 'why': 'Four.'}])},
-                     {'request': 'three odd', 'answer': answer(hits=[{'request': 1, 'name': 'Small.sumThree', 'why': 'Nine.'}])}])
-        one = self.request('Where is the sum of two odd numbers?', 'one.md')
-        two = self.request('Where is the sum of three odd numbers?', 'two.md')
-        boxes = []
-        first, second = self.side_by_side((self.searcher(), '--file', one), (self.searcher(), '--file', two),
-                                          lambda entries: boxes.extend(path.parent.name for path in entries))
-        for (code, text), name in zip((first(), second()), ('Small.sumTwo', 'Small.sumThree')):
-            self.assertEqual(code, 0, text)
-            self.assertIn(f'Hits in the canon (1): 0 direct, 1 related\n\n{RELATED}\n\n- {name} · ', text)
-        calls = self.calls()
-        self.assertEqual(len(calls), 2)
-        self.assertEqual(len({call['pid'] for call in calls}), 2)
-        self.assertEqual(calls[0]['system'], calls[1]['system'])
-        for path in (one, two):
-            self.assertEqual(read_json(self.asking(path) / 'parts' / '01' / 'outcome.json')['searches'], 1)
-        return boxes
-
-    def test_a_part_cut_by_an_earlier_program_without_an_identity_is_read_for_its_search_alone(self):
-        real = search.read_search_parts
-
-        def earlier(folder, corpus, request):
-            """The parts.json of a search whose parts the program of an earlier installation cut: no `sha`."""
-            for part in corpus['parts']:
-                part.pop('sha', None)
-            return real(folder, corpus, request)
-
-        with patch.object(search, 'read_search_parts', side_effect=earlier):
-            boxes = self.apart()
-        self.assertEqual(len(set(boxes)), 2)
-
 
 class AnswerTests(SearchCase):
     """What a search reads besides the canon, and the two forms of its answer (search.render)."""
@@ -2762,7 +2726,7 @@ class PiecesTests(unittest.TestCase):
         # ... and one that was printed is not.
         (first / 'delivered').touch()
         self.assertEqual(search.search_folder(home, key, 3), home / f'{key}-r3')
-        # The latest search decides, by when it was made. A folder whose request was never written says no count,
+        # The latest search decides, by when it was made. A folder whose request was never written is no search,
         # and a new search at a count whose folder name is taken takes the next number.
         stamp = time.time() - 3600
         for path in (first / 'result.json', first / 'request.json', first / 'delivered', first):
@@ -2773,8 +2737,8 @@ class PiecesTests(unittest.TestCase):
         self.assertEqual(search.search_folder(home, key, 3), home / f'{key}-r3')
 
     def test_every_row_answers_the_one_request_of_its_turn_and_every_row_is_kept_whole(self):
-        # A turn asks one request, so every row answers it: one without a number, as an answer to the
-        # instructions of an earlier installation is, and one with another number, since no other request was asked.
+        # A turn asks one request, so every row answers it: one without a number, and one with another number,
+        # since no other request was asked.
         rows = search.hits_of('canon')(json.dumps({'hits': [
             {'name': 'A'}, {'request': 1, 'name': 'B'}, {'request': 2, 'name': 'C'}]}))
         self.assertEqual([(row['name'], row['question']) for row in rows], [('A', 1), ('B', 1), ('C', 1)])

@@ -4903,13 +4903,19 @@ class CoverageTests(PaperCase):
         # The first session for the introduction names an entry and an element that do not exist.
         script['cover:intro'] = [{'output/coverage.json': json.dumps([{**UNCOVERED, 'entry': 9, 'nearest': 'Small.nothing'}])},
                                  {'output/coverage.json': '[]'}]
+        # The first session for the section `tools` gives the sentence it reports in other words than the text has.
+        script['cover:tools'].insert(0, {'output/coverage.json': json.dumps([{**UNCOVERED, 'quote': 'The bound $S_n \\ge n$ is sharp.'}])})
         self.assertEqual(self.run_paper(script), 0)
-        self.assertEqual(self.kinds(7), [*COMPARED, ('cover', 'intro'), ('cover', 'intro'), ('cover', 'tools'),
+        self.assertEqual(self.kinds(7), [*COMPARED, ('cover', 'intro'), ('cover', 'intro'), ('cover', 'tools'), ('cover', 'tools'),
                                          ('repair', 'narrow-coverage-tools'), ('changes', None), ('cover', 'tools'), *PLACED])
         # The session of a section has the running text of the section as a list, the records in full of the
         # section's elements and every other element by what it says, and the manuscript.
-        again, covering = self.calls('cover')[1:3]
+        again, covering, requoted = self.calls('cover')[1:4]
         self.assertIn('"nearest", the name of an element as elements.md gives it', again['prompt'])
+        # A reported passage is later found in the manuscript by the words quoted for it, so a report whose quotation
+        # the text does not have word for word goes back, with the entry it names.
+        self.assertIn('"quote" is copied exactly from the text of its entry', requoted['prompt'])
+        self.assertIn('it is not in the entries 2', requoted['prompt'])
         self.assertEqual(covering['given'], sorted(['paper-method.md', 'paper.tex', 'prompt.txt', 'records.md', 'session.json',
                                                     'text.json', 'elements.md'] + RECORD_FILES[3:]))
         # Of the method it has what every session has that is given the method as a file.

@@ -376,18 +376,21 @@ def supervise(session, launch):
         limit = output_limit(folder, policy['provider']) if failed else None
         if failed and limit is None and receives_messages(session) and context_limit(folder, policy['provider']):
             # The conversation is full. With compaction off the CLI shortens nothing, so no further turn of
-            # this conversation can do anything. A producing session or a peer may have written its decision
-            # before the request that was refused, and the decision is then its answer all the same: the
-            # refused request took nothing from its files. A review and an organizer end on a decision only
-            # where it hands the task over, which is what follows here in any case. Without a valid decision
-            # the files are as the session left them, and the runner starts a new session of the role from
-            # them. A session that is sent no message has its compaction and does not end in this way; for it
-            # the turn failed as any other.
+            # this conversation can do anything. The session may have written its decision before the request
+            # that was refused, and the decision is then its answer all the same, read as at the end of a turn
+            # below: the refused request took nothing from its files. A review and an organizer end on a
+            # decision only where it hands the task over. Their task goes on in a new session with or without
+            # one, but the pack of that session tells a hand-over from a cut-off by the basis written here
+            # (context.assemble), and has the work/ and the conversation of a session that was cut off checked.
+            # Without a valid decision the files are as the session left them, and the runner starts a new
+            # session of the role from them. A session that is sent no message has its compaction and does not
+            # end in this way; for it the turn failed as any other.
             decision = None
-            if state['request'] is not None and policy['role'] not in OUTPUT_ROLES:
+            output_role = policy['role'] in OUTPUT_ROLES
+            if state['request'] is not None and (not output_role or 'context' in state['request']):
                 decision, problem = end_decision(submitted, state['request'])
                 write_json(folder / 'decision-check.json', {'decision': decision, 'error': problem})
-            if decision is not None:
+            if decision is not None and (not output_role or decision['basis'] == HANDED_OVER):
                 authorize(session, state, 'worker', decision['basis'], decision['explanation'])
             else:
                 authorize(session, state, 'runner', CONTEXT_LIMIT,
