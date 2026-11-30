@@ -350,6 +350,26 @@ def run_turn(session, folder, command, state):
     return result
 
 
+def own_ending(submitted, state, role):
+    """The decision by which the session itself ends, read from the decision that the turn left in
+    `submitted`, and what its check found wrong with it: (decision, problem), each None where there is none.
+
+    A producing role and a peer answer every request with a decision. A review and an organizer end
+    with their output; a decision of theirs is read only where it answers the request of
+    CONTEXT_MESSAGE, and counts only where it hands the task over. A turn that no request started and
+    that was sent no such message was asked for no decision, and none is read. What the check found is
+    kept beside `submitted` as the turn's decision-check.json."""
+    request = state['request']
+    output_role = role in OUTPUT_ROLES
+    if request is None or (output_role and 'context' not in request):
+        return None, None
+    decision, problem = end_decision(submitted, request)
+    write_json(submitted.with_name('decision-check.json'), {'decision': decision, 'error': problem})
+    if decision is not None and output_role and decision['basis'] != HANDED_OVER:
+        decision = None
+    return decision, problem
+
+
 def supervise(session, launch):
     """Run the initial turn and at most the configured number of resumption turns."""
     session = Path(session)
@@ -385,12 +405,8 @@ def supervise(session, launch):
             # Without a valid decision the files are as the session left them, and the runner starts a new
             # session of the role from them. A session that is sent no message has its compaction and does not
             # end in this way; for it the turn failed as any other.
-            decision = None
-            output_role = policy['role'] in OUTPUT_ROLES
-            if state['request'] is not None and (not output_role or 'context' in state['request']):
-                decision, problem = end_decision(submitted, state['request'])
-                write_json(folder / 'decision-check.json', {'decision': decision, 'error': problem})
-            if decision is not None and (not output_role or decision['basis'] == HANDED_OVER):
+            decision = own_ending(submitted, state, policy['role'])[0]
+            if decision is not None:
                 authorize(session, state, 'worker', decision['basis'], decision['explanation'])
             else:
                 authorize(session, state, 'runner', CONTEXT_LIMIT,
@@ -403,12 +419,8 @@ def supervise(session, launch):
             # same, read as at the end of a turn below and as at the limit of the window above. Without such an
             # answer the session ended without a decision of its own, which is an interruption (Runner.finish);
             # so is the operator's cancellation, whatever the session wrote.
-            decision = None
-            output_role = policy['role'] in OUTPUT_ROLES
-            if not cancelled and state['request'] is not None and (not output_role or 'context' in state['request']):
-                decision, problem = end_decision(submitted, state['request'])
-                write_json(folder / 'decision-check.json', {'decision': decision, 'error': problem})
-            if decision is not None and (not output_role or decision['basis'] == HANDED_OVER):
+            decision = None if cancelled else own_ending(submitted, state, policy['role'])[0]
+            if decision is not None:
                 authorize(session, state, 'worker', decision['basis'], decision['explanation'])
             else:
                 authorize(session, state, 'runner', 'interrupted',
@@ -433,14 +445,8 @@ def supervise(session, launch):
                 authorize(session, state, 'runner', 'resume_unavailable', str(exc))
                 return result
         error = rejected
-        decision = problem = None
-        # A producing role and a peer answer every request with a decision. A review and an organizer end
-        # with their output; a decision of theirs is read only where it answers the request of
-        # CONTEXT_MESSAGE, and counts only where it hands the task over.
-        if state['request'] is not None and (not output_role or 'context' in state['request']):
-            decision, problem = end_decision(submitted, state['request'])
-            write_json(folder / 'decision-check.json', {'decision': decision, 'error': problem})
-        if decision is not None and (not output_role or decision['basis'] == HANDED_OVER):
+        decision, problem = own_ending(submitted, state, policy['role'])
+        if decision is not None:
             authorize(session, state, 'worker', decision['basis'], decision['explanation'])
             return result
         if output_role:

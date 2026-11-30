@@ -28,7 +28,7 @@ from canon import (BIB_ENTRY, CanonError, IMPORT_LINE, declaration_text, header_
 from command_sessions import read_file as read_text
 from runtime_support import git, popen_options, read_json, write_text as write_file
 
-MAX_LINES = 10_000       # physical lines of a Lean file, the registry's rule and the canon's
+MAX_LINES = 10_000       # physical lines of a Lean file, the registry's rule
 CHALLENGE_LINES = 1_000   # the registry's limits on Challenge.lean
 CHALLENGE_BYTES = 100 * 1024
 CHALLENGE_IMPORTS = ('Init', 'Lean', 'Std', 'Mathlib')
@@ -1835,9 +1835,10 @@ def readme_text(facts, root_words, root_statement, main_statement, outline, obta
               '- A script compared the definitions and the statement of the proposition with their first form, which '
               'was fixed before the research began: the definition files byte for byte apart from the form of their '
               'line endings, the statement by the term that Lean elaborates. They are the same.',
-              f"- Every public declaration has a record under `records/` ({counted(facts['records'], 'record')}). An AI "
-              'session wrote each record from the Lean text, and an AI session that did not write it compared it with '
-              'that text.',
+              f"- Every public declaration has a record under `records/` ({counted(facts['records'], 'record')}). AI "
+              'sessions wrote the records. Each record that was written anew while this package was made was written '
+              'from the Lean text, and an AI session that did not write it compared it with that text. The other '
+              "records are the research's own, and this comparison was not made for them.",
               f"- The paper states {counted(facts['statements'], 'numbered statement')}. An AI session compared each "
               'with the declaration it states, and `paper/correspondence.json` has its verdict for each.'
               + (f" For {facts['statements_differing']} of them the verdict is `differs`: what the paper states is "

@@ -136,7 +136,7 @@ def initialize(instance, root_file, canon_folder, root_declaration, settings_fil
     root's objects and state the root, records/ with a record for every declaration in them, and
     optionally bibliography.bib. The library is compiled here, through the instance's own broker, and
     its structural index extracted; an instance whose root does not compile is not created."""
-    from lean_broker import Paths, broker_alive, started_brokers, terminate_tree
+    from lean_broker import Paths, end_brokers
     instance = Path(instance).resolve()
     root = Path(root_file).read_bytes()
     if not root.decode('utf-8-sig').strip():
@@ -204,18 +204,9 @@ def initialize(instance, root_file, canon_folder, root_declaration, settings_fil
         # a process that is still ending keeps its log file open. A broker writes its receipt some seconds
         # after it was started, and the build above refuses when none is alive at the end of its wait
         # (lean_broker.ensure_broker): the broker it started has no receipt then. So the brokers that this
-        # command started are ended as well, as the finalize command ends its own (lean_broker.started_brokers,
-        # finalize.Run.stop_broker), each with the processes it started: on Windows a virtual environment's
-        # python.exe is a redirector, and the broker is its child process.
-        info, started = broker_alive(paths), started_brokers(paths)
-        if info:
-            terminate_process(info['process'])
-        for process in started:
-            terminate_tree(process.pid)
-        deadline = time.monotonic() + 30
-        while ((info and alive(info['process'])) or any(process.poll() is None for process in started)) \
-                and time.monotonic() < deadline:
-            time.sleep(0.1)
+        # command started are ended as well, by the function with which the finalize command ends its own
+        # (lean_broker.end_brokers).
+        end_brokers(paths)
     entry = index['entries'].get(root_declaration)
     if entry is None or entry['kind'] != 'theorem' or not entry['prop']:
         checked['errors'].append(f'the root declaration {root_declaration} is not a theorem of the canon')
@@ -647,7 +638,8 @@ class Runner:
                 # A failed launch or a CLI that ended without work counts against its model, so the retry
                 # can take the role's next one. A cancellation, such as kill-session, says nothing about the
                 # model. Neither does the loss of the host, which leaves no exit code: no CLI is known to have
-                # ended, and a host that ended before its first turn launched none.
+                # ended, and a host that ended before its first turn launched none. Nor does a stop by a
+                # safeguard, which concerns the session it stopped: its job waits the delay of a failure.
                 counted = s.get('launch_error') or (s.get('exit_code') is not None
                                                     and not (session / 'CANCEL').exists())
                 self.retry(job, s, s.get('launch_error') or 'session ended without retained research material',
@@ -907,7 +899,12 @@ class Runner:
         # saves its state (run), and in that state the session whose work is handed over is still collected.
         sections = self.producer_sections(pipeline['producer'])
         question = self.producer_question(pipeline['producer'])
-        self.retry(job, session, reason, availability=False)
+        # The review ends here and its job launches no further session, so the session and the job are marked
+        # directly and not through retry, which saves the job as pending. A runner that ended after that save,
+        # or a pass given up there for lack of memory (run), would launch another review of this candidate.
+        # The marks reach the disk with the new peer's job, in the save that enqueue makes below.
+        session.update(status='failed', reason=reason)
+        job.update(session=None, last_error=reason)
         self.close(job, 'cancelled')
         if peer.name not in pipeline['previous_peers']:
             pipeline['previous_peers'].append(peer.name)
@@ -1176,9 +1173,10 @@ class Runner:
                     # such a proof, with the theorems of the candidate it rests on, only where the statement was
                     # settled through the old proof alone when the review ended.
                     rows = read_json(self.session_dir(publication['session']) / 'output/assessment.json')['elements']
+                    replaced = [item['declaration'] for item in change['replace']]
                     for item in change['replace']:
-                        stays_settled(self.model, receipt, item['declaration'])
-                        withheld = unaccepted(self.model, receipt, rows, item['declaration'])
+                        stays_settled(self.model, receipt, item['declaration'], replaced)
+                        withheld = unaccepted(self.model, receipt, rows, item['declaration'], replaced)
                         if withheld:
                             raise ValueError(
                                 f"{item['declaration']} has come to hold the proof through which a settled statement "
@@ -1433,11 +1431,13 @@ class Runner:
                         target.parent.mkdir(parents=True, exist_ok=True)
                         replace_file(old, target)
                 # A replay reads the index and the summary of the records, and no record itself (knowledge.new_model).
-                # So the written part is in place first, and the summary is gathered from it, which reads every record
-                # of the canon, while the index in place is still the one from before this change. The index and the
-                # summary then take their places one directly after the other. Were the summary gathered with the new
-                # index in place, a reader would have, for as long as the gathering takes, the elements of the change
-                # without what their records declare, and a written proof that review accepted would stand as no proof.
+                # So the written part is in place first, and the summary is gathered from it while the index in
+                # place is still the one from before this change: from the summary in place and the records that
+                # this publication wrote, the only ones that can differ from it (knowledge.record_summary). The
+                # index and the summary then take their places one directly after the other. Were the summary
+                # gathered with the new index in place, a reader would have, for as long as the gathering takes,
+                # the elements of the change without what their records declare, and a written proof that review
+                # accepted would stand as no proof.
                 # The summary of the descriptions is gathered at the same point and takes its place before the
                 # index. It says when each module came (`since`), and where it has not said so yet it takes that
                 # from the research as it stood before this publication, which self.model is for as long as the
@@ -1446,7 +1446,10 @@ class Runner:
                 # the summary of this publication and the index from before it. The listings take the modules
                 # from the index, so the line of a module that the index does not have yet is not shown, and a
                 # module whose line went to the history with this publication shows as one that has none yet.
-                summary = record_summary(self.instance, after)
+                summary_file = canon.root / 'records.json'
+                summary = record_summary(self.instance, after,
+                                         read_json(summary_file) if summary_file.exists() else None,
+                                         applied['records'])
                 self.write_descriptions(canon_index.gather(self.instance, after, event['sequence'], carried,
                                                            self.model['module_since']))
                 self.install_canon(publication, index)
@@ -2509,37 +2512,24 @@ def main(argv=None):
             result.update(request=str(path), modules=len(described['modules']), folders=len(described['folders']),
                           revision=revision)
         elif args.command == 'restart-broker':
-            from lean_broker import Paths, broker_status, ensure_broker
+            from lean_broker import Paths, broker_alive, ensure_broker
+            # The conditions are those under which an instance is cleaned, read by one function for both
+            # commands (cleanup.unmet_conditions): new dispatch is stopped, and the running CLI turns, the
+            # publications and the compiles have finished. A session held behind STOP for its next turn has
+            # no running CLI, does not count among the turns, and continues with the replaced broker after
+            # resume. A session whose work waits for publication has no CLI either; publication goes on under
+            # the stop, and the refusal names the session.
+            unmet = cleanup.unmet_conditions(instance)
+            if unmet:
+                raise ValueError('the Lean broker was not replaced: ' + '; '.join(unmet))
+            # No session is in a turn or waits for publication, so every session still active is held behind STOP.
             state = read_json(instance / 'runner/state.json')
-            if not (instance / 'control/STOP').exists():
-                raise ValueError('stop new dispatch before replacing the Lean environment')
-            # A session held behind STOP for its next turn has no running CLI and
-            # continues with the replaced broker after resume. A session whose work waits
-            # for publication has no CLI either; publication goes on under the stop.
-            held, active, publishing = [], [], []
-            for sid, s in state['sessions'].items():
-                if s['status'] not in ACTIVE_STATUSES:
-                    continue
-                if s['status'] == 'publishing':
-                    publishing.append(sid)
-                    continue
-                check = instance / 'sessions' / sid / 'end-check.json'
-                waiting = check.is_file() and read_json(check)['status'] == 'waiting_dispatch'
-                (held if waiting and not alive(s.get('cli')) else active).append(sid)
-            if active:
-                raise ValueError('let active CLI turns finish before replacing the Lean environment: '
-                                 + ', '.join(sorted(active)))
-            if publishing:
-                raise ValueError('let the publications under way finish before replacing the Lean environment; '
-                                 'the work of these sessions waits in state.publication or state.publish_queue: '
-                                 + ', '.join(sorted(publishing)))
-            result['held_sessions'] = sorted(held)
+            result['held_sessions'] = sorted(sid for sid, s in state['sessions'].items()
+                                             if s['status'] in ACTIVE_STATUSES)
             paths = Paths(instance)
-            current = broker_status(paths)
-            if current['queued'] or current['running']:
-                raise ValueError('wait for queued/running Lean jobs to finish or be cancelled')
-            if current['broker_alive']:
-                identity = current['broker']['process']
+            info = broker_alive(paths)
+            if info:
+                identity = info['process']
                 terminate_process(identity)
                 deadline = time.monotonic() + 10
                 while alive(identity) and time.monotonic() < deadline:

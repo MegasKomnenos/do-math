@@ -36,12 +36,12 @@ import depmap
 import knowledge
 # At the head like the others: a run holds for hours the modules it loaded at its start, and one first loaded
 # in the middle of a run would come from the skill's files as they have become.
-from lean_broker import Paths, broker_alive, launch_broker, started_brokers, terminate_tree
+from lean_broker import Paths, broker_alive, end_brokers, launch_broker
 import package
 import paper
 from paper import produce
 from package import write_json, write_text  # they make a file's folder and write its lines with LF ends
-from runtime_support import (alive, contain_session_processes, first_commit, git, popen_options, read_json, remove_tree,
+from runtime_support import (contain_session_processes, first_commit, git, popen_options, read_json, remove_tree,
                              rename_directory)
 from settings import validate
 
@@ -255,8 +255,6 @@ class Run:
             record = {'products': {relative: package.product_hash(self.path(relative)) for relative in writes
                                    if self.path(relative).exists()},
                       'read': {relative: self.recorded(relative) for relative in reads}}
-        except Halt:
-            raise
         except (Stop, CanonError, OSError, ValueError, RuntimeError) as error:
             self.sessions.event('check', check='exit check of ' + sid, problems=[str(error)])
             raise Halt(sid, str(error), getattr(error, 'todo', None))
@@ -305,7 +303,7 @@ class Run:
 
         return PLACEHOLDER.sub(value, text)
 
-    def task(self, kind, instruction, files, read, model, label=None, names=None, servers=None, check=None):
+    def task(self, kind, files, read, model, label=None, names=None, servers=None, check=None):
         """One task of a session: launched until `read` accepts its output, and not launched again once it was accepted.
 
         The accepted output is hashed and entered in state.json with the identity of what the session
@@ -317,7 +315,7 @@ class Run:
         is recorded as not done and None is returned (Sessions.session); nothing is entered as
         accepted, so a run that makes the step again tries the check again. A task without `check`
         makes something the run needs, and the run stops when every session of it was stopped."""
-        prompt = self.prompt(instruction, names)
+        prompt = self.prompt(kind, names)  # the kind of a task is the name of its instruction file
         given = given_digest(prompt, files)
         key = kind + (':' + label if label else '')
         with self.lock:
@@ -475,17 +473,8 @@ class Run:
         by the watcher, before a build, or by the client inside a build. With `ending` set and the
         lock taken, a start by the watcher that was under way has returned and none follows."""
         self.ending.set()
-        paths = Paths(self.work)
         with self.broker_lock:
-            info, started = broker_alive(paths), started_brokers(paths)
-        if info:
-            terminate_tree(info['process']['pid'])
-        for process in started:
-            terminate_tree(process.pid)
-        deadline = time.monotonic() + 30
-        while ((info and alive(info['process'])) or any(process.poll() is None for process in started)) \
-                and time.monotonic() < deadline:
-            time.sleep(0.1)
+            end_brokers(Paths(self.work))
 
     def library_ok(self, label, base=None, files=None, replace=None, delete=(), extract=False, records=None,
                    keep=None, modules=None, onto=None, whole=True):
@@ -644,7 +633,9 @@ class Run:
         except RuntimeError as error:
             raise Refusal(f'the repository of the instance cannot be read: {error}')
         if self.work.exists():
-            remove_tree(self.work)  # what a refused start left; a run that began has state.json
+            # What a refused start left, or the report, the decisions and the log that a run which came to its end
+            # kept (KEPT_AT_END). A run that began and has not come to its end has state.json.
+            remove_tree(self.work)
         source = self.work / 'source'
         package.export_commit(instance, commit, ['canon', 'knowledge', 'root.md', 'instance.json'], source)
         write_json(self.work / 'settings.json', reduced)
@@ -750,7 +741,7 @@ class Run:
                  'index.json': as_json(index),
                  **tree('canon/', source / 'canon', ('lean', 'records', 'questions', 'approaches', 'bibliography.bib'))}
         check = lambda output: self.read_decision(output, index, model, bibliography)
-        chosen = self.task('selection', 'selection', files, check, self.sessions.writer)
+        chosen = self.task('selection', files, check, self.sessions.writer)
 
         def read_reading(output):
             data = Sessions.load(output / 'reading.json')
@@ -777,7 +768,7 @@ class Run:
 
         given = {**files, 'decision.json': as_json(chosen['decision']),
                  **{f'derivations/{oid}.lean': text for oid, text in chosen['derivations'].items()}}
-        reading = self.task('selection-read', 'selection-read', given, read_reading, self.sessions.assessor,
+        reading = self.task('selection-read', given, read_reading, self.sessions.assessor,
                             check='the independent reading of what the selection claims about the theorems it compared')
         if reading is None:
             reading = {'claims': []}  # not made: the decision stands as the selection made it, and the report says so
@@ -789,7 +780,7 @@ class Run:
         if any(claim['changes_comparison'] or claim.get('printed') for claim in wrong):
             again = {**files, 'reading.json': as_json(reading), 'previous/decision.json': as_json(chosen['decision']),
                      **{f'previous/derivations/{oid}.lean': text for oid, text in chosen['derivations'].items()}}
-            chosen = self.task('selection', 'selection', again, check, self.sessions.writer, label='again')
+            chosen = self.task('selection', again, check, self.sessions.writer, label='again')
         decision = chosen['decision']
         option = next(o for o in decision['options'] if o['id'] == decision['choice'])
         target = self.work / 'lib' / '0-selected'
@@ -934,8 +925,7 @@ class Run:
     def take(self):
         selected, target = self.work / 'lib' / '0-selected', self.work / 'lib' / '1-taken'
         index = read_json(selected / 'index.json')
-        plan = package.take(index, selected / 'lean', self.library, self.root, self.definitions,
-                            self.settings['lean']['allowed_axioms'])
+        plan = package.take(index, selected / 'lean', self.library, self.root, self.definitions, self.allowed)
         files, back = plan['files'], []
 
         def open_proofs(found):
@@ -976,7 +966,7 @@ class Run:
                     raise Unusable(open_proofs(taken))
                 return again, merged, deleted
 
-            back, files, deleted = self.task('restore', 'restore', given, read, self.sessions.writer)
+            back, files, deleted = self.task('restore', given, read, self.sessions.writer)
             # The work folder goes at the end, so the lines that the session deleted are kept in the decisions.
             self.decide('Step 1: the take', '\n'.join([
                 ('The library did not build after the take' if problems else
@@ -1054,7 +1044,7 @@ class Run:
                 raise Unusable(problems)
             return {'parts': parts, 'cross': cross}
 
-        data = self.task('review', 'review', files, read, self.sessions.writer)
+        data = self.task('review', files, read, self.sessions.writer)
         write_json(self.work / 'lib' / '2-review' / 'review.json', data)
 
     def simplify(self):
@@ -1086,7 +1076,7 @@ class Run:
                 return {'files': files, 'deleted': deleted, 'report': report}
 
             return self.discardable(f"Step 3: the simplification of the part {part['id']}", lambda: self.task(
-                'simplify', 'simplify', given, read, self.sessions.writer, label=part['id'], names={'part': part['id']}))
+                'simplify', given, read, self.sessions.writer, label=part['id'], names={'part': part['id']}))
 
         results = self.sessions.side_by_side([lambda part=part: simplify(part) for part in review['parts']])
         summary = {'accepted': [], 'discarded': []}
@@ -1207,7 +1197,7 @@ class Run:
                                 if is_text(item.get('reason'))}}
 
         result = self.discardable('Step 4: the arrangement', lambda: self.task(
-            'arrange', 'arrange', files, read, self.sessions.writer))
+            'arrange', files, read, self.sessions.writer))
         if result is None:
             shutil.copytree(merged / 'lean', target / 'lean')
             result = {'index': index, 'renames': {}, 'removed': []}
@@ -1303,7 +1293,7 @@ class Run:
                     raise Unusable(problems)
                 return texts, findings
 
-            return self.task('records-write', 'records-write', given, read, self.sessions.writer, label=f'{tag}-{number}')
+            return self.task('records-write', given, read, self.sessions.writer, label=f'{tag}-{number}')
 
         def compare(number, group):
             given = {**library, 'todo.json': as_json([{**item, 'record': 'records/' + name_path(item['declaration']) + '.md'}
@@ -1325,7 +1315,7 @@ class Run:
                 return [verdicts[item['declaration']] for item in group], texts
 
             names = ', '.join(f"`{item['declaration']}`" for item in group)
-            found = self.task('records-compare', 'records-compare', given, read, self.sessions.assessor,
+            found = self.task('records-compare', given, read, self.sessions.assessor,
                               label=f'{tag}-{number}',
                               check='the comparison, by a session that did not write them, of these records with the Lean '
                                     f'text: {names}')
@@ -1477,7 +1467,7 @@ class Run:
                     raise Unusable(problems)
                 return list(rows.values()), package.read_text(output / 'bibliography.bib'), changed, answered
 
-            found, text, changed, answers = self.task('sources', 'sources', given, read, self.sessions.assessor,
+            found, text, changed, answers = self.task('sources', given, read, self.sessions.assessor,
                                                       label=tag, servers=self.settings['mcp_servers'])
             sources += found
             write_text(bibliography, text)
@@ -1687,7 +1677,7 @@ class Run:
                 return {'files': files, 'deleted': deleted, 'report': report}
 
             return self.discardable(f'Step 6: the fold-back of the part {part}', lambda: self.task(
-                'foldback', 'foldback', given, read, self.sessions.writer, label=part.replace('.', '-'), names={'part': part}))
+                'foldback', given, read, self.sessions.writer, label=part.replace('.', '-'), names={'part': part}))
 
         parts = sorted(by_part)
         results = self.sessions.side_by_side([lambda part=part: fold(part, by_part[part]) for part in parts])
@@ -1887,7 +1877,7 @@ class Run:
                     raise Unusable(problems)
                 return [found[item['id']] for item in rows]
 
-            verdicts = self.task('draft-compare', 'draft-compare', given, read, self.sessions.assessor)
+            verdicts = self.task('draft-compare', given, read, self.sessions.assessor)
         judged = {verdict['id']: verdict for verdict in verdicts}
         by_id = {item['id']: item for item in rows}
         for kind, prefix, listed in (('statement', 's:', draft['statements']), ('formula', 'f:', draft['formulas'])):
@@ -2130,7 +2120,7 @@ class Run:
                          'elements': row['elements'], 'text': found[row['event']]['text'],
                          'list': found[row['event']].get('list') or [], 'record': row['record']} for row in group]
 
-            return self.task('history-write', 'history-write', {'ledger.json': as_json(group), **given_members(group)},
+            return self.task('history-write', {'ledger.json': as_json(group), **given_members(group)},
                              read, self.sessions.writer, label=number)
 
         groups = package.batches(rows, package.HISTORY_BATCH)
@@ -2159,7 +2149,7 @@ class Run:
                          'list': (found[entry['event']].get('list') or []) if corrected(entry) else entry['list']}
                         for entry in entries]
 
-            found = self.task('history-read', 'history-read', given, read, self.sessions.assessor, label=number,
+            found = self.task('history-read', given, read, self.sessions.assessor, label=number,
                               check=f"the reading of the timeline's entries for the events {entries[0]['event']} to "
                                     f"{entries[-1]['event']} against the records of the archive")
             # Not made: the entries stand as they were written, each with a verdict that says so.
@@ -2333,7 +2323,7 @@ class Run:
                 package.provenance(decision['registry'], self.package / 'lean' / 'formalization.yaml'),
                 instances=correspondence.get('instances') or [], not_done=self.not_done()))
 
-        texts = self.task('readme-write', 'readme-write', given, prose, self.sessions.writer)
+        texts = self.task('readme-write', given, prose, self.sessions.writer)
         compose(texts)
         unmade = self.not_done()
         copy = {'package/' + relative: path.read_bytes() for relative, path in package.files_under(self.package).items()
@@ -2348,7 +2338,7 @@ class Run:
                                 'for a document that could not be read'])
             return findings
 
-        findings = self.task('package-read', 'package-read', copy, read_findings, self.sessions.assessor,
+        findings = self.task('package-read', copy, read_findings, self.sessions.assessor,
                              check="the reading of the package's documents by a session that has the package and nothing "
                                    'else') or []  # not made: nothing was found, and the report says that nobody looked
         if self.not_done() != unmade:
@@ -2366,7 +2356,7 @@ class Run:
             again = {**given, 'findings.json': as_json(inside),
                      **{'previous/' + name: (self.work / self.state['accepted']['readme-write']['folder'] / 'output' / name).read_bytes()
                         for name in ('outline.md', 'obtained.md')}}
-            texts = self.task('readme-write', 'readme-write', again, prose, self.sessions.writer, label='correction')
+            texts = self.task('readme-write', again, prose, self.sessions.writer, label='correction')
             compose(texts)
             self.decide('Stage 5: the documents', 'The reader of the package found '
                         f"{package.counted(len(inside), 'fault')} in the two prose sections of the README; a session "

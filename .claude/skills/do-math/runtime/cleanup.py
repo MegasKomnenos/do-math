@@ -93,11 +93,11 @@ def unmet_conditions(instance):
     """What does not hold, at this moment, of the conditions under which an instance is cleaned: one sentence
     for each, and an empty list when all hold.
 
-    The conditions are those of restart-broker (runner.main): new dispatch is stopped, and the running CLI
-    turns, the publications and the compiles have finished. A session held behind the stop for its next turn
-    has no CLI and does not count. While they hold, no session runs a command, the runner starts no build, and
-    the broker compiles nothing. They are read here and not enforced: what keeps the removal safe when work
-    begins all the same is the broker's lock (clean)."""
+    The conditions are those of restart-broker, which reads them here as well (runner.main): new dispatch is
+    stopped, and the running CLI turns, the publications and the compiles have finished. A session held behind
+    the stop for its next turn has no CLI and does not count. While they hold, no session runs a command, the
+    runner starts no build, and the broker compiles nothing. They are read here and not enforced: what keeps
+    the removal safe when work begins all the same is the broker's lock (clean)."""
     instance = Path(instance)
     state = read_json(instance / 'runner/state.json')
     unmet = []

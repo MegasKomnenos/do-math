@@ -35,7 +35,12 @@ and the message of a search goes into the messages/ folder of the session that a
     <key>/parts/<n>/outcome.json  what the part gave, once a light session has read it or the tries are spent
     <key>/answer.txt              a search: the whole answer, which the printed answer names (render)
     <key>/result.json             what the command prints; `complete` is false while a part was not read
+    <key>/delivered               an empty file, made once a command has been given the result, or a message has
+                                  announced an incomplete one; an incomplete result is given once (taken, submit,
+                                  tell)
     <key>/notify/<session>.json   a search: a session to be told by a message when the search ends (ask_notice)
+    <key>/notify/<session>.wait   a search: the lock a command of that session holds while it waits for the answer,
+                                  so that the answer is printed to it and no message is sent (waiting_on)
     <key>/worker.lock, worker.log the process that does the work holds the lock while it lives
     ledger.jsonl                  one line for each light session, with what it used, and one line for each run
                                   of that process in which a light session ran, with what was read (record)
@@ -541,7 +546,7 @@ def own_pipeline(state, caller):
     return job.get('pipeline')
 
 
-def unpublished_work(instance, state=None, own=None):
+def unpublished_work(instance, state, own=None):
     """The work that is being produced, or is with a peer or a review, and is not in the canon: (sessions, units).
 
     For each pipeline at the stage `producing` the report of its producing session as that session last
@@ -569,9 +574,7 @@ def unpublished_work(instance, state=None, own=None):
     canon is whole only when the publication has ended, and a search that reads the history is given
     the research only then (current_research), when the state names no publication.
 
-    `state` is the runner's state as the caller read it with the research (current_research), and the
-    state as it is now where none is given."""
-    state = read_json(instance / 'runner' / 'state.json') if state is None else state
+    `state` is the runner's state, as build_parts gives it."""
     publication = state.get('publication') or {}
     installed = publication.get('session') if publication.get('installed') else None
     sessions, units = {}, []
@@ -1029,7 +1032,7 @@ def read_search_parts(folder, corpus, request):
         (bases[number] / 'outcome.json').unlink(missing_ok=True)  # a failed outcome of an earlier run
         entry = joint_entry(home, parts[number]['sha'], bases[number])
         entry.parent.mkdir(parents=True, exist_ok=True)
-        write_json(entry, {'folder': str(folder), 'part': number + 1, 'questions': questions, 'key': folder.name})
+        write_json(entry, {'folder': str(folder), 'part': number + 1, 'questions': questions})
 
     def one(number):
         base, sha = bases[number], parts[number]['sha']
@@ -1045,7 +1048,7 @@ def read_search_parts(folder, corpus, request):
                     if not joint_entry(home, sha, base).is_file():
                         # Taken away by a reading that could not write this outcome: wait for the part again.
                         write_json(joint_entry(home, sha, base), {'folder': str(folder), 'part': number + 1,
-                                                                  'questions': questions, 'key': folder.name})
+                                                                  'questions': questions})
                     read_joint(home, sha, base, parts[number]['kind'], request, refused)
             finally:
                 lock.__exit__(None, None, None)
@@ -1206,7 +1209,8 @@ def render(request, corpus, outcomes, model, whole=None):
     printed answer gives the direct hits of every section in the same form, and every related hit on one line,
     with the reader's whole sentence (section); the hits of the canon that a question names stand on one line
     at the end of their section (named_in), where the whole answer marks them. No hit is left out of either
-    form. `whole` is the path of the file that holds the whole answer, which the printed answer names.
+    form. `whole` is the path of the file that holds the whole answer, which the printed answer names. `model`
+    is what the search kept of the research for its answer (compact).
 
     A hit among the approaches names its entry and holds no text of it, in both forms. In full it gives the
     key and the title, the statement the approach was tried on, the number of characters of the entry with the
@@ -1291,18 +1295,14 @@ def render(request, corpus, outcomes, model, whole=None):
                   f"{'was' if failed == 1 else 'were'} not read; \"Not read\" below says which. Run the same command "
                   'again to have them read.', '']
 
-    def line(element):
-        return element['head'] if 'head' in element else head(element)
-
     def in_canon(hit):
         element = elements[hit['name']]
         mark = ' · named in your request' if named[hit['question']](hit['name']) else ''
-        return ['- ' + line(element) + mark, f"  filed in {element['module']}", f"  why: {hit['why']}"]
+        return ['- ' + element['head'] + mark, f"  filed in {element['module']}", f"  why: {hit['why']}"]
 
     def in_canon_briefly(hit):
         element = elements[hit['name']]
-        kind = element['brief'] if 'brief' in element else standing(element) if is_statement(element) else element['kind']
-        return f"- {hit['name']} · {kind} · in {element['module']} — {hit['why']}"
+        return f"- {hit['name']} · {element['brief']} · in {element['module']} — {hit['why']}"
 
     def in_work(hit):
         session = corpus['unpublished'][hit['session']]
@@ -1316,7 +1316,7 @@ def render(request, corpus, outcomes, model, whole=None):
 
     def in_history(hit):
         element = elements[hit['name']]
-        return ['- ' + line(element), f"  filed in {element['module']}",
+        return ['- ' + element['head'], f"  filed in {element['module']}",
                 f"  the replaced texts: view {hit['name']} --part history", f"  why: {hit['why']}"]
 
     def in_approaches(hit):
@@ -1700,8 +1700,6 @@ def search_command(session, file, folders=(), history=False, timeout=None, model
         raise CanonError('--model, --effort and --out are options of the operator, who gives the instance folder; '
                          'a session searches with the configuration of its instance')
     files = [file] if isinstance(file, (str, Path)) else list(file)
-    if not files:
-        raise CanonError('give the request with --file <request file>; give --file once for each question')
     texts = request_texts(files)
     config = configuration(instance, model, effort)
     folders = sorted(set(folders))

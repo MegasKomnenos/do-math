@@ -816,12 +816,17 @@ def describe(row):
     return text
 
 
-def frontier_lines(model, holders=None):
-    """The frontier as text. holders maps an element to the number of sessions holding sections on it."""
+def frontier_lines(model, board=()):
+    """The frontier as text. `board` is the rows of the board (coordination.board). A line gives the number of rows
+    that hold its element as the number of sessions holding sections on it."""
+    holders = {}
+    for row in board:
+        for element in row['elements']:
+            holders[element] = holders.get(element, 0) + 1
     lines = []
     for row in model['frontier']:
         label = {'statement': '', 'proof': 'other proof: ', 'repeat': ''}[row['kind']]
-        held = (holders or {}).get(row['name'])
+        held = holders.get(row['name'])
         tail = f" · held by {held} session{'s' if held != 1 else ''}" if held else ''
         step = ' (step)' if row['weight'] == 'step' and row['kind'] != 'repeat' else ''
         lines.append(f"{'  ' * row['depth']}- {label}`{row['name']}`{step} — {row['short']} — {describe(row)}{tail}")
@@ -978,16 +983,12 @@ def render(instance, model, board, leases=None, research=True):
         matches = [j for j in investigations if cid in j['task']['concerns']]
         return ', '.join(j['id'] + ' (' + j['status'] + ')' for j in matches) or 'pending assignment'
 
-    holders = {}
-    for row in board:
-        for element in row['elements']:
-            holders[element] = holders.get(element, 0) + 1
     elements = model['elements']
     lines = ['# Frontier', '', f"Revision: {model['sequence']} · Root: `{model['root']}` · State: {model['root_state']}", '',
              'Derived from the root downward along what each proof names. A statement that is settled is not opened. '
              'The work that remains is every line whose proof is not accepted, and every line whose proof names a '
              'statement that has since been refuted. A refuted statement is not among them.', '']
-    lines += frontier_lines(model, holders)
+    lines += frontier_lines(model, board)
     lines += frontier_notes(model, investigation)
     lines += question_lines(model)
     write_view(base / 'frontier.md', '\n'.join(lines) + '\n')
@@ -1044,11 +1045,29 @@ def render(instance, model, board, leases=None, research=True):
         write_json(base / 'state.json', model)
 
 
-def record_summary(instance, index):
+# The keys of an element's entry in the summary of the records, as record_summary writes it.
+SUMMARY_KEYS = frozenset(('weight', 'short', 'proves', 'refutes', 'source', 'description', 'proof', 'approaches'))
+
+
+def record_summary(instance, index, earlier=None, written=()):
     """What the records declare about their elements, gathered by machine at each publication.
 
-    Replay reads this one file instead of every record. It holds nothing a record does not."""
+    Replay reads this one file instead of every record. It holds nothing a record does not.
+
+    A publication gives the summary in place as `earlier` and, as `written`, the elements whose records it
+    put in place (Runner.publish). Only a publication writes a record, and it writes those and no others
+    (canon.apply_written), so the file of every other record is the one from which its entry in `earlier`
+    was gathered. That entry is taken, and only the records of `written` are read. A canon holds a record
+    for every element: in a research of 7,474 records a publication wrote 23 of them on average, and
+    reading them all took between 5 and 19 seconds at each publication. An entry is taken from `earlier`
+    only where it has exactly the keys that this function writes, so a summary that another version of this
+    code wrote is gathered from the records once more. Without `earlier` every record is read: when an
+    instance is created, for the view that a package is made from, and in an instance that has no summary
+    yet (runner.initialize, package.make_view, Runner.publish). The approaches of each element are listed
+    from the folders at every call, because a publication also writes approach entries on statements whose
+    records it leaves as they are (canon.apply_written, Runner.record_declined)."""
     canon = Canon(instance)
+    written = set(written)
     # The folders under canon/approaches that hold an entry, found in one walk of that tree. A statement keeps
     # its approach entries only until one of its proofs is accepted (retire_approaches), so few folders are
     # there. Asked of each element in turn, the file system would answer once for every element of the canon
@@ -1056,14 +1075,16 @@ def record_summary(instance, index):
     held = {path.parent for path in canon.approaches.rglob('*.md')}
     summary = {}
     for name in index['entries']:
-        record = read_record(canon, name)
-        if record is None:
-            continue
-        meta, sections = record['meta'], record['sections']
-        summary[name] = {'weight': meta['weight'], 'short': meta.get('short'), 'proves': meta.get('proves'),
-                         'refutes': meta.get('refutes'), 'source': meta.get('source'),
-                         'description': ' '.join(sections['Description'].split()),
-                         'proof': bool(sections.get('Proof')),
-                         'approaches': (sorted(read_approaches(canon, name))
-                                        if canon.approaches / name_path(name) in held else [])}
+        entry = None if earlier is None or name in written else earlier.get(name)
+        if entry is None or set(entry) != SUMMARY_KEYS:
+            record = read_record(canon, name)
+            if record is None:
+                continue
+            meta, sections = record['meta'], record['sections']
+            entry = {'weight': meta['weight'], 'short': meta.get('short'), 'proves': meta.get('proves'),
+                     'refutes': meta.get('refutes'), 'source': meta.get('source'),
+                     'description': ' '.join(sections['Description'].split()),
+                     'proof': bool(sections.get('Proof'))}
+        summary[name] = {**entry, 'approaches': (sorted(read_approaches(canon, name))
+                                                 if canon.approaches / name_path(name) in held else [])}
     return summary

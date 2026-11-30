@@ -27,8 +27,8 @@ def context(session):
         # The operator reads the canon with the same commands and gives the instance folder itself.
         return session, {'instance': str(session), 'role': 'operator', 'session': 'operator'}, session
     if not (session / 'input.json').is_file():
-        # Another argument stands where the session directory belongs: it was left out, or it does not come first.
-        raise CanonError(f'{given} is not a session directory: it holds no input.json. The session directory comes '
+        # Another argument stands where the session folder belongs: it was left out, or it does not come first.
+        raise CanonError(f'{given} is not a session folder: it holds no input.json. The session folder comes '
                          'directly after the name of the command, and the arguments of the command follow it')
     inp = read_json(session / 'input.json')
     return session, inp, Path(inp['instance'])
@@ -52,15 +52,6 @@ def mentions(canon, question, name):
         return True
     path = canon.questions / (question['id'] + '.md')
     return path.is_file() and mark in path.read_text(encoding='utf-8')
-
-
-def holders(instance, model):
-    from coordination import board
-    held = {}
-    for row in board(instance, model=model):
-        for name in row['elements']:
-            held[name] = held.get(name, 0) + 1
-    return held
 
 
 def with_standing(model, names):
@@ -193,10 +184,15 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
     if verdict:
         # Acceptance is a judgment of a confirmed proof. While a later review has withdrawn the
         # confirmation, the earlier acceptance is not in force, and the review that withdrew it is named.
+        # After a later review the change that brought the proof is named as well: a review that needs the
+        # originals of the proof finds them through that change (roles/review.md).
         accepted = ('' if verdict.get('correct') != 'confirmed' else
                     ', accepted' if verdict.get('accepted') else ', not accepted')
+        carried = verdict.get('later_review') or verdict.get('change')
+        if verdict.get('later_review') and verdict.get('change'):
+            carried += '; the proof came with ' + verdict['change']
         lines.append(f"verdict       for statement {element['statement_hash']}: {verdict.get('correct')}{accepted} "
-                     f"({verdict.get('later_review') or verdict.get('change')})")
+                     f"({carried})")
         lines.append(f"              {verdict.get('reason', '')}")
     if element['contested']:
         lines.append('contested     it and its negation both carry settled proofs; nothing rests on either until a '
@@ -721,8 +717,9 @@ def main(argv=None):
         index = Canon(instance).load_index()
         model = replay(instance, index)
         if args.command == 'frontier':
+            from coordination import board
             text = '\n'.join([f"Root: {model['root']} · state: {model['root_state']} · revision {model['sequence']}", '']
-                             + frontier_lines(model, holders(instance, model)) + frontier_notes(model)
+                             + frontier_lines(model, board(instance, model=model)) + frontier_notes(model)
                              + ['', f"Elements of this view that are work that remains: {len(model['remaining'])}. "
                                     'Each has one of the standings ' + ', '.join(f'"{STANDINGS[s]}"' for s in REMAINING)
                                     + ', or a proof that names a statement refuted since.']

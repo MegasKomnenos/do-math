@@ -746,7 +746,7 @@ def archive_work(session):
     if not work.is_dir():
         return False
     if work.is_symlink() or work.is_junction() or work.resolve().parent != session.resolve():
-        raise ValueError('work archive must remain inside its session directory')
+        raise ValueError('work archive must remain inside its session folder')
     if not _packed(session, "work.tar.xz", _tree_entries(session, "work")):
         raise RuntimeError(f"work/ does not match work.tar.xz; work/ kept: {session}")
     remove_tree(work)

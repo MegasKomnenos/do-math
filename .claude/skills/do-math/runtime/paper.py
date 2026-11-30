@@ -3419,8 +3419,9 @@ def read_draft(folder):
     # (Paper.cover_section). Each is optional, and each has a fixed form.
     for key, fields in (('instances', ('element', 'key', 'where', 'states', 'specialisation')),
                         ('attributions', ('key', 'declaration', 'sentence', 'place', 'quote'))):
-        if not all(isinstance(entry, dict) and all(is_text(entry.get(field)) for field in fields)
-                   for entry in draft.get(key) or []) or not isinstance(draft.get(key) or [], list):
+        if not isinstance(draft.get(key) or [], list) or not all(
+                isinstance(entry, dict) and all(is_text(entry.get(field)) for field in fields)
+                for entry in draft.get(key) or []):
             raise Stop(f'the draft in {folder}: "{key}" in draft.json, when it is there, is an array of objects, each with '
                        + ', '.join(f'"{field}"' for field in fields) + ' as texts that are not empty')
     return plan, study, draft
@@ -3891,9 +3892,11 @@ class Paper(Sessions):
         For each section a session sketches the statements, the formulas that are used as results and
         the gaps, the sections side by side. Sessions then compare what was sketched with the elements.
         A statement or a formula that differs from its element is a gap the sketch declared, which
-        stays, or a slip, which is replaced by the text the comparison gives. A gap that the
-        comparison finds to be none is dropped. Every sketch and every list of verdicts is kept in
-        <out>/sketch when it is accepted, so a run that was stopped does not make it again."""
+        stays, or a slip, which is replaced by the text the comparison gives. One slip is not replaced:
+        a text that states only some of the parts of its element stays, as a gap that a declaration of
+        those parts closes (PARTIAL). A gap that the comparison finds to be none is dropped. Every
+        sketch and every list of verdicts is kept in <out>/sketch when it is accepted, so a run that
+        was stopped does not make it again."""
         sections = self.plan['sections']
         (self.out / 'sketch').mkdir(exist_ok=True)
         sketches = self.side_by_side([lambda section=section: self.sketch_section(section) for section in sections])

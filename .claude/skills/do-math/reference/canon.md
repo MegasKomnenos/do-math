@@ -6,7 +6,7 @@ The formats of the written files, namely the record, the approach entry, the und
 
 ## Where the canon is
 
-The canon is the folder `canon/` of the instance directory, whose path is the `instance` value of your `input.json`.
+The canon is the folder `canon/` of the instance folder, whose path is the `instance` value of your `input.json`.
 
 ```text
 canon/
@@ -62,7 +62,7 @@ end Tri
 
 The file begins with `module`: the library is written in Lean's module system. In a module the statement of a theorem is part of what an importing file reads, and its proof is not. This is what allows a proof to be replaced later while the files that import the module are, in the favourable case, not compiled again. Imports are written `public import`, so that a file importing yours also sees what your statements refer to. The declarations stand under `@[expose] public section`, which makes them visible to importing files and lets those files unfold the bodies of your definitions.
 
-All modules of an instance are under one top-level name, the library, which `instance.json` in the instance directory gives; the file `lean/Tri/Closed.lean` is the module `Tri.Closed`. The operator placed the definitions of the root's objects in one module and the statement of the root in a module of its own that imports it. Later modules import the definitions and not the root, so a later proof of the root can import them without a cycle.
+All modules of an instance are under one top-level name, the library, which `instance.json` in the instance folder gives; the file `lean/Tri/Closed.lean` is the module `Tri.Closed`. The operator placed the definitions of the root's objects in one module and the statement of the root in a module of its own that imports it. Later modules import the definitions and not the root, so a later proof of the root can import them without a cycle.
 
 A new element is added in a new module file. No existing file is edited to add a declaration, and a candidate whose new module has a path that already exists in the canon is refused. One new module may hold several declarations. The folder you choose for a module is where the index of the canon files it and how the dependency map groups its units. A session that descends through the index opens a folder for what the folder's description says lies there, so choose the folder by the part of the mathematics the module belongs to, where a reader of the library would look for it; `index` prints the folders with their descriptions. Lean rejects a second declaration of a name, and of two candidates that introduce the same name, or a module at the same path, only the first can be published as it is. Two sessions at work on the same part of the mathematics can each choose the same word for it, so give a declaration a name that says what it states, as Mathlib does, name the file of a module after what its declarations establish and not after the topic alone, and avoid names such as `aux` or `lemma1` that another session is likely to choose as well.
 
@@ -80,10 +80,10 @@ Keep prose out of the Lean source apart from a short doc comment: a module is co
 
 ## Reading the canon: the commands
 
-The canon is read with one command, `commands.canon` in your `input.json`. It is an argument array whose third element is the placeholder `<command>` and whose last element is your session directory. Replace the placeholder with the name of one of the commands of the table below, and append what the table writes after that name, the command's arguments, after the last element of the array: they follow the session directory and do not stand before it. With `python` for the interpreter and `<canon tool>` for the script, which are the first two elements of the array, the full view of an element is
+The canon is read with one command, `commands.canon` in your `input.json`. It is an argument array whose third entry is the placeholder `<command>` and whose last entry is your session folder. Replace the placeholder with the name of one of the commands of the table below, and append what the table writes after that name, the command's arguments, after the last entry of the array: they follow the session folder and do not stand before it. With `python` for the interpreter and `<canon tool>` for the script, which are the first two entries of the array, the full view of an element is
 
 ```text
-python <canon tool> view <session directory> Tri.two_mul_tri --full
+python <canon tool> view <session folder> Tri.two_mul_tri --full
 ```
 
 An element is named by its declaration name as the canon shows it, as `Tri.two_mul_tri` is above. The output is text. An error, for instance that no element has the name given, is reported as a JSON object with the key `error` and exit code 1.
@@ -162,7 +162,7 @@ record parts  statement, explanation, proof, approaches (read one with --part, a
 | `stated with` | For an element that statements mention: how many do, and the command that lists them. | The compiled library. |
 | `library` | The theorems of the imported library that the declaration uses. | The compiled library. |
 | `axioms` | The axioms the proof depends on through everything it uses, as Lean reported them for the declaration; it is the list that `#print axioms` prints. `sorryAx` means that this proof, or a proof it rests on, ends in `sorry`. | The compiled library. |
-| `verdict` | Review's judgment: of which Lean statement it was made, whether the proof was confirmed, whether it was accepted, the change or later review that carried the judgment, and the reason. | Review. |
+| `verdict` | Review's judgment: of which Lean statement it was made, whether the proof was confirmed, whether it was accepted, the change that carried the judgment or, once a later review has judged the proof again, that review followed by the change that brought the proof, and the reason. | Review. |
 | `contested` | Shown when this statement and its negation both carry settled proofs. Nothing rests on either of the two until a comprehensive review has located the failure. | Computed. |
 | `refuted by` | Shown when a settled proof establishes the negation of this statement: the elements that carry that proof. No work on a refuted statement remains. | Computed. |
 | `names refuted` | Shown when the proof of this element names a statement that has since been refuted. The proof cannot become settled as it stands, and the statement needs another one. | Computed. |
@@ -213,12 +213,12 @@ The search answers a question about the canon that you put in your own words. It
 
 ### The command
 
-`commands.search` in your `input.json` is an argument array whose last element is your session directory. Append the options after it. With `python` for the interpreter and `<search tool>` for the script, the first two elements of the array:
+`commands.search` in your `input.json` is an argument array whose last entry is your session folder. Append the options after it. With `python` for the interpreter and `<search tool>` for the script, the first two entries of the array:
 
 ```text
-python <search tool> <session directory> --file work/need.txt
-python <search tool> <session directory> --file work/q1.txt --file work/q2.txt --file work/q3.txt
-python <search tool> <session directory> --file work/need.txt --folder Tri.Bounds --folder Tri.Closed
+python <search tool> <session folder> --file work/need.txt
+python <search tool> <session folder> --file work/q1.txt --file work/q2.txt --file work/q3.txt
+python <search tool> <session folder> --file work/need.txt --folder Tri.Bounds --folder Tri.Closed
 ```
 
 Give the paths with forward slashes, as here. The shell of a Claude session is Git Bash, which takes a backslash as an escape and turns `work\q1.txt` into `workq1.txt`.
@@ -229,7 +229,7 @@ Give the paths with forward slashes, as here. The shell of a Claude session is G
 | `--folder <name>` | Narrow the canon that is read to a folder, with every module beneath it, or to a module. The option can be given several times. A narrowed search reads those parts of the canon, the approaches tried on their statements and the unpublished work. |
 | `--history` | Also read the texts that later texts replaced: the files under `canon/history/` of the elements in the scope. |
 
-The common introduction says under "Reading the canon" how to put a question so that its answer serves you: one matter in each request file, what you want to know about it, the objects as you define them and the statement in Lean where you have one, and the elements you already have in hand named. The readers are told that your words and the canon's may differ, and they judge by the mathematics, so you do not have to guess the canon's names.
+The common introduction says under "Reading the canon" how to put a question so that its answer serves you. The readers are told that your words and the canon's may differ, and they judge by the mathematics, so you do not have to guess the canon's names.
 
 ### What is read, and by whom
 

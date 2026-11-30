@@ -1863,6 +1863,27 @@ def started_brokers(paths):
         return [one for one in STARTED[paths.instance] if one.poll() is None]
 
 
+def end_brokers(paths):
+    """End the instance's broker, the one whose receipt is alive, and the brokers that this process started
+    for it (started_brokers), and wait up to 30 seconds for them to end.
+
+    For a command that leaves no broker behind in a folder it made: `init`, and the finalize command for its
+    work folder (runner.initialize, finalize.Run.stop_broker). Each broker is ended with the processes it
+    started, so a compile that still runs there ends as well; the broker of a running research is ended
+    alone instead, and its compiles go on (reference/operations.md). On Windows a virtual environment's
+    python.exe is a redirector, and the broker is its child process: a broker without a receipt is reached
+    through the process that started it."""
+    info, started = broker_alive(paths), started_brokers(paths)
+    if info:
+        terminate_tree(info["process"]["pid"])
+    for process in started:
+        terminate_tree(process.pid)
+    deadline = time.monotonic() + 30
+    while ((info and alive(info["process"])) or any(process.poll() is None for process in started)) \
+            and time.monotonic() < deadline:
+        time.sleep(0.1)
+
+
 def ensure_broker(paths):
     """The live broker's receipt. When none is alive, a caller outside a session starts one, and a
     session's client waits for the runner's.

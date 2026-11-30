@@ -4078,6 +4078,10 @@ class FromDraftTests(PaperCase):
         with self.assertRaisesRegex(paper.Stop, '"instances" in draft.json, when it is there, is an array of objects'):
             self.run_paper(written_from_draft(), from_draft=self.draft_folder(draft={**DRAFT, 'instances': [{'element': 'x'}]}))
         shutil.rmtree(self.root / 'draft')
+        # So is a draft in which such a list is no array: the command names the list and does not end on a TypeError.
+        with self.assertRaisesRegex(paper.Stop, '"attributions" in draft.json, when it is there, is an array of objects'):
+            self.run_paper(written_from_draft(), from_draft=self.draft_folder(draft={**DRAFT, 'attributions': 1}))
+        shutil.rmtree(self.root / 'draft')
         folder = self.draft_folder(draft={**DRAFT, 'attributions': [quoted], 'instances': [instance]})
         # The introduction says of the cited work something that the words kept of it do not show.
         claim = 'The expansion of a square goes back to the first book of the Elements \\cite[Book I]{euclid}.'
@@ -4866,7 +4870,7 @@ def asserting(kept=None):
 
 
 class CoverageTests(PaperCase):
-    """The running text of the manuscript compared with the elements, after everything else."""
+    """The running text of the manuscript compared with the elements, and the pass that closes what a finished run left open."""
 
     def test_the_running_text_is_what_stands_outside_the_statements_and_the_proofs(self):
         tools = TOOLS.replace('The sum $S_{n+1}$ exceeds $S_n$ by $2n + 1$.', '\n'.join([

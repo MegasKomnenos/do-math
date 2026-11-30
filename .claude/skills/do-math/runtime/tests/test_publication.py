@@ -348,6 +348,25 @@ class PublicationTests(PublicationCase):
             self.assertFalse(engine.state['complete'])
             self.assertEqual(self.leftovers(), [])
 
+    def test_a_publication_reads_only_the_records_it_put_in_place(self):
+        # A canon holds a record for every element, and the summary of the records is gathered at every
+        # publication. Only a publication writes a record, so the summary in place says what every other record
+        # declares: the publication reads the records it wrote and no others, and the summary it leaves is the
+        # one that a reading of every record gives.
+        folder = self.induction()
+        read, names = knowledge.read_record, []
+
+        def noting_the_name(canon, name):
+            names.append(name)
+            return read(canon, name)
+
+        with patch('knowledge.read_record', side_effect=noting_the_name):
+            self.publish(folder, self.verdicts(folder, **HOLD))
+        self.assertEqual(sorted(names), ['Small.oddSum_succ', 'Small.root'])
+        canon = self.canon()
+        self.assertEqual(read_json(canon.root / 'records.json'),
+                         knowledge.record_summary(self.instance, canon.load_index()))
+
     def test_an_accepted_proof_takes_the_place_of_the_old_one_whose_text_and_approaches_go_to_the_history(self):
         first = self.induction()
         _, engine = self.publish(first, self.verdicts(first, **HOLD))
@@ -941,16 +960,16 @@ class InterruptedPublicationTests(PublicationCase):
         ended = RuntimeError('simulated end of the runner')
         gather, gathered = runtime.record_summary, []
 
-        def while_the_index_is_the_earlier_one(instance, index):
+        def while_the_index_is_the_earlier_one(instance, index, *given):
             gathered.append((self.canon().load_index()['revision'], 'Small.oddSum_succ' in index['entries']))
-            return gather(instance, index)
+            return gather(instance, index, *given)
 
         with patch('runner.record_summary', side_effect=while_the_index_is_the_earlier_one), \
                 patch('runner.Runner.install_canon', side_effect=ended), self.assertRaisesRegex(RuntimeError, 'simulated'):
             self.publish(folder, self.verdicts(folder, **{'Small.oddSum_succ': doubted}), expect=False)
-        # The summary of the records is gathered, which reads every record of the canon, for the index of the change
-        # while the index in place is the one from before it: a reader does not wait through the gathering with the
-        # elements of the change and without what their records declare.
+        # The summary of the records is gathered for the index of the change while the index in place is the one
+        # from before it: a reader does not wait through the gathering with the elements of the change and without
+        # what their records declare.
         self.assertEqual(gathered, [(0, True)])
         [event] = self.events()
         before = replay(self.instance)
@@ -2285,6 +2304,13 @@ class TransportCheckTests(PublicationCase):
         self.assertEqual(self.peer_errors(replace={'Small.twin': settled_text('twin', ['open3'], 'sorry')}), [])
         self.assertEqual(self.peer_errors(replace={
             'Small.twinAlt': theorem('twinAlt', SETTLED['twin'][0], ['open3'], doc=TWIN_ALT)}), [])
+        # Replaced by one candidate, neither proof keeps the statement settled for the other, so each new proof
+        # is held to what the only proof of a settled statement gives way to.
+        self.assert_refused(self.peer_errors(replace={
+            'Small.twin': settled_text('twin', ['open3'], 'sorry'),
+            'Small.twinAlt': theorem('twinAlt', SETTLED['twin'][0], ['open3'], doc=TWIN_ALT)}),
+            ' and through proofs that this candidate replaces with it; that proof is replaced only by a proof that is '
+            'complete in Lean')
 
     def test_a_carried_replacement_goes_to_a_new_peer_once_the_statement_would_no_longer_stay_settled(self):
         self.settled_canon()
@@ -2527,6 +2553,35 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
                 # Small.twin stays settled through Small.twinAlt, so its new proof may take the place of the old one
                 # under any verdict.
                 self.assertEqual(self.review_errors(session, self.judged(good, 'Small.twin', replaces=True, **verdict)), [])
+
+    def test_two_proofs_that_settle_a_statement_give_way_together_only_to_proofs_review_confirms_and_accepts(self):
+        self.settled_canon()
+        # The candidate replaces both proofs that settle Small.twin, each by a proof that is complete in Lean and
+        # names a settled statement, so the peer's check carries it. Replaced together, neither old proof keeps
+        # the statement settled for the other.
+        folder = self.candidate(replace={
+            'Small.twin': settled_text('twin', ['low']),
+            'Small.twinAlt': theorem('twinAlt', SETTLED['twin'][0], ['low'], 'rfl', doc=TWIN_ALT)})
+        self.assertEqual(check_session(self.install('speer', 'peer', {'source_role': 'attempt'}, folder)), [])
+        task = {'kind': 'candidate', 'candidate': str(folder), 'candidate_hashes': runtime.tree_hashes(folder)}
+        session = self.install('sreview', 'review', task)
+        (session / 'output/feedback.md').write_text('Independent assessment.', encoding='utf-8')
+        self.engine.state['sessions']['sreview'] = session_record('sreview', 'review', None, started_at=1, exit_code=0)
+        self.engine.save()
+        # Confirming the two new proofs, which are complete in Lean, needs the review's own compile.
+        with patch('builtins.print'):
+            self.assertEqual(verify(session, 64, 120), 0)
+        good = {**self.verdicts(folder), 'formal_check': {'build': read_json(session / 'work/verify/outcome.json')['build']}}
+        self.assertEqual(self.review_errors(session, good), [])
+        held = {'correct': 'confirmed', 'accepted': False}
+        self.assert_refused(self.review_errors(session, self.judged(good, 'Small.twinAlt', replaces=True, **held)),
+                            'Small.twinAlt holds the proof through which a settled statement is settled; a new proof '
+                            'takes its place only when you confirm and accept it')
+        # Once review leaves the old proof of Small.twinAlt in place, the statement stays settled through it, and
+        # the new proof of Small.twin may take the place of the old one under any verdict.
+        kept = self.judged(good, 'Small.twinAlt', replaces=False, **held)
+        self.assertEqual(self.review_errors(session, kept), [])
+        self.assertEqual(self.review_errors(session, self.judged(kept, 'Small.twin', replaces=True, **held)), [])
 
     def test_a_new_proof_that_rests_on_theorems_of_its_candidate_takes_the_place_only_when_review_accepts_them(self):
         self.settled_canon()

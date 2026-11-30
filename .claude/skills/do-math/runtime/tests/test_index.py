@@ -1681,7 +1681,7 @@ class ReportTests(IndexCase):
                       + self.listed(origin, 'review', folder, 2) + '\nFolders whose description', self.due())
 
 
-class SettingsUsageAndContextTests(IndexCase):
+class SettingsUsageAndCommandTests(IndexCase):
     def test_the_search_settings_are_a_default_in_code_and_no_key_is_written_into_an_instance(self):
         self.assertEqual(settings.defaults()['search'], {'model': 'claude/sonnet', 'effort': 'medium', 'parallel': 8})
         # An instance from before the search: its settings.json has no such key.

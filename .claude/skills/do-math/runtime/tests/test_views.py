@@ -419,8 +419,10 @@ class CanonToolTests(ScenarioCase):
         for name in names:
             with self.subTest(name=name):
                 # The acceptance given with the confirmation is not in force, so the line says nothing of it,
-                # and it names the review that withdrew the confirmation, not the change.
-                self.assertEqual(verdict(name), f'verdict       for statement {statement[name]}: not_confirmed (v1)')
+                # and it names the review that withdrew the confirmation and, after it, the change that
+                # brought the proof.
+                self.assertEqual(verdict(name), f'verdict       for statement {statement[name]}: not_confirmed '
+                                                f'(v1; the proof came with {first})')
                 self.assertIn('              ' + reason, self.tool('view', name).splitlines())
         # The frontier carries the reason whole on the line of the proof, however long it is: an attempt chooses
         # its work from that view, and what it needs can stand anywhere in the reason.
@@ -429,10 +431,10 @@ class CanonToolTests(ScenarioCase):
         # held proof shows again where it can be improved, in its view and on the frontier.
         self.event('v2', 'review', comprehensive([finding('The additions are carried out after all.', status='cleared',
                                                           validates=list(names))]))
-        self.assertEqual(verdict('Small.stepE'),
-                         f"verdict       for statement {statement['Small.stepE']}: confirmed, accepted (v2)")
-        self.assertEqual(verdict('Small.colA'),
-                         f"verdict       for statement {statement['Small.colA']}: confirmed, not accepted (v2)")
+        self.assertEqual(verdict('Small.stepE'), f"verdict       for statement {statement['Small.stepE']}: "
+                                                 f"confirmed, accepted (v2; the proof came with {first})")
+        self.assertEqual(verdict('Small.colA'), f"verdict       for statement {statement['Small.colA']}: "
+                                                f"confirmed, not accepted (v2; the proof came with {first})")
         self.assertIn('              Argument checked.', self.tool('view', 'Small.stepE').splitlines())
         self.assertIn('              ' + HELD_REASON, self.tool('view', 'Small.colA').splitlines())
         self.assertIn('  - `Small.colA` — Col — correct, held back: ' + HELD_REASON, self.tool('frontier').splitlines())
@@ -795,12 +797,12 @@ class CanonToolTests(ScenarioCase):
         self.assertEqual(json.loads(self.tool('list', '--uses', 'Small.absent', code=1)), {'error': 'no such element: Small.absent'})
         self.assertEqual(json.loads(self.tool('question', 'absent', code=1)), {'error': 'no such question: absent'})
 
-    def test_an_argument_in_the_place_of_the_session_directory_is_named_in_the_error(self):
-        # The element given first and the session directory after it, as sessions have called the command.
+    def test_an_argument_in_the_place_of_the_session_folder_is_named_in_the_error(self):
+        # The element given first and the session folder after it, as sessions have called the command.
         returned, text = self.command_line('view', 'Small.root', self.reader())
         error = json.loads(text)['error']
         self.assertEqual(returned, 1, error)
-        self.assertEqual(error, 'Small.root is not a session directory: it holds no input.json. The session directory comes '
+        self.assertEqual(error, 'Small.root is not a session folder: it holds no input.json. The session folder comes '
                                 'directly after the name of the command, and the arguments of the command follow it')
 
     def listed(self, *arguments):

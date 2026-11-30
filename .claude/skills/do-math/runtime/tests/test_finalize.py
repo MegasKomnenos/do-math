@@ -1981,7 +1981,7 @@ class PromptTests(FinalizeCase):
         # A part is discarded for what its sessions left. This fault of its instruction stops the run like any other.
         with patch('finalize.SKILL', self.skill), self.assertRaises(paper.Stop) as raised:
             run.discardable('Step 3: the simplification of the part core', lambda: run.task(
-                'simplify', 'simplify', {}, None, None, names={'part': 'core'}))
+                'simplify', {}, None, None, names={'part': 'core'}))
         self.assertIn('simplify.md uses {{folder}}', str(raised.exception))
 
 

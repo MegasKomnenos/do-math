@@ -1905,9 +1905,9 @@ class RunnerTests(ScenarioCase):
         # A safeguard of the AI system stopped a turn of a Claude attempt that had left work: the result of the
         # turn is an error with the stop reason "refusal" and no response follows it (retention.refusal). The
         # task goes on in a new session of the role. The same task on the same model can be stopped again, so
-        # that session is launched on another model of the list, also once the block on the stopped model has
-        # passed and every other job may use that model again. Its pack says that the session before it was
-        # cut off, and not by what.
+        # that session is launched on another model of the list, however long after the stop: the job passes
+        # that model over because of its own session, and the stop sets no block, so every other job goes on
+        # using the model at once. Its pack says that the session before it was cut off, and not by what.
         runner = self.runner()
         runner.settings['roles']['attempt'] = [{'model': name, 'effort': 'xhigh'}
                                               for name in ('claude/fable', 'codex/gpt-6.1-sol', 'claude/opus')]
@@ -1932,7 +1932,6 @@ class RunnerTests(ScenarioCase):
         self.assertEqual((job['status'], job['task']['continues']), ('pending', [str(folder)]))
         self.assertNotIn(job['pipeline'] + ':peer', runner.state['jobs'])
         with patch('runner.time.time', return_value=2000 + 10 ** 6):
-            self.assertEqual(runner.selection('attempt')['model'], 'claude/fable')
             self.assertEqual(runner.selection('attempt', job)['model'], 'codex/gpt-6.1-sol')
             with patch('runner.subprocess.Popen') as host:
                 host.return_value.pid = runner.identity['pid']
@@ -1944,6 +1943,66 @@ class RunnerTests(ScenarioCase):
                       f'{folder / "output/report.md"},', pack)
         # The sub-agents that check its folder read the record of its conversation as well, and the pack names it.
         self.assertIn('conversation.md in its folder', pack)
+
+    def stop_at_a_safeguard(self, folder):
+        """Put into a session folder what a safeguard of the AI system leaves when it stops the session at its
+        first request: as the CLI stream, the message about the error that the Claude CLI writes itself and the
+        result of the turn with the stop reason "refusal" (retention.model_refused), and the end that the host
+        authorizes (cut_off). The message is no response of the model, so the session shows no activity
+        (retention.capture)."""
+        message = "API Error: the model's safeguards flagged this message."
+        (folder / 'cli.stdout.jsonl').write_text('\n'.join(json.dumps(row) for row in (
+            {'type': 'assistant', 'is_api_error_message': True, 'error': 'invalid_request',
+             'message': {'model': '<synthetic>', 'role': 'assistant', 'stop_reason': 'refusal',
+                         'content': [{'type': 'text', 'text': message}]}},
+            {'type': 'result', 'subtype': 'success', 'is_error': True, 'stop_reason': 'refusal',
+             'terminal_reason': 'api_error', 'result': message})), encoding='utf-8')
+        self.cut_off(folder)
+
+    def test_a_producer_that_a_safeguard_stopped_before_it_left_work_blocks_no_model_and_waits_its_own_delay(self):
+        # A safeguard can stop the first request of a session, which then leaves no research material. A CLI
+        # that ended without work for another reason counts against its model. This stop does not: no block
+        # is set, and the job waits the delay of a failure of its own.
+        runner = self.runner()
+        sid, session, job = self.without_material(runner)
+        session.update(model='claude/opus', provider='claude')
+        self.stop_at_a_safeguard(runner.session_dir(sid))
+        with patch('runner.time.time', return_value=1000):
+            runner.finish(sid, session)
+        self.assertEqual(session['refusal']['reason'], 'model_refusal')
+        self.assertFalse(session['retention']['cli_activity'])
+        self.assertEqual((session['status'], job['status'], job['retries'], job['not_before']),
+                         ('failed', 'pending', 1, 1060))
+        self.assertEqual(runner.state['blocks'], {})
+        self.assertNotIn(job['pipeline'] + ':peer', runner.state['jobs'])
+
+    def test_a_processing_session_that_a_safeguard_stopped_blocks_no_model_and_its_job_waits_its_own_delay(self):
+        # The same holds for a session that produces no research of its own, an organizer here: no block is
+        # set, and its job is retried after the delay of a failure of its own.
+        runner = self.runner()
+        key = runner.enqueue('organizer', {'batch': []})
+        sid = 'sstoppedorganizer'
+        folder = runner.session_dir(sid)
+        (folder / 'output').mkdir(parents=True)
+        (folder / 'work').mkdir()
+        write_json(folder / 'input.json', {'instance': str(self.instance), 'session': sid,
+                                           'role': 'organizer', 'task': {'batch': []}})
+        (folder / 'cli.stderr.log').write_text('', encoding='utf-8')
+        session = session_record(sid, 'organizer', key, started_at=900, exit_code=1, model='claude/opus',
+                                 provider='claude')
+        runner.state['sessions'][sid] = session
+        job = runner.state['jobs'][key]
+        job.update(status='running', session=sid)
+        runner.save()
+        self.stop_at_a_safeguard(folder)
+        with patch('runner.time.time', return_value=1000):
+            runner.finish(sid, session)
+        self.assertEqual(session['refusal']['reason'], 'model_refusal')
+        self.assertEqual((session['status'], job['status'], job['retries'], job['not_before']),
+                         ('failed', 'pending', 1, 1060))
+        self.assertEqual(runner.state['blocks'], {})
+        # The organizer that takes its place is told what ended the session before it.
+        self.assertEqual(job['task']['previous_error'], 'model_refusal')
 
     def test_the_models_a_safeguard_stopped_a_job_on_are_passed_over_while_another_remains(self):
         # The rule holds for every role, and it reads the sessions of the job alone: a review job here, with a
@@ -1978,6 +2037,36 @@ class RunnerTests(ScenarioCase):
         # Once a safeguard has stopped a session of the job on every model of the list, none is passed over.
         ended('sstoppedagain', key, 'codex/gpt-6.1-sol', stopped)
         self.assertEqual(runner.selection('review', job)['model'], 'claude/opus')
+
+    def test_a_safeguards_stop_delays_a_producer_that_left_nothing_and_a_review_and_blocks_no_model(self):
+        # Runner.finish times the next session of a job in three places, and a stop by a safeguard leaves the
+        # job to its own delay in each of them. The test of the attempt above passes the place of a producer
+        # that was cut off after it left work. Here a safeguard stops an attempt that had left nothing and a
+        # comprehensive review, each in its first turn. Both jobs wait the delay of a failure, and no model is
+        # blocked. Freed within a second, as after a refusal of a provider or of a model, and with no block
+        # to hold it back, such a job would launch one session after another.
+        stop = json.dumps({'type': 'result', 'is_error': True, 'stop_reason': 'refusal', 'result': 'Stopped.'})
+        runner = self.runner()
+        sid, attempt, job = self.without_material(runner)
+        attempt.update(model='claude/opus', provider='claude')
+        (runner.session_dir(sid) / 'cli.stdout.jsonl').write_text(stop, encoding='utf-8')
+        self.cut_off(runner.session_dir(sid))
+        key = runner.enqueue('review', {'kind': 'comprehensive', 'concerns': [], 'conflicts': []})
+        folder = runner.session_dir('sstopped')
+        folder.mkdir()
+        (folder / 'cli.stdout.jsonl').write_text(stop, encoding='utf-8')
+        (folder / 'cli.stderr.log').write_text('', encoding='utf-8')
+        self.cut_off(folder)
+        review = runner.state['sessions']['sstopped'] = session_record(
+            'sstopped', 'review', key, started_at=1, exit_code=1, model='claude/opus', provider='claude')
+        runner.state['jobs'][key].update(status='running', session='sstopped')
+        with patch('runner.time.time', return_value=2000):
+            runner.finish(sid, attempt)
+            runner.finish('sstopped', review)
+        for session, waiting in ((attempt, job), (review, runner.state['jobs'][key])):
+            self.assertEqual((session['status'], session['refusal']['reason']), ('failed', 'model_refusal'))
+            self.assertEqual((waiting['status'], waiting['retries'], waiting['not_before']), ('pending', 1, 2060))
+        self.assertEqual(runner.state['blocks'], {})
 
     def check_cut_off_continuation(self, basis):
         # Neither a refusal nor the operator ended the attempt, which had left work; its end has the basis given.
@@ -2305,6 +2394,29 @@ class RunnerTests(ScenarioCase):
         self.assertEqual((runner.state['sessions']['stracing']['status'], review['status']), ('integrated', 'failed'))
         self.assertEqual([j['status'] for j in runner.state['jobs'].values()
                           if j['role'] == 'peer' and j['pipeline'] == pipeline['id']], ['pending'])
+
+    def test_a_review_whose_candidate_goes_to_a_new_peer_is_never_saved_as_waiting_for_another_session(self):
+        # A candidate that cannot be published goes to a new peer, and its review is cancelled
+        # (Runner.replace_peer). No save on the way holds the review's job as pending. A runner that started
+        # from such a state, or a pass made again from it after a lack of memory (Runner.run), would launch
+        # another review of the candidate that has just been found unpublishable. The candidate here replaces
+        # a proof that another publication replaced after it was prepared. Every save of the runner is noted,
+        # and the saves themselves are real.
+        runner = self.runner()
+        late = self.candidate(replace={'Small.root': self.root_text(proof='cases n <;> sorry')},
+                              records={'Small/root.md': self.root_record('By cases on $n$.')})
+        self.replace_proof('Small.root', self.root_text(), 'By induction on $n$, comparing consecutive squares.',
+                           engine=runner)
+        saved, save = [], runner.save
+
+        def noting():
+            saved.extend(job['status'] for job in runner.state['jobs'].values()
+                         if job['role'] == 'review' and job['task'].get('candidate') == str(late))
+            save()
+
+        with patch.object(runner, 'save', side_effect=noting):
+            self.publish(late, engine=runner, expect=False)
+        self.assertEqual((saved[0], saved[-1], set(saved)), ('running', 'cancelled', {'running', 'cancelled'}))
 
     # -- launch spacing, exploration requests and priority ----------------------------------------------
 
@@ -2935,7 +3047,7 @@ class RunnerTests(ScenarioCase):
             runner.session_dir(sid).mkdir(parents=True, exist_ok=True)
         write_json(runner.session_dir('sheld') / 'end-check.json', {'status': 'waiting_dispatch'})
         runner.save()
-        # The broker's own state file, which broker_status reads; no broker process is alive.
+        # The broker's own state file, which the command reads for the compiles; no broker process is alive.
         compiles = self.instance / 'runner/lean/state.json'
         compiles.parent.mkdir(parents=True, exist_ok=True)
         write_json(compiles, {'jobs': {'jrun': {'id': 'jrun', 'status': 'running', 'session': 'sheld'}}})
@@ -2946,18 +3058,18 @@ class RunnerTests(ScenarioCase):
 
         with patch('lean_broker.ensure_broker', return_value={'started': True}) as begin, \
                 patch('builtins.print') as shown:
-            refused('stop new dispatch')
+            refused('new dispatch is not stopped')
             (self.instance / 'control/STOP').touch()
             # A session without a held turn is still an active turn and blocks replacement.
-            refused('let active CLI turns finish')
+            refused('CLI turns are still running: sturn')
             # A session whose work waits for publication has no CLI turn, and the refusal says what it waits for.
             runner.state['sessions']['sturn']['status'] = 'publishing'
             runner.save()
-            refused('let the publications under way finish')
+            refused('a publication is under way or waits in state.publish_queue, for the sessions sturn')
             runner.state['sessions']['sturn']['status'] = 'ended'
             runner.save()
             # A compile still running blocks it as well.
-            refused('Lean jobs')
+            refused('Lean compiles are queued or running: jrun')
             begin.assert_not_called()
             write_json(compiles, {'jobs': {}})
             self.assertEqual(main(['restart-broker', str(self.instance)]), 0)

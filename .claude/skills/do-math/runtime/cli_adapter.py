@@ -178,8 +178,8 @@ def claude_answer(event: dict) -> bool:
 
     A message that the CLI writes itself, as it does to report an error of the API, names the
     model `<synthetic>`. An event of an agent the session delegated to names the tool call that
-    started the agent. The usage-limit detection below and retention.refusal both read this
-    rule here."""
+    started the agent. The usage-limit detection below, retention.refusal and
+    command_sessions.stopped_by_safeguard read this rule here."""
     message = event.get("message")
     return (event.get("type") == "assistant" and not event.get("is_api_error_message")
             and not event.get("parent_tool_use_id") and isinstance(message, dict)

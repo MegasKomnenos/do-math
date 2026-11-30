@@ -50,7 +50,7 @@ The log stays in your session's working files, which later sessions cannot open.
 
 A result that you take from a source and use enters the canon as an element, like any other result. Its statement is written in Lean, in terms of the instance's own definitions, and its record carries what a later reader needs in order to rely on it. A producing session leaves this material in its report, and the peer writes the element, its record and the bibliography entry into the candidate.
 
-The statement is where a citation most often goes wrong. The source states its theorem for its own objects and in its own conventions, and the Lean statement speaks of the instance's definitions. Retain the source's definitions, its exact statement and its assumptions, and explain how its notation and conventions correspond to the objects here. A theorem remembered from an abstract or taken from a secondary account needs confirmation against the source before it can support anything. A citation lets a reader check your account against its source; it does not supply an application argument you left out.
+The statement is where a citation most often goes wrong. The source states its theorem for its own objects and in its own conventions, and the Lean statement speaks of the instance's definitions. Retain the source's definitions, its exact statement and its assumptions, and explain how its notation and conventions correspond to the objects here. A theorem remembered from an abstract or taken from a secondary account needs confirmation against the source before it can support anything.
 
 The record of such an element has the following beyond what every record has.
 

@@ -1578,7 +1578,7 @@ Read:
                                 ((self.instance, '--file', self.request(), '--effort', 'huge'), 'effort'),
                                 ((self.searcher(),), '--file'),
                                 ((self.searcher(), '--file', self.request('  \n', 'empty.md')), 'is empty'),
-                                ((self.root, '--file', self.request()), 'not a session directory')):
+                                ((self.root, '--file', self.request()), 'not a session folder')):
             code, text = self.command(*arguments)
             self.assertEqual(code, 1, text)
             self.assertIn(said, json.loads(text)['error'])
@@ -1842,22 +1842,22 @@ class JointTests(SearchCase):
         # A search whose process died while it waited for the part: no process holds the lock of its folder.
         dead = self.home / 's-dead-r1'
         (dead / 'parts' / '01').mkdir(parents=True)
-        write_json(box / 's-dead-r1-01.json', {'folder': str(dead), 'part': 1, 'key': dead.name,
+        write_json(box / 's-dead-r1-01.json', {'folder': str(dead), 'part': 1,
                                                'questions': ['A question that nobody waits for.']})
         # A search whose process is at work and whose outcome is written already.
         done = self.home / 's-done-r1'
         (done / 'parts' / '01').mkdir(parents=True)
         write_json(done / 'parts' / '01' / 'outcome.json', {'ok': True, 'answer': []})
         written = (done / 'parts' / '01' / 'outcome.json').read_bytes()
-        write_json(box / 's-done-r1-01.json', {'folder': str(done), 'part': 1, 'key': done.name,
+        write_json(box / 's-done-r1-01.json', {'folder': str(done), 'part': 1,
                                                'questions': ['A question answered already.']})
         # A search whose folder is no longer there, and one whose process is at work and which asks nothing.
         gone = self.home / 's-gone-r1'
-        write_json(box / 's-gone-r1-01.json', {'folder': str(gone), 'part': 1, 'key': gone.name,
+        write_json(box / 's-gone-r1-01.json', {'folder': str(gone), 'part': 1,
                                                'questions': ['A question of a search that was removed.']})
         empty = self.home / 's-empty-r1'
         (empty / 'parts' / '01').mkdir(parents=True)
-        write_json(box / 's-empty-r1-01.json', {'folder': str(empty), 'part': 1, 'key': empty.name, 'questions': []})
+        write_json(box / 's-empty-r1-01.json', {'folder': str(empty), 'part': 1, 'questions': []})
         with InstanceLock(done / 'worker.lock', holder='search'), InstanceLock(empty / 'worker.lock', holder='search'):
             code, text = self.command(self.searcher(), '--file', self.request('Another request.', 'other.md'))
         self.assertEqual(code, 0, text)
@@ -2072,8 +2072,8 @@ class AnswerTests(SearchCase):
         self.assertNotIn('which belongs to the pipeline of the session that asked', text)
 
     def test_the_approaches_tried_on_the_statements_are_read_and_a_hit_must_name_an_approach_of_its_part(self):
-        # An idea of two paragraphs, longer than the few hundred characters an entry was once cut to, and where it
-        # stops longer than the 300 characters the answer once gave of it.
+        # An idea of two paragraphs, longer than the few hundred characters an entry was once cut to, and a long
+        # account of where it stops: the light session is given both whole, and the answer holds neither.
         idea = (' '.join(f'Pair the odd number {number} with its mirror.' for number in range(20)) + '\n\n'
                 + ' '.join(f'Then fold pair {number} onto the middle.' for number in range(20)))
         stops = ' '.join(f'The pairing of step {number} is not carried out.' for number in range(12))
@@ -2335,11 +2335,10 @@ Named in your request, and so not repeated here: `Small.sumTwo` (direct), `Small
         self.assertEqual(set(kept), {'elements'})
         self.assertEqual(set(kept['elements']), set(model['elements']))
         self.assertTrue(all(set(element) == {'head', 'module', 'brief'} for element in kept['elements'].values()))
-        # The answer, both forms of it, as the research gives it and as what was kept of it gives it: a direct hit
-        # with its line, related hits with their standing or kind, a hit named in the request, and one of the history.
-        given = search.render(request, corpus, outcomes, kept, folder / 'answer.txt')
-        self.assertEqual(given, search.render(request, corpus, outcomes, model, folder / 'answer.txt'))
-        whole, printed = given[:2]
+        # The answer, both forms of it, as what was kept gives it, says of each hit what the research says of it: a
+        # direct hit with its line, related hits with their standing or kind, a hit named in the request, and one of
+        # the history.
+        whole, printed = search.render(request, corpus, outcomes, kept, folder / 'answer.txt')[:2]
         elements = model['elements']
         self.assertIn(f"- {head(elements['Small.sumTwo'])}\n  filed in Small.Sums.Low\n  why: Four.\n", printed)
         self.assertIn('- Small.oddSum · def · in Small.Defs — The definition.\n', printed)

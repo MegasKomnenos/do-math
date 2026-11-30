@@ -169,7 +169,7 @@ class ArchiveTests(unittest.TestCase):
             whole = Path(tmp) / 'whole'
             whole.mkdir()
             link(whole / 'work', outside)
-            for session, message in ((inner, 'contains a link'), (whole, 'inside its session directory')):
+            for session, message in ((inner, 'contains a link'), (whole, 'inside its session folder')):
                 with self.subTest(message=message):
                     with self.assertRaisesRegex(ValueError, message):
                         archive_work(session)
