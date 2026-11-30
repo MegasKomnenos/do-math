@@ -292,9 +292,24 @@ class Runner:
         # enqueue saves the state, the new pipeline with it: the job's key is new with the pipeline's ID.
         return self.enqueue(role, task or {}, pid, pid + ':producer')
 
-    def selection(self, role):
+    def selection(self, role, job=None):
+        """The model on which the next session of the role, or of `job`, is launched: the first of the role's
+        list that no block holds back (model_blocked), or None, on which the job waits.
+
+        A safeguard of the AI system that stopped a session of the job (retention.refusal, the reason
+        `model_refusal`) can stop the same task again on the same model, and each stop lengthens the block on
+        that model, which holds back every other job that would use it. The models on which a safeguard
+        stopped a session of the job are therefore passed over for its next session, and the first available
+        model among the rest of the list is taken; while those are all blocked, the job waits. Where a
+        safeguard has stopped a session of the job on every model of the list, none is left to pass over,
+        and the first available model is taken. A job keeps its key through the sessions that hand its task
+        on and through its retries (hand_over, retry), so its sessions are the ones whose `job` names it."""
         now = time.time()
-        for item in self.settings['roles'].get(role, self.settings['models']):
+        listed = self.settings['roles'].get(role, self.settings['models'])
+        stopped = {s['model'] for s in self.state['sessions'].values()
+                   if s.get('job') == job['id'] and (s.get('refusal') or {}).get('reason') == 'model_refusal'
+                   } if job else set()
+        for item in [item for item in listed if item['model'] not in stopped] or listed:
             if not model_blocked(self.state['blocks'], provider_for_model(item['model']), item['model'], now):
                 return item
         return None
@@ -315,7 +330,7 @@ class Runner:
         continuing = bool(job['task'].get('continues'))
         if job['role'] == 'attempt' and not continuing and not self.attempt_dispatch_ready():
             return False
-        selected = self.selection(job['role'])
+        selected = self.selection(job['role'], job)
         if selected is None:
             return False
         sid = uid('s')
@@ -457,7 +472,9 @@ class Runner:
             # The replacement continues this job's own stage, so its assignment says why the earlier session
             # did not finish and where what that session left is. A review job assesses one candidate, so the
             # review of an earlier candidate that a new peer replaced is not partial work of this job. A producing
-            # job is retried only when its session left nothing (finish), so its next session is told of no earlier one.
+            # job is retried here when its session left nothing (finish), and its next session is told of no
+            # earlier one; a producing session that was cut off after it left work has its folder in `continues`
+            # (hand_over), which the pack of the next session explains (context.assemble).
             job['task']['previous_error'] = reason
             previous = job['task'].setdefault('previous_partial_sessions', [])
             path = str(self.session_dir(session['id']))
@@ -468,7 +485,7 @@ class Runner:
             self.state['pipelines'][job['pipeline']]['previous_peers'].append(session['id'])
         self.save()
 
-    def hand_over(self, job, session):
+    def hand_over(self, job, session, reason=None, *, availability=False):
         """The task of a session that handed it over, or whose conversation reached the limit of its context
         window, goes on in a new session of the same role.
 
@@ -478,11 +495,21 @@ class Runner:
         keeps its pipeline, so the sections and the question of the task stay held (coordination.board). Its
         next session is given the folders of the sessions before it on this task, oldest first, as
         `continues` in its assignment, and its pack says what they are (dispatch, context.assemble). The job
-        is offered a free slot before every other waiting job (dispatch_pending)."""
+        is offered a free slot before every other waiting job (dispatch_pending).
+
+        The task of a producing session that was cut off after it left work, without a decision of its own and
+        without the operator's cancellation, goes on in the same way (finish). `reason` says what cut it off,
+        and that is a failure: the job is retried as after any other (retry), so it waits, its count of retries
+        rises and the wait doubles while its sessions go on being cut off, and `availability` is that of retry.
+        A task that is cut off again and again therefore does not launch one session after another without a
+        wait. Only the folder in `continues` differs from a retry, and it is added before the state is saved."""
         earlier = job['task'].setdefault('continues', [])
         path = str(self.session_dir(session['id']))
         if path not in earlier:
             earlier.append(path)
+        if reason is not None:
+            self.retry(job, session, reason, availability=availability)
+            return
         if job['role'] == 'peer':
             # As after a peer that failed (retry): its sections stay with its pipeline until review ends.
             previous = self.state['pipelines'][job['pipeline']]['previous_peers']
@@ -573,6 +600,19 @@ class Runner:
                                                     and not (session / 'CANCEL').exists())
                 self.retry(job, s, s.get('launch_error') or 'session ended without retained research material',
                            availability=bool(counted))
+                return
+            authorization = s.get('end_check', {}).get('authorization') or {}
+            if (authorization.get('basis') in ('interrupted', 'resume_unavailable')
+                    and not (session / 'CANCEL').exists()):
+                # The session was cut off after it left work, without a decision of its own: by a refusal, a
+                # failed invocation, the loss of its host or a conversation that could not be resumed. Only its
+                # own judgment ends its task, so the task goes on in a new session of the role from its files,
+                # as after a hand-over, and nothing goes to a peer. A cancellation is the operator's decision,
+                # and the work of a session that kill-session ended goes to a peer below. So does the work of a
+                # session that reached max_end_resumptions, the operator's bound on its turns.
+                self.hand_over(job, s, (s.get('refusal') or {}).get('reason') or
+                               f"{authorization['explanation']} (exit_code={s.get('exit_code')!r})",
+                               availability=bool(s.get('refusal')))
                 return
             # Finish the reads of the producer's declaration before marking the producer complete, as for the
             # candidate of a peer below: a failed read must remain collectable after the fatal-error save.
@@ -1771,7 +1811,7 @@ class Runner:
                     continue
             if self.waits_for_its_kind(job):
                 continue
-            if job['not_before'] <= time.time() and self.selection(job['role']):
+            if job['not_before'] <= time.time() and self.selection(job['role'], job):
                 self.dispatch(job['id'])  # saves what it changes
         if changed:
             self.save()
