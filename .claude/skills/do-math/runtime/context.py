@@ -152,14 +152,24 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
         parts += ['You continue a task on which earlier sessions of your role worked. Each of them ended while its '
                   'work was not done: its conversation was nearly full, or it was cut off before it could hand the '
                   'task over. `continues` in the assignment above lists their session folders, oldest first. '
-                  + (f'The last of them was cut off. Its report, {report}, holds the work as it stood when that '
-                     'session last wrote it, which can be the report it took over from the session before it, '
-                     'unchanged, and what the session did after that is only in the files it wrote, as far as '
-                     'they hold it. Start from that report, and search the canon for what it says comes next '
-                     'before you take that up. Of what the sessions of the task left, you read only the '
-                     'hand-over of the last of them, which here is that report with its output/; your sub-agents '
-                     'check against it what the earlier sessions left and what the last one left in its work/, '
-                     'before you take up work of your own.' if cut else
+                  # A session that was cut off may have left no report in its folder: it had written none yet, or
+                  # had not yet carried over the one it took over. The paragraph then says that no file stands
+                  # there, where it would otherwise name a missing file as the place to start.
+                  + ((f'The last of them was cut off. Its report, {report}, holds the work as it stood when that '
+                      'session last wrote it, which can be the report it took over from the session before it, '
+                      'unchanged, and what the session did after that is only in the files it wrote, as far as '
+                      'they hold it. Start from that report, and search the canon for what it says comes next '
+                      'before you take that up. Of what the sessions of the task left, you read only the '
+                      'hand-over of the last of them, which here is that report with its output/; your sub-agents '
+                      'check against it what the earlier sessions left and what the last one left in its work/, '
+                      'before you take up work of your own.' if report.is_file() else
+                      'The last of them was cut off before its folder held a report, so no file stands at '
+                      f'{report}, and what that session did is only in the files it wrote, as far as they hold '
+                      'it. Of what the sessions of the task left, you read only the hand-over of the last of '
+                      'them, which here is no more than what its output/ holds; your sub-agents check against it '
+                      'what the earlier sessions left and what the last one left in its work/, before you take up '
+                      'work of your own, and what they bring you shows where the task stands. Search the canon '
+                      'for what it shows comes next before you take that up.') if cut else
                      'The state in which the last of them left the work is in its report, '
                      f'{report}, as far as that session came to write it; start there, and search the canon for '
                      'what it says comes next before you take that up. Of what the sessions of the task left, you '

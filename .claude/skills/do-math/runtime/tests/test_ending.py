@@ -570,6 +570,38 @@ class EndingTests(InstanceCase):
         self.assertEqual(receipt['result']['exit_code'], 2)
         self.assertIsNone(receipt['refusal'])
 
+    def test_a_decision_written_before_the_turn_failed_or_was_refused_ends_the_session_on_it(self):
+        # The session answered the request of its resumed turn, and a request after its answer failed or was
+        # refused, as the request for the closing words of a turn can be. That request took nothing from its
+        # files, so the session ends on its answer, as at the limit of the window
+        # (test_a_decision_written_before_the_turn_met_the_limit_of_the_window_ends_the_session): its work goes to
+        # a peer, and no session of the role is launched to continue the task. Only the moment of the write is
+        # arranged, once the CLI of the turn has ended; the turn fails or is refused as in operation.
+        for config in ({'fail_at': 1}, {'refuse_at': 1}):
+            with self.subTest(config=config):
+                engine, sid, directory = self.prepare(config=config)
+
+                def answered_before_the_end(session, folder, command, state):
+                    result = run_turn(session, folder, command, state)
+                    if Path(folder).name == '0001':
+                        write_json(directory / 'output/end-decision.json', {
+                            'request_id': state['request']['id'], 'decision': 'end', 'basis': 'no_way_forward',
+                            'explanation': 'Every approach in reach was tried, and where each stopped is recorded.'})
+                    return result
+
+                with patch('ending.run_turn', side_effect=answered_before_the_end):
+                    state = self.run_host(directory)
+                self.assertEqual((state['authorization']['source'], state['authorization']['basis'],
+                                  state['resumptions']), ('worker', 'no_way_forward', 1))
+                s, job = self.collected(engine, sid, directory)
+                self.assertNotIn(s['exit_code'], (0, None))
+                self.assertEqual((s['status'], job['status']), ('ended', 'done'))
+                self.assertNotIn('continues', job['task'])
+                pipeline = engine.state['pipelines'][job['pipeline']]
+                self.assertEqual(pipeline['stage'], 'peer')
+                pipeline['stage'] = 'done'
+                engine.save()
+
     def test_only_a_complete_decision_on_the_two_ending_bases_authorizes_a_worker_end(self):
         # reference/retained-work.md asks for exactly four fields, one of the two bases and an explanation
         # of the grounds; any other decision is rejected and the session continues to the limit.
@@ -657,6 +689,9 @@ class EndingTests(InstanceCase):
                 import io
                 with patch('sys.stdout', new=io.StringIO()):
                     self.assertEqual(main(['kill-session', str(self.instance), sid]), 0)
+                # The command left the cancellation in the session's folder. That file is what sends the work to
+                # a peer below: without it the task of a session that was cut off goes on in a new session.
+                self.assertTrue((directory / 'CANCEL').exists())
                 thread.join(10)
                 self.assertFalse(thread.is_alive())
                 self.assertEqual(errors, [])

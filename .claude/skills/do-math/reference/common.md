@@ -358,6 +358,4 @@ Your CLI supplies its built-in capabilities and the external tools explicitly co
 
 Preserve useful work throughout. If an external interruption ends an attempt, explorer or formalizer, its task goes on from what it retained, in a new session of its role, or with a peer where the operator cancelled the session. The interruption is an execution outcome, not a judgment that the researcher exhausted the mathematics. Your role guide explains what good continued work and a justified stopping point mean for your responsibility.
 
-Before closing an attempt or explorer that undertook research, a formalizer or a peer, the runner can resume its conversation to ask it to reconsider ending under its existing directives. The worker continues the work or submits an explicit end decision, whose format [Retained work](retained-work.md) gives. However such a session ends, the ending concerns its lifecycle, not the validity or completion of its mathematics.
-
 When the root is settled through a formal proof, in either direction, the sessions already at work retain their normal scope, and your role's own work and stopping judgment stay with you.

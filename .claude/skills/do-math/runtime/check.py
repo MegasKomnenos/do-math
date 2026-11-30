@@ -536,7 +536,13 @@ def pipeline_sections(instance, state, pipeline, model, session):
             for s in section_entries(instance, sid, model)}
 
 
-def check_session(session):
+def check_session(session, model=None):
+    """The faults found in the output of a session, as a list of texts; an empty list where the output passes.
+
+    `model` is the research state, from a caller that holds it as a replay would return it now: the runner,
+    when it collects a peer, a review or an organizer (Runner.held_research). It is read here and not
+    changed (settled_apart works on a copy). Without it the research is built here, as for the session host
+    and for the command `check`."""
     try:
         session = Path(session).resolve()
         inp = read_json(session / 'input.json')
@@ -548,9 +554,12 @@ def check_session(session):
             outcome = no_research_outcome(session, role)
             if outcome is not None:
                 reported_availability(session, outcome)
-            return []  # research, including interrupted work, remains eligible for peer
+            # Nothing else of a producing session's output is checked here: what the session retained goes to a
+            # peer, or to a new session of its role that continues the task (Runner.finish, Runner.hand_over).
+            return []
         # Made after the producing roles have returned: the check of their output reads the session's own folder alone.
-        model = replay(instance)
+        if model is None:
+            model = replay(instance)
         if role == 'peer':
             state = read_json(instance / 'runner/state.json')
             change_check(output, model, session.name,

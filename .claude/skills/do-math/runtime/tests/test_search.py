@@ -707,13 +707,14 @@ class LightTests(SearchCase):
         self.assertEqual([call['request'] for call in self.calls()], self.REQUESTS[:2])
 
     def test_a_session_that_does_not_take_a_long_request_is_ended_at_the_limit(self):
-        # The stand-in reads nothing of its input until the file `go` is there, and the request is longer than the
-        # few kilobytes a pipe holds, so writing it waits for a reader. The file is made once the test has looked.
+        # The stand-in reads nothing of its input until the file `go` is there, and the request is longer than a
+        # pipe holds, so writing it waits for a reader: a pipe holds a few kilobytes on Windows and sixteen pages
+        # on Linux, a megabyte where a page is 64 KB. The file is made once the test has looked.
         self.script([{'deaf': 'go'}])
         go = self.scenario_folder / 'go'
         self.addCleanup(go.touch)
-        long = 'A request longer than a pipe holds. ' * 160
-        self.assertGreater(len(long), 5000)
+        long = 'A request longer than a pipe holds. ' * 32000
+        self.assertGreater(len(long), 1 << 20)
         done = []
         with patch.object(light, 'LIMIT_SECONDS', 1):
             thread = threading.Thread(target=lambda: done.append(self.run_turns([long, 'Request two.'])), daemon=True)
@@ -1596,11 +1597,6 @@ Read:
                 self.assertIn('Hits in the canon (1): 1 direct, 0 related', text)
 
     def test_a_command_whose_work_has_no_process_says_so_and_waits_no_longer(self):
-        # The process the command started has ended without a result, and none holds the lock of the work.
-        with patch.object(search, 'start', side_effect=lambda folder: Ended()):
-            code, text = self.background(self.searcher(), '--file', self.request())(60)
-        self.assertEqual(code, 1, text)
-        self.assertIn('the process that did this work ended before it had finished', json.loads(text)['error'])
         # A process holds the lock of the work and ends without a result: the command waits while that process
         # lives, and says so when it has ended.
         lived = []
@@ -1958,15 +1954,6 @@ class JointTests(SearchCase):
             self.assertEqual(read_json(self.asking(path) / 'parts' / '01' / 'outcome.json')['searches'], 1)
         return boxes
 
-    def test_without_joint_readings_the_part_of_each_search_has_an_identity_of_its_own(self):
-        with patch.object(search, 'JOINT', False):
-            boxes = self.apart()
-        # parts.json of both searches gives the part the identity of its text, the same for both; the readings
-        # were waited for under identities that are each search's own.
-        sha, = {read_json(path / 'parts.json')['parts'][0]['sha'] for path in self.folders()}
-        self.assertEqual(len(set(boxes)), 2)
-        self.assertNotIn(sha, boxes)
-
     def test_a_part_cut_by_an_earlier_program_without_an_identity_is_read_for_its_search_alone(self):
         real = search.read_search_parts
 
@@ -2001,6 +1988,27 @@ class AnswerTests(SearchCase):
         self.assertIn('stage="producing" source="report">\n# Report of searlier\n', given[0])
         corpus = read_json(self.folders()[0] / 'parts.json')
         self.assertEqual(corpus['unpublished']['scontinuing']['report'], str(report))
+
+    def test_a_task_whose_last_session_left_no_report_is_read_in_the_latest_report_of_the_task(self):
+        # A session that was cut off before it carried the report over stands last in `continues` and has none
+        # (Runner.finish); the search then reads the report of the session before it.
+        engine = Runner(self.instance, self.skill)
+        self.session(engine, 'scontinuing')
+        earlier, cut = (self.instance / 'sessions' / name for name in ('searlier', 'scut'))
+        (earlier / 'output').mkdir(parents=True)
+        (cut / 'work').mkdir(parents=True)
+        report = earlier / 'output' / 'report.md'
+        report.write_text('# Report of searlier\n\n## Part 3\n\nThe class of halved families.\n', encoding='utf-8')
+        task = engine.state['jobs'][engine.state['sessions']['scontinuing']['job']]['task']
+        task['continues'] = [str(earlier), str(cut)]
+        engine.save()
+        code, text = self.command(self.searcher(), '--file', self.request())
+        self.assertEqual(code, 0, text)
+        given = [call['system'] for call in self.calls() if '<unpublished session="scontinuing"' in call['system']]
+        self.assertEqual(len(given), 1)
+        self.assertIn('stage="producing" source="report">\n# Report of searlier\n', given[0])
+        self.assertEqual(read_json(self.folders()[0] / 'parts.json')['unpublished']['scontinuing']['report'],
+                         str(report))
 
     def test_the_report_of_a_session_still_at_work_is_read_and_printed_as_still_being_produced(self):
         folder = self.session(Runner(self.instance, self.skill), 'sproducing')

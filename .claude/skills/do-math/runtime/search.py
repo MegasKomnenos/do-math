@@ -99,9 +99,6 @@ LIGHT_TRIES = 2
 WAIT_POLL_SECONDS = 0.2
 # How often a command that waits for a search looks whether the shell that gave it is still there (listener).
 LISTENING_SECONDS = 2.0
-# Whether a part whose text is the same for several searches at work is read once for all their questions
-# (read_joint). False reads the parts of each search by themselves.
-JOINT = True
 # How often a search that waits for another's reading of a part looks again whether that reading has ended.
 JOINT_POLL_SECONDS = 0.5
 # For so long the process that does the work asks for its lock. A command that looks whether the work is
@@ -581,12 +578,14 @@ def unpublished_work(instance, state=None, own=None):
         attributes = {'session': sid, 'role': pipeline['role'], 'stage': stage}
         report = instance / 'sessions' / sid / 'output' / 'report.md'
         if stage == 'producing' and not report.is_file():
-            # A session that continues a handed-over task starts with an empty output/ and carries the report of
-            # the session before it over in its first minutes; until then that earlier report holds the work.
+            # A session that continues a task starts with an empty output/ and carries the report of the session
+            # before it over in its first minutes; until then the latest report of the task holds the work. That is
+            # the report of the last earlier session that has one: a session that was cut off before it carried
+            # the report over stands in `continues` as well and left none (Runner.finish).
             job = state['jobs'].get((state['sessions'].get(sid) or {}).get('job')) or {}
             earlier = (job.get('task') or {}).get('continues') or []
-            if earlier:
-                report = Path(earlier[-1]) / 'output' / 'report.md'
+            reports = (Path(folder) / 'output' / 'report.md' for folder in reversed(earlier))
+            report = next((path for path in reports if path.is_file()), report)
         entry = sessions[sid] = {'role': pipeline['role'], 'stage': stage, 'report': None, 'candidate': None}
         if report.is_file():
             entry['report'] = str(report)
@@ -1007,9 +1006,7 @@ def read_search_parts(folder, corpus, request):
     of its reading and reads it for every search that waits for it then (read_joint); when another process is
     reading it, the thread waits for that reading to end, and finds its outcome written when its question was
     among those read, or reads the part itself. The system frees the lock of a process that ends or dies, and
-    the file of its question stays, so a reading that is cut off is made by the next one.
-
-    With JOINT false no other search joins a reading of this search's parts."""
+    the file of its question stays, so a reading that is cut off is made by the next one."""
     home = folder.parent
     parts = corpus['parts']
     questions = questions_of(request)
@@ -1023,8 +1020,6 @@ def read_search_parts(folder, corpus, request):
         # number of a request: it is read for this search alone.
         sha = parts[number].get('sha') or part_sha((bases[number] / 'system.txt').read_text(encoding='utf-8')
                                                    + '\n' + folder.name, request)
-        if not JOINT:
-            sha = part_sha(sha + '\n' + folder.name, request)
         parts[number]['sha'] = sha
         entry = joint_entry(home, sha, bases[number])
         entry.parent.mkdir(parents=True, exist_ok=True)

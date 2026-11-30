@@ -519,7 +519,10 @@ class PublicationTests(PublicationCase):
             replace={'Small.root': PAIRING}, title='Pairing odd numbers with gnomons',
             records={'Small/root.md': ROOT_RECORD.replace(
                 'By induction on $n$: adding the next odd number $2k + 1$ to $k^2$ gives $(k + 1)^2$.', offered)})
-        reason = 'The pairing is described and not carried out.'
+        # A reason with a heading of its own, as a review may write one. Put into the entry as it stands, the line
+        # `## What is missing` would open a section that an approach entry does not have, and the entry would be
+        # read in no view and in no search (canon.read_approaches). The runner makes it a heading one level deeper.
+        reason = 'The pairing is described and not carried out.\n\n## What is missing\n\nThe sum of the gnomons.'
         declined = {'Small.root': {'correct': 'not_confirmed', 'accepted': False, 'replaces': False, 'reason': reason}}
         cid, _ = self.publish(folder, self.verdicts(folder, **declined), engine=engine)
         after, canon = self.canon_bytes(), self.canon()
@@ -542,7 +545,7 @@ class PublicationTests(PublicationCase):
                          'Pairing odd numbers with gnomons. A precise contribution with its limitations.\n\n'
                          'The proof as it was offered:\n\n' + offered)
         self.assertEqual(entry['sections']['Established'], 'Nothing of it took the place of the proof the canon has.')
-        self.assertEqual(entry['sections']['Where it stops'], reason)
+        self.assertEqual(entry['sections']['Where it stops'], reason.replace('\n## ', '\n### '))
         # Like every approach entry of a published change, it carries review's assessment of what the change contributed.
         self.assertTrue(entry['sections']['Review'].startswith(f'Change {cid} (revision '))
         self.assertTrue(entry['sections']['Review'].endswith('): Closed what it took on.'))
@@ -1069,19 +1072,20 @@ class CarriedEventsTests(PublicationCase):
             return replay(self.instance), read.call_count
 
     def review(self, data):
-        """Publish the assessment of a comprehensive review as the runner does when the review's session ends."""
+        """Publish the assessment of a comprehensive review as the runner does when the review's session ends:
+        the output passes the transport check, and the runner queues the publication and carries it through."""
         engine = runtime.Runner(self.instance, self.skill)
         sid = runtime.uid('s')
-        output = engine.session_dir(sid) / 'output'
-        output.mkdir(parents=True)
-        write_json(output / 'assessment.json', data)
-        (output / 'feedback.md').write_text('What the tracing found.', encoding='utf-8')
-        key = engine.enqueue('review', {'kind': 'comprehensive', 'concerns': [], 'conflicts': [],
-                                        'requested_elements': ['Small.root'], 'purpose': 'A check of the root.'})
+        task = {'kind': 'comprehensive', 'concerns': [], 'conflicts': [], 'requested_elements': ['Small.root'],
+                'purpose': 'A check of the root.'}
+        key = engine.enqueue('review', task)
+        session = self.session(engine, sid, 'review', key, task, None)
+        write_json(session / 'output/assessment.json', data)
+        (session / 'output/feedback.md').write_text('What the tracing found.', encoding='utf-8')
         job = engine.state['jobs'][key]
-        engine.state['sessions'][sid] = session_record(sid, 'review', key)
         job.update(status='running', session=sid)
-        engine.prepare_publication(sid, job, 'review')
+        engine.save()
+        engine.finish(sid, engine.state['sessions'][sid])
         self.drain(engine)
         return job['record']
 

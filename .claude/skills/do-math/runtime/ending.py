@@ -393,8 +393,22 @@ def supervise(session, launch):
                           'The conversation reached the limit of its context window; the CLI refused its next request.')
             return result
         if cancelled or signal or (result['exit_code'] != 0 and limit is None):
-            authorize(session, state, 'runner', 'interrupted',
-                      'Execution ended by cancellation, failure or provider/model refusal.')
+            # A turn can fail, or its provider or model refuse a request, after the session has answered the
+            # request of the turn: the decision is written, and the request for what the session says after it
+            # fails. That request took nothing from the session's files, so the decision is its answer all the
+            # same, read as at the end of a turn below and as at the limit of the window above. Without such an
+            # answer the session ended without a decision of its own, which is an interruption (Runner.finish);
+            # so is the operator's cancellation, whatever the session wrote.
+            decision = None
+            output_role = policy['role'] in OUTPUT_ROLES
+            if not cancelled and state['request'] is not None and (not output_role or 'context' in state['request']):
+                decision, problem = end_decision(submitted, state['request'])
+                write_json(folder / 'decision-check.json', {'decision': decision, 'error': problem})
+            if decision is not None and (not output_role or decision['basis'] == HANDED_OVER):
+                authorize(session, state, 'worker', decision['basis'], decision['explanation'])
+            else:
+                authorize(session, state, 'runner', 'interrupted',
+                          'Execution ended by cancellation, failure or provider/model refusal.')
             return result
         output_role = policy['role'] in OUTPUT_ROLES
         rejected = None

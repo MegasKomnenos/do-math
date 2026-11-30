@@ -12,8 +12,8 @@ import traceback
 import uuid
 
 from canon import (EXTRACT_MODULE, EXTRACTION, Canon, CanonError, apply_lean, apply_rearrangement, apply_written,
-                   build_outcome, candidate_records, check_applied, check_definition_modules, check_written_bases,
-                   copy_tree, declaration_text, definition_modules, drop_modules,
+                   beneath_sections, build_outcome, candidate_records, check_applied, check_definition_modules,
+                   check_written_bases, copy_tree, declaration_text, definition_modules, drop_modules,
                    empty_index, history_entry, library_modules, load_change, module_file, name_path, parse_record,
                    read_approaches, read_index,
                    read_record, record_file, remove_derived, required_pairs, retire_approaches, sha256_text, start_build,
@@ -28,7 +28,7 @@ from coordination import (ACTIVE_STATUSES, board, claims_lock, lease_table, ques
 from availability import (availability_view, no_research_outcome, opening_since,
                           reported_availability)
 from knowledge import (ROOT_QUESTION, canonical_question, carry_events, formalizable, instance_metadata,
-                       record_summary, refuting_proofs, render, replay, root_settlement, root_solved)
+                       record_summary, refuting_proofs, render, replay, replay_stamp, root_settlement, root_solved)
 from retention import capture, model_blocked, refusal, usage
 from ending import CONTEXT_LIMIT, HANDED_OVER, authorize, turn_directory
 from runtime_support import (EmergencyMemory, InstanceLock, alive, append_lines, archive_raw, archive_subagents,
@@ -252,11 +252,33 @@ class Runner:
         self.broker_attempt = 0
         self.build_seen = None  # the build of a publication whose record this runner has read (advance_build)
         self.reserve = None
+        self.stamp_research()
         self.model = replay(self.instance)
         self.last_board = None
         self.settings_stamp = None
         self.archiver = None
         self.archive_due = False
+
+    def stamp_research(self):
+        """Note, before a reading of the research begins, the value by which it is told later whether anything
+        that a replay reads has changed since (knowledge.replay_stamp).
+
+        The runner notes it before each of its readings. For as long as a value taken later equals it, the
+        model that the reading gave is the one a replay would return (held_research). Where the value cannot
+        be taken it is None, which no value taken later equals."""
+        try:
+            self.read_at = replay_stamp(self.instance)
+        except OSError:
+            self.read_at = None
+
+    def held_research(self):
+        """The model this runner holds, where it is still what a replay would return. None otherwise: where
+        something that a replay reads has changed since the reading of that model began (stamp_research), or
+        where that cannot be told."""
+        try:
+            return self.model if replay_stamp(self.instance) == self.read_at else None
+        except OSError:
+            return None
 
     def save(self):
         # Without indentation (write_json_compact): the state holds every session the instance has had, so in
@@ -648,7 +670,10 @@ class Runner:
         # that turn ended.
         asked = (s.get('end_check', {}).get('request') or {}).get('round', 0) > 0
         kept = stopped and s['role'] == 'peer' and asked and not (session / 'CANCEL').exists()
-        errors = check_session(session) if kept or not stopped else []
+        # The check reads the research. Where the model this runner holds is still what a replay would return,
+        # the check takes it (held_research): a second model, built for the check, would stand in memory
+        # beside it and take the seconds of a replay each time a peer, a review or an organizer is collected.
+        errors = check_session(session, self.held_research()) if kept or not stopped else []
         if stopped and (errors or not kept):
             reason = (s.get('launch_error') or (s.get('refusal') or {}).get('reason') or
                       (f"processing session ended without successful completion (exit_code={s.get('exit_code')!r})"
@@ -942,9 +967,10 @@ class Runner:
 
         The peer's own approach entry for the statement serves when the candidate carries one. Where it
         carries none, the entry is made here from the candidate's description, the declined written
-        proof and review's reason, each taken as it stands. Like every approach entry, it names the
-        sessions whose originals hold the work, the producer and the peer, and it carries review's
-        assessment of what the change contributed."""
+        proof and review's reason, each taken as it stands apart from the lines that would open a section
+        of the entry (canon.beneath_sections). Like every approach entry, it names the sessions whose
+        originals hold the work, the producer and the peer, and it carries review's assessment of what
+        the change contributed."""
         canon = Canon(self.instance)
         event = publication['event']
         elements = self.model['elements']
@@ -965,12 +991,13 @@ class Runner:
             record = candidate / 'records' / (name_path(name) + '.md')
             proof = parse_record(record.read_text(encoding='utf-8-sig'))['sections'].get('Proof') if record.is_file() else ''
             offered = f'\n\nThe proof as it was offered:\n\n{proof}' if proof else ''
+            idea = beneath_sections(f"{change['title'].strip()}. {change['description'].strip()}{offered}")
             target.parent.mkdir(parents=True, exist_ok=True)
             write_text(target, f"---\ntitle: Proof offered by change {event['id']} and not put in place\n"
                                f"sessions: {sessions}\n---\n\n"
-                               f"## Idea\n\n{change['title'].strip()}. {change['description'].strip()}{offered}\n\n"
+                               f"## Idea\n\n{idea}\n\n"
                                '## Established\n\nNothing of it took the place of the proof the canon has.\n\n'
-                               f"## Where it stops\n\n{verdict['reason'].strip()}\n\n"
+                               f"## Where it stops\n\n{beneath_sections(verdict['reason'].strip())}\n\n"
                                f"## Review\n\nChange {event['id']} (revision {event['sequence']}): "
                                f"{assessment['contribution'].strip()}\n")
 
@@ -1384,6 +1411,7 @@ class Runner:
         # The model from before the publication is let go first, as where the runner reads the research again
         # (run): held through the reading, the runner would carry two models of the research at once.
         self.model = None
+        self.stamp_research()
         self.model = replay(self.instance, current)
         # When a statement has an accepted proof, under any of its declarations, the approaches tried on it
         # go to its history. Any publication can bring that about: a change that adds or replaces the proof,
@@ -1416,6 +1444,7 @@ class Runner:
             write_json(summary_file, summary)
             # Let go first, as above.
             self.model = None
+            self.stamp_research()
             self.model = replay(self.instance, current)
         self.attempt_dispatch_ready()
         render(self.instance, self.model, board(self.instance, self.state, self.model),
@@ -2033,6 +2062,7 @@ class Runner:
             # between writing an event and appending it (publish). The reading below then takes the events
             # from the file.
             self.carry_events()
+            self.stamp_research()
             self.model = replay(self.instance)
             self.reserve = EmergencyMemory()
             self.archive_due = True
@@ -2060,6 +2090,7 @@ class Runner:
                         # The model of the pass that failed is let go first, as at the start above: memory has
                         # just run short, and the reading would otherwise hold two models at once.
                         self.model = None
+                        self.stamp_research()
                         self.model = replay(self.instance)
                         self.last_board = None
                     if self.tick():

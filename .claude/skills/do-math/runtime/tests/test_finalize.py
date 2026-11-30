@@ -993,6 +993,8 @@ class RegistryTests(FinalizeCase):
                  (edit_json('comparator.json', extra=1), 'keys the registry does not accept: extra'),
                  (edit_json('comparator.json', theorem_names=[]), 'names no theorem'),
                  (edit_json('comparator.json', permitted_axioms=['propext', 'sorryAx']), 'other axioms than the three'),
+                 (lambda copy: write_json(copy / 'comparator.json', {key: value for key, value in read_json(
+                     copy / 'comparator.json').items() if key != 'solution_module'}), 'comparator.json lacks solution_module'),
                  (edit_yaml(['project', 'name'], 'x' * 301), 'project.name'),
                  (edit_yaml(['project', 'description'], ''), 'project.description'),
                  (edit_yaml(['project', 'license'], 'MIT'), 'project.license'),
@@ -1000,6 +1002,10 @@ class RegistryTests(FinalizeCase):
                  (edit_yaml(['classification', 'arxiv'], ['math.CO', 'math.NT', 'math.PR']), 'classification.arxiv'),
                  (edit_yaml(['classification', 'msc2020'], ['5A15']), 'classification.msc2020'),
                  (edit_yaml(['sources'], [{'title': 'T', 'relationship': 'inspired'}]), 'each entry of sources'),
+                 (edit_yaml(['related_formalizations'], [{'note': 'In another prover.'}]),
+                  'each entry of related_formalizations has an id'),
+                 (lambda copy: (copy / 'formalization.yaml').write_text('project: [\n', encoding='utf-8'),
+                  'formalization.yaml is not YAML'),
                  (edit_yaml(['automation', 'methods'], []), 'automation.methods'),
                  (edit_yaml(['review', 'status'], ''), 'review.status')]
         for change, wanted in cases:
@@ -1139,7 +1145,7 @@ class ArchiveTests(FinalizeCase):
         # accept resolved nothing, so the line of the change does not name its question. A finding of the same
         # review can reopen a question that was resolved before, and the line names that question.
         judged = package.ledger({name: json.dumps(value).encode('utf-8') for name, value in {
-            'knowledge/events/1.json': {'sequence': 1, 'kind': 'change', 'folder': 'changes/c1'},
+            'knowledge/events/1.json': {'sequence': 1, 'kind': 'change', 'folder': 'changes/c1', 'at': 129600},
             'knowledge/changes/c1/change.json': {'resolutions': [{'id': 'r1', 'question': 'q1'},
                                                                  {'id': 'r2', 'question': 'q2'}]},
             'knowledge/changes/c1/assessment.json': {'resolutions': [{'proposal': 'r1', 'resolved': True},
@@ -1169,6 +1175,11 @@ class ArchiveTests(FinalizeCase):
             'knowledge/descriptions/d1/applied.json': {'added': [], 'replaced': [], 'records': [], 'retired': []},
         }.items()})
         self.assertEqual(judged[0]['questions'], ['resolves q1', 'reopens q0'])
+        # The line of a publication carries the day of its event in UTC, and its heading in the timeline has that
+        # day between the number and the kind. An event that gives no time has no day.
+        self.assertEqual((judged[0]['date'], judged[1]['date']), ('1970-01-02', ''))
+        self.assertIn('### 1 · 1970-01-02 · change\n\nA change resolved a question.\n',
+                      package.timeline([{**judged[0], 'text': 'A change resolved a question.'}], 'Small.root'))
         # Each is a line with the kind of session it comes from, its elements, its questions and its record.
         self.assertEqual([(row['kind'], row['by'], row['title'], row['elements'], row['questions'], row['record'])
                           for row in judged[1:]],

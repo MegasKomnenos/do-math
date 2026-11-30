@@ -997,18 +997,20 @@ class TypesettingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
             text = ('\\documentclass{amsart}\n\\begin{document}\n\\[ a = b \\] % tight\n\\[ c = d \\] % wide\n'
-                    'A sentence. % nearly\n\\end{document}\n')
+                    'A sentence. % nearly\n\\[ e = f \\] % squeezed\n\\end{document}\n')
             (folder / 'paper.tex').write_text(text, encoding='utf-8', newline='\n')
             recipe = paper.tex_recipe(TEX)
             self.assertEqual(paper.typeset(folder, recipe), [])
-            # The display that the manuscript's own log reports is left to wide_lines; the other one is found here.
+            # The display that wide_lines reports from the manuscript's own log is left to it. The other two are found
+            # here: one that this log does not report, and one that it reports as wider by less than wide_lines counts.
             self.assertEqual(paper.wide_lines(folder / 'paper.log'),
                              ['paper.tex, line 4: TeX set a line 69pt wider than the text block'])
             made = (folder / 'paper.pdf').read_bytes()
             found = paper.tight_displays(folder, recipe)
-            self.assertEqual(len(found), 1)
-            self.assertRegex(found[0], r'^paper\.tex, line 3: the displayed formula that ends here is 12pt wider than '
-                                       r'the room it has on its line')
+            self.assertEqual([entry.split(':')[0] for entry in found], ['paper.tex, line 3', 'paper.tex, line 6'])
+            for entry in found:
+                self.assertRegex(entry, r'^paper\.tex, line \d: the displayed formula that ends here is 12pt wider than '
+                                        r'the room it has on its line')
             # What is measured is the manuscript with lines added in front of \begin{document}, on its own line, so
             # that a line of the one is the same line of the other; the PDF of the manuscript is not touched.
             measured = (folder / 'displays' / 'paper.tex').read_text(encoding='utf-8')

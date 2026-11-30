@@ -65,8 +65,6 @@ def message_text(line):
     if not isinstance(event, dict) or event.get('type') != 'user':
         return None
     content = (event.get('message') or {}).get('content')
-    if isinstance(content, list):
-        content = ''.join(block.get('text', '') for block in content if isinstance(block, dict))
     return content if isinstance(content, str) else None
 
 

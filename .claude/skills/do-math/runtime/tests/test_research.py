@@ -1436,13 +1436,20 @@ class RunnerTests(ScenarioCase):
         return Runner(self.instance, self.skill)
 
     def ended(self, runner, role, exit_code=42):
-        """A producing session that has ended with retained research material."""
+        """A producing session that has ended with retained research material, at the limit of its resumptions.
+
+        The host records how a session ended in end-check.json (ending.supervise), and the runner reads there
+        whether the session was cut off, so that its task goes on in a new session, or ended in another way, so
+        that its work goes to a peer (Runner.finish). A test of a session that was cut off puts that end in the
+        place of this one (cut_off)."""
         sid = 's' + role
         folder = self.session(runner, sid, role)  # as dispatch leaves it; the rest is what the CLI that ended left
         (folder / 'cli.stdout.jsonl').write_text(json.dumps(
             {'type': 'item.completed', 'item': {'type': 'agent_message', 'text': 'A retained observation.'}}), encoding='utf-8')
         (folder / 'cli.stderr.log').write_text('', encoding='utf-8')
         (folder / 'work/notes.md').write_text('An unfinished mathematical argument.', encoding='utf-8')
+        authorize(folder, {'maximum': 0, 'resumptions': 0, 'request': None}, 'runner', 'resumption_limit',
+                  'The configured maximum of end-reconsideration resumptions has been reached.')
         session = runner.state['sessions'][sid]
         session.update(started_at=1, exit_code=exit_code)
         runner.save()
@@ -1546,9 +1553,13 @@ class RunnerTests(ScenarioCase):
         # files, so the session waits. The CLI of the receipt is first this test's own process, which is
         # alive, and then a process that is gone.
         runner = self.runner()
-        sid, session, job = self.ended(runner, 'attempt')
+        sid, session, job = self.ended(runner, 'attempt', exit_code=None)
         folder = runner.session_dir(sid)
         (folder / 'GO').write_bytes(b'go\n')  # the gate that dispatch opened
+        # What a host that ends inside a turn leaves, in the place of the end that `ended` recorded: its record
+        # of the session, in which no end is authorized, and no exit.json, so the runner knows no exit code.
+        write_json(folder / 'end-check.json', {'status': 'running', 'maximum': 3, 'resumptions': 0,
+                                               'conversation_id': None, 'request': None, 'authorization': None})
 
         def receipt(process):
             write_json(folder / 'process.json', {'process': process, 'pid': process['pid'], 'started_at': 2})
@@ -1556,14 +1567,16 @@ class RunnerTests(ScenarioCase):
         receipt(runner.identity)
         runner.collect()
         self.assertEqual((session['status'], session['cli']), ('running', runner.identity))
-        self.assertNotIn(job['pipeline'] + ':peer', runner.state['jobs'])
+        self.assertNotIn('continues', job['task'])
         gone = {'pid': 2 ** 22, 'birth': 'gone'}
         receipt(gone)
         runner.collect()
-        # The session ended with exit code 42 and wrote no outcome.json: its retained work reaches a peer all the same.
-        self.assertEqual((session['status'], session['cli']), ('ended', gone))
-        self.assertEqual(runner.state['pipelines'][job['pipeline']]['stage'], 'peer')
-        self.assertEqual(runner.state['jobs'][job['pipeline'] + ':peer']['task']['source'], str(folder))
+        # The loss of its host is no decision of the session, which had left work: the runner authorizes the end
+        # as an interruption, and the task goes on in a new session of the role (Runner.finish).
+        self.assertEqual((session['status'], session['cli']), ('failed', gone))
+        self.assertEqual(session['end_check']['authorization']['basis'], 'interrupted')
+        self.assertEqual((job['status'], job['task']['continues']), ('pending', [str(folder)]))
+        self.assertNotIn(job['pipeline'] + ':peer', runner.state['jobs'])
 
     def test_what_each_session_used_is_recorded_when_it_is_collected_and_status_gives_the_total_of_the_run(self):
         # A call of the CLI ends with a report of what it used. Claude's `result` event gives the cost and, for
@@ -1916,7 +1929,9 @@ class RunnerTests(ScenarioCase):
                 self.assertTrue(runner.dispatch(job['id']))
         self.assertEqual(runner.state['sessions'][job['session']]['model'], 'codex/gpt-6.1-sol')
         pack = (runner.session_dir(job['session']) / 'pack.md').read_text(encoding='utf-8')
-        self.assertIn(f'The last of them was cut off. Its report, {folder / "output/report.md"},', pack)
+        # The session that was stopped had left no report, and the pack says that no file stands at its path.
+        self.assertIn('The last of them was cut off before its folder held a report, so no file stands at '
+                      f'{folder / "output/report.md"},', pack)
 
     def test_the_models_a_safeguard_stopped_a_job_on_are_passed_over_while_another_remains(self):
         # The rule holds for every role, and it reads the sessions of the job alone: a review job here, with a
@@ -1954,6 +1969,7 @@ class RunnerTests(ScenarioCase):
         runner = self.runner()
         sid, session, job = self.ended(runner, 'attempt')
         folder = runner.session_dir(sid)
+        (folder / 'output/report.md').write_text('Where the task stood.', encoding='utf-8')
         authorize(folder, {'maximum': 3, 'resumptions': 0, 'request': None}, 'runner', basis, 'Cut off.')
         with patch('runner.time.time', return_value=1000):
             runner.finish(sid, session)
@@ -1969,6 +1985,9 @@ class RunnerTests(ScenarioCase):
             self.assertTrue(runner.dispatch(job['id']))
         second = job['session']
         successor = runner.session_dir(second)
+        # The session that was cut off had left a report, and the pack of the next session starts from it.
+        self.assertIn(f'The last of them was cut off. Its report, {folder / "output/report.md"},',
+                      (successor / 'pack.md').read_text(encoding='utf-8'))
         (successor / 'work/notes.md').write_text('More of the argument.', encoding='utf-8')
         authorize(successor, {'maximum': 3, 'resumptions': 0, 'request': None}, 'runner', basis, 'Cut off.')
         with patch('runner.time.time', return_value=2000):
@@ -3228,6 +3247,29 @@ class RunnerTests(ScenarioCase):
         runner.reload_settings()
         self.assertEqual(runner.settings['max_sessions'], 3)
         self.assertIsNone(runner.state['settings_error'])
+
+    def test_a_settings_file_edited_where_it_stands_without_a_change_of_size_is_read_again(self):
+        # A running runner rereads settings.json when it changes (reference/operations.md, Prepare the settings
+        # and environment), and it knows a change by the file's stamp: its time, its size and its identity
+        # (runtime_support.file_stamp). An editor that writes into the file where it stands leaves the identity
+        # as it was, and a change of one digit leaves the size, so the time alone tells such an edit. The file
+        # is written here in that way, and its time is set ten seconds on, which every file system shows as
+        # another time.
+        runner = self.runner()
+        self.configure(max_sessions=5)
+        runner.reload_settings()
+        self.assertEqual(runner.settings['max_sessions'], 5)
+        path = self.instance / 'settings.json'
+        before, held = path.stat(), path.read_bytes()
+        edited = held.replace(b'"max_sessions": 5', b'"max_sessions": 6')
+        self.assertEqual((len(edited), edited.count(b'"max_sessions": 6')), (len(held), 1))
+        with path.open('r+b') as stream:
+            stream.write(edited)
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns + 10_000_000_000))
+        after = path.stat()
+        self.assertEqual((after.st_ino, after.st_size), (before.st_ino, before.st_size))
+        runner.reload_settings()
+        self.assertEqual(runner.settings['max_sessions'], 6)
 
     def test_start_does_not_replace_a_live_runner(self):
         # A live runner holds the instance lock. The runner that start launches cannot take it and exits,

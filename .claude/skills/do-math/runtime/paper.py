@@ -2021,9 +2021,11 @@ TIGHT = re.compile(r'Overfull \\hbox \(([0-9.]+)pt too wide\) detected at line (
 def tight_displays(folder, recipe):
     """The displayed formulas of the typeset manuscript in `folder` that have less room than they need.
 
-    Each is given by the line of paper.tex at which it ends. A display that the log of the manuscript itself
-    reports as too wide is left to `wide_lines`. When the second typesetting fails or does not finish, nothing is
-    reported: the manuscript itself was typeset, and this measurement adds to that and decides nothing about it."""
+    Each is given by the line of paper.tex at which it ends. A display that `wide_lines` reports from the log of the
+    manuscript itself, as wider than the text block by more than WIDE_PT, is left to it. One that this log reports as
+    wider by less is measured here like the others: it stands out a little with its spaces closed up. When the second
+    typesetting fails or does not finish, nothing is reported: the manuscript itself was typeset, and this measurement
+    adds to that and decides nothing about it."""
     folder = Path(folder)
     measured = folder / 'displays'
     measured.mkdir(exist_ok=True)
@@ -2038,7 +2040,7 @@ def tight_displays(folder, recipe):
         return []
     logs = [path.read_text(encoding='utf-8', errors='replace') if path.is_file() else ''
             for path in (folder / 'paper.log', measured / 'paper.log')]
-    known = {line for _, line in TIGHT.findall(logs[0])}
+    known = {line for width, line in TIGHT.findall(logs[0]) if float(width) > WIDE_PT}
     found = {}
     for width, line in TIGHT.findall(logs[1]):
         if float(width) > WIDE_PT and line not in known:
