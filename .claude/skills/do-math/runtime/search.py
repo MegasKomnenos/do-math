@@ -314,6 +314,16 @@ TRIED = (('direct', 'Direct: these tried what the request describes or asks for,
                     'or the same statement, on this statement or on another.'),
          ('related', 'Related: neighbouring ideas, obstacles at which an approach stopped that the request is likely '
                      'to meet, and what an approach established that the request would use.'))
+# What an answer with a hit among the approaches says once, at its head (render). A hit names the entry of an
+# approach and gives the sentence of its reader, and the answer holds no text of the entry: the command prints
+# the entry (canon_tool.view with `approach`). The text is left to the command for two reasons. What bears on a
+# question can stand in any part of an entry, its idea, what it established, where it stops or review's
+# assessment, and only the reader's sentence says which. And one such part of one entry can be thousands of
+# characters, under every question the entry is a hit for. The line stands at the head because a hit that is
+# given on one line carries no command.
+ENTRIES = ('A hit among the approaches gives the key, the statement and the length of an entry and none of its text: '
+           '`view <statement> --approach <key>` prints the entry whole, with its idea, what it established, where it '
+           "stops and review's assessment.")
 # How often the process that does a search asks again whether a publication whose event is already written
 # has been put in place (current_research). The runner writes the event, then the records and the
 # descriptions of the publication and the summary of the descriptions, then the index and directly after it
@@ -1173,6 +1183,18 @@ def named_in(text):
     return named
 
 
+def entries_of(canon, name):
+    """The approach entries of an element (read_approaches), each with `size`: the number of characters of its
+    file, which `view <element> --approach <key>` prints (canon_tool.approach_texts)."""
+    entries = read_approaches(canon, name)
+    for key, entry in entries.items():
+        try:
+            entry['size'] = len((canon.approaches / name_path(name) / (key + '.md')).read_text(encoding='utf-8-sig'))
+        except (OSError, UnicodeDecodeError):  # replaced at this moment by a publication: what was read of it stands
+            entry['size'] = sum(len(text) for text in entry['sections'].values())
+    return entries
+
+
 def render(request, corpus, outcomes, model, whole=None):
     """The answer of a search: (the whole answer as text, the answer the command prints, read, hits).
 
@@ -1183,8 +1205,14 @@ def render(request, corpus, outcomes, model, whole=None):
     The whole answer gives every hit in full: of an element its line, its module and its reader's reason. The
     printed answer gives the direct hits of every section in the same form, and every related hit on one line,
     with the reader's whole sentence (section); the hits of the canon that a question names stand on one line
-    at the end of their section (named_in), where the whole answer marks them. Nothing is left out of either
-    form. `whole` is the path of the file that holds the whole answer, which the printed answer names."""
+    at the end of their section (named_in), where the whole answer marks them. No hit is left out of either
+    form. `whole` is the path of the file that holds the whole answer, which the printed answer names.
+
+    A hit among the approaches names its entry and holds no text of it, in both forms. In full it gives the
+    key and the title, the statement the approach was tried on, the number of characters of the entry with the
+    command that prints that entry, and the reader's sentence; on one line, the key, the statement, that
+    number and the sentence. An answer with such a hit says once, at the head of each form, that the entries
+    are not shown and which command prints one (ENTRIES)."""
     elements = model['elements']
     parts = corpus['parts']
     canon = Canon(request['instance'])
@@ -1239,7 +1267,7 @@ def render(request, corpus, outcomes, model, whole=None):
                 name = hit['name']
                 if name in part['elements'] and name in elements and (asked, kind, name, hit['approach']) not in seen:
                     if name not in approaches:
-                        approaches[name] = read_approaches(canon, name)
+                        approaches[name] = entries_of(canon, name)
                     if hit['approach'] in approaches[name]:
                         seen.add((asked, kind, name, hit['approach']))
                         tried_hits.append(hit)
@@ -1292,11 +1320,11 @@ def render(request, corpus, outcomes, model, whole=None):
                 f"  the replaced texts: view {hit['name']} --part history", f"  why: {hit['why']}"]
 
     def in_approaches(hit):
+        # The size of the entry tells a session, before it asks for an entry or for several in one command, how
+        # much that command will print.
         entry = approaches[hit['name']][hit['approach']]
         return [f"- approach {hit['approach']} on {hit['name']}: {canon_index.one_line(entry['meta']['title'])}",
-                f"  the statement is filed in {elements[hit['name']]['module']} · "
-                f"view {hit['name']} --part approaches",
-                f"  where it stops: {canon_index.one_line(entry['sections']['Where it stops'])}",
+                f"  the entry, {plural(entry['size'], 'character')}: view {hit['name']} --approach {hit['approach']}",
                 f"  why: {hit['why']}"]
 
     def in_work_briefly(hit):
@@ -1305,7 +1333,8 @@ def render(request, corpus, outcomes, model, whole=None):
                 f"at {hit['where'] or '(not said)'} — {hit['why']}")
 
     def in_approaches_briefly(hit):
-        return f"- approach {hit['approach']} on {hit['name']} — {hit['why']}"
+        size = approaches[hit['name']][hit['approach']]['size']
+        return f"- approach {hit['approach']} on {hit['name']} · {plural(size, 'character')} — {hit['why']}"
 
     def in_history_briefly(hit):
         return f"- {hit['name']} · in {elements[hit['name']]['module']} — {hit['why']}"
@@ -1313,6 +1342,9 @@ def render(request, corpus, outcomes, model, whole=None):
     whole_lines, brief_lines = list(first), list(first)
     if whole:
         brief_lines += [f'The whole answer, with the line of every element and the reason for every hit: {whole}', '']
+    if tried_hits:
+        whole_lines += [ENTRIES, '']
+        brief_lines += [ENTRIES, '']
 
     def both(title, hits, entry, brief, aside=None, **given):
         """The section in the whole answer and in the printed one, which alone sets aside the hits for which

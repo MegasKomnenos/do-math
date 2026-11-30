@@ -2115,34 +2115,102 @@ class AnswerTests(SearchCase):
                       f'  Where it stops: {stops}\n'
                       '</approaches>\n', given)
         self.assertNotIn('…', given)
-        # A hit under a key its element does not have, of an element whose approaches the part did not hold, or
-        # without a key is no hit.
+        # A hit names its entry and holds no text of it. In full it gives the key and the title, the statement, the
+        # number of characters of the entry's file with the command that prints that one entry, and the reader's
+        # sentence; on one line, the key, the statement, that number and the sentence.
+        approaches = self.instance / 'canon' / 'approaches' / 'Small'
+        pairing = len((approaches / 'sumTwo' / 'pairing.md').read_text(encoding='utf-8'))
+        stepping = len(telescoping.read_text(encoding='utf-8'))
         self.assertIn(f'''Hits in approaches tried on statements of the canon (2): 1 direct, 1 related
 
 {search.TRIED[0][1]}
 
 - approach pairing on Small.sumTwo: Pairing the odd numbers
-  the statement is filed in Small.Sums.Low · view Small.sumTwo --part approaches
-  where it stops: {stops}
+  the entry, {pairing} characters: view Small.sumTwo --approach pairing
   why: A pairing was tried on two terms.
 
 {search.TRIED[1][1]}
 
-- approach telescoping on Small.sumSucc — A telescoping of the step.
+- approach telescoping on Small.sumSucc · {stepping} characters — A telescoping of the step.
 
 Hits in unpublished work (0), not reviewed
 ''', text)
+        # The whole answer gives the related hit in the form of the direct one.
+        whole = self.whole(text)
         self.assertIn('- approach telescoping on Small.sumSucc: A telescoping sum\n'
-                      '  the statement is filed in Small.Steps.Next · view Small.sumSucc --part approaches\n'
-                      '  where it stops: The squares are not yet defined.\n'
-                      '  why: A telescoping of the step.\n', self.whole(text))
+                      f'  the entry, {stepping} characters: view Small.sumSucc --approach telescoping\n'
+                      '  why: A telescoping of the step.\n', whole)
+        # Neither form holds a text of an entry. Each says so in one line at its head, before the first section,
+        # with the command that prints an entry.
+        entries = ('A hit among the approaches gives the key, the statement and the length of an entry and none of its '
+                   'text: `view <statement> --approach <key>` prints the entry whole, with its idea, what it '
+                   "established, where it stops and review's assessment.")
+        self.assertEqual(search.ENTRIES, entries)
+        for form in (text, whole):
+            for kept in ('  where it stops:', 'is not carried out', 'The squares are not yet defined', 'mirror',
+                         'difference of squares', '--part approaches', 'the statement is filed in'):
+                self.assertNotIn(kept, form)
+            self.assertEqual(form.count(entries + '\n\nHits in the canon (0)\n'), 1)
+        self.assertEqual(text.splitlines()[2:5], [WHOLE + str(folder / 'answer.txt'), '', entries])
+        self.assertEqual(whole.splitlines()[1:3], ['', entries])
+        # The command a hit names prints the entry whole, where it stops among the rest.
+        code, entry = self.command('view', self.searcher(), 'Small.sumTwo', '--approach', 'pairing', main=canon_tool_main)
+        self.assertEqual(code, 0, entry)
+        self.assertEqual(entry, '### Approach pairing\n\n' + (approaches / 'sumTwo' / 'pairing.md').read_text(encoding='utf-8')
+                         + '\n')
+        self.assertIn(f'## Idea\n\n{idea}\n\n## Where it stops\n\n{stops}\n', entry)
+        # A hit under a key its element does not have, of an element whose approaches the part did not hold, or
+        # without a key is no hit.
         for said in ('No such approach.', 'were not in the part', 'It names no approach.'):
-            self.assertNotIn(said, text + self.whole(text))
+            self.assertNotIn(said, text + whole)
         self.assertIn('- the approaches tried on 2 elements of that scope\n', text)
         result = read_json(folder / 'result.json')
         self.assertEqual([(hit['name'], hit['approach'], hit['match']) for hit in result['hits']['approaches']],
                          [('Small.sumTwo', 'pairing', 'direct'), ('Small.sumSucc', 'telescoping', 'related')])
         self.assertEqual(result['read']['approach_elements'], 2)
+
+    def test_an_answer_says_once_that_the_entries_of_approaches_are_not_shown_and_only_where_it_names_one(self):
+        self.approach('Small.sumTwo', 'pairing', 'Pairing the odd numbers', 'Pair the first odd number with the last.',
+                      'The pairing is not carried out.')
+        one = self.request('Has a pairing of the odd numbers been tried?', 'one.md')
+        two = self.request('What would an induction on the number of terms meet?', 'two.md')
+        hit = {'name': 'Small.sumTwo', 'approach': 'pairing'}
+        # One entry is a hit of both questions: direct for the first, related for the second, each with the
+        # sentence its question drew.
+        self.script([{'system': '<approaches element="Small.sumTwo"', 'request': 'a pairing', 'answer': answer(hits=[
+                         {**hit, 'match': 'direct', 'why': 'It tried the pairing the request asks about.'}])},
+                     {'system': '<approaches element="Small.sumTwo"', 'request': 'an induction', 'answer': answer(hits=[
+                         {**hit, 'why': 'Its obstacle, the middle term, is one an induction meets as well.'}])}])
+        code, text = self.command(self.searcher(), '--file', one, '--file', two)
+        self.assertEqual(code, 0, text)
+        whole = self.whole(text)
+        # The line stands once in each form, above the first question, however many questions name an entry, and
+        # no text of the entry stands under either question.
+        for form in (text, whole):
+            self.assertEqual(form.count(search.ENTRIES), 1)
+            self.assertLess(form.index(search.ENTRIES), form.index('Question 1 of 2: '))
+            self.assertNotIn('The pairing is not carried out.', form)
+            self.assertNotIn('Pair the first odd number with the last.', form)
+        # Each question names the entry with its own sentence. The direct hit carries the command of the entry,
+        # and the related hit of the printed answer is one line, from which the command follows by the head.
+        first, second = text.split('Question 1 of 2: ')[1].split('Question 2 of 2: ')
+        size = len((self.instance / 'canon/approaches/Small/sumTwo/pairing.md').read_text(encoding='utf-8'))
+        self.assertIn('- approach pairing on Small.sumTwo: Pairing the odd numbers\n'
+                      f'  the entry, {size} characters: view Small.sumTwo --approach pairing\n'
+                      '  why: It tried the pairing the request asks about.\n', first)
+        self.assertIn(f'- approach pairing on Small.sumTwo · {size} characters — Its obstacle, the middle term, is one an '
+                      'induction meets as well.\n', second)
+        self.assertEqual((text.count('view Small.sumTwo --approach pairing'),
+                          whole.count('view Small.sumTwo --approach pairing')), (1, 2))
+        result = read_json(self.folders()[0] / 'result.json')
+        self.assertEqual([(row['question'], row['name'], row['approach'], row['match']) for row in result['hits']['approaches']],
+                         [(1, 'Small.sumTwo', 'pairing', 'direct'), (2, 'Small.sumTwo', 'pairing', 'related')])
+        # An answer that names no approach does not carry the line, in either form.
+        self.script([])
+        code, text = self.command(self.searcher(), '--file', self.request('Another matter.', 'other.md'))
+        self.assertEqual(code, 0, text)
+        self.assertNotIn(search.ENTRIES, text + self.whole(text))
+        self.assertNotIn('--approach', text + self.whole(text))
 
     def test_a_search_narrowed_to_a_folder_reads_the_approaches_of_its_scope_alone(self):
         self.approach('Small.sumTwo', 'pairing', 'Pairing the odd numbers', 'Pair the first odd number with the last.',

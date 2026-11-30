@@ -532,13 +532,67 @@ class CanonToolTests(ScenarioCase):
         lines = self.tool('view', 'Small.monoB').splitlines()
         self.assertIn('approach      induction: Induction on the number of terms — stops: '
                       'The comparison needs the sum of two terms in a form not yet stated.', lines)
-        self.assertIn('record parts  approaches (read one with --part, all with --full; --part source prints the Lean text)', lines)
+        self.assertIn('record parts  approaches (read one with --part, all with --full; --part source prints the Lean '
+                      'text; --approach <key> prints one approach entry)', lines)
         approaches = self.tool('view', 'Small.monoB', '--part', 'approaches')
         self.assertTrue(approaches.startswith('### Approach induction\n\n---\ntitle: Induction on the number of terms\nsessions: s-early\n'))
         self.assertIn('## Idea\n\nCompare the sum of three terms with the sum of two.\n', approaches)
         self.assertIn(f'## Review\n\nChange {first} (revision 1): Closed what it took on.\n', approaches)
         self.assertIn('### Approach induction', self.tool('view', 'Small.monoB', '--full'))
         self.assertEqual(self.tool('view', 'Small.colA', '--part', 'approaches'), 'No approaches recorded.\n')
+        # A statement without an approach has no entry to name, and its view names no option for one.
+        self.assertIn('record parts  statement, proof (read one with --part, all with --full; --part source prints the '
+                      'Lean text)', self.tool('view', 'Small.colA').splitlines())
+        # One entry is printed by its key: the file whole, as the part prints it, and nothing of another entry. A
+        # search names an approach by its statement and its key, and this is the command that shows the entry.
+        folder = Canon(self.instance).approaches / 'Small/monoB'
+        (folder / 'pairing.md').write_text('---\ntitle: Pairing the terms\nsessions: s-late\n---\n## Idea\n\nPair the first '
+                                           'term with the last.\n\n## Where it stops\n\nThe middle term has no partner.\n',
+                                           encoding='utf-8', newline='\n')
+        one = self.tool('view', 'Small.monoB', '--approach', 'pairing')
+        self.assertEqual(one, '### Approach pairing\n\n' + (folder / 'pairing.md').read_text(encoding='utf-8') + '\n')
+        self.assertNotIn('induction', one)
+        both = self.tool('view', 'Small.monoB', '--part', 'approaches')
+        self.assertEqual(both, approaches[:-1] + '\n\n' + one)  # each output ends with the line end the command adds
+        # Several keys print their entries in the order given, each once.
+        self.assertEqual(self.tool('view', 'Small.monoB', '--approach', 'pairing', '--approach', 'induction',
+                                   '--approach', 'pairing'), one[:-1] + '\n\n' + approaches)
+        # Publication writes review's assessment of a change under every entry the change carried. Where several
+        # entries that one command prints end in the same assessment, it is printed under the first of them, and
+        # the later ones say where it stands; an entry printed by itself has it.
+        body = ('---\ntitle: Folding the sum\nsessions: s-late\n---\n## Idea\n\nFold the sum in the middle.\n\n'
+                '## Where it stops\n\nThe fold leaves one term over.\n')
+        review = (folder / 'induction.md').read_text(encoding='utf-8').split('## Review\n\n')[1]
+        (folder / 'folding.md').write_text(body + '\n## Review\n\n' + review, encoding='utf-8', newline='\n')
+        alone = self.tool('view', 'Small.monoB', '--approach', 'folding')
+        self.assertEqual(alone, '### Approach folding\n\n' + body + '\n## Review\n\n' + review + '\n')
+        said = "Review's assessment is the one printed above under approach induction."
+        self.assertEqual(self.tool('view', 'Small.monoB', '--approach', 'induction', '--approach', 'folding'),
+                         approaches[:-1] + '\n\n### Approach folding\n\n' + body + '\n## Review\n\n' + said + '\n\n')
+        whole = self.tool('view', 'Small.monoB', '--part', 'approaches')  # folding, induction, pairing
+        self.assertEqual((whole.count(review), whole.count(said.replace('induction', 'folding'))), (1, 1))
+        (folder / 'folding.md').unlink()
+        # A key the statement does not have is refused with the keys it has, and the option stands alone.
+        refused = json.loads(self.tool('view', 'Small.monoB', '--approach', 'pairing', '--approach', 'folding', code=1))
+        self.assertEqual(refused['error'], 'no approach folding is recorded on Small.monoB: its approaches are '
+                                           'induction, pairing')
+        refused = json.loads(self.tool('view', 'Small.colA', '--approach', 'induction', code=1))
+        self.assertEqual(refused['error'], 'no approach induction is recorded on Small.colA')
+        for other in (('--part', 'approaches'), ('--full',)):
+            refused = json.loads(self.tool('view', 'Small.monoB', '--approach', 'pairing', *other, code=1))
+            self.assertIn('view takes --approach <key>, which prints approach entries alone', refused['error'])
+        # An entry that was set aside when a proof of its statement was accepted is in the history of the
+        # statement, and the refusal says so for the key that is found there.
+        aside = Canon(self.instance).history / 'Small/colA/000001-approaches'
+        aside.mkdir(parents=True)
+        (aside / 'induction.md').write_text(body, encoding='utf-8', newline='\n')
+        refused = json.loads(self.tool('view', 'Small.colA', '--approach', 'induction', '--approach', 'folding', code=1))
+        self.assertEqual(refused['error'], 'no approach induction, folding is recorded on Small.colA. The history of the '
+                                           'statement holds induction, set aside when a proof was accepted: '
+                                           'view Small.colA --part history')
+        (aside / 'induction.md').unlink()
+        aside.rmdir()
+        (folder / 'pairing.md').unlink()
         # A text that goes on beyond its line ends there in ` ...`, and the part prints the text whole.
         once = 'The comparison needs the sum of two terms in a form not yet stated.'
         stops = ' '.join([once] * 4)

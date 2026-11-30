@@ -14,8 +14,8 @@ from canon import (BESIDE_CANDIDATE, EXTRACTION, PREPARED, Canon, CanonError, ap
                    build_outcome, candidate_records, check_applied, check_definition_modules, copy_canon,
                    declaration_text, drop_modules,
                    load_change, name_path, read_approaches, read_question_account, read_record, remove_derived,
-                   required_pairs, sha256_text, start_build, tree_hash, update_index, wait_build, with_importers,
-                   written_base)
+                   required_pairs, sha256_text, split_review, start_build, tree_hash, update_index, wait_build,
+                   with_importers, with_review, written_base)
 from knowledge import (REMAINING, STANDINGS, canonical_question, frontier_lines, frontier_notes, has_proof,
                        is_statement, question_lines, question_proposal_lines, replay, resolved_question_lines)
 from runtime_support import read_json, write_json
@@ -86,12 +86,48 @@ def lean_text(canon, entry):
     return found
 
 
-def view(instance, model, name, part=None, full=False, loaded_index=None):
-    """One element as one view: the structure Lean gave, joined by name with what its record says."""
+def approach_texts(canon, name, keys):
+    """The approach entries `keys` of an element as a view prints them: the file of each, whole, under a heading
+    with its key, in the order given.
+
+    Publication writes review's assessment of a change under every entry the change carried (with_review), so
+    several entries of one statement can end in the same text. That text is printed under the first of them,
+    and each later one says in its place under which entry it stands."""
+    texts, first = [], {}
+    for key in keys:
+        text = (canon.approaches / name_path(name) / (key + '.md')).read_text(encoding='utf-8')
+        body, review = split_review(text)
+        if review and review in first:
+            text = with_review(body, f"Review's assessment is the one printed above under approach {first[review]}.")
+        elif review:
+            first[review] = key
+        texts.append(f'### Approach {key}\n\n' + text)
+    return '\n\n'.join(texts)
+
+
+def view(instance, model, name, part=None, full=False, loaded_index=None, approach=None):
+    """One element as one view: the structure Lean gave, joined by name with what its record says.
+
+    `approach` is a list of keys of approaches tried on the element: the view is then those entries and nothing
+    else (approach_texts). It is the command a search gives with an approach it names (search.render)."""
     canon = Canon(instance)
     element = model['elements'].get(name)
     if element is None:
         raise CanonError('no such element: ' + name)
+    if approach:
+        keys = list(dict.fromkeys(approach))
+        entries = read_approaches(canon, name)
+        missing = [key for key in keys if key not in entries]
+        if missing:
+            # An entry that a search named can have been set aside since: the approaches tried on a statement go
+            # to its history when a proof of it is accepted (Runner.publish).
+            aside = [key for key in missing
+                     if any((canon.history / name_path(name)).glob(f'[0-9]*-approaches/{key}.md'))]
+            raise CanonError(f"no approach {', '.join(missing)} is recorded on {name}"
+                             + (f": its approaches are {', '.join(entries)}" if entries else '')
+                             + (f". The history of the statement holds {', '.join(aside)}, set aside when a proof "
+                                f'was accepted: view {name} --part history' if aside else ''))
+        return approach_texts(canon, name, keys)
     record = read_record(canon, name)
     sections = record['sections'] if record else {}
     if loaded_index is None:  # the caller read the index for the model, or it is read here
@@ -108,8 +144,7 @@ def view(instance, model, name, part=None, full=False, loaded_index=None):
         entries = read_approaches(canon, name)
         if not entries:
             return 'No approaches recorded.'
-        return '\n\n'.join(f'### Approach {key}\n\n' + (canon.approaches / name_path(name) / (key + '.md')).read_text(encoding='utf-8')
-                           for key in entries)
+        return approach_texts(canon, name, entries)
     if part:
         title = part.capitalize()
         return sections.get(title) or f'The record has no "{title}" part.'
@@ -209,7 +244,9 @@ def view(instance, model, name, part=None, full=False, loaded_index=None):
     else:
         # The parts are named as --part takes them, so that a name read off this line can be given to the option.
         parts = ', '.join([title.lower() for title in available] + (['approaches'] if approaches else [])) or 'none'
-        lines += ['', f'record parts  {parts} (read one with --part, all with --full; --part source prints the Lean text)']
+        one = '; --approach <key> prints one approach entry' if approaches else ''
+        lines += ['', f'record parts  {parts} (read one with --part, all with --full; --part source prints the Lean '
+                      f'text{one})']
     return '\n'.join(lines)
 
 
@@ -625,6 +662,8 @@ def main(argv=None):
             p.add_argument('--part', choices=('statement', 'explanation', 'proof', 'literature', 'approaches',
                                               'history', 'source'))
             p.add_argument('--full', action='store_true')
+            p.add_argument('--approach', action='append', metavar='KEY',
+                           help='one approach entry of the statement, whole, by its key; may be given several times')
         if name == 'list':
             group = p.add_mutually_exclusive_group()
             group.add_argument('--module', help='every element of a module, or of the modules under a prefix')
@@ -689,7 +728,10 @@ def main(argv=None):
                                     + ', or a proof that names a statement refuted since.']
                              + question_lines(model))
         elif args.command == 'view':
-            text = view(instance, model, args.element, args.part, args.full, index)
+            if args.approach and (args.part or args.full):
+                raise CanonError('view takes --approach <key>, which prints approach entries alone, or --part or '
+                                 '--full, and not both')
+            text = view(instance, model, args.element, args.part, args.full, index, args.approach)
         elif args.command == 'list':
             for name in (args.uses, args.used_by, args.about):
                 if name and name not in model['elements']:
