@@ -19,13 +19,11 @@ texts from the summary and read no description file. See ../reference/canon.md f
 This module imports `canon` and is imported by it only inside the functions that need it, as `canon`
 imports the Lean broker.
 """
-import difflib
 import hashlib
-import json
 from pathlib import Path
 
-from canon import Canon, CanonError
-from runtime_support import read_json, replace_file, write_text
+from canon import Canon, CanonError, replaced_text
+from runtime_support import appended_objects, read_json, replace_file, write_text
 
 # The two kinds of description, each with the folder that holds its files and its key in the summary.
 KINDS = {'module': 'modules', 'folder': 'folders'}
@@ -202,10 +200,9 @@ def kept_reports(instance):
     `origin` (a key of KEPT), `description`, `element` and `purpose`. A runner that ended between writing
     the lines and saving its state writes them
     once more, so the reports of one review that say the same are given once here. A line that cannot be
-    read as its form, as one cut off when its process was ended, is left out. The file is read as bytes
-    and each line is decoded by itself, so a line cut inside a character of several bytes, which is no
-    UTF-8, is left out like any other cut line and does not make the file unreadable. An instance in
-    which no such candidate carried a report has no such file.
+    read as its form, as one cut off when its process was ended, is left out, also where the cut fell
+    inside a character of several bytes (runtime_support.appended_objects). An instance in which no such
+    candidate carried a report has no such file.
 
     A runner that ended after it had kept the reports of a failed publication, and before it saved that
     the work goes to a new peer, left the publication in its state, and the next runner carries it on
@@ -215,17 +212,11 @@ def kept_reports(instance):
     session (published_reviews)."""
     path = Path(instance) / 'runner' / 'index-reports.jsonl'
     try:
-        lines = path.read_bytes().splitlines()
+        entries = list(appended_objects(path))
     except OSError:
         return []
     found, seen, published = [], set(), None
-    for line in lines:
-        try:
-            entry = json.loads(line.decode('utf-8'))
-        except ValueError:
-            continue
-        if not isinstance(entry, dict):
-            continue
+    for entry in entries:
         if entry.get('origin') not in KEPT or type(entry.get('sequence')) is not int or not all(
                 isinstance(entry.get(key), str) for key in ('by', 'review', 'description', 'element', 'purpose')):
             continue
@@ -463,11 +454,9 @@ def put(canon, kind, name, text, sequence, source):
             return
         folder = canon.history / 'descriptions' / KINDS[kind] / Path(*name.split('.'))
         folder.mkdir(parents=True, exist_ok=True)
-        diff = '\n'.join(difflib.unified_diff(text.splitlines(), old.splitlines(), 'current', 'replaced', lineterm=''))
-        write_text(folder / f'{sequence:06d}.md',
-                   f'# {name}: description of the {kind} replaced at revision {sequence} by {source}\n\n'
-                   f'The current text is at `{target.relative_to(canon.root).as_posix()}`. The difference below '
-                   f'turns the current text into the text that was replaced.\n\n```diff\n{diff}\n```\n')
+        write_text(folder / f'{sequence:06d}.md', replaced_text(
+            f'{name}: description of the {kind} replaced at revision {sequence} by {source}', old, text,
+            target.relative_to(canon.root).as_posix()))
     target.parent.mkdir(parents=True, exist_ok=True)
     write_text(target, text)
 

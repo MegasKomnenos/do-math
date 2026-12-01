@@ -896,7 +896,7 @@ class BrokerRelaunchTests(BrokerFixture):
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline and support.alive(first["process"]):
             time.sleep(0.02)
-        # Within ten seconds of the last launch no relaunch is made (runner.ensure_broker). The moment of that
+        # Within ten seconds of the last launch no relaunch is made (Runner.ensure_broker). The moment of that
         # launch is set here, so that a machine slow enough to spend those seconds above changes nothing, and the
         # launch itself is watched, because a relaunched broker writes its receipt only seconds later.
         engine.broker_attempt = time.monotonic()

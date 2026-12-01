@@ -372,7 +372,7 @@ class Derivation(MapCase):
 
 
 def wide_canon():
-    """Three groups, nine units over four layers, steps, a definition, and a second proof of the root."""
+    """Three groups, nine units over five layers, a step, a definition, and a second proof of the root."""
     return [
         definition('Lib.object', 'unit', short='the object <of> "study" & more'),
         statement('Lib.count', 'unit', mentions=['Lib.object'], module='Lib.Counting.Basic'),

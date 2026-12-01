@@ -12,7 +12,7 @@ import sys
 import canon_index
 from canon import (BESIDE_CANDIDATE, EXTRACTION, PREPARED, Canon, CanonError, apply_lean, apply_rearrangement,
                    build_outcome, candidate_records, check_applied, check_definition_modules, copy_canon,
-                   declaration_text, drop_modules,
+                   declaration_text, drop_modules, history_files,
                    load_change, name_path, read_approaches, read_question_account, read_record, remove_derived,
                    required_pairs, sha256_text, split_review, start_build, tree_hash, update_index, wait_build,
                    with_importers, with_review, written_base)
@@ -128,10 +128,7 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
     if part == 'source':
         return lean_text(canon, index)
     if part == 'history':
-        folder = canon.history / name_path(name)
-        # The folder also holds the folders of the elements whose names extend this name; those are not read.
-        files = sorted([*folder.glob('*.md'), *folder.glob('[0-9]*-approaches/*.md')]) if folder.is_dir() else []
-        return '\n\n'.join(p.read_text(encoding='utf-8') for p in files) or 'No history.'
+        return '\n\n'.join(p.read_text(encoding='utf-8') for p in history_files(canon, name)) or 'No history.'
     if part == 'approaches':
         entries = read_approaches(canon, name)
         if not entries:
@@ -174,7 +171,9 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
     rest = f" and {len(users) - 40} more (list --used-by {name})" if len(users) > 40 else ''
     lines.append(f"used by       {with_standing(model, users[:40])}{rest}")
     if element['mentioned_by']:
-        lines.append(f"stated with   {len(element['mentioned_by'])} statements mention it (list --about {name})")
+        count = len(element['mentioned_by'])
+        lines.append(f"stated with   {canon_index.plural(count, 'statement')} mention{'s' if count == 1 else ''} it "
+                     f"(list --about {name})")
     if element['library']:
         # Every name. No command lists the theorems of the imported library that a declaration uses, so a name
         # left out of this line could be read only in the Lean source of the declaration.
@@ -248,7 +247,7 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
 
 def listing(model, names, units=False):
     names = [n for n in names if n in model['elements'] and (not units or model['elements'][n]['weight'] == 'unit')]
-    return '\n'.join([head(model['elements'][n]) for n in names] + [f'{len(names)} elements.'])
+    return '\n'.join([head(model['elements'][n]) for n in names] + [canon_index.plural(len(names), 'element') + '.'])
 
 
 def select(model, args):
@@ -455,6 +454,9 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
         return result
     organizer = role == 'organizer'
     organization = read_json(candidate / 'organization.json') if organizer else {}
+    if not isinstance(organization, dict):
+        result['errors'] = ['organization.json is an object']
+        return result
     records = candidate_records(candidate, change)
     if descriptions:
         result['descriptions'] = {'modules': change['module_lines'], 'folders': change['folder_descriptions']}

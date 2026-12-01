@@ -9,6 +9,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
+from canon import read_index
 from canon_tool import view
 from context import assemble, rebase_links
 from coordination import updates
@@ -153,6 +154,26 @@ class ContextTests(InstanceCase):
                  read_json(self.instance / 'settings.json'))
         self.assertIn(root, (folder / 'pack.md').read_text(encoding='utf-8'))
 
+    def test_packs_made_from_one_index_file_read_the_index_once(self):
+        settings = read_json(self.instance / 'settings.json')
+        index = self.instance / 'canon/index.json'
+
+        def root_part(name):
+            assemble(self.skill, self.instance, self.session(name), 'attempt', {}, None, 0, settings)
+            return self.parts(self.lead(self.instance / 'sessions' / name), OPENING)[OPENING[1]]
+
+        # The runner makes a pack at every launch and uses one entry of the index in it, the root's. The index
+        # grows with the library, so its file is read once for the packs made while it stays the same file.
+        with patch('canon.read_index', wraps=read_index) as read:
+            first, second = root_part('first'), root_part('second')
+            self.assertEqual(read.call_count, 1)
+            # A publication puts another file in its place (Runner.install_canon), and the entry is read from it.
+            write_json(index, read_json(index))
+            third = root_part('third')
+            self.assertEqual(read.call_count, 2)
+        self.assertIn('As Lean prints it: `Small.root (n : Nat) : oddSum n = n * n`', first)
+        self.assertEqual((second, third), (first, first))
+
     def test_new_user_conditions_only_reach_future_launches(self):
         first = self.session('first')
         self.pack(first)
@@ -218,10 +239,10 @@ class ContextTests(InstanceCase):
                 self.assertIn(frontier, section[VIEWS[0]])
                 self.assertIn('No exploration has written it yet.', section[VIEWS[1]])
                 # The folder level of the index of the canon, as knowledge/folders.md holds it, with the sentences
-                # that say what it is and how to descend from it.
+                # that say what it is and where the guides say how the rest of the index is reached from it.
                 self.assertIn((knowledge / 'folders.md').read_text(encoding='utf-8'), section[VIEWS[2]])
                 self.assertIn('Nothing below this level is in your context.', section[VIEWS[2]])
-                self.assertIn('`index <folder>`', section[VIEWS[2]])
+                self.assertIn('"Reading the canon" there says what this level holds', section[VIEWS[2]])
                 self.assertIn(board, section[VIEWS[3]])
                 self.assertIn('## 001.txt\n\nUse convention K in new work.', section[VIEWS[4]])
                 # The index below the folder level, one line for each element, is a derived view a session asks

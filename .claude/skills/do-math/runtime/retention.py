@@ -1,4 +1,9 @@
-"""Preserve available native transcripts and identify typed CLI refusals."""
+"""A session's conversation as the runtime keeps it, and what the runtime reads from the streams of the session's CLI.
+
+Kept are the native transcripts and the readable conversation (capture) and the use the CLI reported (usage).
+Read from the stream of a turn are the limits of output and of context that ended it (output_limit,
+context_limit) and the typed refusal of a provider or of a model (refusal). model_blocked says whether a block
+in the runner's state keeps sessions from a model."""
 import hashlib
 import json
 import os

@@ -770,7 +770,7 @@ class LightTests(SearchCase):
         with patch.object(search, 'LIGHT_TRIES', 3):
             outcomes = self.read_turns(['Question one.', 'Question two.'], {})
         self.assertEqual(outcomes, [
-            {'ok': True, 'answer': [{'question': 1, 'name': 'Small.one', 'match': 'related', 'why': 'One.'}]},
+            {'ok': True, 'answer': [{'name': 'Small.one', 'match': 'related', 'why': 'One.'}]},
             {'ok': False, 'reason': 'the light session did not answer in the form it was asked for'}])
         # Each session asked every question that had no outcome yet; the second was given up after three tries.
         calls = self.calls()
@@ -2169,6 +2169,50 @@ Hits in unpublished work (0), not reviewed
                          [('Small.sumTwo', 'pairing', 'direct'), ('Small.sumSucc', 'telescoping', 'related')])
         self.assertEqual(result['read']['approach_elements'], 2)
 
+    def test_an_assessment_that_several_entries_of_a_statement_share_is_given_to_the_light_session_once(self):
+        # Publication writes review's assessment of a change under every entry the change carried
+        # (canon.apply_written). Two entries of Small.sumTwo end in the same assessment; between them in the
+        # order of the keys stands an entry with an assessment of its own, and a fourth entry has none.
+        shared = 'Change c1 (revision 2): Both ways stop at\nthe middle term.'
+        for key, review in (('folding', shared), ('halving', 'Change c2 (revision 3): The halves differ.'),
+                            ('pairing', shared), ('summing', None)):
+            self.approach('Small.sumTwo', key, f'The {key} way', f'Try {key}.', f'The {key} stops.')
+            if review:
+                path = self.instance / 'canon' / 'approaches' / 'Small' / 'sumTwo' / (key + '.md')
+                path.write_text(path.read_text(encoding='utf-8') + f'\n## Review\n\n{review}\n', encoding='utf-8',
+                                newline='\n')
+        self.script([{'system': '<approaches element="Small.sumTwo"', 'answer': answer(hits=[
+            {'name': 'Small.sumTwo', 'approach': 'pairing', 'match': 'direct', 'why': 'It paired the terms.'},
+            {'name': 'Small.sumTwo', 'approach': 'halving', 'why': 'It halved the sum.'}])}])
+        code, text = self.command(self.searcher(), '--file', self.request())
+        self.assertEqual(code, 0, text)
+        given = next(call['system'] for call in self.calls() if '<approaches element="Small.sumTwo"' in call['system'])
+        opening = '\n<approaches element="Small.sumTwo" module="Small.Sums.Low">\n'
+
+        def entry(key):
+            return f'- {key}: The {key} way\n  Idea: Try {key}.\n  Where it stops: The {key} stops.\n'
+
+        # The two entries stand in a block of their own without the assessment, and the last line of the block
+        # gives it once. The entry with an assessment of its own keeps it as a section, and the entry without
+        # one is given as it is; each of the two is a block as well.
+        self.assertEqual(given.split('\nBEGIN PART\n')[1], (
+            opening + entry('folding') + entry('pairing')
+            + 'Review of every approach of this block: Change c1 (revision 2): Both ways stop at the middle term.\n'
+            + '</approaches>\n'
+            + opening + entry('halving') + '  Review: Change c2 (revision 3): The halves differ.\n</approaches>\n'
+            + opening + entry('summing') + '</approaches>\n\nEND PART\n'))
+        # The instructions name that last line by its words.
+        self.assertIn('"Review of every approach of this block:"', search.GIVEN['approaches'])
+        # A hit names an entry by its statement and its key, whichever block held it, and the statement is one
+        # element in what the part holds and in what was read.
+        folder, = self.folders()
+        self.assertEqual([part['elements'] for part in read_json(folder / 'parts.json')['parts'][1:]],
+                         [['Small.sumTwo']])
+        result = read_json(folder / 'result.json')
+        self.assertEqual([(hit['name'], hit['approach'], hit['match']) for hit in result['hits']['approaches']],
+                         [('Small.sumTwo', 'pairing', 'direct'), ('Small.sumTwo', 'halving', 'related')])
+        self.assertIn('- the approaches tried on 1 element of that scope\n', text)
+
     def test_an_answer_says_once_that_the_entries_of_approaches_are_not_shown_and_only_where_it_names_one(self):
         self.approach('Small.sumTwo', 'pairing', 'Pairing the odd numbers', 'Pair the first odd number with the last.',
                       'The pairing is not carried out.')
@@ -2475,7 +2519,7 @@ class NoticeTests(SearchCase):
         self.assertEqual(self.messages(session), [])
         self.assertEqual(list((folder / 'notify').glob('*.json')), [])  # the lock file of a waiting command stays
 
-    def test_no_message_goes_to_a_session_whose_command_is_waiting_and_one_goes_when_that_command_was_ended(self):
+    def test_no_message_goes_to_a_session_whose_command_is_waiting_when_its_search_ends(self):
         session, request = self.told(), self.request()
         folder = self.interrupted(session, '--file', request)
         # A second command of the session waits for the answer when the search ends: it will print the answer,
@@ -2491,14 +2535,6 @@ class NoticeTests(SearchCase):
         code, text = self.command(session, '--file', request)
         self.assertEqual(code, 0, text)
         self.assertEqual((self.messages(session), list((folder / 'notify').glob('*.json'))), ([], []))
-        # A command that is ended before the answer comes frees its lock with its process, and its notice is sent
-        # when the search ends.
-        other = self.request('Another request.', 'other.md')
-        folder = self.interrupted(session, '--file', other)
-        search.work(folder)
-        message, = self.messages(session)
-        self.assertIn(f'Request: {other.resolve()}\n', message['text'])
-        self.assertEqual(list((folder / 'notify').glob('*.json')), [])
 
     def test_the_message_names_the_request_files_searched_and_counts_the_hits_of_each_question(self):
         session = self.told()
@@ -2802,7 +2838,7 @@ class PiecesTests(unittest.TestCase):
         # since no other request was asked.
         rows = search.hits_of('canon')(json.dumps({'hits': [
             {'name': 'A'}, {'request': 1, 'name': 'B'}, {'request': 2, 'name': 'C'}]}))
-        self.assertEqual([(row['name'], row['question']) for row in rows], [('A', 1), ('B', 1), ('C', 1)])
+        self.assertEqual(rows, [{'name': name, 'match': 'related', 'why': ''} for name in 'ABC'])
         # Every row is kept, more than the ten a light session was once asked for, with its place and its reason
         # whole, each on one line.
         long = 'word\n' * 300

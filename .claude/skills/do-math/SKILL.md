@@ -77,4 +77,4 @@ Operations describes, under "Waiting, fallback and recovery", what the runner do
 
 After a crash or reboot, restart the same instance with `start`; Operations explains, under "Restarts, runner failures and installation updates", how existing processes and unfinished publication are recovered and why shells on Windows need the same privilege level, and, under "Changing Lean", the procedure that a change of Lean or of its libraries requires. Use `kill-session` only for the actual session the user intends to terminate, after checking its role and identity in status. Preserve the runner state and the canon; deleting internal files is not a recovery procedure. Operations says, under "Retention and archives", what is kept of each session, how its archived work is restored, and what the command `cleanup` removes when the instance's volume runs short of room.
 
-This runtime's interface and formats are defined by the guides under `roles/` and `reference/`, and the implementation under `runtime/`.
+This runtime's interface and formats are defined by the guides under `roles/`, `reference/`, `resume/`, `finalize/` and `exemplars/`, and the implementation under `runtime/`.

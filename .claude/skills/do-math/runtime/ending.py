@@ -168,7 +168,7 @@ def end_decision(path, request):
     if not isinstance(data, dict) or set(data) != {'request_id', 'decision', 'basis', 'explanation'}:
         return None, 'End decision needs exactly the fields request_id, decision, basis and explanation, and no others.'
     if data['request_id'] != request['id']:
-        return None, 'End decision belongs to another reconsideration request.'
+        return None, 'End decision belongs to another request.'
     bases = ENDING_BASES + ((HANDED_OVER,) if 'context' in request else ())
     if data['decision'] != 'end' or data['basis'] not in bases:
         return None, 'End decision needs decision=end and basis=' + ' or '.join(bases) + '.'

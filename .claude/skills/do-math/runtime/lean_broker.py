@@ -1035,7 +1035,7 @@ class Broker:
                      cached=sum(m["status"] == "cached" for m in build["modules"].values()))
             self.settle_build(build)
         else:
-            write_json(folder / "result.json", build)
+            write_json(folder / "result.json", build_result(build))
 
     def advance_build(self, build):
         """Give every module whose imports are settled its key, and then take it from the cache or give it a compile job.
@@ -1902,7 +1902,7 @@ def ensure_broker(paths):
     The broker is shared: one started inside a session's job would end with that session and take
     the other sessions' compiles with it. So the start asks to leave the caller's job. Outside any
     job the request changes nothing. A session's job refuses it, and the client then starts nothing:
-    the runner keeps a broker alive (runner.ensure_broker), so the client waits for that one and
+    the runner keeps a broker alive (Runner.ensure_broker), so the client waits for that one and
     otherwise says why none came. The lock settles a race between two starts."""
     info = broker_alive(paths)
     if info:
@@ -2105,7 +2105,11 @@ def relay(stdout_log, stderr_log):
 
 
 def report_build(paths, build):
-    """Relay each target's Lean output, cached or fresh, then one summary line for the whole build."""
+    """Relay each target's Lean output, cached or fresh, then one summary line for the whole build.
+
+    The line has a row for each module that was not taken from the cache and names the cached modules in
+    one list. The row of a cached module would say the same of each but its name, and a session's build of
+    a canon takes nearly every module from the cache."""
     modules = build.get("modules", {})
     for name in build.get("targets", []):
         entry = modules.get(name) or {}
@@ -2113,14 +2117,14 @@ def report_build(paths, build):
             relay(paths.job(entry["job"]) / "stdout.log", paths.job(entry["job"]) / "stderr.log")
         elif entry.get("status") == "cached":
             relay(paths.cache / (entry["key"] + ".stdout.log"), paths.cache / (entry["key"] + ".stderr.log"))
-    rows = [{"module": name, "status": m.get("status"), "exit_code": m.get("exit_code"),
-             "cached": m.get("status") == "cached", "reason": m.get("reason"),
+    rows = [{"module": name, "status": m.get("status"), "exit_code": m.get("exit_code"), "reason": m.get("reason"),
              "measured": {k: (m.get("measured") or {}).get(k) for k in ("peak_mb", "seconds")}}
-            for name, m in modules.items()]
+            for name, m in modules.items() if m.get("status") != "cached"]
     # Successful modules must not mask negative subprocess return codes.
     exit_codes = [m["exit_code"] for m in modules.values() if m.get("exit_code") not in (None, 0)]
     summary = {"build": build["id"], "status": build["status"], "exit_code": max(exit_codes, default=0),
                "reason": build.get("reason"), "targets": build.get("targets", []), "modules": rows,
+               "cached": [name for name, m in modules.items() if m.get("status") == "cached"],
                "dir": str(paths.build(build["id"]))}
     print("lean-broker: " + json.dumps(summary, ensure_ascii=True), file=sys.stderr, flush=True)
     if build["status"] == "finished":

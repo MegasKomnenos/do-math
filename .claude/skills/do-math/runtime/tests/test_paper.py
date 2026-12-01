@@ -3135,12 +3135,14 @@ class SideBySideTests(PaperCase):
 
 
 class OpenFindingsTests(PaperCase):
-    """A run that came to its end with findings left open, taken up again with --open-findings.
+    """A run that came to its end, taken up again with --open-findings.
 
-    The run of these tests is one that the command made before it had the stages `resolve` and `coverage`: it
-    ends after the comparison of the statements, so the findings of its reading are in its open list. The
-    option still acts on such findings, and after a pass it compares the running text of the sections that the
-    pass changed."""
+    Five of these tests start from the run of `leave_open`, which is one that the command made before it had
+    the stages `resolve` and `coverage`: it ends after the comparison of the statements, so the findings of
+    its reading are in its open list. The option still acts on such findings, and after a pass it compares
+    the running text of the sections that the pass changed. The other three start from a run that went
+    through every stage: one that was typeset later, in one test, and in two a run that ended with nothing
+    open, which one of them takes up with --typeset-only for what the command prints at its end."""
 
     # The difference is longer than a line of a terminal: the list of the open findings gives it whole.
     DIFFERENCE = ('The manuscript has k^2 + 2k = (k + 1)^2. The element has k^2 + (2k + 1) = (k + 1)^2, so the statement '
@@ -3819,6 +3821,8 @@ class DraftTests(PaperCase):
         self.assertEqual(sorted(path.name for path in (self.out / 'sketch').iterdir()),
                          ['intro.compared.json', 'intro.json', 'proof.json', 'tools.json'])
         self.assertFalse((self.out / 'draft.json').exists())
+        # Every section has its sketch, so a dry run of the continuation names no section that is still to be sketched.
+        self.assertIn('Every section is sketched.', self.said(['--resume', '--dry-run', '--tex', *TEX])[1])
         # The run is continued as the draft it was begun as, with the one session that is missing.
         self.assertEqual(self.run_paper(drafting(), resume=True), 0)
         self.assertEqual(self.kinds(launched), [('compare', 'tools')])
@@ -3827,6 +3831,36 @@ class DraftTests(PaperCase):
         # A run makes the draft of a paper or writes the paper from a draft, and not both.
         with self.assertRaisesRegex(paper.Stop, 'a run is one of the two'):
             paper.produce(self.read_from, self.root / 'other', TEX, draft=True, from_draft=self.out)
+
+    def test_a_dry_run_of_a_draft_says_what_is_sketched_and_what_a_sketching_session_is_given(self):
+        # Before the plan, a dry run says that the sections of a draft are sketched after it. It writes nothing.
+        code, said = self.said(['--draft', '--dry-run', '--tex', *TEX])
+        self.assertEqual(code, 0)
+        self.assertIn('The sections are sketched after the plan, and their briefs are made from it.', said)
+        script = drafting()
+        script['sketch:tools'] = [{}]  # the sketch of one section leaves nothing, twice
+        with self.assertRaises(paper.Stop):
+            self.run_paper(script, draft=True)
+        launched = len(self.calls())
+        # The run has the sketch of the first section. A dry run of its continuation names the sections that have
+        # none, and gives for each of them, and for no other, what its sketching session would be given.
+        code, said = self.said(['--resume', '--dry-run', '--tex', *TEX])
+        self.assertEqual(code, 0)
+        self.assertIn('This run makes the draft of the paper', said)
+        self.assertIn('Sections that are still to be sketched, up to 4 at a time: tools, proof.', said)
+        self.assertIn('What a session that sketches a section would be given, in bytes.', said)
+        for words in ('Parts that are written', 'still to be written', 'writes or repairs', '\n  intro '):
+            self.assertNotIn(words, said)
+        row = re.search(r'\n  tools +\d+ +\d+ +\d+ +\d+ +(\d+) +(\d+)', said)
+        self.assertIsNotNone(row, said)
+        # The bytes are those of the files that the session then finds in its folder: a sketching session is given
+        # what a writer is given except the writing preferences.
+        self.assertEqual(self.run_paper(drafting(), resume=True), 0)
+        sketching = self.calls()[launched]
+        self.assertEqual((sketching['kind'], sketching['section']), ('sketch', 'tools'))
+        self.assertEqual(int(row[1]) + int(row[2]),
+                         sum((self.folder(sketching) / name).stat().st_size for name in sketching['given']
+                             if name not in ('prompt.txt', 'session.json')))
 
     def test_a_run_that_was_cut_before_its_kind_was_on_record_is_no_run_to_continue(self):
         # The process ends while the new run writes the event that says what kind of run it is.

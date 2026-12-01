@@ -402,6 +402,8 @@ def section(session, element, request_file):
     inp, instance = context(session)
     sid = inp['session']
     request = read_json(request_file)
+    if not isinstance(request, dict):
+        raise ValueError('a section request is an object')
     whole = request.get('whole', False)
     reasons = request.get('reasons', {})
     new = request.get('new')
@@ -436,7 +438,7 @@ def section(session, element, request_file):
         if whole and others:
             return refuse('Sections of other sessions exist on this element, so the whole element cannot be registered.')
         if whole and any(s['whole'] for s in existing):
-            return refuse('Your processing already holds this whole element.')
+            return refuse('Your pipeline already holds this whole element.')
         if not whole and any(s['statement'] and ' '.join(s['statement'].split()) == ' '.join(statement.split())
                              for s in existing):
             return refuse('A section with this exact statement is already registered on this element.')

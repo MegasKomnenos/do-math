@@ -146,7 +146,7 @@ class ArchiveTests(unittest.TestCase):
                     self.assertTrue(archive.getmember(name).isfile(), name)
                     self.assertEqual(archive.extractfile(name).read(), b'n,value\n1,1\n', name)
 
-    def test_linked_work_and_linked_conversations_of_delegated_agents_are_refused_and_left_in_place(self):
+    def test_linked_work_and_linked_conversations_of_sub_agents_are_refused_and_left_in_place(self):
         # A link leads outside the session. Archiving through it and then removing work/ would
         # record or remove files the session does not own, so both forms of link are refused.
         def link(path, target):
@@ -273,7 +273,7 @@ class ArchiveTests(unittest.TestCase):
             self.assertEqual((session / 'cli.stdout.jsonl').read_bytes(), b'A stream that the archive does not hold')
             self.assertEqual((session / 'raw.tar.xz').read_bytes(), saved)
 
-    def test_the_conversations_of_delegated_agents_are_replaced_by_their_archive_and_the_tool_outputs_stay(self):
+    def test_the_conversations_of_sub_agents_are_replaced_by_their_archive_and_the_tool_outputs_stay(self):
         # The Claude CLI keeps the conversation of each sub-agent of a session under subagents/, in
         # the folder that capture copies as transcript-<id>/. That subagents/ goes into subagents.tar.xz with
         # the directories in it. The tool outputs beside it, which the readable conversation points to, stay.

@@ -32,8 +32,8 @@ from knowledge import (ROOT_QUESTION, canonical_question, carry_events, formaliz
                        record_summary, refuting_proofs, render, replay, replay_stamp, root_settlement, root_solved)
 from retention import capture, model_blocked, refusal, usage
 from ending import CONTEXT_LIMIT, HANDED_OVER, authorize, turn_directory
-from runtime_support import (EmergencyMemory, InstanceLock, alive, append_lines, archive_raw, archive_subagents,
-                             archive_work, available_memory,
+from runtime_support import (EmergencyMemory, InstanceLock, alive, append_lines, appended_objects, archive_raw,
+                             archive_subagents, archive_work, available_memory,
                              copy_to_disk, file_stamp, first_commit, git,
                              popen_options, process_identity, read_json, read_json_cached, remove_tree,
                              remove_unfinished_writes, rename_directory, replace_file, runner_alive, session_host,
@@ -1308,7 +1308,8 @@ class Runner:
         """Carry the current publication forward, and start the next one in the queue when none is underway."""
         if not self.state['publication'] and self.state['publish_queue']:
             # The item leaves the queue in the save that records its publication (prepare_questions,
-            # prepare_publication), so it still waits there in the state the runner saves when preparing it fails.
+            # prepare_descriptions, prepare_publication), so it still waits there in the state the runner saves
+            # when preparing it fails.
             item = self.state['publish_queue'][0]
             if item['kind'] == 'questions':
                 self.prepare_questions(item)
@@ -2261,22 +2262,14 @@ def search_usage(instance):
 
     They are no sessions of the run, so they are counted here, apart from the sessions. An instance in which
     none has run has no such file. A line that cannot be read, as one cut off when its process was ended,
-    is left out, also where the cut fell inside a character of several bytes."""
+    is left out, also where the cut fell inside a character of several bytes (runtime_support.appended_objects)."""
     total = {'searches': 0, 'descent_tests': 0, 'light_sessions': 0, 'cost_usd': 0, 'without_cost': 0,
              'seconds': 0, 'tokens': {}}
     path = Path(instance) / 'runner/search/ledger.jsonl'
     if not path.exists():
         return total
     counted = set()
-    # Read as bytes and decoded line by line: a line cut inside a character of several bytes is no UTF-8, and
-    # read as text it would make the whole file unreadable.
-    for line in path.read_bytes().splitlines():
-        try:
-            entry = json.loads(line.decode('utf-8'))
-        except ValueError:
-            continue
-        if not isinstance(entry, dict):
-            continue
+    for entry in appended_objects(path):
         kind, key = 'descent_tests' if entry.get('kind') == 'descent-test' else 'searches', entry.get('key')
         if (kind, key) not in counted:
             total[kind] += 1
@@ -2434,7 +2427,14 @@ def main(argv=None):
                 # A persistent cancellation also covers the gap between turns.
                 (directory / 'CANCEL').touch()
             if alive(receipt['process']):
-                terminate_process(receipt['process'])
+                try:
+                    terminate_process(receipt['process'])
+                except (OSError, RuntimeError):
+                    # The CLI can have ended after the look above: its turn ended, or its host, which ends the
+                    # CLI as well once it sees CANCEL (ending.run_turn), came first. The cancellation stands, so
+                    # only a failure to end a CLI that still lives is an error of this command.
+                    if alive(receipt['process']):
+                        raise
             elif not alive(state['sessions'][args.session].get('host')):
                 raise ValueError('session is no longer running')
             result['terminated'] = args.session
@@ -2535,7 +2535,14 @@ def main(argv=None):
             info = broker_alive(paths)
             if info:
                 identity = info['process']
-                terminate_process(identity)
+                try:
+                    terminate_process(identity)
+                except (OSError, RuntimeError):
+                    # The broker can have ended since it was found alive, which cleanup passes over in the same
+                    # step (cleanup.end_broker). Whatever else kept it from being ended leaves it alive and stays
+                    # the command's error.
+                    if alive(identity):
+                        raise
                 deadline = time.monotonic() + 10
                 while alive(identity) and time.monotonic() < deadline:
                     time.sleep(.05)

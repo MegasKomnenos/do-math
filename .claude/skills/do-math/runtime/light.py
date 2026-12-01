@@ -15,13 +15,12 @@ the index that has not changed since an earlier search is therefore read at the 
 from contextlib import contextmanager
 import json
 from pathlib import Path
-import re
 import subprocess
 import threading
 import time
 
 from cli_adapter import Command, provider_for_model
-from launch import worker_command, worker_environment
+from launch import WINDOW_SUFFIX, worker_command, worker_environment
 from retention import events, refusal, report_totals
 from runtime_support import InstanceLock, popen_options, write_text
 
@@ -60,7 +59,7 @@ def command(executable, model, effort, folder, system):
     base = worker_command(executable, model, effort, folder)
     argv = list(base.argv)
     place = argv.index('--model') + 1
-    argv[place] = re.sub(r'\[(?:1m|200k)\]$', '', argv[place], flags=re.IGNORECASE)
+    argv[place] = WINDOW_SUFFIX.sub('', argv[place])
     argv += ['--tools', '', '--system-prompt-file', str(system), '--no-session-persistence']
     return Command('claude', argv, base.cwd)
 
@@ -200,6 +199,8 @@ def run_turns(folder, system, requests, *, executable, model, effort, retry_seco
     line = command(executable, model, effort, folder, system)
     argv = list(line.argv)
     argv[argv.index('--input-format') + 1] = 'stream-json'
+    # The size of the file, its bytes: no fewer than its characters (up to three in a hundred more on the parts
+    # kept in one research), so the part is taken for no shorter than it is.
     part = Path(system).stat().st_size / CHARS_PER_TOKEN
     answered, exit_code, ended, unwritten = [], None, False, False
     started = time.time()

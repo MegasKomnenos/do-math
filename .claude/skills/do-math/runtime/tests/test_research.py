@@ -1258,7 +1258,8 @@ class CoordinationTests(ScenarioCase):
                                            'the request needs "whole" as Boolean')
         for message, wrong in ((new_form, {'new': bridge, 'whole': True}), (new_form, {'new': {'lean': bridge['lean']}}),
                                (new_form, {'new': {**bridge, 'statement': ' '}}), (new_form, {'new': 'theorem sumDouble'}),
-                               (part_form, {'statement': ' '}), (whole_form, {'whole': 'yes'})):
+                               (part_form, {'statement': ' '}), (whole_form, {'whole': 'yes'}),
+                               ('a section request is an object', [{'whole': True}])):
             write_json(request, wrong)
             with self.subTest(wrong=wrong), self.assertRaisesRegex(ValueError, message):
                 section(c, 'Small.sumSucc', request)
@@ -3366,6 +3367,38 @@ class RunnerTests(ScenarioCase):
                     self.assertEqual(json.loads(shown.call_args.args[0]), {'error': reason})
         self.assertEqual(list(runner.session_dir('sended').iterdir()), [])
 
+    def test_kill_session_reports_the_cancellation_when_the_cli_ended_before_the_command_could_end_it(self):
+        # kill-session writes CANCEL and then ends the CLI, and the host ends the CLI as well once it sees
+        # CANCEL (ending.run_turn). A CLI that has ended between the command's look at it and its call leaves
+        # that call no process to end. The cancellation stands in the session's folder all the same, so the
+        # command reports the session as terminated. Which of the two comes first is a matter of timing, so
+        # only that is stood in for: the real call ends the real process, and the command is then given the
+        # answer of a caller that finds the process gone.
+        from runtime_support import popen_options, process_identity
+        runner = self.runner()
+        folder = runner.session_dir('srunning')
+        folder.mkdir(parents=True)
+        cli = subprocess.Popen([sys.executable, '-c', 'import sys; sys.stdin.read()'], stdin=subprocess.PIPE,
+                               **popen_options())
+        self.addCleanup(cli.wait)
+        self.addCleanup(cli.stdin.close)  # the process ends when its input ends
+        identity = process_identity(cli.pid)
+        write_json(folder / 'process.json', {'process': identity})
+        runner.state['sessions']['srunning'] = {'id': 'srunning', 'role': 'attempt', 'status': 'running',
+                                                'host': None, 'cli': identity}
+        runner.save()
+
+        def gone(process):
+            terminate_process(process)
+            cli.wait(timeout=30)
+            raise RuntimeError('Process no longer exists or cannot be opened')
+
+        with patch('runner.terminate_process', side_effect=gone) as asked, patch('builtins.print') as shown:
+            self.assertEqual(main(['kill-session', str(self.instance), 'srunning']), 0)
+        asked.assert_called_once_with(identity)
+        self.assertEqual(json.loads(shown.call_args.args[0])['terminated'], 'srunning')
+        self.assertTrue((folder / 'CANCEL').exists())
+
     def test_rejected_settings_edit_keeps_the_last_valid_settings(self):
         runner = self.runner()
         # The settings in force are not the installed ones, which a return to the defaults would give as well.
@@ -3563,8 +3596,8 @@ class InitializeTests(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(remove_tree, self.root)
 
-    def test_a_canon_refused_after_the_directory_was_created_leaves_no_instance(self):
-        # What runner.initialize itself refuses after it has created the directory (reference/operations.md,
+    def test_a_canon_refused_after_the_folder_was_created_leaves_no_instance(self):
+        # What runner.initialize itself refuses after it has created the folder (reference/operations.md,
         # Create and start): a library that does not compile, a root declaration that is not a theorem, and a
         # root that already has a proof, in Lean or in its record. Each case differs in one thing from the
         # canon of the fixture, which init accepts.

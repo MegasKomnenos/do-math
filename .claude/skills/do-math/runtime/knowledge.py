@@ -11,12 +11,16 @@ from pathlib import Path
 
 from canon import Canon, beyond_allowed, name_path, read_approaches, read_record
 import canon_index
-from runtime_support import append_lines, file_stamp, holds_json, read_bytes, read_json, write_json, write_text
+from runtime_support import (append_lines, appended_objects, file_stamp, holds_json, read_bytes, read_json,
+                             write_json, write_text)
 
 ROOT_QUESTION = 'q0'
 ROOT_QUESTION_STATEMENT = 'The root problem itself, taken as a whole.'
 ROOT_QUESTION_GROUNDS = ('An explorer holding this question investigates the root proposition, its objects and the '
                          'mathematics accumulated around them without a narrower focus.')
+# The words of each standing, as the views and the canon commands print them. depmap/draw.py holds the same
+# words for the cards of the map, written out there because the drawing reads nothing of the runtime; a
+# change of a word is made in both.
 STANDINGS = {'no_proof': 'no proof', 'not_confirmed': 'proof not confirmed',
              'held': 'correct, held back', 'accepted': 'accepted'}
 REMAINING = ('no_proof', 'not_confirmed', 'held')
@@ -365,18 +369,16 @@ def carried_entries(instance):
     passed over: what an append that was cut left behind, an empty line, and a line that lacks a file which
     a replay reads of such a folder. A file that is not there or cannot be read has no lines."""
     try:
-        with (Path(instance) / CARRIED_EVENTS).open('rb') as stream:
-            for line in stream:
-                try:
-                    entry = json.loads(line)
-                    kind, files = entry['event']['kind'], entry['files']
-                    whole = (isinstance(entry['name'], str) and all(file in files for file in EVENT_FILES[kind])
-                             and all(file in files or file in entry['absent']
-                                     for file in OPTIONAL_EVENT_FILES.get(kind, ())))
-                except (ValueError, KeyError, TypeError):
-                    continue
-                if whole:
-                    yield entry
+        for entry in appended_objects(Path(instance) / CARRIED_EVENTS):
+            try:
+                kind, files = entry['event']['kind'], entry['files']
+                whole = (isinstance(entry['name'], str) and all(file in files for file in EVENT_FILES[kind])
+                         and all(file in files or file in entry['absent']
+                                 for file in OPTIONAL_EVENT_FILES.get(kind, ())))
+            except (KeyError, TypeError):
+                continue
+            if whole:
+                yield entry
     except OSError:
         return
 

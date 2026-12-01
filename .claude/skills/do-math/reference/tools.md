@@ -14,7 +14,7 @@ Each command is an argument array: pass its entries separately to the process, r
 
 Read required documents in full. If a file-reading tool truncates its output, retrieve the omitted ranges before treating the document as read. A successful read command can still have returned only part of the file.
 
-Working paths can be absolute when invoking tools. What a later reader needs has to be in the canon: state the mathematics as elements, publish the files a record relies on as its evidence, or cite a stable published source. A reference to a producer's private working file cannot support an ordinary session: such a file is no part of the canon, and the work of a later session rests on what is published.
+Working paths can be absolute when invoking tools. What a later reader needs has to be in the canon: state the mathematics as elements, publish the files a record relies on as its evidence, or cite a stable published source. A reference to a producer's private working file cannot support an ordinary session: such a file is no part of the canon, and the work of a later session rests on what is published. Nor does such a path last. The runner packs the `work/` of a session that has ended into `work.tar.xz` in its session folder, and removes the folder, once the work of that session has finished processing: for the sessions of a pipeline when the pipeline has closed, and for a review or an organizer that belongs to no pipeline when its assignment is finished or cancelled. A file under another session's `work/` can therefore be gone when you next open it, so what your own work goes on using from there, such as a script or its data, is safe as a copy in your own `work/`.
 
 ## Current research and coordination
 

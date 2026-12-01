@@ -2,7 +2,7 @@
 
 The knowledge of a do-math instance is a Lean library, the canon, and a session reads it and builds against it from the start of its work. Compiling Lean is therefore ordinary work in every role, and this document explains what a session needs for it.
 
-The **imported library** is what the Lean environment of the instance provides: the modules of the toolchain itself, such as `Init`, `Std` and `Lean`, and any library the operator configured, such as Mathlib. An import of one of its modules is called an **external import**. All modules of the canon lie under one top-level name, which `instance.json` gives as `library`; the examples below use `Tri` for it, as the examples of [The canon](canon.md) do. A **local module** is a module whose source the broker finds under the folder a build is given: a canon module in your copy of the canon, or a module you wrote there.
+An **external import** is an import of a module of the imported library, which the Lean environment of the instance provides: of a module of the toolchain itself, such as `Init`, `Std` and `Lean`, or of a library the operator configured, such as Mathlib. All modules of the canon lie under one top-level name, which `instance.json` gives as `library`; the examples below use `Tri` for it, as the examples of [The canon](canon.md) do. A **local module** is a module whose source the broker finds under the folder a build is given: a canon module in your copy of the canon, or a module you wrote there.
 
 The imported library can be read as well as imported, and a session reads its sources to find the exact name or statement of a lemma. When the operator configured a library, `settings.lean.cwd` in your `input.json` is the folder of the Lake project that provides it, and the sources of each package of that project lie under the project's `.lake/packages/` folder: those of Mathlib under `.lake/packages/mathlib/Mathlib/`. The toolchain's own sources lie under `src/lean/` in the toolchain's folder; when the first entry of `settings.lean.command` is a path, that folder is the one above the `bin/` folder the entry names. Read the library in these folders, and give their paths to any sub-agent that will read the library, because it has not seen your `input.json`. Do not search the machine for the library. A search that starts at the root of the file system reads every file on it, runs for many minutes, and goes on after the shell tool that started it has stopped waiting, taking processor time from every session's compiles until your session ends.
 
@@ -113,7 +113,7 @@ python <canon tool> checkout <session folder> <folder>
 python <broker> build <instance> <folder> <file.lean>... --session <session ID> --expect-mb <MiB>
 ```
 
-`<folder>` is the copy, given as an absolute path. The files after it are the targets, the ones whose output you want, given as paths relative to the root. `--expect-mb` is your estimate for one module compile, the largest you expect among the modules that will actually be compiled. The command waits, prints each target's Lean output as Lean produced it, and ends with one summary line listing every module's status, exit code and measured cost. For a build that may outlast your shell tool, `build ... --no-wait` prints the build ID at once and `wait <build>` collects the result later, as for a job.
+`<folder>` is the copy, given as an absolute path. The files after it are the targets, the ones whose output you want, given as paths relative to the root. `--expect-mb` is your estimate for one module compile, the largest you expect among the modules that will actually be compiled. The command waits, prints each target's Lean output as Lean produced it, and ends with one summary line that gives the status, exit code and measured cost of each module it did not take from the cache and names the modules it took from there. For a build that may outlast your shell tool, `build ... --no-wait` prints the build ID at once and `wait <build>` collects the result later, as for a job.
 
 ### What a build does
 
@@ -123,18 +123,18 @@ Every local module that is not taken from the cache becomes one compile. The bro
 
 A module whose compiler exits with errors is reported as `finished` with a nonzero `exit_code`. Modules that depend on it are not compiled: they have no job and are marked `failed` with the dependency as the reason, and the build is `failed` as well. If every module completed or was cached, the build is `finished`, including when a completed module has a nonzero compiler exit code. A successful build therefore requires both the status `finished` and zero compiler exit codes; neither alone establishes success.
 
-The summary line of a build has this form; the names and numbers are made up:
+In the summary line of a build, `modules` has a row for each module that was not taken from the cache, and `cached` names the modules that were: each of those compiled with exit code 0 when it entered the cache, and nothing is measured for it in this build. The line has this form; the names and numbers are made up:
 
 ```text
 lean-broker: {"build": "b…", "status": "finished", "exit_code": 0, "reason": null, "targets": ["Tri.Sums.Bound"],
-  "modules": [{"module": "Tri.Defs", "status": "cached", "exit_code": 0, "cached": true, "reason": null, "measured": {"peak_mb": null, "seconds": null}},
-              {"module": "Tri.Sums.Bound", "status": "finished", "exit_code": 0, "cached": false, "reason": null, "measured": {"peak_mb": 2410.7, "seconds": 38.2}}],
+  "modules": [{"module": "Tri.Sums.Bound", "status": "finished", "exit_code": 0, "reason": null, "measured": {"peak_mb": 2410.7, "seconds": 38.2}}],
+  "cached": ["Tri.Defs"],
   "dir": "<instance>/runner/lean/builds/b…"}
 ```
 
 The summary's `exit_code` reports the largest recorded nonzero compiler return code, or 0 when every recorded code is zero or no code was recorded. Successful modules cannot mask a negative return code, which is what a signal termination gives on POSIX. Each module row keeps its own code. A `finished` build returns this aggregate as the command's exit code, so the command can still report a compiler failure. A `failed` build returns 3 and a `cancelled` build returns 4; their command exit codes can therefore differ from the compiler aggregate in the summary.
 
-Read the build's `status` and `reason` together with the module rows to find the original failure. The record that `result <build>` prints is not laid out as the summary line is: its `modules` is an object with one entry under each module's name, where the summary line has a list of rows. Each entry holds the module's `status` and `exit_code` and, under `job`, the ID of the module's compile, which is `null` when the module was taken from the cache or was never compiled. Each job's `stdout.log` and `stderr.log` are under `runner/lean/jobs/<job>/`. A dependency's compiler diagnostics can be absent from the relayed target output because the target never ran. Follow those diagnostics to tell a source rejection from an unavailable compiler or a lost supervising process before deciding what to fix.
+Read the build's `status` and `reason` together with the module rows to find the original failure. The record that `result <build>` prints is not laid out as the summary line is: its `modules` is an object with one entry under each module's name, the cached modules among them, where the summary line has a list of rows and names the cached modules apart. Each entry holds the module's `status` and `exit_code` and, under `job`, the ID of the module's compile, which is `null` when the module was taken from the cache or was never compiled. Each job's `stdout.log` and `stderr.log` are under `runner/lean/jobs/<job>/`. A dependency's compiler diagnostics can be absent from the relayed target output because the target never ran. Follow those diagnostics to tell a source rejection from an unavailable compiler or a lost supervising process before deciding what to fix.
 
 ### What is taken from the cache, and what is compiled again
 

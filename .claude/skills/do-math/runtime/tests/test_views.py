@@ -474,6 +474,11 @@ class CanonToolTests(ScenarioCase):
         self.assertFalse([line for line in lines if line.startswith(('proof ', 'rests on', 'settled', 'verdict'))])
         self.assertIn('stated with   11 statements mention it (list --about Small.oddSum)', lines)
 
+    def test_view_counts_the_one_statement_that_mentions_an_element_in_the_singular(self):
+        # In the instance as `init` created it one statement mentions the definition: the root.
+        self.assertIn('stated with   1 statement mentions it (list --about Small.oddSum)',
+                      self.tool('view', 'Small.oddSum').splitlines())
+
     def test_lean_text_is_not_cut_from_a_file_that_is_ahead_of_the_index(self):
         # The runner puts the modules of a publication into the canon before its index (Runner.install_canon). A
         # command that comes between the two has the index from before the publication, and the place that index
@@ -806,7 +811,7 @@ class CanonToolTests(ScenarioCase):
         """The names a list command returned, after checking the count it printed."""
         lines = self.tool('list', *arguments).splitlines()
         names = [line.split(' · ')[0] for line in lines[:-1]]
-        self.assertEqual(lines[-1], f'{len(names)} elements.')
+        self.assertEqual(lines[-1], f"{len(names)} element{'' if len(names) == 1 else 's'}.")
         return [name.removeprefix('Small.') for name in names]
 
     def test_list_returns_everything_its_rule_selects_with_the_count(self):
@@ -827,6 +832,7 @@ class CanonToolTests(ScenarioCase):
         self.assertEqual(self.listed('--module', 'Small.Way'), [])
         # Use, one step or all the way, in both directions.
         self.assertEqual(self.listed('--uses', 'Small.root'), ['colA', 'stepE', 'unitG'])
+        self.assertEqual(self.listed('--uses', 'Small.colA'), ['leafH'])  # one element: the count is in the singular
         self.assertEqual(self.listed('--uses', 'Small.root', '--deep'), ['colA', 'stepE', 'unitG', 'leafH', 'monoB'])
         self.assertEqual(self.listed('--used-by', 'Small.leafH'), ['colA', 'monoBAlt'])
         self.assertEqual(self.listed('--used-by', 'Small.leafH', '--deep'), ['colA', 'monoBAlt', 'root', 'rootAlt'])

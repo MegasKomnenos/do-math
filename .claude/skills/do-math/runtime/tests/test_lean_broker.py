@@ -62,8 +62,11 @@ class BuildResultTests(unittest.TestCase):
                     summary = json.loads(err.getvalue().split("lean-broker: ", 1)[1])
                     self.assertEqual(summary["status"], status)
                     self.assertEqual(summary["exit_code"], expected_summary)
+                    # A module taken from the cache is named under `cached` and has no row.
+                    cached = ["Basis"] if codes[0] == 0 else []
+                    self.assertEqual(summary.get("cached"), cached)
                     self.assertEqual([(m["module"], m["exit_code"]) for m in summary["modules"]],
-                                     list(zip(("Basis", "Target"), codes)))
+                                     [row for row in zip(("Basis", "Target"), codes) if row[0] not in cached])
 
 
 class StatusTests(unittest.TestCase):
@@ -1453,7 +1456,7 @@ class BuildTests(BrokerFixture):
         self.assertIn("TARGET-D", out.getvalue())
         summary = json.loads(err.getvalue().split("lean-broker: ", 1)[1])
         self.assertEqual(summary["status"], "finished")
-        self.assertTrue(all(m["cached"] for m in summary["modules"]))
+        self.assertEqual((summary["modules"], summary.get("cached")), ([], ["A", "B", "C", "D"]))
         # A change in B reaches D, a plain file that reads all of B's output; A and C stay cached.
         with (root / "B.lean").open("a", encoding="utf-8") as stream:
             stream.write("-- changed\n")
@@ -1893,6 +1896,8 @@ class BuildTests(BrokerFixture):
         cyclic = self.build(root, [root / "X.lean"])
         self.until(lambda: self.build_record(cyclic)["status"] in lean_broker.FINISHED)
         self.assertIn("import cycle", self.build_record(cyclic)["reason"])
+        # A build refused at registration is written as every ended build is (build_result).
+        self.assertNotIn("sources", lean_broker.job_record(self.paths, cyclic))
         source(root / "Mathlib" / "Foo.lean", imports=())
         source(root / "Shadow.lean", imports=("Mathlib.Foo", "Mathlib.Data.Nat.Basic"))
         shadowing = self.build(root, [root / "Shadow.lean"])
@@ -2394,12 +2399,29 @@ class ClientAndLifecycleTests(BrokerFixture):
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             self.assertEqual(lean_broker.main(["wait", str(self.instance), build_id, "--timeout", "60"]), 0)
         self.assertIn("TARGET-D", out.getvalue())  # replayed from the cache: nothing was compiled again
-        self.assertIn('"cached": true', err.getvalue())
+        self.assertIn('"cached": ["A", "B", "C", "D"]', err.getvalue())
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertEqual(lean_broker.main(["result", str(self.instance), build_id]), 0)
         record = json.loads(out.getvalue())
         self.assertEqual((record["id"], record["status"]), (build_id, "finished"))
+        # `--fresh-targets`, which a review adds to this command to compile a module itself (roles/review.md),
+        # reaches the build: the target is compiled although the cache holds it, and what it imports is taken
+        # from the cache.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(lean_broker.main(["build", str(self.instance), str(root), "D.lean", "--session", "s1",
+                                               "--expect-mb", "60", "--fresh-targets", "--no-wait"]), 0)
+        fresh_id = json.loads(out.getvalue())["build"]
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            code = lean_broker.main(["wait", str(self.instance), fresh_id, "--timeout", "60"])
+        self.assertEqual(code, 0, err.getvalue())
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(lean_broker.main(["result", str(self.instance), fresh_id]), 0)
+        self.assertEqual({name: row["status"] for name, row in json.loads(out.getvalue())["modules"].items()},
+                         {"A": "cached", "B": "cached", "C": "cached", "D": "finished"})
         # `cancel` through the command line; work that has already completed keeps its outcome.
         out = io.StringIO()
         with contextlib.redirect_stdout(out):

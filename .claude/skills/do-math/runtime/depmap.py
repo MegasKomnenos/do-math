@@ -24,9 +24,9 @@ or a declaration that is not a theorem (a definition, an inductive type, an opaq
 
 Units. An item is a unit when its record gives `weight: unit`; the root is always one. By default
 the map shows the units reached from the root: starting at the root, everything that any proof of a
-reached statement names, whatever the standing of that proof, everything a reached statement or
-definition mentions, and so on. With `--all` it shows every unit of the canon. Every other item is
-folded.
+reached statement names, whatever the standing of that proof, everything the body of a reached
+definition names, everything a reached statement or definition mentions, and so on. With `--all` it
+shows every unit of the canon. Every other item is folded.
 
 A refuted root. A research can end with the root refuted: a statement that Lean confirmed as the
 negation of the root is settled. The result of that research is the refutation, so the map shows
@@ -302,7 +302,7 @@ def main(argv=None):
     parser.add_argument('--out', required=True, help='the folder the map is written into')
     parser.add_argument('--all', action='store_true',
                         help='every unit of the canon, not only the units reached from the root through what proofs '
-                             'name and statements mention')
+                             'and the bodies of definitions name and what statements and definitions mention')
     args = parser.parse_args(argv)
     source = Path(args.source)
     try:

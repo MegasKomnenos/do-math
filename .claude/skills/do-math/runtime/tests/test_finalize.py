@@ -1559,6 +1559,12 @@ class DocumentTests(FinalizeCase):
         faulty('history/timeline.md', '# Another history\n', 'MANIFEST.sha256 does not hold for history/timeline.md', manifest=False)
         faulty('history/unlisted.md', 'x\n', 'MANIFEST.sha256 has no line for history/unlisted.md', manifest=False)
         faulty('history/timeline.md', '# The history\r\n\r\nOne entry.\r\n', 'history/timeline.md has line endings other than LF')
+        # The manifest is held against the package from both sides: a line for a file that the package does not have
+        # is a fault as well. Every other line of this manifest holds, so the check reports that line alone.
+        listing = (folder / 'MANIFEST.sha256').read_bytes()
+        (folder / 'MANIFEST.sha256').write_bytes(listing + b'0' * 64 + b'  history/gone.md\n')
+        self.assertEqual(check(), ['MANIFEST.sha256 lists history/gone.md, which the package does not have'])
+        (folder / 'MANIFEST.sha256').write_bytes(listing)
         # A file that is no text, as the typeset paper is, is not read for its line endings. It is read for the names
         # of an account, and this one holds a path of the home folder of the account `pat`.
         pdf = b'%PDF-1.5\r\n%\xd0\xd4\xc5\xd8\r\n/Source (C:\\Users\\pat\\paper.tex)\r\n'
@@ -2774,6 +2780,21 @@ class RunTests(FinalizeCase):
         self.assertNotIn('## What could not be deleted', (self.work / 'report.md').read_text(encoding='utf-8'))
         self.assertEqual(sorted(path.name for path in self.work.iterdir()), ['decisions.md', 'log.json', 'report.md'])
         self.assertEqual((self.repository / 'README.md').read_text(encoding='utf-8').count('(solved/odd/README.md)'), 1)
+
+    def test_a_start_that_ends_before_it_wrote_its_state_leaves_no_run_to_continue(self):
+        # A new run writes state.json after its `start` event and its first decision. This start is interrupted
+        # at that decision, so it leaves a folder that holds no run.
+        with patch('finalize.Run.decide', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.run_command(config=self.config())
+        self.assertTrue((self.work / 'log.json').is_file())
+        self.assertFalse((self.work / 'state.json').exists())
+        # The next start begins anew and continues nothing: its log opens with `start`, and its decisions with the
+        # commit and the definition modules. It is interrupted before the first stage.
+        with patch('finalize.Run.load', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.run_command(config=self.config())
+        self.assertTrue((self.work / 'state.json').is_file())
+        self.assertEqual([event['event'] for event in read_json(self.work / 'log.json')], ['start'])
+        self.assertIn('## Stage 0: start\n\nThe research is read at the commit', self.decisions())
 
     def test_an_interrupt_of_the_command_ends_the_session_of_the_history_that_runs_beside_the_library(self):
         # The stand-in of a session waits for the lock of the scenario, which this test holds, so the first session

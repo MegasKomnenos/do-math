@@ -10,7 +10,8 @@ with the drawing, that guide and the data put in; what it does with them is desc
 
 The layout is written here and needs nothing beyond Python. It gives each card and each group a
 rectangle and each edge one path. Units are placed in layers from left to right so that every
-edge runs to a later layer, and each group is a horizontal band. The order inside a layer is
+edge runs to a later layer (an edge that closes a cycle runs to an earlier one), and each group
+is a horizontal band. The order inside a layer is
 chosen by barycentre sweeps over the edges to the next layer, and the vertical positions are
 relaxed towards those neighbours. The lines run at right angles with rounded corners. The edges
 that leave one card with one meaning are one net, drawn as one line that branches, with a dot at
@@ -91,6 +92,8 @@ CARD = {'statement': ('#FFFFFF', '#AEBDC9', 1.1), 'definition': ('#F4F7F9', '#B4
         'proof': ('#F6F1FB', '#AD9FC6', 1.1), 'root': ('#FFF8E1', '#C9A63C', 1.8)}
 CARD_RADIUS, SHADE, SHADE_OPACITY, SHADE_DROP = 9, '#16283A', 0.06, 3
 BAR_LEFT, BAR_WIDTH, BAR_INSET = 8, 4, 11  # the mark of a standing: a rounded bar inside the left edge of its card
+# The words and the colour of each standing. The words are those of knowledge.STANDINGS, which the views and
+# the canon commands print; they are written out here because this module reads nothing of the runtime.
 STANDINGS = {'no_proof': ('no proof', '#B8475A'), 'not_confirmed': ('proof not confirmed', '#C57A35'),
              'held': ('correct, held back', '#BFA02A'), 'accepted': ('accepted', '#3C9068')}
 KINDS = {'theorem': 'statement', 'def': 'definition', 'opaque': 'opaque definition', 'inductive': 'inductive type'}
@@ -888,9 +891,8 @@ def scope_words(data):
     if data.get('scope') == 'all':
         return 'every unit of the library'
     state = str(data.get('root_state') or '')
-    # The map starts from the root, and from a settled refutation of it as well. From each statement it reaches it
-    # goes on to what every proof of the statement names, whatever the standing of that proof, and to what the
-    # statement mentions (depmap.derive).
+    # The map starts from the root, and from a settled refutation of it as well. What it goes on to from each item
+    # it reaches is said in depmap.py, under Units.
     if state == 'contested' or state.endswith('refuted'):
         return 'the units reached from the root and from its refutation'
     return 'the units reached from the root'

@@ -12,6 +12,10 @@ from runtime_support import write_json
 
 
 CONTEXT_WINDOW = 1_000_000
+# The suffix by which a model name selects its context window on the Claude CLI. A worker is launched with
+# `[1m]`, the window of CONTEXT_WINDOW, whatever suffix its model was given (worker_command), and a light
+# session is launched without one (light.command).
+WINDOW_SUFFIX = re.compile(r'\[(?:1m|200k)\]$', re.IGNORECASE)
 # The size at which the CLI compacts the conversation of a worker that still has a compaction: a Codex
 # worker, and a Claude session that is sent no message (worker_environment).
 AUTO_COMPACT_TOKENS = 950_000
@@ -111,7 +115,7 @@ def worker_command(executable, model, effort, session, servers=None, *, resume_i
         argv[-1:-1] = options
     else:
         model_index = argv.index('--model') + 1
-        argv[model_index] = re.sub(r'\[(?:1m|200k)\]$', '', argv[model_index], flags=re.IGNORECASE) + '[1m]'
+        argv[model_index] = WINDOW_SUFFIX.sub('', argv[model_index]) + '[1m]'
         config = Path(session) / 'worker-settings.json'
         settings = {'autoMemoryEnabled': False, 'claudeMdExcludes': ['**'], 'enabledPlugins': {}}
         if receives_messages(session):

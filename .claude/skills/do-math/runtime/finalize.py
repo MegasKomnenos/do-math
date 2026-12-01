@@ -697,12 +697,15 @@ class Run:
                       'main': None, 'accepted': {},
                       'steps': {'0-start': {'products': {name: package.product_hash(self.work / name)
                                                          for name in ('source', 'first', 'settings.json')}, 'read': {}}}}
-        self.save()
         self.sessions = Sessions(self.work, self.work, self.config['parallel'], gate=self.gate)
         self.sessions.event('start', instance=str(instance), commit=commit, first=first, definitions=definitions,
                             version=version, measured=measured)
         self.decide('Stage 0: start', f'The research is read at the commit `{commit}`, the head of the instance\'s '
                     f'repository when the run began. The definition modules are: ' + (', '.join(definitions) or 'none') + '.')
+        # state.json last: a start that ends before this line leaves a folder without it, which the next start removes
+        # (above) and begins anew. Written before the log and the decisions, it would let that start continue a run
+        # whose log has no `start` event and whose decisions do not name the commit and the definition modules.
+        self.save()
 
     def tex_found(self):
         """Refuse a start when no TeX command is found, or when the one that the configuration names is not."""

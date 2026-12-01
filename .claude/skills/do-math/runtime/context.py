@@ -8,7 +8,7 @@ import sys
 from urllib.parse import quote, unquote
 
 from canon import Canon, declaration_text
-from runtime_support import read_json, write_json, write_text
+from runtime_support import file_stamp, read_json, write_json, write_text
 from settings import PRODUCERS
 
 
@@ -29,11 +29,23 @@ ROLE_REFERENCES = {
 OPERATOR_REFERENCES = ('operations.md', 'paper-method.md')
 
 
+# For each index file from which this process has made a pack: the stamp the file then had, with the name of
+# the root, and the root's entry as it was read from that file (root_in_lean).
+_ROOT_ENTRY = {}
+
+
 def root_in_lean(instance):
-    """The root as it is fixed in Lean: its declaration and the file it stands in."""
+    """The root as it is fixed in Lean: its declaration and the file it stands in.
+
+    The runner makes a pack at every launch, and of the index it uses the root's entry alone here. The index
+    is read whole and grows with the library, so the entry is kept with the stamp of the file it was read
+    from (file_stamp), and the file is read again only once a publication has put another in its place."""
     canon = Canon(instance)
     meta = read_json(Path(instance) / 'instance.json')
-    entry = canon.load_index()['entries'][meta['root']]
+    read_at = (file_stamp(canon.index), meta['root']) if canon.index.exists() else None
+    if read_at is None or _ROOT_ENTRY.get(canon.index, (None,))[0] != read_at:
+        _ROOT_ENTRY[canon.index] = (read_at, canon.load_index()['entries'][meta['root']])
+    entry = _ROOT_ENTRY[canon.index][1]
     source = (canon.lean / entry['file']).read_text(encoding='utf-8').replace('\r\n', '\n')
     return (f"The root is the declaration `{meta['root']}` of the library `{meta['library']}`, in "
             f"`canon/lean/{entry['file']}`. Its statement is fixed for the life of the instance.\n\n"
@@ -237,19 +249,10 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
     # context, and from this level every module and every element is reached by descent.
     folders = instance / 'knowledge/folders.md'
     parts += view('Index of the canon at launch: the folder level', folders,
-                  'This is the top of the index of the canon as it stood at your launch: every folder that lies '
-                  'directly under the library, with its description and with the number of modules and elements '
-                  'beneath it, and the modules that lie directly under the library. Nothing below this level is in '
-                  'your context. Before you begin any piece of work, the task you take on and each piece you turn to '
-                  'later in the session, ask `commands.search` about it in your own words and read its answer: it reads '
-                  'the whole '
-                  'index by meaning, the approaches tried on the statements of the canon, and the work of other '
-                  'sessions that is still being produced or is with a peer or a review. You reach any part of the '
-                  'index by '
-                  'descent with '
-                  '`commands.canon`: `index <folder>` lists the folders and the modules inside a folder with their '
-                  'descriptions, `index <module>` lists the elements of a module, each with its self-description, '
-                  'and `view <element>` shows one element.\n\n'
+                  'This is the folder level of the index of the canon as it stood at your launch. Nothing below this '
+                  'level is in your context. "Building on what already exists" in context/reference/common.md says '
+                  'that a search of the canon comes before every piece of work, and "Reading the canon" there says '
+                  'what this level holds and how the search and the descent reach what lies beneath it.\n\n'
                   + folders.read_text(encoding='utf-8-sig'))
     parts += view('Board at launch', instance / 'knowledge/board.md')
     parts += ['# User conditions supplied at launch', '',

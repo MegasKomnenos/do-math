@@ -910,7 +910,8 @@ class InterruptedPublicationTests(PublicationCase):
 
     def test_ended_after_the_index_was_put_in_place_and_before_the_summary_of_the_records(self):
         # The modules, the index and the written part are in place, and the summary of the records is still the one
-        # from before the change. The runner that follows gathers the summary again from the stage it still has.
+        # from before the change. The runner that follows takes the index from the stage it still has and gathers
+        # the summary again from the summary in place and the records that this publication wrote.
         def index_only(path, value):
             if Path(path).name == 'records.json':
                 raise RuntimeError('simulated end of the runner')

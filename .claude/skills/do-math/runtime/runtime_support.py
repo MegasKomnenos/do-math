@@ -182,7 +182,7 @@ def append_lines(path, data):
     such a write, or a write that failed after a part of it was taken, leaves a last line without its line
     end, and the first line appended after it would stand on that line and be lost with it. So where the
     file is there and does not end in a line end, the write begins with one. The cut line is then a line
-    by itself, which the readers of such a file leave out, and every line appended is whole.
+    by itself, which the readers of such a file leave out (appended_objects), and every line appended is whole.
 
     One writer appends at a time, under the lock `<name>.lock` beside the file. The threads of one search
     and the processes of several append to the ledger of the searches at the same moment (search.record),
@@ -211,6 +211,25 @@ def append_lines(path, data):
                 rest = rest[os.write(stream.fileno(), rest):]
             os.fsync(stream.fileno())
 
+
+
+def appended_objects(path):
+    """The JSON objects that stand whole on the lines of a file its writers only ever append to (append_lines),
+    in the order of the lines.
+
+    A line that is no JSON object is left out: what a write that was cut left behind, which append_lines leaves
+    as a line by itself, and an empty line. The file is read as bytes, one line at a time, and each line is
+    decoded by itself. So a line cut inside a character of several bytes, which is no UTF-8, is left out like
+    any other cut line, where the file read as text would be unreadable as a whole, and the file is never held
+    whole. A file that cannot be opened or read raises the system's error; each caller says what that means."""
+    with Path(path).open('rb') as stream:
+        for line in stream:
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(entry, dict):
+                yield entry
 
 
 def _write_chunks(path, chunks):
