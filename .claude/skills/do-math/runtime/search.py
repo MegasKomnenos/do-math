@@ -329,6 +329,9 @@ TRIED = (('direct', 'Direct: these tried what the request describes or asks for,
 ENTRIES = ('A hit among the approaches gives the key, the statement and the length of an entry and none of its text: '
            '`view <statement> --approach <key>` prints the entry whole, with its idea, what it established, where it '
            "stops and review's assessment.")
+# What a hit among the approaches says in the place of the title and the length of its entry, where a publication
+# moved the entry into the history after the search had cut the part that held it (render).
+SET_ASIDE = 'set aside into the history since this search read it, when its statement was settled'
 # How often the process that does a search asks again whether a publication whose event is already written
 # has been put in place (current_research). The runner writes the event, then the records and the
 # descriptions of the publication and the summary of the descriptions, then the index and directly after it
@@ -550,9 +553,11 @@ def unpublished_work(instance, state, own=None):
 
     For each pipeline at the stage `producing` the report of its producing session as that session last
     wrote it, for each at the stage `peer` or `review` the report of its producing session, and at the
-    stage `review` the self-descriptions of the records of the candidate that the review was given. The
-    pipeline `own`, that of the session that asks (own_pipeline), is left out. `sessions` maps the ID of
-    each such producer to its role, its stage and the files that were found.
+    stage `review` the self-descriptions of the records of the candidate that the review was given. At
+    every stage, where the folder of that session holds no report, the report is the latest one that an
+    earlier session of its task left. The pipeline `own`, that of the session that asks (own_pipeline),
+    is left out. `sessions` maps the ID of each such producer to its role, its stage and the files that
+    were found.
 
     Work that is still being produced is read because the board shows only what a session occupies, and
     in one research two sessions built the same class of families 25 minutes apart, ran the same checks and
@@ -591,11 +596,14 @@ def unpublished_work(instance, state, own=None):
         stage = 'accepted' if publishing else pipeline['stage']
         attributes = {'session': sid, 'role': pipeline['role'], 'stage': stage}
         report = instance / 'sessions' / sid / 'output' / 'report.md'
-        if stage == 'producing' and not report.is_file():
+        if not report.is_file():
             # A session that continues a task starts with an empty output/ and carries the report of the session
             # before it over in its first minutes; until then the latest report of the task holds the work. That is
             # the report of the last earlier session that has one: a session that was cut off before it carried
-            # the report over stands in `continues` as well and left none (Runner.finish).
+            # the report over stands in `continues` as well and left none (Runner.finish). The stage is not asked:
+            # what a session that the operator cancelled left goes to a peer (Runner.finish), also where the
+            # session had not carried the report over yet, and the work is then with the peer and the review
+            # while the latest report of the task is still the one in an earlier folder.
             job = state['jobs'].get((state['sessions'].get(sid) or {}).get('job')) or {}
             earlier = (job.get('task') or {}).get('continues') or []
             reports = (Path(folder) / 'output' / 'report.md' for folder in reversed(earlier))
@@ -1221,6 +1229,17 @@ def entries_of(canon, name):
     return entries
 
 
+def last_components(elements, modules):
+    """The elements filed in `modules` by the last component of their names, for each component in which exactly
+    one of them ends: {component: name}. render finds by it the element that a light session named with the
+    module, or another prefix, before that component."""
+    found = {}
+    for name, element in elements.items():
+        if element['module'] in modules:
+            found.setdefault(name.rsplit('.', 1)[-1], []).append(name)
+    return {last: names[0] for last, names in found.items() if len(names) == 1}
+
+
 def render(request, corpus, outcomes, model, whole):
     """The answer of a search: (the whole answer as text, the answer the command prints, read, hits).
 
@@ -1279,7 +1298,7 @@ def render(request, corpus, outcomes, model, whole):
             read_tried |= set(part['elements'])
         else:
             read_history |= set(part['elements'])
-        ranks = {}
+        ranks, short = {}, None
         for hit in outcome['answer']:
             asked = hit['question']
             rank = ranks[asked] = ranks.get(asked, -1) + 1
@@ -1294,13 +1313,16 @@ def render(request, corpus, outcomes, model, whole):
                 # such a hit would carry the sentence and the kind of a session that did not read the entry, and
                 # would keep out the hit of the session that did. A search whose parts were cut before parts.json
                 # listed the entries of a part has none listed, and every key of the statement counts for it. The
-                # entry is then read from the canon as it stands now.
+                # entry is then read from the canon as it stands now, and a key the canon does not hold is no hit.
+                # An entry that parts.json lists stood in the part. Where the canon no longer holds it, a
+                # publication has settled its statement since the part was cut and has moved the entry into the
+                # history (Runner.publish): the hit stays and says where the entry is now (in_approaches).
                 name, key = hit['name'], hit['approach']
                 if (name in part['elements'] and name in elements and (asked, kind, name, key) not in seen
                         and key in part.get('entries', {name: [key]})[name]):
                     if name not in approaches:
                         approaches[name] = entries_of(canon, name)
-                    if key in approaches[name]:
+                    if key in approaches[name] or 'entries' in part:
                         seen.add((asked, kind, name, key))
                         tried_hits.append(hit)
             # Only an element that stood in the part: for the canon one whose module the part held, for the
@@ -1309,11 +1331,22 @@ def render(request, corpus, outcomes, model, whole):
             # part that stands under "Not read", and it would keep the kind that a session gave it which did
             # not read its line. What the answer says of the element is taken from the canon below and not
             # from the light session.
-            elif hit['name'] in elements and (asked, kind, hit['name']) not in seen and (
-                    elements[hit['name']]['module'] in part['modules'] if kind == 'canon'
-                    else hit['name'] in part['elements']):
-                seen.add((asked, kind, hit['name']))
-                (canon_hits if kind == 'canon' else old_hits).append(hit)
+            else:
+                name = hit['name']
+                if kind == 'canon' and name not in elements and name.startswith(corpus['library'] + '.'):
+                    # A light session sometimes writes the name of the module, or another prefix, before the last
+                    # component of an element's name: `Lib.Sums.Low.sumTwo` for the element `Lib.sumTwo` of the
+                    # module `Lib.Sums.Low`. It read the line of that element, so the name is taken for the
+                    # element of the part that ends in that component, where exactly one does (last_components).
+                    # In one research 855 of the 40,812 names that the readers gave for parts of the canon had
+                    # this form, and the answers held 831 of those elements nowhere.
+                    if short is None:
+                        short = last_components(elements, part['modules'])
+                    name = hit['name'] = short.get(name.rsplit('.', 1)[-1], name)
+                if name in elements and (asked, kind, name) not in seen and (
+                        elements[name]['module'] in part['modules'] if kind == 'canon' else name in part['elements']):
+                    seen.add((asked, kind, name))
+                    (canon_hits if kind == 'canon' else old_hits).append(hit)
     failed = sum(not outcome['ok'] for outcome in outcomes)
     named = {asked: named_in(text) for asked, text in enumerate(questions, 1)}
     first = [f"Search of the canon · revision {corpus['revision']} · read by {request['model']} at "
@@ -1349,8 +1382,12 @@ def render(request, corpus, outcomes, model, whole):
 
     def in_approaches(hit):
         # The size of the entry tells a session, before it asks for an entry or for several in one command, how
-        # much that command will print.
-        entry = approaches[hit['name']][hit['approach']]
+        # much that command will print. An entry that went to the history after its part was cut has no title
+        # and no size to give, and `view --approach` prints it no longer: its hit names the command that does.
+        entry = approaches[hit['name']].get(hit['approach'])
+        if entry is None:
+            return [f"- approach {hit['approach']} on {hit['name']}: {SET_ASIDE}",
+                    f"  the entry: view {hit['name']} --part history", f"  why: {hit['why']}"]
         return [f"- approach {hit['approach']} on {hit['name']}: {canon_index.one_line(entry['meta']['title'])}",
                 f"  the entry, {plural(entry['size'], 'character')}: view {hit['name']} --approach {hit['approach']}",
                 f"  why: {hit['why']}"]
@@ -1361,8 +1398,9 @@ def render(request, corpus, outcomes, model, whole):
                 f"at {hit['where'] or '(not said)'} — {hit['why']}")
 
     def in_approaches_briefly(hit):
-        size = approaches[hit['name']][hit['approach']]['size']
-        return f"- approach {hit['approach']} on {hit['name']} · {plural(size, 'character')} — {hit['why']}"
+        entry = approaches[hit['name']].get(hit['approach'])
+        length = plural(entry['size'], 'character') if entry else f"{SET_ASIDE}: view {hit['name']} --part history"
+        return f"- approach {hit['approach']} on {hit['name']} · {length} — {hit['why']}"
 
     def in_history_briefly(hit):
         return f"- {hit['name']} · in {elements[hit['name']]['module']} — {hit['why']}"
@@ -1480,6 +1518,21 @@ def runner_at_work(instance):
         return False  # its start record cannot be read
 
 
+def approaches_come_back(instance, model):
+    """Whether the end of the publication under way brings approaches back from the history: the history holds
+    an entry that was set aside for a statement which, as `model` has it, is not settled, and canon/approaches
+    holds no entry of that name. Those are the entries the runner moves back when it ends the publication
+    (Runner.publish, canon.restore_approaches)."""
+    canon = Canon(instance)
+    settled = settled_statements(model)
+    for folder in canon.history.rglob('[0-9]*-approaches') if canon.history.is_dir() else ():
+        name = path_name(folder.parent.relative_to(canon.history).as_posix())
+        if name in model['elements'] and name not in settled and any(
+                not (canon.approaches / name_path(name) / path.name).exists() for path in folder.glob('*.md')):
+            return True
+    return False
+
+
 def current_research(instance, published, history=False):
     """The research of an instance as it stands after its `published` publications, with the runner's state
     as it stood at the same time: (model, state). `history` says that the search also reads the history
@@ -1512,6 +1565,13 @@ def current_research(instance, published, history=False):
     publication without those approaches. So with `history` the research is given only when the state
     names no publication, and the search waits for the views and the commit of the publication as well.
 
+    The end of a publication also brings approaches back. Where a statement is no longer settled, as after a
+    review's finding withdrew the confirmation of the proof that had settled it, the entries that were set
+    aside for it return from canon/history to canon/approaches (canon.restore_approaches), and a search
+    reads the approaches where they stand. So while the publication under way is marked as installed and
+    has such entries still to bring back (approaches_come_back), no search is given the research, with
+    `history` or without.
+
     The state that is returned is the one read after the model. A publication that it marks as installed
     is in the model (unpublished_work); with `history` it names no publication whose event is written."""
     while True:
@@ -1520,7 +1580,8 @@ def current_research(instance, published, history=False):
         if not busy:
             model = replay(instance, Canon(instance).load_index())
             state, after, still = publication_under_way(instance, history)
-            if model['sequence'] >= published and not still and before == after:
+            if (model['sequence'] >= published and not still and before == after
+                    and not (after[2] and approaches_come_back(instance, model))):
                 return model, state
             if model['sequence'] < published:
                 behind = model['sequence']

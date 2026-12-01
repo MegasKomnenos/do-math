@@ -4,7 +4,7 @@ An attempt, an exploration or a formalizer leaves its work for a peer, who takes
 
 ## The report
 
-Use `output/report.md` as the entry point to your retained work. Start it while researching and keep it current. The sections below make the important information findable; add mathematical subsections or companion files wherever the argument needs them.
+Use `output/report.md` as the entry point to your retained work. Start it while researching and keep it current: while you are at work, this file is all that another session's search of the canon reads of your work, as it stands when that search begins, so a session about to build what you are building learns of it only from what the report says by then. The sections below make the important information findable; add mathematical subsections or companion files wherever the argument needs them.
 
 | Section | What the next researcher needs |
 |---|---|

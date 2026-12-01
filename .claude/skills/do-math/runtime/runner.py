@@ -13,14 +13,14 @@ import uuid
 
 from canon import (EXTRACT_MODULE, EXTRACTION, Canon, CanonError, apply_lean, apply_rearrangement, apply_written,
                    beneath_sections, build_outcome, candidate_records, check_applied, check_definition_modules,
-                   check_written_bases, copy_tree, declaration_text, definition_modules, drop_modules,
+                   check_text_bases, check_written_bases, copy_tree, declaration_text, definition_modules, drop_modules,
                    empty_index, history_entry, library_modules, load_change, module_file, name_path, parse_record,
                    path_name, read_approaches,
                    read_record, record_file, remove_derived, required_pairs, restore_approaches, retire_approaches,
                    sha256_text, start_build,
                    statement_differences, sync_tree, update_index, wait_build, with_importers)
 from check import (CANDIDATE_CHANGED, IDENTIFIER, PREPARED, check_session, regular_tree, retirement_check, stays_settled,
-                   taken_question_ids, tree_hashes, unaccepted)
+                   taken_question_ids, tree_hashes, unaccepted, unsettled_after)
 import cleanup
 from cli_adapter import provider_for_model
 from launch import open_messages, receives_messages, send_message, worker_command
@@ -750,7 +750,7 @@ class Runner:
                 self.keep_reports('excluded', sid, job, assessment)
                 s.update(status='integrated', rejected=True)
                 self.close(job, 'done')
-                self.state['pipelines'][job['pipeline']].update(stage='done', rejection_session=sid)
+                self.state['pipelines'][job['pipeline']]['stage'] = 'done'
                 self.archive_due = True
                 self.save()
                 return
@@ -1156,6 +1156,12 @@ class Runner:
                 change, records = self.effective_change(publication)
                 receipt = read_json(candidate / PREPARED)
                 check_written_bases(canon, change, receipt['written_bases'])
+                # The written texts are tied to what they were written against as the proofs are. A candidate
+                # that was prepared before the receipt named these texts was frozen without the key, and it is
+                # applied as such a candidate was until then.
+                if 'text_bases' in receipt:
+                    check_text_bases(canon, change, records, receipt['text_bases'],
+                                     lambda qid: canonical_question(self.model, qid))
                 changed = apply_lean(stage / 'lean', candidate, change, index, receipt.get('bases'),
                                      self.model['library'])
                 if not organizer:
@@ -1178,6 +1184,17 @@ class Runner:
                                 'is settled since this candidate was reviewed, and its review did not both confirm '
                                 f"and accept {', '.join(withheld)}; a new proof takes the place of that proof only "
                                 'under those verdicts, so that the statement stays settled')
+                    # The new proofs taken together, under the verdicts of the review (check.unsettled_after). A
+                    # publication made meanwhile can have given a statement that the new proofs name a proof
+                    # which rests on a statement whose proof this candidate replaces.
+                    lost = unsettled_after(self.model, receipt, records, replaced, rows)
+                    if lost:
+                        raise ValueError(
+                            f"{', '.join(lost)} would no longer be settled with the new proofs of this candidate in "
+                            'place, on the research as it now is and under the verdicts of its review: no proof of '
+                            'the statement would be accepted and rest on settled statements alone, as where the '
+                            'new proofs rest on the statements of one another. A proof of a settled statement is '
+                            'replaced only so that the statement stays settled')
                 removed = []
                 if organizer:
                     # What the organizer's output was checked for (check.organization_check), asked again of the
@@ -1798,6 +1815,30 @@ class Runner:
         self.archive_due = True
         self.save()
 
+    def attempt_registered_since(self, baseline, current):
+        """Whether an attempt that held no section has registered its first one on the work that remains since
+        `baseline` was taken.
+
+        A report of full occupancy is one attempt's judgment that nothing remains to be taken on. An attempt
+        that was running without a section when the report was accepted, and that registers one afterwards,
+        found work where the report found none, so the suppression ends as it does when the attempt of a
+        reassessment registers (attempt_dispatch_ready). No new attempt is launched while attempts are
+        suppressed (dispatch), so the producer of an attempt pipeline whose task was not handed over was
+        launched before the report, and the first section a session registers has the ID that ends in -1
+        (coordination.section). `baseline` is the view of the pass before (attempt_dispatch_ready), so a
+        section that is new against it, on an element that view already had, was registered since that pass;
+        an element that is new there is the opening that opening_since reports.
+
+        A section that a pipeline adds to those it holds, a peer's section and a section of a session that
+        continues a task (hand_over) do not end the suppression: they extend work that was under way when the
+        report was made, and do not show that an attempt looking for work finds some."""
+        registered = {entry for name, sections in current['elements'].items()
+                      for entry in set(sections) - set(baseline['elements'].get(name, sections))}
+        return any(pipeline['role'] == 'attempt' and pipeline['producer']
+                   and pipeline['producer'] + '-1' in registered
+                   and not self.state['jobs'][pid + ':producer']['task'].get('continues')
+                   for pid, pipeline in self.state['pipelines'].items())
+
     def attempt_dispatch_ready(self):
         gate = self.state['attempt_dispatch_gate']
         if gate is None:
@@ -1805,11 +1846,18 @@ class Runner:
         before = json.dumps(gate, sort_keys=True)
         current = self.current_availability()
         if gate['mode'] == 'suppressed':
+            if self.attempt_registered_since(gate['baseline'], current):
+                # The state in which a reassessment leaves the gate once its attempt has registered, below.
+                self.state['attempt_dispatch_gate'] = None
+                self.save()
+                return True
             reason = opening_since(gate['baseline'], current)
             if reason:
                 gate.update(mode='reassess', reason=reason, probe_session=None)
-        # Track settled elements leaving the work that remains, so a later reopening is a new opportunity.
-        # Additions and publication revisions alone do not release suppression.
+        # The baseline follows the view from pass to pass. A settled element that leaves the work that remains
+        # is then new when it is reopened, which is a new opportunity, and a section is new against the view of
+        # the pass before (attempt_registered_since). Publication revisions alone, and sections other than the
+        # first of an attempt that held none, do not release suppression.
         gate['baseline'] = current
         sid = gate['probe_session']
         if gate['mode'] == 'reassess' and sid:
@@ -1854,6 +1902,25 @@ class Runner:
                        and other['task'].get('kind') == job['task'].get('kind')
                        for other in self.state['jobs'].values())
         return False
+
+    def delayed(self):
+        """The number of waiting jobs that keep a slot while they wait: those that wait out the delay of a
+        failure and nothing else.
+
+        A session that is cut off, or whose output fails its check, leaves its job waiting until `not_before`
+        (retry). Until then the slot of that session stays the job's: the job is counted with the active
+        sessions wherever the runner asks whether a slot is free (dispatch_pending, schedule). Were the job
+        passed by, the slot would go to other waiting work or to a new attempt or exploration in the same
+        pass, and the job, its delay over, would wait for a running session to end. A job is counted only
+        while a model of its role's list can be launched for it and no other of its kind is running
+        (selection, waits_for_its_kind): a block can last until a provider's reset and the other job as long
+        as its session, far beyond a delay, so such a job leaves its slot to other work. What holds back or
+        cancels a new attempt, exploration or formalizer is asked of a counted job once its time has come
+        (dispatch_pending), so the count keeps a slot for such a job no longer than its delay."""
+        now = time.time()
+        return sum(1 for job in self.state['jobs'].values()
+                   if job['status'] == 'pending' and job['not_before'] > now
+                   and not self.waits_for_its_kind(job) and self.selection(job['role'], job) is not None)
 
     def question_view(self, launching=False):
         """Free, occupied and choosing questions as the runner counts them.
@@ -1912,13 +1979,14 @@ class Runner:
         order in which they were created. A task keeps `continues` once a session has taken it on, so its
         job stands in the same place when that session fails and the job waits again (retry).
 
-        The order says who is offered a slot first and reserves nothing. A job that cannot launch now, for
-        want of a model, before its `not_before` or behind another of its kind, is passed by, and the slot
-        goes to the next job that can."""
+        The order says who is offered a slot first. A job that cannot launch now for want of a model or
+        behind another of its kind reserves nothing: it is passed by, and the slot goes to the next job that
+        can. A job that only waits out the delay of a failure keeps a slot until its `not_before`: it is
+        counted with the active sessions (delayed), so no other job is launched into that slot."""
         changed = False
         for job in sorted(self.state['jobs'].values(),
                           key=lambda j: (not j['task'].get('continues'), PRIORITY[j['role']])):
-            if job['status'] != 'pending' or len(self.active()) >= self.settings['max_sessions']:
+            if job['status'] != 'pending' or len(self.active()) + self.delayed() >= self.settings['max_sessions']:
                 continue
             # A job whose last session handed its task over continues work that is under way (hand_over).
             # What cancels or holds back a new attempt, exploration or formalizer does not apply to it.
@@ -1960,7 +2028,7 @@ class Runner:
         self.dispatch_pending()
         if self.state['complete']:
             return
-        while len(self.active()) < self.settings['max_sessions']:
+        while len(self.active()) + self.delayed() < self.settings['max_sessions']:
             available = self.available_elements()
             self.attempt_dispatch_ready()
             suppressed = (self.state['attempt_dispatch_gate'] or {}).get('mode') == 'suppressed'
@@ -1982,8 +2050,9 @@ class Runner:
                 continue
             # dispatch_pending() above has already filled free capacity in its order, so a slot that opened
             # went to a task that was handed over, or to waiting review or peer work, before any new attempt.
-            # Work still pending waits for its retry time, a model or another of its kind, not for capacity,
-            # and holds no attempt back.
+            # Work still pending that waits for a model or for another of its kind does not wait for capacity
+            # and holds no attempt back. A job that waits out its retry delay keeps its slot, which the
+            # condition of this loop counts as in use (delayed).
             if (not available or not self.launch_due()
                     or not self.attempt_dispatch_ready() or not self.selection('attempt')):
                 break

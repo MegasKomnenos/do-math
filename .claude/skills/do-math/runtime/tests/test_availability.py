@@ -106,12 +106,45 @@ class AvailabilityTests(ScenarioCase):
         self.assertEqual(self.runner.model['sequence'], 1)
         with patch('runner.time.time', return_value=time.time() + 10**6):
             self.assertFalse(self.runner.attempt_dispatch_ready())
-        third, _, _ = self.attempt()
-        # Adding a section does not open work, even if a worker mistakenly reports overlap.
-        write_json(self.runner.session_dir(third) / 'declaration.json',
-                   {'sections': [{'id': 'new', 'element': 'Small.root', 'whole': False,
-                                  'statement': 'More occupied cases', 'at': 1}]})
+
+    def test_the_first_section_of_an_attempt_that_held_none_ends_the_suppression(self):
+        pipeline, left, right = self.occupied()
+        first = self.runner.state['pipelines'][pipeline]['producer']
+        # Two more attempts run without a section when the report is accepted. One of them continues a task:
+        # the session before it handed the task over, and the runner collected it and launched this one.
+        idle, _, _ = self.attempt()
+        handed, ended, job = self.attempt()
+        write_json(self.runner.session_dir(handed) / 'end-check.json',
+                   {'resumptions': 0, 'authorization': {'basis': 'handed_over'}})
+        self.runner.finish(handed, ended)
+        with patch('runner.subprocess.Popen') as host:
+            host.return_value.pid = self.runner.identity['pid']
+            self.assertTrue(self.runner.dispatch(job['id']))
+        continuing = job['session']
+        sid, session, _ = self.report()
+        self.runner.finish(sid, session)
+        self.assertEqual(self.runner.state['attempt_dispatch_gate']['mode'], 'suppressed')
+        reasons = {left: 'Different cases', right: 'Different cases'}
+
+        def register(holder, statement):
+            taken = take(self.runner.session_dir(holder), 'Small.root', statement, dict(reasons))
+            self.assertTrue(taken['registered'], taken)
+            reasons[taken['section']['id']] = 'Different cases'
+
+        # These sections extend work that was under way when the report was made, and the wait goes on: a
+        # further section of a pipeline that holds one, a peer's section, and the first section of the session
+        # that continues a task.
+        register(first, 'Further left cases')
         self.assertFalse(self.runner.attempt_dispatch_ready())
+        self.peer_session(self.runner, first, 'speer')
+        register('speer', 'Cases the peer adds')
+        self.assertFalse(self.runner.attempt_dispatch_ready())
+        register(continuing, 'Cases of the task that was handed over')
+        self.assertFalse(self.runner.attempt_dispatch_ready())
+        # The attempt that held no section found work to take on, so the judgment of the report no longer stands.
+        register(idle, 'Cases that nobody held')
+        self.assertTrue(self.runner.attempt_dispatch_ready())
+        self.assertIsNone(self.runner.state['attempt_dispatch_gate'])
 
     def test_release_allows_exactly_one_probe_until_it_registers(self):
         pipeline, _, other = self.occupied()

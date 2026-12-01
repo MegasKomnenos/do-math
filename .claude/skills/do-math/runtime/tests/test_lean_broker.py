@@ -945,6 +945,40 @@ class BrokerTests(BrokerFixture):
         self.until(lambda: self.finished(second))
         self.assertGreater(self.broker.calibration.baseline(job["closure"]), 10)
 
+    def test_a_compile_whose_memory_was_never_read_gives_neither_a_baseline_nor_an_excess(self):
+        # The broker reads a compile's memory at its polls, and a compile can begin and end between two of them: a
+        # short one, or any one while the broker asks lake for Lean's environment after a change of the settings.
+        # Its peak of 0.0 is then no measurement. Kept as the baseline of its imports, it would leave every later
+        # compile of them without a certain part and be fitted to for the baselines of other sets; kept as an
+        # excess, it would stand among the measured ones that the spread is made from and that sessions read.
+        self.start_broker()
+        job_id = self.submit(self.session_file("s1"), expect_mb=40)
+        self.until(lambda: self.jobs("running"))
+        calibration = self.jobs("running")[0]
+        self.assertEqual(calibration["kind"], "calibration")
+        self.wait_gone(calibration["host"], limit=30)  # no poll meanwhile: the compile ends with its memory unread
+        self.until(lambda: self.finished(job_id))
+        job = self.broker.state["jobs"][job_id]
+        self.assertEqual((calibration["exit_code"], calibration["measured"]["peak_mb"]), (0, 0.0))
+        self.assertIsNone(self.broker.calibration.entry(job["closure"]))
+        self.assertEqual((job["status"], job["exit_code"]), ("finished", 0))
+        self.assertEqual(job["reserve"]["certain_mb"], 40)  # no baseline: the whole estimate is reserved
+        # The next compile with those imports has them measured, and its own excess is recorded.
+        second = self.compiled(self.session_file("s1", "B.lean"))
+        entry = self.broker.calibration.entry(job["closure"])
+        self.assertGreater(entry["baseline_mb"], 10)
+        self.assertEqual(entry["excess_mb"], [second["measured"]["excess_mb"]])
+        # A compile of those imports whose memory is never read has no excess, and none is added to the table.
+        third = self.submit(self.session_file("s1", "C.lean"), expect_mb=40)
+        self.until(lambda: self.broker.state["jobs"].get(third, {}).get("status") == "running")
+        unread = self.broker.state["jobs"][third]
+        self.wait_gone(unread["host"], limit=30)
+        self.until(lambda: self.finished(third))
+        self.assertEqual((unread["exit_code"], unread["measured"]["peak_mb"]), (0, 0.0))
+        self.assertEqual(unread["measured"]["baseline_mb"], entry["baseline_mb"])
+        self.assertNotIn("excess_mb", unread["measured"])
+        self.assertEqual(entry["excess_mb"], [second["measured"]["excess_mb"]])
+
     def test_failed_and_cancelled_jobs_report_their_own_exit_codes(self):
         self.start_broker()
         self.broker.config["cpu_threads_budget"] = 1

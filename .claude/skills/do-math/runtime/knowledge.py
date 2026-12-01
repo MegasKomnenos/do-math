@@ -71,7 +71,7 @@ def new_model(instance, index=None):
             'approaches': record.get('approaches', []), 'verdict': None, 'concerns': [], 'findings': []}
     return {'root': meta['root'], 'library': meta['library'], 'revision': index['revision'],
             'allowed_axioms': read_json(Path(instance) / 'settings.json')['lean']['allowed_axioms'],
-            'elements': elements, 'pairs': index.get('pairs', {}),
+            'elements': elements, 'pairs': index['pairs'],
             # For the index of the canon (canon_index): every module, also one that declares no element; for each
             # module the publication that added its first element (modules_brought), from which the summary of the
             # descriptions first says when each module came (canon_index.gather); and the reports that a
@@ -86,6 +86,11 @@ def new_model(instance, index=None):
                                           'grounds': ROOT_QUESTION_GROUNDS, 'source': None, 'origin': 'root',
                                           'resolutions': []}},
             'question_aliases': {}, 'question_proposals': [],
+            # What review and the organizers wrote for the sessions that read a question later, which the view of
+            # the question prints (canon_tool.question_view): review's judgment of each resolution a change
+            # proposed, with its reason (change_event), and each merge with the organizer's reason
+            # (organization_event).
+            'resolution_verdicts': [], 'question_merges': [],
             'concerns': {}, 'findings': [], 'sequence': 0}
 
 
@@ -246,9 +251,17 @@ def change_event(model, event, files):
                 'change': cid, 'id': proposal['id'], 'statement': proposal['statement'],
                 'grounds': proposal['grounds'], 'verdict': verdict['verdict'],
                 'reason': verdict['reason'], 'duplicate_of': verdict.get('duplicate_of')})
-    accepted = {x['proposal'] for x in assessment.get('resolutions', []) if x['resolved']}
+    # Review's judgment of each resolution is kept with its reason, whether or not the resolution was accepted:
+    # the reason of an accepted one names what remains to be done where the change does not carry it, and the
+    # reason of the other says what the statement still asks (roles/review.md).
+    judged = {x['proposal']: x for x in assessment.get('resolutions', [])}
     for resolution in change.get('resolutions', []):
-        if resolution['id'] in accepted:
+        verdict = judged.get(resolution['id'])
+        if verdict is None:
+            continue
+        model['resolution_verdicts'].append({'question': resolution['question'], 'change': cid,
+                                             'resolved': verdict['resolved'], 'reason': verdict['reason']})
+        if verdict['resolved']:
             question = model['questions'].get(canonical_question(model, resolution['question']))
             if question:
                 question['resolutions'].append(cid + '/' + resolution['id'])
@@ -267,6 +280,8 @@ def organization_event(model, event, files):
         if source != target:
             model['question_aliases'][source] = target
             model['questions'][target]['resolutions'] += model['questions'][source]['resolutions']
+            model['question_merges'].append({'from': source, 'into': target, 'organization': oid,
+                                             'reason': merge['reason']})
     for name in applied['added']:
         # Lean's check of a proof stands where review's judgment of it would. A definition has no proof, so it
         # takes the verdict that a definition has after a review (check.py), with the reason that no review
@@ -522,9 +537,9 @@ def settle(model):
     and do not enter the computation.
 
     The computation sets keys of the model, of each element and of each question, and appends to each
-    element's lists of concerns and findings. It writes nothing else. check.settled_apart computes on a
-    model that shares everything else with the one it was given, so where this function comes to write
-    anything else, the copy made there is extended with it."""
+    element's lists of concerns and findings. It writes nothing else. The checks of a candidate compute on a
+    model that shares everything else with the one they were given (check.trial_model), so where this
+    function comes to write anything else, the copy made there is extended with it."""
     elements = model['elements']
     allowed = set(model['allowed_axioms'])
     proofs = {}

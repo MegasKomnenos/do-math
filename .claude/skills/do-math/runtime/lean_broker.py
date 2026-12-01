@@ -1364,7 +1364,7 @@ class Broker:
             identity = {"imports": job["imports"], "version": self.state["version"],
                         "environment_key": job["environment_key"], "direct": job["direct"],
                         "reads": job["reads"]}
-            if job["exit_code"] == 0 and not job.get("unmeasured"):
+            if job["exit_code"] == 0 and not job.get("unmeasured") and measured["peak_mb"] > 0:
                 self.calibration.record_baseline(job["closure"], identity, measured["peak_mb"], measured["seconds"],
                                                  self.closure_mb(job["imports"]))
             elif job["exit_code"] is not None and 0 < job["exit_code"] < 2 ** 31 and not job.get("cancel_requested"):
@@ -1377,6 +1377,9 @@ class Broker:
                 # again. A crash is a negative code (a POSIX signal) or a Windows code of 2**31 and above
                 # (0xC0000005 and the like): an execution failure, not Lean's verdict on the imports.
                 # A success that no broker measured (adopt) records nothing either: its peak is a stale one.
+                # Nor does a success whose memory this broker never read, as one that began and ended
+                # between two polls: its peak of 0.0 is no measurement, and as a baseline it would leave
+                # every later compile of the imports without a certain part and be fitted to (estimate_baseline).
                 # The compiles that waited for this one go ahead on their own estimates rather than
                 # wait for another calibration that might fail the same way.
                 for waiting in self.state["jobs"].values():
@@ -1385,9 +1388,10 @@ class Broker:
             measured["baseline_mb"] = measured["peak_mb"]
         elif baseline is not None:
             measured["baseline_mb"] = baseline
-            measured["excess_mb"] = round(max(0.0, measured["peak_mb"] - baseline), 1)
-            if job["exit_code"] is not None and not job.get("cancel_requested"):
-                self.calibration.record_job(job["closure"], measured["excess_mb"], measured["seconds"])
+            if measured["peak_mb"] > 0:  # a peak of 0.0 means that the memory was never read: there is no excess
+                measured["excess_mb"] = round(max(0.0, measured["peak_mb"] - baseline), 1)
+                if job["exit_code"] is not None and not job.get("cancel_requested"):
+                    self.calibration.record_job(job["closure"], measured["excess_mb"], measured["seconds"])
         if job["kind"] == "compile" and job["exit_code"] is not None and measured["peak_mb"] > 0:
             # Reported so that the session sees how its estimate did; the broker does not act on it.
             measured["estimate_ratio"] = round(measured["peak_mb"] / job["expect_mb"], 2)

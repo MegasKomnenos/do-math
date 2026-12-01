@@ -683,6 +683,49 @@ def check_written_bases(canon, change, bases):
             raise replaced_since(name)
 
 
+def text_bases(canon, change):
+    """The identity of each written text of the canon in whose place a candidate brings its own.
+
+    A record, an approach entry and an understanding text of a candidate each take the place of the file the
+    canon holds at the same path (apply_written). The result maps the path of each such file, from the folder
+    of the candidate, to the identity of the canon's file as it stands, byte for byte, and names no file whose
+    place the canon leaves empty. `prepare` keeps it in the receipt, beside the proofs the candidate was
+    written against (written_base), so that the publication can tell a text that another publication has
+    replaced since (check_text_bases)."""
+    found = {}
+    for folder, held, key in (('records', canon.records, 'records'), ('approaches', canon.approaches, 'approaches'),
+                              ('questions', canon.questions, 'understanding')):
+        for relative in change[key]:
+            path = held / relative
+            if path.is_file():
+                found[f'{folder}/{relative}'] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return found
+
+
+def check_text_bases(canon, change, records, bases, question_id=lambda qid: qid):
+    """Refuse a candidate whose written text would take the place of one that another publication wrote since.
+
+    bases is what text_bases gave when the candidate was prepared. The texts asked are those the publication
+    puts in place (apply_written): the records of `records`, by the name path of their file and without those
+    of the replacements review declined (Runner.effective_change), the approach entries, and the understanding
+    texts, each at the question its name stands for now (question_id). Where the canon holds another text at
+    such a place than the one bases names, another publication replaced it after the candidate was prepared,
+    and the candidate's text was written against the earlier one: put over the present text, it would leave
+    what that publication wrote in the history alone, where no session that takes the statement or the
+    question up reads it. A place that bases does not name held no text then and is not asked. A place that is
+    empty now has nothing to replace: the entries of a statement that was settled since went to its history
+    (retire_approaches), and the candidate's entry follows them at the end of its publication."""
+    places = ([('records/' + path + '.md', canon.records / (path + '.md')) for path in records]
+              + [('approaches/' + relative, canon.approaches / relative) for relative in change['approaches']]
+              + [('questions/' + relative, canon.questions / (question_id(PurePosixPath(relative).stem) + '.md'))
+                 for relative in change['understanding']])
+    for key, path in places:
+        if key in bases and path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() != bases[key]:
+            raise CanonError(f'{path.relative_to(canon.root).as_posix()} is no longer the text this candidate was '
+                             'written against: another publication replaced it in between; the candidate has to '
+                             'be made again on the current canon')
+
+
 def sync_tree(source, target):
     """Make a module root hold exactly the files of another, changing only the files that differ.
 
@@ -1057,7 +1100,7 @@ def update_index(index, rows, pairs, lean_root, revision, modules=()):
         else:
             table.pop(module, None)
     return {'revision': revision, 'modules': table, 'entries': entries, 'aux': aux, 'hidden': hidden,
-            'pairs': {**index.get('pairs', {}), **pairs}}
+            'pairs': {**index['pairs'], **pairs}}
 
 
 def drop_modules(index, modules):
@@ -1383,7 +1426,7 @@ def check_applied(old, new, change, records_by_path, existing_record, allowed_ax
                 errors.append(f'{name}: "{key}: {target}" relates two theorems, and {other} is declared as '
                               f"{new['entries'][other]['kind']}; a statement is a theorem, and so is what proves "
                               'or refutes it')
-            elif not new.get('pairs', {}).get(f'{kind}|{name}|{target}'):
+            elif not new['pairs'].get(f'{kind}|{name}|{target}'):
                 errors.append(f'{name}: Lean did not confirm that its statement is '
                               + ('the statement of ' if kind == 'same' else 'the negation of the statement of ') + target)
         # The record of a clashing name belongs to the candidate's own declaration, which is refused above.

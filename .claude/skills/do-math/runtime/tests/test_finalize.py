@@ -644,6 +644,11 @@ class LibraryCheckTests(FinalizeCase):
         for item in opened['hidden'].values():
             item['sorry'] = True
         self.assertIn('Small.hidden_three, a declaration that is no element, has an open proof (`sorry`)', check(opened))
+        # The start of a run makes the check of the proofs of the definition modules alone, which no step changes.
+        # This open proof stands in the module of the helpers, so the check of the definition module finds nothing.
+        self.assertEqual(package.proof_problems(opened, allowed, ['Small.Defs']), [])
+        self.assertEqual(package.proof_problems(opened, allowed, ['Small.Helper']),
+                         ['Small.hidden_three, a declaration that is no element, has an open proof (`sorry`)'])
         # Records are checked only where they are due.
         lacking = {path: record for path, record in records.items() if path != 'Small/helper_zero'}
         self.assertTrue(any('Small.helper_zero has no record' in problem for problem in check(index, lacking)))
@@ -2062,6 +2067,20 @@ class RefusalTests(FinalizeCase):
         git(self.instance, 'commit', '-m', 'a changed definition module', '--', 'canon/lean/Small/Defs.lean')
         self.refused('the definition module Small.Defs is not the file of the first commit', config=self.config())
 
+    def test_a_research_that_left_a_proof_open_in_a_definition_module_is_refused(self):
+        # Every theorem of a package is proved, and no step changes a definition module. The canon of the variant
+        # 'layered' (tests/support.py) has a definition module with a theorem that has no proof, and this research
+        # proved its root without that theorem. A run on it would stop at the merge, after the sessions of the
+        # selection, the review and the simplification, and no new start would get past it.
+        self.instance = self.root / 'layered'
+        shutil.copytree(template('layered'), self.instance)
+        self.addCleanup(stop_broker, self.instance)
+        proved = theorem('root', ROOT_STATEMENT, proof='rfl', doc='The sum of the first `n` odd numbers is the square of `n`.')
+        self.publish(self.candidate(replace={'Small.root': proved}, records={'Small/root.md': record_text(
+            'The sum of the first n odd numbers equals n times n.', weight='unit', proof='Both sides are computed.')}))
+        self.configure(lean={'version_command': [sys.executable, '-B', str(CLI), 'version']})
+        self.refused('Small.factZero is not proved from the allowed axioms: sorryAx', config=self.config())
+
     def test_a_run_whose_paper_is_still_to_be_written_is_not_continued_without_a_tex_command(self):
         # Where the configuration names no TeX command, the command is the first engine on PATH. When a run is
         # continued and none is found, the paper command would write the whole paper and end it untypeset, and no
@@ -3143,6 +3162,11 @@ class RunTests(FinalizeCase):
         found = [(item['id'], item['declaration'], item['detail']) for item in items if item['from'] == 'records']
         self.assertEqual(found, [('r1', 'Small.added_six', 'Nothing uses it.'),
                                  ('r2', 'Small.sq_step', 'Its doc comment names no step.')])
+        # The session of the fold-back has the record as the search left it: without the header key and with its proof.
+        given = (self.work / 'sessions' / self.calls('foldback')[0]['folder'] / 'records' / 'Small' / 'sq_step.md').read_text(
+            encoding='utf-8')
+        self.assertIn('Both sides unfold to the same sum.', given)
+        self.assertNotIn('source: gauss1801', given)
 
     def test_a_report_of_a_stronger_form_names_a_verified_entry_and_what_the_source_states(self):
         self.from_the_records()

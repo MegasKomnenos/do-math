@@ -27,7 +27,8 @@ from canon import (Canon, CanonError, add_imports, apply_lean, apply_rearrangeme
                    declaration_text, drop_modules, empty_index, extraction_source, header_scan, history_entry,
                    library_modules, load_change, merge_bibliography, module_file, name_parts, name_path,
                    parse_approach, parse_record, parse_rows, path_name, path_part, read_approaches,
-                   read_record, record_file, remove_derived, replace_span, required_pairs, retire_approaches, sha256_text,
+                   read_record, record_file, remove_derived, replace_span, required_pairs, restore_approaches,
+                   retire_approaches, sha256_text,
                    split_review, statement_differences, sync_tree, tree_hash, update_index, with_importers,
                    with_review)
 from check import Invalid, check_session, prepared_candidate
@@ -2406,6 +2407,30 @@ class WrittenPartTests(TempCase):
         self.assertTrue((self.canon.approaches / 'Small/root').is_dir())
         self.assertEqual(read_approaches(self.canon, 'Small.root'), {})
         self.assertFalse(retire_approaches(self.canon, 'Small.root', 16))
+
+    def test_restore_approaches_brings_back_the_later_entry_of_a_name_and_keeps_what_the_folder_holds(self):
+        # When a statement is no longer settled, the entries set aside for it come back (Runner.publish). The
+        # folders of the history are taken latest first: of two entries of one name that were set aside at two
+        # revisions the later one comes back and the earlier one stays in the history. An entry whose name the
+        # folder of the statement holds stays in the history as well, and what the folder holds is not replaced.
+        later = APPROACH.replace('Induction on the number of terms', 'Induction, taken up again')
+        write(self.canon.history / 'Small/root/000003-approaches/induction.md', APPROACH)
+        write(self.canon.history / 'Small/root/000007-approaches/induction.md', later)
+        write(self.canon.history / 'Small/root/000007-approaches/direct.md', APPROACH)
+        write(self.canon.history / 'Small/root/000007-proof.md', 'What a replaced proof left.\n')
+        write(self.canon.approaches / 'Small/root/direct.md', later)
+        self.assertTrue(restore_approaches(self.canon, 'Small.root'))
+        self.assertEqual(self.files(self.canon.approaches), ['Small/root/direct.md', 'Small/root/induction.md'])
+        for name in ('direct.md', 'induction.md'):
+            self.assertEqual((self.canon.approaches / 'Small/root' / name).read_text(encoding='utf-8'), later)
+        self.assertEqual(self.files(self.canon.history), ['Small/root/000003-approaches/induction.md',
+                                                          'Small/root/000007-approaches/direct.md',
+                                                          'Small/root/000007-proof.md'])
+        self.assertEqual((self.canon.history / 'Small/root/000003-approaches/induction.md').read_text(encoding='utf-8'),
+                         APPROACH)
+        # Nothing is left to bring back, and a statement without a history has nothing either.
+        self.assertFalse(restore_approaches(self.canon, 'Small.root'))
+        self.assertFalse(restore_approaches(self.canon, 'Small.other'))
 
     def test_read_record(self):
         write(record_file(self.canon, 'Small.root'), ROOT_RECORD)

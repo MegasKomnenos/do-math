@@ -31,7 +31,8 @@ import paper
 from cli_adapter import Command, provider_for_model
 from knowledge import replay, rests_on
 from runtime_support import read_json, write_json
-from support import InstanceCase, RefutedRootCase, kept_copy, module_text, record_text, theorem
+from support import (HELD_REASON, InstanceCase, RefutedRootCase, comprehensive, finding, kept_copy, module_text,
+                     record_text, theorem)
 
 TEX = [sys.executable, '-B', str(STAND_IN), 'tex']
 
@@ -595,6 +596,37 @@ class MaterialsTests(PaperCase):
         self.assertIn('k(k + 1)', other['proof'])
         self.assertIn('Small.alt_helper', by_name)
         self.assertIn('another proof of the statement `Small.sq_step`', paper.render_materials(materials))
+
+    def test_the_file_of_a_declaration_whose_own_proof_review_holds_back_gives_the_reason_and_the_other_proof(self):
+        # The proof of the root names `Small.sq_step`, and `Small.sq_step_alt` is another proof of that statement. A
+        # review holds the first proof back. The statement stays settled through the second, so the root is still
+        # settled by a formal proof, and the materials still have the declaration that the proof of the root names,
+        # whose record holds the proof that review did not accept.
+        same = 'which is the same for all: everything here is settled by a formal proof.'
+        self.assertIn(same, paper.render_digest(self.settled_materials()))
+        self.event('vheld', 'review', comprehensive([finding(HELD_REASON, validates=['Small.sq_step'], accepted=False)]))
+        model = replay(self.instance)
+        self.assertEqual(model['root_state'], 'formal_proved')
+        materials = paper.extract(self.instance, model)
+        by_name = {element['name']: element for element in materials['elements']}
+        lemma = by_name['Small.sq_step']
+        self.assertEqual((lemma['standing'], lemma['settled'], lemma['review_reason'], lemma['settled_through']),
+                         ('held', False, HELD_REASON, ['Small.sq_step_alt']))
+        # The other proof is no element, and an element whose own proof is settled carries neither key.
+        self.assertNotIn('Small.sq_step_alt', by_name)
+        self.assertFalse({'review_reason', 'settled_through'} & set(by_name['Small.root']))
+        # The digest leaves the standing out where it is the same for all, and names the element where it is not.
+        digest = paper.render_digest(materials)
+        self.assertNotIn(same, digest)
+        self.assertIn('which the file of each element gives: every proof here is settled and formal except that of '
+                      '`Small.sq_step`.', digest)
+        # The file says how the proof stands, and then gives review's reason and the proof that settles the statement.
+        self.assertIn('At this revision this proof is correct, held back, unsettled, and formal.\n'
+                      "Review's reason for not accepting this proof: " + HELD_REASON + '\n'
+                      'The statement is settled all the same, through another proof of it, `Small.sq_step_alt`, which '
+                      'is among these elements only where a proof names it too.\n'
+                      'Its statement mentions (nothing). Its proof names `Small.expand`.',
+                      paper.record_files(materials)['elements/Small.sq_step.md'])
 
     def test_a_definition_is_not_cut_from_a_file_that_is_ahead_of_the_index(self):
         # A run of the command can begin while a runner still publishes, and the runner puts the modules of a
@@ -2429,21 +2461,6 @@ class BriefTests(PaperCase):
         twins = {'elements': [{'name': name} for name in ('A.b', 'a.B', 'A/b', 'A.b-2')]}
         self.assertEqual(paper.element_files(twins), {'A.b': 'elements/A.b.md', 'a.B': 'elements/a.B-2.md',
                                                       'A/b': 'elements/A_b.md', 'A.b-2': 'elements/A.b-2-2.md'})
-
-    def test_the_digest_names_an_element_whose_proof_is_not_settled_by_a_formal_proof(self):
-        # The digest leaves the standing out where it is the same for all. A proof can name a declaration whose own
-        # proof review held back while another declaration settles its statement, and the materials have the
-        # declaration that is named: the digest then names it, and its file gives its standing.
-        same = 'which is the same for all: everything here is settled by a formal proof.'
-        self.assertIn(same, paper.render_digest(self.found))
-        lemma = next(element for element in self.found['elements'] if element['name'] == 'Small.sq_step')
-        lemma.update(standing='held', settled=False)
-        digest = paper.render_digest(self.found)
-        self.assertNotIn(same, digest)
-        self.assertIn('which the file of each element gives: every proof here is settled and formal except that of '
-                      '`Small.sq_step`.', digest)
-        self.assertIn('At this revision this proof is correct, held back, unsettled, and formal.',
-                      paper.record_files(self.found)['elements/Small.sq_step.md'])
 
     def test_a_numbered_statement_without_a_short_name_is_listed_in_a_brief_by_its_whole_description(self):
         # A record describes its element in one or two lines, completely enough that a session recognises it.
@@ -4333,6 +4350,13 @@ class FromDraftTests(PaperCase):
         self.assertNotIn('further', plain)
         self.assertFalse(any('outside' in element for element in plain['elements']))
         self.assertNotIn(paper.OUTSIDE, paper.render_digest(plain) + paper.render_materials(plain))
+        # A statement among the further declarations is taken only when its own proof is settled and formal. A proof
+        # that Lean has checked and review has held back is formal and not settled, so each of the two is taken away
+        # in turn: the declaration then stays out, and the materials are those without it.
+        for lacking in ('settled', 'formal'):
+            other = copy.deepcopy(model)
+            other['elements']['Small.unused'][lacking] = False
+            self.assertEqual(paper.extract(self.read_from, other, ['Small.unused']), plain, lacking)
         # The further declarations of a paper from a draft are those that closed a gap and that the instance has.
         self.assertEqual(paper.closing(DRAFT, model), ['Small.oddSum_mono', 'Small.oddSum_succ', 'Small.unused'])
         self.assertEqual(paper.closing({**DRAFT, 'gaps': [{**DRAFT['gaps'][0], 'closed_by': 'Small.nothing'}]}, model), [])
@@ -4483,11 +4507,14 @@ class MainResultTests(PaperCase):
         model = replay(self.read_from)
         self.assertEqual([paper.chosen_main(model, name) for name in (None, 'Small.root', 'Small.sq_step')],
                          [None, None, 'Small.sq_step'])
-        informal = copy.deepcopy(model)
+        # A proof that Lean has checked and review has held back is formal and not settled; either lack refuses it.
+        informal, held = copy.deepcopy(model), copy.deepcopy(model)
         informal['elements']['Small.sq_step']['formal'] = False
+        held['elements']['Small.sq_step']['settled'] = False
         for given, name, reason in ((model, 'Small.oddSum', 'it is a definition'),
                                     (model, 'Small.nothing', 'the instance has no declaration of that name'),
-                                    (informal, 'Small.sq_step', 'its proof is not settled and formal')):
+                                    (informal, 'Small.sq_step', 'its proof is not settled and formal'),
+                                    (held, 'Small.sq_step', 'its proof is not settled and formal')):
             with self.assertRaises(paper.Stop) as refused:
                 paper.chosen_main(given, name)
             self.assertIn(reason, str(refused.exception))

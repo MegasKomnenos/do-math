@@ -460,6 +460,13 @@ def extract(instance, model, further=(), main=None):
     the proof above it names, so the other proofs and what only they rest on stay out. The order is
     one of dependence: an element comes after everything it names or mentions.
 
+    A declaration that is reached in this way is an element whatever its own proof stands as. Where
+    that proof is not settled, the element carries "review_reason", review's reason where it did not
+    confirm the proof or held it back, and "settled_through", the settled proofs of its statement. Its
+    file gives both after the line on how the proof stands (element_lines), since the method has a
+    writer treat a proof that review did not accept otherwise than the other proofs of the records.
+    An element whose own proof is settled has neither key.
+
     `main` names the theorem that the paper is built around when that is not the declaration that
     settles the root (chosen_main): a stronger theorem, as a rule, from which the root follows. The
     materials are then what that theorem rests on together with the settling declaration and what
@@ -536,6 +543,14 @@ def extract(instance, model, further=(), main=None):
                 'literature': sections.get('Literature')}
         if statement:
             item.update(standing=element['standing'], settled=element['settled'], formal=element['formal'])
+            if not element['settled']:
+                # The record of this declaration holds a proof that review did not accept, or an accepted proof that
+                # names a statement without a settled proof. Review gave a reason where it did not confirm the proof or
+                # held it back, the two standings for which the frontier shows the reason as well (knowledge.frontier).
+                judged = element['standing'] in ('not_confirmed', 'held')
+                item.update(review_reason=(element['verdict'] or {}).get('reason') if judged else None,
+                            settled_through=[proof for proof in elements[element['statement_of']]['proofs']
+                                             if elements[proof]['settled']])
         else:
             # A run can begin while a runner still publishes, and the runner puts the modules of a publication
             # into the canon before its index (Runner.install_canon). Where the file of the definition's module
@@ -683,6 +698,18 @@ def element_lines(element, users=True):
         lines.append(f"At this revision this proof is {STANDINGS[element['standing']]}, "
                      + ('settled' if element['settled'] else 'unsettled') + ', and '
                      + ('formal.' if element['formal'] else 'not formal.'))
+        if not element['settled']:
+            # What extract adds for such a statement. The method names these lines where it says that a proof which
+            # review did not accept is not carried into the paper as it stands.
+            if element['review_reason']:
+                lines.append("Review's reason for not accepting this proof: " + collapsed(element['review_reason']))
+            if element['settled_through']:
+                one = len(element['settled_through']) == 1
+                lines.append('The statement is settled all the same, through '
+                             + ('another proof of it, ' if one else 'other proofs of it, ')
+                             + backquoted(element['settled_through'])
+                             + (', which is' if one else ', each of which is')
+                             + ' among these elements only where a proof names it too.')
         lines.append(f"Its statement mentions {backquoted(element['mentions'])}. Its proof names {backquoted(element['uses'])}.")
     else:
         lines.append(f"It is defined from {backquoted(sorted(set(element['mentions'] + element['uses'])))}.")

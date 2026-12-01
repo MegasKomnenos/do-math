@@ -968,6 +968,28 @@ A search can miss: that it found nothing is no evidence that the canon holds not
         self.assertIn('Hits in the canon (1): 0 direct, 1 related', text)
         self.assertNotIn('Small.sumTwo', text)
 
+    def test_a_name_with_the_module_before_the_elements_own_name_is_the_one_element_of_the_part_that_ends_so(self):
+        # A light session sometimes writes the module, or a part of it, before the last component of the name of
+        # an element whose line it read. The first two names are such names of elements of the part. The third
+        # begins with another library, and no element ends as the fourth does.
+        self.script([{'answer': answer(hits=[
+            {'name': 'Small.Sums.Low.sumTwo', 'match': 'direct', 'why': 'Four.'},
+            {'name': 'Small.Steps.sumSucc', 'why': 'The step.'},
+            {'name': 'Other.Sums.Low.sumZero', 'match': 'direct', 'why': 'Of another library.'},
+            {'name': 'Small.Sums.Low.sumFour', 'match': 'direct', 'why': 'No element ends so.'}])}])
+        code, text = self.command(self.searcher(), '--file', self.request())
+        self.assertEqual(code, 0, text)
+        self.assertIn('Hits in the canon (2): 1 direct, 1 related', text)
+        elements = replay(self.instance)['elements']
+        # The hit is the element, with its line from the canon and the sentence of the reader that named it.
+        self.assertIn('- ' + head(elements['Small.sumTwo']) + '\n  filed in Small.Sums.Low\n  why: Four.\n', text)
+        self.assertIn(' · in Small.Steps.Next — The step.\n', text)
+        for said in ('Small.Sums.Low.sumTwo', 'Small.Steps.sumSucc', 'Of another library', 'No element ends so'):
+            self.assertNotIn(said, text + self.whole(text))
+        result = read_json(self.folders()[0] / 'result.json')
+        self.assertEqual([(hit['name'], hit['match']) for hit in result['hits']['canon']],
+                         [('Small.sumTwo', 'direct'), ('Small.sumSucc', 'related')])
+
     def test_the_last_object_of_an_answer_that_corrects_itself_is_the_answer(self):
         self.script([{'answer': answer(hits=[{'name': 'Small.sumZero', 'match': 'direct', 'why': 'Zero.'}])
                       + '\n\nOn reflection that element is about no terms. Corrected:\n\n```json\n'
@@ -1190,6 +1212,48 @@ Read:
         read = next(call['system'] for call in self.calls() if '<history element="Small.sumTwo"' in call['system'])
         self.assertIn('<history element="Small.sumTwo" file="000003-approaches/pairing.md">\n', read)
         self.assertIn('Pair the first odd number with the last.', read)
+
+    def test_a_search_given_while_a_publication_brings_approaches_back_waits_for_its_end(self):
+        # The history holds an approach that was set aside for Small.sumTwo, and the statement is open: it has no
+        # proof. A publication whose review withdrew the confirmation of the proof that had settled a statement
+        # leaves the canon so until its end, when the runner brings the entry back (canon.restore_approaches).
+        aside = self.instance / 'canon' / 'history' / 'Small' / 'sumTwo' / '000001-approaches'
+        aside.mkdir(parents=True)
+        (aside / 'pairing.md').write_text(
+            '---\ntitle: Pairing the odd numbers\nsessions: searly\n---\n## Idea\n\n'
+            'Pair the first odd number with the last.\n\n## Where it stops\n\nThe pairing is not carried out.\n',
+            encoding='utf-8', newline='\n')
+        arguments = (self.searcher(), '--file', self.request('Was a pairing of the odd numbers tried?'))
+        import runner as runner_module
+        real, given = runner_module.restore_approaches, []
+
+        def bringing_back(canon, name):
+            """The runner has marked the publication as installed and is about to bring the entry back. A session
+            gives its search then, without the history; no runner process lives here to end the publication."""
+            if name == 'Small.sumTwo' and not given:
+                state = read_json(self.instance / 'runner' / 'state.json')
+                # The process that does the work prints what ended it; here that process is the test's own.
+                with patch('traceback.print_exc'):
+                    given.append((state['publication'].get('installed'), self.command(*arguments), len(self.calls())))
+            return real(canon, name)
+
+        with patch('runner.restore_approaches', side_effect=bringing_back):
+            self.publish(self.candidate(
+                modules={'Small/Steps/Back.lean': module_text(theorem('sumOne', ': oddSum 1 = 1'))},
+                records={'Small/sumOne.md': record_text('The first odd number is one.')}))
+        (installed, (code, text), calls), = given
+        # Nothing was read and nothing kept: the approaches were not yet where this publication leaves them.
+        self.assertEqual((installed, code, calls), (True, 1, 0), text)
+        self.assertEqual(json.loads(text)['error'], (
+            'the search ended with an error: CanonError: the canon is being published to: a publication is being put '
+            'in place and no runner of the instance is at work to end it. A search reads the canon as its latest '
+            'publication leaves it. Run the same command again'))
+        # The same command after the publication has ended reads the entry that came back.
+        self.assertTrue((self.instance / 'canon' / 'approaches' / 'Small' / 'sumTwo' / 'pairing.md').is_file())
+        code, text = self.command(*arguments)
+        self.assertEqual(code, 0, text)
+        self.assertIn('- the approaches tried on 1 element of that scope\n', text)
+        self.assertTrue(any('<approaches element="Small.sumTwo"' in call['system'] for call in self.calls()))
 
     def test_a_search_given_while_a_publication_without_lean_is_put_in_place_waits_for_it(self):
         from runner import main as runner_main
@@ -2013,6 +2077,28 @@ class AnswerTests(SearchCase):
         self.assertEqual(read_json(self.folders()[0] / 'parts.json')['unpublished']['scontinuing']['report'],
                          str(report))
 
+    def test_work_with_a_peer_whose_last_session_left_no_report_is_read_in_the_latest_report_of_the_task(self):
+        # What a producing session that the operator cancelled left goes to a peer (Runner.finish), also where the
+        # session continued a task and had not carried the report over: its folder holds none, the pipeline is
+        # at the stage `peer`, and the search reads the report of the session before it.
+        engine = Runner(self.instance, self.skill)
+        self.session(engine, 'scancelled')
+        earlier = self.instance / 'sessions' / 'searlier'
+        (earlier / 'output').mkdir(parents=True)
+        report = earlier / 'output' / 'report.md'
+        report.write_text('# Report of searlier\n\n## Part 3\n\nThe class of halved families.\n', encoding='utf-8')
+        job = engine.state['jobs'][engine.state['sessions']['scancelled']['job']]
+        job['task']['continues'] = [str(earlier)]
+        engine.state['pipelines'][job['pipeline']]['stage'] = 'peer'
+        engine.save()
+        code, text = self.command(self.searcher(), '--file', self.request())
+        self.assertEqual(code, 0, text)
+        given = [call['system'] for call in self.calls() if '<unpublished session="scancelled"' in call['system']]
+        self.assertEqual(len(given), 1)
+        self.assertIn('stage="peer" source="report">\n# Report of searlier\n', given[0])
+        self.assertEqual(read_json(self.folders()[0] / 'parts.json')['unpublished']['scancelled']['report'],
+                         str(report))
+
     def test_the_report_of_a_session_still_at_work_is_read_and_printed_as_still_being_produced(self):
         folder = self.session(Runner(self.instance, self.skill), 'sproducing')
         (folder / 'output' / 'report.md').write_text(
@@ -2225,6 +2311,41 @@ Hits in unpublished work (0), not reviewed
         self.assertIn('Hits in approaches tried on statements of the canon (1): 1 direct, 0 related\n', text)
         self.assertIn('  why: It paired the terms.\n', text)
         self.assertNotIn('Named by its key', text + self.whole(text))
+
+    def test_a_hit_whose_entry_went_to_the_history_after_its_part_was_read_stays_in_the_answer_and_says_so(self):
+        from canon import Canon, retire_approaches
+        self.approach('Small.sumTwo', 'pairing', 'Pairing the odd numbers', 'Pair the first odd number with the last.',
+                      'The pairing is not carried out.')
+        self.script([{'system': '<approaches element="Small.sumTwo"', 'request': 'a pairing', 'answer': answer(hits=[
+                         {'name': 'Small.sumTwo', 'approach': 'pairing', 'match': 'direct', 'why': 'It tried the pairing.'}])},
+                     {'system': '<approaches element="Small.sumTwo"', 'request': 'an induction', 'answer': answer(hits=[
+                         {'name': 'Small.sumTwo', 'approach': 'pairing', 'why': 'Its obstacle meets an induction too.'}])}])
+        real = search.read_search_parts
+
+        def settled_meanwhile(folder, corpus, request):
+            """The parts are read, and before the answer is put together a publication settles the statement and
+            ends: the runner has moved the entries of the statement into its history (canon.retire_approaches)."""
+            outcomes = real(folder, corpus, request)
+            self.assertTrue(retire_approaches(Canon(self.instance), 'Small.sumTwo', 2))
+            return outcomes
+
+        with patch.object(search, 'read_search_parts', side_effect=settled_meanwhile):
+            code, text = self.command(self.searcher(), '--file', self.request('Has a pairing been tried?', 'one.md'),
+                                      '--file', self.request('What would an induction meet?', 'two.md'))
+        self.assertEqual(code, 0, text)
+        self.assertFalse((self.instance / 'canon' / 'approaches' / 'Small' / 'sumTwo' / 'pairing.md').exists())
+        # The reader read the entry and named it, so both hits stand. In the place of the title, the length and
+        # the command of the entry each says that the entry is in the history now, with the command that prints it.
+        first, second = text.split('Question 1 of 2: ')[1].split('Question 2 of 2: ')
+        self.assertIn('Hits in approaches tried on statements of the canon (1): 1 direct, 0 related\n', first)
+        self.assertIn(f'- approach pairing on Small.sumTwo: {search.SET_ASIDE}\n'
+                      '  the entry: view Small.sumTwo --part history\n  why: It tried the pairing.\n', first)
+        self.assertIn(f'- approach pairing on Small.sumTwo · {search.SET_ASIDE}: view Small.sumTwo --part history — '
+                      'Its obstacle meets an induction too.\n', second)
+        self.assertNotIn('view Small.sumTwo --approach pairing', text + self.whole(text))
+        code, history = self.command('view', self.searcher(), 'Small.sumTwo', '--part', 'history', main=canon_tool_main)
+        self.assertEqual(code, 0, history)
+        self.assertIn('Pair the first odd number with the last.', history)
 
     def test_an_assessment_that_several_entries_of_a_statement_share_is_given_to_the_light_session_once(self):
         # Publication writes review's assessment of a change under every entry the change carried
@@ -2859,6 +2980,14 @@ class PiecesTests(unittest.TestCase):
         for name in ('Small.link', 'Small.tower', 'Small.Towers.tower'):
             self.assertFalse(named(name), name)
         self.assertTrue(named('Small.star'))
+
+    def test_a_last_component_gives_an_element_of_the_modules_only_where_exactly_one_ends_in_it(self):
+        elements = {'Lib.sumTwo': {'module': 'Lib.Sums.Low'}, 'Lib.Odd.step': {'module': 'Lib.Sums.Low'},
+                    'Lib.Even.step': {'module': 'Lib.Sums.Low'}, 'Lib.sumNine': {'module': 'Lib.Sums.High'}}
+        # Two elements of the module end in `step`, and Lib.sumNine is filed in a module that was not asked.
+        self.assertEqual(search.last_components(elements, {'Lib.Sums.Low': 3}), {'sumTwo': 'Lib.sumTwo'})
+        self.assertEqual(search.last_components(elements, {'Lib.Sums.Low': 3, 'Lib.Sums.High': 1}),
+                         {'sumTwo': 'Lib.sumTwo', 'sumNine': 'Lib.sumNine'})
 
     def test_search_folder_reuses_the_latest_search_at_work_unchanged_or_with_an_answer_no_command_printed(self):
         home = Path(tempfile.mkdtemp())

@@ -441,11 +441,12 @@ def read_summary(instance):
     new text or with the same one (gather). `since` gives for each module of the structural index the
     sequence of the publication at which the module first stood in the index (gather).
 
-    An instance that has no description yet has no such file, and it reads as an empty summary. A summary
-    without `since` reads as one whose map is empty: the map has not been made yet."""
+    An instance that has no description yet has no such file, and it reads as an empty summary, whose map
+    of `since` is empty: the map has not been made yet."""
     path = Path(instance) / 'canon' / 'descriptions.json'
-    data = read_json(path) if path.exists() else {}
-    return {**{key: data.get(key, {}) for key in KINDS.values()}, 'since': data.get('since', {})}
+    if not path.exists():
+        return {**{key: {} for key in KINDS.values()}, 'since': {}}
+    return read_json(path)
 
 
 def put(canon, kind, name, text, sequence, source):

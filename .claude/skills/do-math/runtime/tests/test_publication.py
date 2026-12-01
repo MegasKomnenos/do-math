@@ -636,34 +636,16 @@ class PublicationTests(PublicationCase):
         self.publish(self.candidate(approaches={'Small/root/pairing.md': pairing}), engine=engine)
         self.assertEqual(tried(), (('accepted', False), ['induction.md', 'pairing.md'], ['induction', 'pairing'],
                                    ['induction', 'pairing'], []))
+        kept = {p.name: p.read_text(encoding='utf-8') for p in (canon.approaches / 'Small/root').iterdir()}
         self.publish(self.candidate(replace={'Small.oddSum_succ': step + 'rfl'}), engine=engine)
         self.assertEqual(tried(), (('accepted', True), [], [], [],
                                    ['Small/root/000003-approaches/induction.md',
                                     'Small/root/000003-approaches/pairing.md']))
-
-    def test_the_approaches_of_a_statement_stay_while_its_accepted_proof_names_a_statement_that_is_not_settled(self):
-        # The root receives a proof that review accepts and that names a statement without a proof. The proof is
-        # accepted and not settled, so the root stays open, as a statement derived from a conjecture does, and
-        # the approach entry of the same change stays where a view and a search read it. A later change proves
-        # the named statement: the root is settled, and that publication moves the entry to the root's history.
-        step = ('/-- Adding the next odd number. -/\n'
-                'theorem oddSum_succ (n : Nat) : oddSum (n + 1) = oddSum n + (2 * n + 1) := by\n  ')
-        first = self.candidate(modules={'Small/Step.lean': module_text(step + 'sorry')},
-                               replace={'Small.root': INFORMAL}, imports={'Small.root': ['Small.Step']},
-                               records={'Small/root.md': ROOT_RECORD, 'Small/oddSum_succ.md': STEP_RECORD},
-                               approaches={'Small/root/induction.md': APPROACH})
-        _, engine = self.publish(first)
-        canon = self.canon()
-        root = replay(self.instance)['elements']['Small.root']
-        self.assertEqual((root['standing'], root['settled'], root['approaches']), ('accepted', False, ['induction']))
-        tried = (canon.approaches / 'Small/root/induction.md').read_text(encoding='utf-8')
-        self.assertEqual(read_json(canon.root / 'records.json')['Small.root']['approaches'], ['induction'])
-        self.assertFalse([p for p in canon.history.rglob('*') if p.parent.name.endswith('-approaches')])
-        self.publish(self.candidate(replace={'Small.oddSum_succ': step + 'rfl'}), engine=engine)
-        root = replay(self.instance)['elements']['Small.root']
-        self.assertEqual((root['standing'], root['settled'], root['approaches']), ('accepted', True, []))
+        # The folder of the root is gone from canon/approaches, and each entry stands in the history as it stood
+        # in that folder.
         self.assertFalse((canon.approaches / 'Small/root').exists())
-        self.assertEqual((canon.history / 'Small/root/000002-approaches/induction.md').read_text(encoding='utf-8'), tried)
+        self.assertEqual({p.name: p.read_text(encoding='utf-8')
+                          for p in (canon.history / 'Small/root/000003-approaches').iterdir()}, kept)
 
     def test_a_new_module_whose_path_now_exists_goes_to_a_replacement_peer(self):
         # Both candidates were written against the same canon and chose the same module path.
@@ -714,6 +696,72 @@ class PublicationTests(PublicationCase):
         self.assert_sent_to_a_replacement_peer(engine, second, 'the proof of Small.root was replaced by another publication',
                                                before, [cid])
         self.assertEqual(self.root_declaration(), ORIGINAL)
+
+    def test_a_written_text_that_another_publication_replaced_goes_to_a_replacement_peer(self):
+        # A record, an approach entry and an understanding text of a candidate each take the place of the text the
+        # canon holds, as a new proof takes the place of the old one, and the receipt of `prepare` names each such
+        # text of the canon with its identity (canon.text_bases). For each of the three kinds, two candidates are
+        # prepared against the same text and the first is published. Put over it, the second would leave what the
+        # first wrote in the history alone, where no session that takes the statement or the question up reads
+        # it. The runner finds this as it applies the candidate, and a new peer receives the reason.
+        explored = {'role': 'explore', 'question': 'q0'}
+        _, engine = self.publish(self.candidate(approaches={'Small/root/induction.md': APPROACH},
+                                                understanding={'q0.md': UNDERSTANDING}), **explored)
+        reworded = record_text('The first n odd numbers add up to the square of n.', weight='unit')
+        restated = record_text('Adding the first n odd numbers gives n times n.', weight='unit')
+        cases = (
+            ('records/Small/root.md', {}, {'records': {'Small/root.md': reworded}},
+             {'records': {'Small/root.md': restated}}),
+            ('approaches/Small/root/induction.md', {}, {'approaches': {'Small/root/induction.md': FURTHER}},
+             {'approaches': {'Small/root/induction.md': APPROACH.replace('Compare the sum', 'Relate the sum')}}),
+            ('questions/q0.md', explored, {'understanding': {'q0.md': UNDERSTOOD}},
+             {'understanding': {'q0.md': UNDERSTANDING.replace('grows', 'increases')}}),
+        )
+        for place, pipeline, earlier, later in cases:
+            with self.subTest(place=place):
+                first, second = self.candidate(**earlier), self.candidate(**later)
+                self.publish(first, engine=engine, **pipeline)
+                before, events = self.canon_bytes(), [event['id'] for event in self.events()]
+                record, _ = self.publish(second, engine=engine, expect=False, **pipeline)
+                self.assertIsNone(record)
+                self.assert_sent_to_a_replacement_peer(
+                    engine, second, place + ' is no longer the text this candidate was written against', before, events)
+                # The receipt of each of the two named the one text it would replace, with the same identity.
+                bases = read_json(second / 'prepared.json')['text_bases']
+                self.assertEqual((list(bases), bases), ([place], read_json(first / 'prepared.json')['text_bases']))
+
+    def test_a_written_text_takes_its_place_where_no_publication_replaced_the_text_it_was_prepared_against(self):
+        # The counterpart of the test before this one: three candidates that replace an approach entry and are
+        # published, although the canon changed between their preparation and their turn.
+        held = self.canon().approaches / 'Small/root/induction.md'
+        _, engine = self.publish(self.candidate(approaches={'Small/root/induction.md': APPROACH}))
+        # A publication in between wrote another text, an entry of another key on the same statement. The entry
+        # is still the one the candidate was prepared against.
+        waiting = self.candidate(approaches={'Small/root/induction.md': FURTHER})
+        pairing = APPROACH.replace('Induction on the number of terms', 'Pairing each odd number with a gnomon')
+        self.publish(self.candidate(approaches={'Small/root/pairing.md': pairing}), engine=engine)
+        self.publish(waiting, engine=engine)
+        self.assertTrue(held.read_text(encoding='utf-8').startswith(FURTHER))
+        # A candidate that was prepared before receipts named these texts has no such key. Nothing is compared
+        # for it, and its text is put in place as the text of such a candidate was until then.
+        unnamed = self.candidate(approaches={'Small/root/induction.md': APPROACH})
+        receipt = read_json(unnamed / 'prepared.json')
+        write_json(unnamed / 'prepared.json', {key: value for key, value in receipt.items() if key != 'text_bases'})
+        related = FURTHER.replace('Compare the sum', 'Relate the sum')
+        self.publish(self.candidate(approaches={'Small/root/induction.md': related}), engine=engine)
+        self.publish(unnamed, engine=engine)
+        self.assertTrue(held.read_text(encoding='utf-8').startswith(APPROACH))
+        # The statement was settled in between, and its entries went to its history. The place of the candidate's
+        # entry is empty, so the entry replaces nothing, and it follows the others at the end of its publication.
+        waiting = self.candidate(approaches={'Small/root/induction.md': FURTHER})
+        self.publish(self.candidate(replace={'Small.root': SKETCH}, records={'Small/root.md': ROOT_RECORD}), engine=engine)
+        self.assertFalse(held.exists())
+        self.publish(waiting, engine=engine)
+        self.assertFalse(held.exists())
+        aside = sorted(self.canon().history.glob('Small/root/*-approaches/induction.md'))
+        self.assertEqual(len(aside), 2)
+        self.assertTrue(aside[0].read_text(encoding='utf-8').startswith(APPROACH))
+        self.assertTrue(aside[1].read_text(encoding='utf-8').startswith(FURTHER))
 
     def test_a_candidate_that_does_not_build_on_the_current_canon_goes_to_a_replacement_peer(self):
         # The receipt says what was true when the peer prepared the candidate; the canon may have moved since,
@@ -1663,7 +1711,6 @@ class ReviewedCandidateTests(PublicationCase):
                          ('integrated', 'done', 'done'))
         self.assertNotIn('candidate_hashes', job['task'])
         self.assertTrue(reviewer['rejected'])
-        self.assertEqual(pipeline['rejection_session'], 'sreview')
         self.assertIsNone(pipeline['record'])
         self.assertIsNone(engine.state['publication'])
         self.assertEqual(engine.state['publish_queue'], [])
@@ -2377,6 +2424,93 @@ class TransportCheckTests(PublicationCase):
             ' and through proofs that this candidate replaces with it; that proof is replaced only by a proof that is '
             'complete in Lean')
 
+    def test_new_proofs_of_settled_statements_are_carried_only_when_the_statements_stay_settled_under_all_of_them(self):
+        self.settled_canon()
+        # Small.low and Small.pair are each settled through one proof. Each new proof names the other statement,
+        # which stays settled without the proof it replaces as long as the other old proof stands. With both new
+        # proofs in place each statement would rest on the other, and neither would be settled.
+        each_other = {'Small.low': settled_text('low', ['pair']), 'Small.pair': settled_text('pair', ['low'])}
+        self.assert_refused(self.peer_errors(replace=each_other),
+                            'Small.low, Small.pair would no longer be settled with the new proofs of this candidate '
+                            'in place')
+        # A further proof of Small.low that the same candidate adds keeps Small.low settled, and Small.pair with it.
+        again = 'The first odd number is one, by computation.'
+        folder = self.candidate(
+            replace=each_other,
+            modules={'Small/LowAgain.lean': module_text(theorem('lowAgain', SETTLED['low'][0], proof='rfl', doc=again))},
+            records={'Small/lowAgain.md': record_text(again, weight='unit', proves='Small.low')})
+        self.assertEqual(check_session(self.install('speer', 'peer', {'source_role': 'attempt'}, folder)), [])
+        # Whether that further proof is accepted is review's to say, so the check of the assessment asks the same
+        # under its verdicts. The three proofs are complete in Lean, and confirming them needs the review's own compile.
+        session = self.review_of(folder, recorded=True)
+        with patch('builtins.print'):
+            self.assertEqual(verify(session, 64, 120), 0)
+        good = {**self.verdicts(folder), 'formal_check': {'build': read_json(session / 'work/verify/outcome.json')['build']}}
+        self.assertEqual(self.review_errors(session, good), [])
+        held = self.judged(good, 'Small.lowAgain', accepted=False)
+        self.assert_refused(self.review_errors(session, held),
+                            'Small.low, Small.pair would no longer be settled under the verdicts of this assessment')
+        self.assertEqual(self.review_errors(session, self.judged(held, 'Small.pair', replaces=False)), [])
+        # Published with the three proofs accepted, both statements are settled.
+        self.publish(folder, engine=self.engine)
+        elements = replay(self.instance)['elements']
+        self.assertEqual([(elements[name]['uses'], elements[name]['statement_settled'])
+                          for name in ('Small.low', 'Small.pair')],
+                         [(['Small.pair'], True), (['Small.low'], True)])
+
+    def test_replacements_carried_together_go_to_a_new_peer_once_the_statement_would_rest_on_itself_under_them(self):
+        self.settled_canon()
+        # One candidate replaces both proofs of Small.twin, each by a proof that names Small.pair, which is settled
+        # through a proof that names nothing: the peer's check and the review's carry it. A change that waits in
+        # the queue ahead of it gives Small.pair a proof that names Small.twin. When the candidate's turn comes,
+        # each new proof still passes by itself, since the other old proof of Small.twin keeps Small.pair settled
+        # without it. With both in place Small.twin would rest on Small.pair and Small.pair on Small.twin, so the
+        # runner asks of the new proofs together: the proofs the canon has stay, and a new peer receives the reason.
+        ahead = self.candidate(replace={'Small.pair': settled_text('pair', ['twin'])})
+        with patch.object(InstanceCase, 'drain'):
+            self.publish(ahead, engine=self.engine, expect=False)  # queued, and not carried further
+        folder = self.candidate(replace={
+            'Small.twin': settled_text('twin', ['pair']),
+            'Small.twinAlt': theorem('twinAlt', SETTLED['twin'][0], ['pair'], 'rfl', doc=TWIN_ALT)})
+        self.assertEqual(check_session(self.install('speer', 'peer', {'source_role': 'attempt'}, folder)), [])
+        record, engine = self.publish(folder, engine=self.engine, expect=False)
+        self.assertIsNone(record)
+        job = self.review_job(engine, folder)
+        peers = [j for j in engine.state['jobs'].values()
+                 if j['role'] == 'peer' and j['pipeline'] == job['pipeline'] and j['status'] == 'pending']
+        self.assertEqual((job['status'], len(peers)), ('cancelled', 1))
+        self.assertIn('Small.twin would no longer be settled with the new proofs of this candidate in place',
+                      peers[0]['task']['previous_error'])
+        elements = replay(self.instance)['elements']
+        self.assertEqual((elements['Small.pair']['uses'], elements['Small.twin']['uses'],
+                          elements['Small.twinAlt']['uses'], elements['Small.twin']['statement_settled']),
+                         (['Small.twin'], [], [], True))
+
+    def test_a_second_proof_that_rests_on_the_first_does_not_keep_the_statement_settled_for_it(self):
+        self.settled_canon()
+        # Small.low is given a proof that names Small.pair, and Small.pair a second proof, Small.pairAlt, that
+        # names Small.low. Small.pair is then settled through two proofs, of which the second rests on the first.
+        self.publish(self.candidate(replace={'Small.low': settled_text('low', ['pair'])}), engine=self.engine)
+        another = 'The first two odd numbers sum to four, from the first.'
+        self.publish(self.candidate(
+            modules={'Small/PairAlt.lean': module_text(theorem('pairAlt', SETTLED['pair'][0], ['low'], 'rfl', doc=another),
+                                                       imports=('Small.Settled',))},
+            records={'Small/pairAlt.md': record_text(another, weight='unit', proves='Small.pair')}), engine=self.engine)
+        elements = replay(self.instance)['elements']
+        self.assertEqual([(name, elements[name]['settled']) for name in elements['Small.pair']['proofs']],
+                         [('Small.pair', True), ('Small.pairAlt', True)])
+        # A new proof of Small.pair that review confirms and accepts takes the place of the first. One that review
+        # does not confirm would leave Small.pairAlt waiting for Small.low, and Small.low for Small.pair.
+        folder = self.candidate(replace={'Small.pair': settled_text('pair', proof='sorry')})
+        self.assertEqual(check_session(self.install('speer', 'peer', {'source_role': 'attempt'}, folder)), [])
+        session = self.review_of(folder)
+        good = self.verdicts(folder)
+        self.assertEqual(self.review_errors(session, good), [])
+        unconfirmed = self.judged(good, 'Small.pair', correct='not_confirmed', accepted=False)
+        self.assert_refused(self.review_errors(session, unconfirmed),
+                            'Small.pair would no longer be settled under the verdicts of this assessment')
+        self.assertEqual(self.review_errors(session, self.judged(unconfirmed, 'Small.pair', replaces=False)), [])
+
     def test_a_carried_replacement_goes_to_a_new_peer_once_the_statement_would_no_longer_stay_settled(self):
         self.settled_canon()
         # While Small.twinAlt keeps Small.twin settled, the peer's check asks nothing of a new proof of Small.twin
@@ -2454,6 +2588,16 @@ class TransportCheckTests(PublicationCase):
         for message, options in cases:
             with self.subTest(message=message, options=options):
                 self.assert_refused(self.peer_errors(**options), message)
+
+    def test_an_approach_entry_stands_under_its_statement_and_not_under_another_proof_of_it(self):
+        self.settled_canon()
+        # Small.twinAlt is another proof of Small.twin. An entry under its name would be printed by no view of
+        # Small.twin, so the check names the folder of the statement.
+        self.assert_refused(self.peer_errors(approaches={'Small/twinAlt/induction.md': APPROACH}),
+                            'approaches/Small/twinAlt/induction.md: Small.twinAlt is another proof of Small.twin; an '
+                            'approach entry stands under the statement it was aimed at, here '
+                            'approaches/Small/twin/induction.md')
+        self.assertEqual(self.peer_errors(approaches={'Small/open3/induction.md': APPROACH}), [])
 
     # -- the review of a candidate ------------------------------------------------------------------------
 

@@ -616,8 +616,12 @@ class ScenarioCase(InstanceCase):
         folder.mkdir()
         write_json(folder / 'input.json', {'instance': str(self.instance), 'session': sid, 'role': 'peer',
                                            'pipeline': pipeline, 'task': {}, 'user_inputs': []})
+        # The peer's job stands in the state under the key the runner gives it (Runner.finish), so that what
+        # reads the job of every session finds it (cleanup.finished_sessions).
+        key = engine.enqueue('peer', {}, pipeline, pipeline + ':peer')
+        engine.state['jobs'][key].update(status='running', session=sid)
         engine.state['pipelines'][pipeline].update(peer=sid, stage='peer')
-        engine.state['sessions'][sid] = session_record(sid, 'peer', 'peerjob')
+        engine.state['sessions'][sid] = session_record(sid, 'peer', key)
         engine.save()
         return folder
 

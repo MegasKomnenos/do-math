@@ -667,7 +667,8 @@ class Run:
         except (OSError, ValueError, KeyError) as error:
             raise Refusal(f'the build files of the package cannot be taken from the Lean environment: {error}')
         package.export_commit(instance, first, ['canon/lean'], self.work / 'first', strip='canon/')
-        root_module = canon.read_index(source / 'canon' / 'index.json')['entries'][meta['root']]['module']
+        index = canon.read_index(source / 'canon' / 'index.json')
+        root_module = index['entries'][meta['root']]['module']
         # The definition modules and the challenge go by the module the root was posed in, which the index of the
         # first commit names, as the runner's lock on those modules does (canon.definition_modules). The root's own
         # module is not locked, and a rearrangement can have moved the root to another module since then.
@@ -681,6 +682,14 @@ class Run:
             raise Refusal("the package keeps the modules that the root's module imported in the first commit as they "
                           'were posed, and the research at the commit ' + commit[:12] + ' does not have them so: '
                           + '; '.join(changed))
+        # The merged library has to have every proof complete (package.index_problems), and no step changes a
+        # definition module. A research that left a proof open in one would stop the run at the merge, after the
+        # sessions of the selection, the review and the simplification, and no new start would get past it.
+        opened = package.proof_problems(index, self.settings['lean']['allowed_axioms'], definitions)
+        if opened:
+            raise Refusal("the package keeps the modules that the root's module imported in the first commit as they "
+                          'were posed, and every theorem of a package is proved from the allowed axioms. The research '
+                          'at the commit ' + commit[:12] + ' leaves a proof open in those modules: ' + '; '.join(opened))
         cache = Paths(instance).cache
         if cache.is_dir():
             # The broker of a runner that is still at work writes each file of this folder under another name first,
@@ -1257,7 +1266,7 @@ class Run:
         groups = package.batches(todo, package.WRITER_BATCH, key=lambda item: PurePosixPath(item['file']).parent.as_posix())
         library = tree('lean/', lean)
         reference = SKILL / 'reference'
-        confirmed = index.get('pairs', {})
+        confirmed = index['pairs']
 
         def parsed(output, item, problems):
             path = output / 'records' / (name_path(item['declaration']) + '.md')
@@ -1649,7 +1658,7 @@ class Run:
             else:
                 by_part.setdefault(depmap.folder_of(entry['module']), []).append(item)
         modules = [module for module, _ in canon.library_modules(arranged / 'lean', self.library)]
-        library, records = tree('lean/', arranged / 'lean'), tree('records/', self.work / 'lib' / '5-records' / 'records')
+        library, records = tree('lean/', arranged / 'lean'), tree('records/', self.work / 'lib' / '6-sources' / 'records')
         target = self.work / 'lib' / '6-parts'
 
         def fold(part, given_items):
@@ -1698,7 +1707,7 @@ class Run:
             new, merged, discarded = self.merge_parts(
                 'Step 6: the fold-back', 'fold', arranged / 'lean',
                 [(part, result['files'], result['deleted']) for part, result in accepted],
-                package.read_records(self.work / 'lib' / '5-records' / 'records'), folded / 'lean')
+                package.read_records(self.work / 'lib' / '6-sources' / 'records'), folded / 'lean')
         else:
             # Nothing changed, so the library and its index are those of step 4, and nothing is built for them.
             shutil.copytree(arranged / 'lean', folded / 'lean')

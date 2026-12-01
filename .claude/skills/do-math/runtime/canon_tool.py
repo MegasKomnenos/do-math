@@ -14,8 +14,8 @@ from canon import (BESIDE_CANDIDATE, EXTRACTION, PREPARED, Canon, CanonError, ap
                    build_outcome, candidate_records, check_applied, check_definition_modules, copy_canon,
                    declaration_text, drop_modules, history_files,
                    load_change, name_path, read_approaches, read_question_account, read_record, remove_derived,
-                   required_pairs, sha256_text, split_review, start_build, tree_hash, update_index, wait_build,
-                   with_importers, with_review, written_base)
+                   required_pairs, sha256_text, split_review, start_build, text_bases, tree_hash, update_index,
+                   wait_build, with_importers, with_review, written_base)
 from coordination import board
 from knowledge import (REMAINING, STANDINGS, canonical_question, frontier_lines, frontier_notes, has_proof,
                        is_statement, question_lines, question_proposal_lines, replay, resolved_question_lines)
@@ -305,6 +305,15 @@ def question_view(instance, model, qid, history=False):
             lines += ['## Review of the work that wrote it', '', review, '']
     else:
         lines += ['No understanding has been written for this question yet.', '']
+    # What review and the organizers wrote for the sessions that read this question later (knowledge.new_model).
+    for item in model['resolution_verdicts']:
+        if canonical_question(model, item['question']) == qid:
+            lines += [f"Review of the resolution proposed by change {item['change']} "
+                      f"({'accepted' if item['resolved'] else 'not accepted'}): {item['reason'].strip()}", '']
+    for item in model['question_merges']:
+        if canonical_question(model, item['into']) == qid:
+            lines += [f"Question {item['from']} was merged into this one by {item['organization']}: "
+                      f"{item['reason'].strip()}", '']
     folder = canon.history / 'questions' / qid
     earlier = sorted(folder.glob('*.md')) if folder.is_dir() else []
     if history:
@@ -453,7 +462,7 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
     index = canon.load_index()
     result = {'ok': False, 'tree': tree, 'revision': index['revision'], 'build': None, 'errors': [],
               'changed_modules': [], 'added': [], 'replaced': [], 'records': [], 'retired': [], 'entries': {},
-              'bases': {}, 'written_bases': {}}
+              'bases': {}, 'written_bases': {}, 'text_bases': {}}
     try:
         change = load_change(candidate)
     except (CanonError, OSError, ValueError) as exc:
@@ -512,8 +521,10 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
             # for the changed candidate in any case.
             result['errors'] = refused
             return result
-    # Taken with the index above, before any build is waited for: the proofs this candidate was written against.
+    # Taken with the index above, before any build is waited for: the proofs this candidate was written against,
+    # and the records, approach entries and understanding texts of the canon that its files would replace.
     written_before = {item['declaration']: written_base(canon, item['declaration']) for item in change['replace']}
+    texts_before = text_bases(canon, change)
     state_path = folder / 'state.json'
     state = read_json(state_path) if state_path.exists() else {}
     lean_root = folder / 'lean'
@@ -582,7 +593,8 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
                            for name in checked['added'] + checked['replaced'] if name in new_index['entries']},
                   bases={name: index['entries'][name]['source_sha'] for name in checked['replaced']
                          if name in index['entries']},
-                  written_bases={name: base for name, base in written_before.items() if name in index['entries']})
+                  written_bases={name: base for name, base in written_before.items() if name in index['entries']},
+                  text_bases=texts_before)
     return result
 
 
