@@ -129,7 +129,7 @@ class DirectoryRenameTests(unittest.TestCase):
 class TreeRemovalTests(unittest.TestCase):
     @unittest.skipUnless(os.name == 'nt', 'Windows sharing semantics')
     def test_a_file_that_a_reader_holds_open_is_removed_once_the_reader_closes_it(self):
-        # The runner removes the stage of a publication with remove_tree, and the finalize command the folders of
+        # The runner removes the stage of a publication with remove_tree, and the finalize pipeline the folders of
         # a run. Windows refuses to remove a file that another process holds open without delete sharing, as
         # Python's open does. The removal then waits for the handle, as the removal of one file does (remove_file).
         with tempfile.TemporaryDirectory() as temp:
@@ -896,7 +896,7 @@ class BrokerRelaunchTests(BrokerFixture):
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline and support.alive(first["process"]):
             time.sleep(0.02)
-        # Within ten seconds of the last launch no relaunch is made (runner.ensure_broker). The moment of that
+        # Within ten seconds of the last launch no relaunch is made (Runner.ensure_broker). The moment of that
         # launch is set here, so that a machine slow enough to spend those seconds above changes nothing, and the
         # launch itself is watched, because a relaunched broker writes its receipt only seconds later.
         engine.broker_attempt = time.monotonic()

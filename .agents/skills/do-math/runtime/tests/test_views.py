@@ -68,12 +68,16 @@ class ViewTests(ScenarioCase):
         self.assertEqual(self.rewritten(before), ['board.md'])
         self.assertIn('not process liveness', self.view('board.md'))
         self.assertIn('- p1 · producer: s1 · attempt · producing · elements: (choosing)', self.view('board.md'))
-        # The frontier counts the sessions that hold each element, so it follows a change of what is held.
-        section = {'id': 's1-1', 'element': 'Small.colA', 'session': 's1', 'whole': True, 'statement': None, 'new': None}
+        # The frontier counts the pipelines that hold each element, so it follows a change of what is held. A row
+        # of the board is one pipeline and counts once, here with a section of its producer and one of its peer.
+        section = {'id': 's1-1', 'element': 'Small.colA', 'session': 's1', 'whole': False,
+                   'statement': 'The first of the two cases.', 'new': None}
+        further = {**section, 'id': 's2-1', 'session': 's2', 'statement': 'The second of the two cases.'}
+        held = {**row, 'stage': 'peer', 'elements': ['Small.colA'], 'sections': [section, further]}
         before = self.stamps()
-        knowledge.render(self.instance, model, [{**row, 'elements': ['Small.colA'], 'sections': [section]}])
+        knowledge.render(self.instance, model, [held])
         self.assertEqual(self.rewritten(before), ['frontier.md', 'board.md'])
-        self.assertIn('  - `Small.colA` — Col — correct, held back: The two cases can be merged into one. · held by 1 session\n',
+        self.assertIn('  - `Small.colA` — Col — correct, held back: The two cases can be merged into one. · held by 1 pipeline\n',
                       self.view('frontier.md'))
 
     def test_unreadable_existing_view_is_not_treated_as_missing(self):
@@ -153,9 +157,9 @@ class ViewTests(ScenarioCase):
         self.assertTrue(take(c, 'Small.monoB')['registered'])
         knowledge.render(self.instance, runner.model, board(self.instance))
         lines = self.view('frontier.md').splitlines()
-        self.assertIn('  - `Small.colA` — Col — correct, held back: The two cases can be merged into one. · held by 2 sessions', lines)
-        self.assertIn('    - `Small.colA` — Col — shown above · held by 2 sessions', lines)
-        self.assertIn('  - `Small.monoB` — Mono — no proof · 1 approach tried · held by 1 session', lines)
+        self.assertIn('  - `Small.colA` — Col — correct, held back: The two cases can be merged into one. · held by 2 pipelines', lines)
+        self.assertIn('    - `Small.colA` — Col — shown above · held by 2 pipelines', lines)
+        self.assertIn('  - `Small.monoB` — Mono — no proof · 1 approach tried · held by 1 pipeline', lines)
         self.assertIn('    - `Small.leafH` — The first odd number is one. — no proof', lines)
 
     def test_the_frontier_view_names_concerns_with_the_review_that_examines_them(self):
@@ -321,7 +325,7 @@ class CanonToolTests(ScenarioCase):
         lines = text.splitlines()
         self.assertEqual(lines[0], 'Root: Small.root · state: unresolved · revision 2')
         expected = FRONTIER.splitlines()
-        expected[8] += ' · held by 1 session'
+        expected[8] += ' · held by 1 pipeline'
         self.assertEqual(lines[2:12], expected)
         count = ('Elements of this view that are work that remains: 7. Each has one of the standings "no proof", '
                  '"proof not confirmed", "correct, held back", or a proof that names a statement refuted since.')
@@ -419,8 +423,10 @@ class CanonToolTests(ScenarioCase):
         for name in names:
             with self.subTest(name=name):
                 # The acceptance given with the confirmation is not in force, so the line says nothing of it,
-                # and it names the review that withdrew the confirmation, not the change.
-                self.assertEqual(verdict(name), f'verdict       for statement {statement[name]}: not_confirmed (v1)')
+                # and it names the review that withdrew the confirmation and, after it, the change that
+                # brought the proof.
+                self.assertEqual(verdict(name), f'verdict       for statement {statement[name]}: not_confirmed '
+                                                f'(v1; the proof came with {first})')
                 self.assertIn('              ' + reason, self.tool('view', name).splitlines())
         # The frontier carries the reason whole on the line of the proof, however long it is: an attempt chooses
         # its work from that view, and what it needs can stand anywhere in the reason.
@@ -429,10 +435,10 @@ class CanonToolTests(ScenarioCase):
         # held proof shows again where it can be improved, in its view and on the frontier.
         self.event('v2', 'review', comprehensive([finding('The additions are carried out after all.', status='cleared',
                                                           validates=list(names))]))
-        self.assertEqual(verdict('Small.stepE'),
-                         f"verdict       for statement {statement['Small.stepE']}: confirmed, accepted (v2)")
-        self.assertEqual(verdict('Small.colA'),
-                         f"verdict       for statement {statement['Small.colA']}: confirmed, not accepted (v2)")
+        self.assertEqual(verdict('Small.stepE'), f"verdict       for statement {statement['Small.stepE']}: "
+                                                 f"confirmed, accepted (v2; the proof came with {first})")
+        self.assertEqual(verdict('Small.colA'), f"verdict       for statement {statement['Small.colA']}: "
+                                                f"confirmed, not accepted (v2; the proof came with {first})")
         self.assertIn('              Argument checked.', self.tool('view', 'Small.stepE').splitlines())
         self.assertIn('              ' + HELD_REASON, self.tool('view', 'Small.colA').splitlines())
         self.assertIn('  - `Small.colA` — Col — correct, held back: ' + HELD_REASON, self.tool('frontier').splitlines())
@@ -471,6 +477,11 @@ class CanonToolTests(ScenarioCase):
         # A definition has no proof and none of the four states.
         self.assertFalse([line for line in lines if line.startswith(('proof ', 'rests on', 'settled', 'verdict'))])
         self.assertIn('stated with   11 statements mention it (list --about Small.oddSum)', lines)
+
+    def test_view_counts_the_one_statement_that_mentions_an_element_in_the_singular(self):
+        # In the instance as `init` created it one statement mentions the definition: the root.
+        self.assertIn('stated with   1 statement mentions it (list --about Small.oddSum)',
+                      self.tool('view', 'Small.oddSum').splitlines())
 
     def test_lean_text_is_not_cut_from_a_file_that_is_ahead_of_the_index(self):
         # The runner puts the modules of a publication into the canon before its index (Runner.install_canon). A
@@ -540,9 +551,6 @@ class CanonToolTests(ScenarioCase):
         self.assertIn(f'## Review\n\nChange {first} (revision 1): Closed what it took on.\n', approaches)
         self.assertIn('### Approach induction', self.tool('view', 'Small.monoB', '--full'))
         self.assertEqual(self.tool('view', 'Small.colA', '--part', 'approaches'), 'No approaches recorded.\n')
-        # A statement without an approach has no entry to name, and its view names no option for one.
-        self.assertIn('record parts  statement, proof (read one with --part, all with --full; --part source prints the '
-                      'Lean text)', self.tool('view', 'Small.colA').splitlines())
         # One entry is printed by its key: the file whole, as the part prints it, and nothing of another entry. A
         # search names an approach by its statement and its key, and this is the command that shows the entry.
         folder = Canon(self.instance).approaches / 'Small/monoB'
@@ -795,19 +803,19 @@ class CanonToolTests(ScenarioCase):
         self.assertEqual(json.loads(self.tool('list', '--uses', 'Small.absent', code=1)), {'error': 'no such element: Small.absent'})
         self.assertEqual(json.loads(self.tool('question', 'absent', code=1)), {'error': 'no such question: absent'})
 
-    def test_an_argument_in_the_place_of_the_session_directory_is_named_in_the_error(self):
-        # The element given first and the session directory after it, as sessions have called the command.
+    def test_an_argument_in_the_place_of_the_session_folder_is_named_in_the_error(self):
+        # The element given first and the session folder after it, as sessions have called the command.
         returned, text = self.command_line('view', 'Small.root', self.reader())
         error = json.loads(text)['error']
         self.assertEqual(returned, 1, error)
-        self.assertEqual(error, 'Small.root is not a session directory: it holds no input.json. The session directory comes '
+        self.assertEqual(error, 'Small.root is not a session folder: it holds no input.json. The session folder comes '
                                 'directly after the name of the command, and the arguments of the command follow it')
 
     def listed(self, *arguments):
         """The names a list command returned, after checking the count it printed."""
         lines = self.tool('list', *arguments).splitlines()
         names = [line.split(' · ')[0] for line in lines[:-1]]
-        self.assertEqual(lines[-1], f'{len(names)} elements.')
+        self.assertEqual(lines[-1], f"{len(names)} element{'' if len(names) == 1 else 's'}.")
         return [name.removeprefix('Small.') for name in names]
 
     def test_list_returns_everything_its_rule_selects_with_the_count(self):
@@ -828,6 +836,7 @@ class CanonToolTests(ScenarioCase):
         self.assertEqual(self.listed('--module', 'Small.Way'), [])
         # Use, one step or all the way, in both directions.
         self.assertEqual(self.listed('--uses', 'Small.root'), ['colA', 'stepE', 'unitG'])
+        self.assertEqual(self.listed('--uses', 'Small.colA'), ['leafH'])  # one element: the count is in the singular
         self.assertEqual(self.listed('--uses', 'Small.root', '--deep'), ['colA', 'stepE', 'unitG', 'leafH', 'monoB'])
         self.assertEqual(self.listed('--used-by', 'Small.leafH'), ['colA', 'monoBAlt'])
         self.assertEqual(self.listed('--used-by', 'Small.leafH', '--deep'), ['colA', 'monoBAlt', 'root', 'rootAlt'])

@@ -28,8 +28,8 @@ Sessions.session says what follows when a safeguard of the AI system stopped a s
 <out>/not-done.json keeps the checks that were not made for that reason.
 
 A repair may rewrite, and a rewriting can lose a step of a proof, so the text that a repair leaves
-is read. After every reading but the last of its stage, the next reading does that. The repair
-after the last reading is followed by no reading of the whole manuscript, so it is made narrowly,
+is read. After every reading but the last of its stage, the next reading does that. No reading
+is made for what the repair after the last reading leaves, so that repair is made narrowly,
 and a session reads what it changed. Paper.narrow_run gives the steps of such a repair (repair,
 settle, read, undo), what holds of the manuscript when they are done, and why a finding can stay
 open after them.
@@ -41,7 +41,10 @@ planning session's account of how the chosen papers are written), parts/ (the ab
 sections as they stand), state.json, sessions/ and typeset/, narrow/ while a narrow repair is under
 way (the parts as they were read, and the texts that are put back), and resolve/ while the stage
 `resolve` is under way (the plan and the parts that its session returned, and under before/ those
-that the manuscript had until then). --typeset-only does not use the collection.
+that the manuscript had until then). A run that is given a title page keeps a copy of it as
+title-page.json, and a run from a draft keeps a copy of the draft as draft.json. With --draft,
+<out> receives draft.json and no paper, and the sketches and the verdicts on them are kept in
+sketch/. --typeset-only does not use the collection.
 
 --draft makes the draft of a paper and no paper (Paper.draft). --from-draft <folder> writes the
 paper from a draft (read_draft, extract, carried_plan, Paper.plan_from_draft).
@@ -61,8 +64,12 @@ Paper.act). --parallel bounds the sessions that run side by side (Sessions.side_
 
 --tex takes the rest of the command line, so it comes last. The name of tectonic, latexmk or pdflatex
 by itself is run in the way that program needs. Any other command, also one of the three with options
-of its own, is run once in the folder of the manuscript with `paper.tex` appended; it has to leave
-paper.pdf with the references and the bibliography resolved, which the script does not check. Without
+of its own, is run once in the folder where the manuscript is typeset (typeset/ in <out>) with
+`paper.tex` appended; it has to leave there paper.pdf, with the references and the bibliography
+resolved, and TeX's log as paper.log. The script checks that paper.pdf is there, and a missing one
+is a failure of the typesetting (typeset); that the references are resolved it does not check. It
+reads the lines that are too wide from paper.log (wide_lines, tight_displays), so a command that
+leaves no log has none of them found. Without
 --tex the first of the three found on PATH is used. When there is none, everything except the
 typesetting is done and the command says so; --typeset-only later typesets the manuscript that <out>
 already holds.
@@ -70,10 +77,12 @@ already holds.
 Exit codes: 0 the paper is complete, or with --draft the draft is; 1 refused or failed; 2 produced
 with findings left open (the last `end` event of log.json names them under "open"): a numbered
 statement that differs from its element or whose present text was not compared, a sentence of
-running text that no element covers, a line wider than the text block, a machine check or a
-typesetting that failed; 3 the manuscript is complete and no TeX command was available. What the
-readings found and the stage `resolve` closed with a reason, the text being left as it was, is
-under "kept" in that event and does not make the exit code 2.
+running text, or a formula of a proof to which text outside that proof refers, that no element
+covers, a sentence about a cited work that no quotation supports, a line wider than the text
+block or a displayed formula without the room it needs, a machine check or a typesetting that
+failed; 3 the manuscript is complete and no TeX command was available. What the readings found
+and the stage `resolve` closed with a reason, the text being left as it was, is under "kept" in
+that event and does not make the exit code 2.
 """
 import argparse
 from contextlib import contextmanager, nullcontext
@@ -189,6 +198,7 @@ SECTION_ID = re.compile(r'[a-z][a-z0-9-]*')
 from package import MSC as MSC_CODE  # a code of the MSC 2020, such as 05A15; the pipeline holds its selection to the same form
 from package import said as shortened  # a text on one line, cut at a word where it is longer than the length given
 from package import TEX_LETTERS, TEX_MARKS  # TeX's commands for letters and for accents, which package.plain reads back
+from package import counted  # a count with its noun in the number the count asks for: 1 finding, 3 findings
 LABEL_FORM = re.compile(r'[a-z]+:[a-z0-9-]+')
 OVERFULL = re.compile(r'Overfull \\hbox \(([0-9.]+)pt too wide\) '
                       r'(?:detected at line (\d+)|in (?:paragraph|alignment) at lines (\d+)--(\d+))')
@@ -272,7 +282,7 @@ def collection_state():
     if len(set(keys)) != len(keys):
         raise Stop(f'{path}: two papers have the same key')
     if len(keys) < CHOSEN_PAPERS + LIKENESS_PAPERS:
-        raise Stop(f'{path} lists {len(keys)} papers; the plan chooses {CHOSEN_PAPERS} and each reading beside real '
+        raise Stop(f"{path} lists {counted(len(keys), 'paper')}; the plan chooses {CHOSEN_PAPERS} and each reading beside real "
                    f'papers needs {LIKENESS_PAPERS} others, so the collection has at least '
                    f'{CHOSEN_PAPERS + LIKENESS_PAPERS}')
     wrong = [entry['key'] for entry in manifest
@@ -859,7 +869,7 @@ def choice_problems(plan, keys):
     if repeated:
         problems.append('"exemplars" names a paper more than once: ' + ', '.join(repeated))
     if len(chosen) != CHOSEN_PAPERS:
-        problems.append(f'"exemplars" names {len(chosen)} papers; it names exactly {CHOSEN_PAPERS} different ones')
+        problems.append(f'"exemplars" names {counted(len(chosen), "paper")}; it names exactly {CHOSEN_PAPERS} different ones')
     return problems
 
 
@@ -1130,7 +1140,7 @@ class Layout:
             self.spread(full, sid, lambda name: self.treatment(name) == 'absorbed' and self.elements[name]['kind'] == 'statement')
             if number == 0:
                 # The introduction outlines the proof from the explanations of the main result and of what its
-                # proof names directly (method, section "The parts of the paper").
+                # proof names directly (method, section "The components of the paper").
                 self.drawn = set(self.elements[self.main]['uses']) - full
                 full |= self.drawn
             cited = {used for name in full for used in self.named(name, sid)} - full
@@ -1417,7 +1427,8 @@ def render_brief(materials, plan, section, layout=None, draft=None):
     full of the section's own elements, in dependence order; and, by their statements, the elements of
     other sections that those name, each with the place where the paper has it and the notation under
     which the paper knows it. With `draft`, the draft that the paper is written from, it also holds
-    the statements and the formulas of the section as they were drafted (drafted_lines)."""
+    the statements and the formulas of the section as they were drafted (drafted_lines) and the
+    results of the section that a cited general theorem contains (instance_lines)."""
     layout = layout or Layout(materials, plan)
     sid, elements = section['id'], layout.elements
     full, cited = layout.full[sid], layout.cited[sid]
@@ -1924,7 +1935,7 @@ def machine_findings(materials, plan, parts, instances=()):
                 'mathematical name' + where)
         words = sorted({m[0] for m in LEAN_WORDS.finditer(plain)})
         if words:
-            bad(name, f'{name}: the paper does not mention Lean, and this part has the words ' + ', '.join(words) + where)
+            bad(name, f'{name}: the paper does not mention Lean, and this text has the words ' + ', '.join(words) + where)
     return found_problems
 
 
@@ -2279,8 +2290,8 @@ ELEMENTS_WHOLE = ('`plan.json` says which element each numbered statement states
                   'giving the specialisation, the proof keeps that form (method, section "Results from the '
                   'literature"), and the longer proof in the record is not written into the paper.')
 
-STUDY_FILE = '''- `study.md` is the planning session's account of how the papers it chose for this paper are written, part \
-by part, made so that sessions which do not see each other write from one reading of the same papers.'''
+STUDY_FILE = '''- `study.md` is the planning session's account of how the papers it chose for this paper are written, \
+component by component, made so that sessions which do not see each other write from one reading of the same papers.'''
 
 WRITE_PROMPT = CONTEXT + '''
 
@@ -2486,19 +2497,19 @@ Rewrite the parts so that at each of these places the manuscript does what the p
 the manner and the flow that the passages show, and as the papers in `exemplars/` write. ''' + LIKE_KEPT}
 
 # What a narrow repair is told in the place of the second half, the same for a section and for the whole. It is the
-# last repair that its findings receive: no reading of the whole manuscript follows it, only a reading of the passages
-# it changed, so it changes the passages that its findings name and nothing else.
+# last repair that its findings receive: no reading of the whole manuscript is made for what it leaves, only a reading
+# of the passages it changed, so it changes the passages that its findings name and nothing else.
 NARROW_READ_BY = {None: 'The session that reported the findings has read every passage of the manuscript as it stands.',
                   'coverage': 'Every passage of the manuscript as it stands has been read by a session that read the '
                               'manuscript from beginning to end, or is a change that a session read where it stands.'}
-NARROW_TEXT = '''After this repair no session reads the whole manuscript again. {read_by} After the repair another \
+NARROW_TEXT = '''No session reads the whole manuscript again to check this repair. {read_by} After the repair another \
 session reads the passages that the repair \
 changed, and those only. For each of them it has the text before and the text after. It reads the new text where it \
 stands in the manuscript and judges whether the change is sound: whether every step of an argument is still there, \
 whether every statement still says what it said, and whether the notation and the references still agree with the rest \
 of the manuscript. A change that it finds unsound is undone by the script, together with the other changes that were \
 made for the same finding, and the finding is then reported as open. A change that it finds sound stays in the paper, and \
-nobody reads that passage again. A finding for which you keep the text is reported as open as well, with your note.
+no other session judges whether it is sound. A finding for which you keep the text is reported as open as well, with your note.
 
 So this repair is narrow. For each finding change the passage that the finding names, and change it only as far as the \
 finding requires. What a finding requires can lie beside the passage it names, as when a term has to be defined before \
@@ -2530,7 +2541,7 @@ NARROW_TITLE = ''' The title of the paper stands in the plan, which a repair kee
 the text and say so.'''
 NARROW_SECTION_KINDS = {
     'reading': READ_SECTION.format(compared='') + '\n\n' + READ_DECIDE + READ_ELSEWHERE + NARROW_READ + '\n\n' + NARROW,
-    'comparison': COMPARED_SECTION + '\n\n' + NARROW,
+    'comparison': COMPARED_SECTION + '\n\n' + NARROW_COVERED,  # like 'coverage': its findings come from no reading of the whole manuscript
     'likeness': LIKE_SECTION + '\n\n' + NARROW_LIKE + LIKE_KEPT + '\n\n' + NARROW,
     'coverage': COVERED_FINDINGS + '\n\n' + COVERED_DECIDE + '\n\n' + NARROW_COVERED}
 NARROW_WHOLE_KINDS = {
@@ -2557,8 +2568,9 @@ to be read: what the reader has met before this section, and how the other secti
 {kind}
 
 Write the complete new text of {what} as {outputs}, with the file name it has in `parts/`; leave a part out when it \
-stays as it is.{response} As when the section was written, it refers to other sections only by `Section~\\ref{{sec:<id>}}` \
-and by their numbered statements, and the labels it creates begin with `eq:{id}-` or `subsec:{id}-`. The script then \
+stays as it is.{response} As when the section was written, it refers to other sections only by `Section~\\ref{{sec:<id>}}`, \
+by their numbered statements and, for a formula that the brief lists under "Displayed formulas that several sections \
+use", by the label the brief gives it, and the labels it creates begin with `eq:{id}-` or `subsec:{id}-`. The script then \
 assembles the manuscript again and repeats its checks. Use no source other than the files in this folder.
 '''
 SECTION_PAPERS_FILES = '\n' + STUDY_FILE + '''
@@ -2703,8 +2715,8 @@ reading found went to repair sessions, which then changed some passages. Nobody 
 session reads each changed passage where it now stands and says whether the change may stay.
 
 Your report decides that. The script undoes a change that you report as unsound, so that the passage reads again as it \
-did when it was read. A change that you report as sound becomes part of the paper, and no one reads that passage again \
-before the paper is handed over. So a change that is passed without having been read in its place lets an unread passage \
+did when it was read. A change that you report as sound becomes part of the paper, and no other session judges whether \
+it is sound. So a change that is passed without having been read in its place lets a passage that nobody has judged \
 into the paper, and a sound change that is faulted for its wording throws away a repair.
 
 The reader for whom the paper is written:
@@ -3330,6 +3342,13 @@ def part_lines(text):
     return text.strip('\n').split('\n')
 
 
+def part_spans(spans, names=None):
+    """The sentence that tells a session which lines of paper.tex are which file of `parts/`: for the parts among
+    `names`, or without it for every part."""
+    return 'Its ' + '; '.join(f'lines {a} to {b} are `parts/{name}.tex`' for name, a, b in spans
+                              if names is None or name in names) + '.'
+
+
 def written_parts(folder, names):
     """The texts of the parts among `names` that `folder` holds as <name>.tex, by name; an empty file is no part."""
     texts = {name: read_file(folder / (name + '.tex')) for name in names if (folder / (name + '.tex')).is_file()}
@@ -3380,7 +3399,7 @@ def chosen_numbers(text, count):
                        f'nothing for all of them; it was given "{text}". The instance comes before the options')
         first, last = int(match[1]), int(match[2] or match[1])
         if not 1 <= first <= last <= count:
-            raise Stop(f'--open-findings {text}: the run has {count} open findings, numbered from 1 to {count}')
+            raise Stop(f'--open-findings {text}: the run has {counted(count, "open finding")}, numbered from 1 to {count}')
         numbers.update(range(first, last + 1))
     return sorted(numbers)
 
@@ -3419,8 +3438,9 @@ def read_draft(folder):
     # (Paper.cover_section). Each is optional, and each has a fixed form.
     for key, fields in (('instances', ('element', 'key', 'where', 'states', 'specialisation')),
                         ('attributions', ('key', 'declaration', 'sentence', 'place', 'quote'))):
-        if not all(isinstance(entry, dict) and all(is_text(entry.get(field)) for field in fields)
-                   for entry in draft.get(key) or []) or not isinstance(draft.get(key) or [], list):
+        if not isinstance(draft.get(key) or [], list) or not all(
+                isinstance(entry, dict) and all(is_text(entry.get(field)) for field in fields)
+                for entry in draft.get(key) or []):
             raise Stop(f'the draft in {folder}: "{key}" in draft.json, when it is there, is an array of objects, each with '
                        + ', '.join(f'"{field}"' for field in fields) + ' as texts that are not empty')
     return plan, study, draft
@@ -3628,7 +3648,8 @@ class Paper(Sessions):
         return list(section.get('exemplars') or []) if self.collection is not None else []
 
     def planning_kit(self):
-        """The files of the session that plans: the digest, the record of every element, and the whole collection."""
+        """The files of the session that plans: the method, the writing preferences, the digest, the record of
+        every element, and the whole collection with its list."""
         return {'paper-method.md': method_before_checks(), 'user-writing-preferences.md': read_file(PREFERENCES),
                 'materials-digest.md': render_digest(self.materials),
                 **{name: text for name, text in self.records().items() if name.startswith('elements/')},
@@ -3636,8 +3657,9 @@ class Paper(Sessions):
                 **{f'exemplars/{key}.tex': text for key, text in self.papers.items()}}
 
     def kit(self, section):
-        """The files of a session that writes or repairs one section: its brief, the records, the account of the
-        chosen papers and the papers the plan names for the section."""
+        """The files of a session that writes or repairs one section: the method, the writing preferences, its
+        brief, the plan and the records, and, when there is a collection, the account of the chosen papers with
+        the papers the plan names for the section."""
         files = {'paper-method.md': method_before_checks(), 'user-writing-preferences.md': read_file(PREFERENCES),
                  'brief.md': render_brief(self.materials, self.plan, section, self.layout, self.sketched),
                  'plan.json': self.plan_text(), **self.records()}
@@ -3891,9 +3913,11 @@ class Paper(Sessions):
         For each section a session sketches the statements, the formulas that are used as results and
         the gaps, the sections side by side. Sessions then compare what was sketched with the elements.
         A statement or a formula that differs from its element is a gap the sketch declared, which
-        stays, or a slip, which is replaced by the text the comparison gives. A gap that the
-        comparison finds to be none is dropped. Every sketch and every list of verdicts is kept in
-        <out>/sketch when it is accepted, so a run that was stopped does not make it again."""
+        stays, or a slip, which is replaced by the text the comparison gives. One slip is not replaced:
+        a text that states only some of the parts of its element stays, as a gap that a declaration of
+        those parts closes (PARTIAL). A gap that the comparison finds to be none is dropped. Every
+        sketch and every list of verdicts is kept in <out>/sketch when it is accepted, so a run that
+        was stopped does not make it again."""
         sections = self.plan['sections']
         (self.out / 'sketch').mkdir(exist_ok=True)
         sketches = self.side_by_side([lambda section=section: self.sketch_section(section) for section in sections])
@@ -3956,8 +3980,8 @@ class Paper(Sessions):
                    f'study.md); the log is {self.out / "log.json"}.')
         for line in not_done_lines(self.undone):
             depmap.say(line)
-        print(f"{len(draft['statements'])} statements and {len(draft['formulas'])} formulas were drafted; "
-              f"{len(draft['gaps'])} gaps and {len(draft['citations'])} results to cite are listed.")
+        print(f"{counted(len(draft['statements']), 'statement')} and {counted(len(draft['formulas']), 'formula')} were drafted; "
+              f"{counted(len(draft['gaps']), 'gap')} and {counted(len(draft['citations']), 'result')} to cite are listed.")
         return 0
 
     def written(self, section):
@@ -4234,14 +4258,14 @@ class Paper(Sessions):
             # A finding about a cited work is answered from what the work says, which the draft carries.
             given['attributions.json'] = json.dumps((self.sketched or {}).get('attributions') or [],
                                                     ensure_ascii=False, indent=2) + '\n'
-        lines = '; '.join(f'lines {a} to {b} are `parts/{name}.tex`' for name, a, b in spans if name in names)
+        lines = part_spans(spans, names)
         told = ((NARROW_WHOLE_KINDS if section is None else NARROW_SECTION_KINDS)[kind]
                 + (NARROW_AGAIN if any('open_because' in item for item in items) else '')) if narrow \
             else (WHOLE_KINDS if section is None else SECTION_KINDS)[kind]
         if section is None:
             files, papers = self.whole_kit()
             files.update(given)
-            prompt = REPAIR_PROMPT.format(kind=told, response=told_response if answers else '', spans='Its ' + lines + '.',
+            prompt = REPAIR_PROMPT.format(kind=told, response=told_response if answers else '', spans=lines,
                                           papers=papers, **self.research_note())
         else:
             papers = self.section_papers(section)
@@ -4249,7 +4273,7 @@ class Paper(Sessions):
             prompt = SECTION_REPAIR_PROMPT.format(
                 id=section['id'], title=section['title'], kind=told, response=told_response if answers else '',
                 also=' As the first section it is the introduction, and this session repairs the abstract with it.' if first else '',
-                spans='Its ' + lines + '.', held=' and '.join(f'`parts/{name}.tex`' for name in names),
+                spans=lines, held=' and '.join(f'`parts/{name}.tex`' for name in names),
                 what='each part you change' if first else 'the part',
                 outputs=' and '.join(f'`output/{name}.tex`' for name in names),
                 papers=SECTION_PAPERS_FILES.format(count=len(papers), papers=' and '.join(
@@ -4718,16 +4742,12 @@ class Paper(Sessions):
                     problems.append(TITLE_KEPT)
                 if problems:
                     raise Unusable(['output/plan.json: ' + problem for problem in problems])
-            parts = {}
-            for name in ['abstract'] + [section['id'] for section in plan['sections']]:
-                path = output / (name + '.tex')
-                if path.is_file() and read_file(path).strip():
-                    parts[name] = read_file(path)
-                elif name in self.parts:
-                    parts[name] = self.parts[name]
-                else:
-                    problems.append(f'output/plan.json has the section `{name}`, and its part output/{name}.tex was not '
-                                    'written')
+            names = ['abstract'] + [section['id'] for section in plan['sections']]
+            written = written_parts(output, names)
+            parts = {name: written.get(name, self.parts.get(name)) for name in names
+                     if name in written or name in self.parts}
+            problems += [f'output/plan.json has the section `{name}`, and its part output/{name}.tex was not written'
+                         for name in names if name not in parts]
             if problems:
                 raise Unusable(problems)
             if plan == self.plan and parts == self.parts and any(r['action'] == 'revised' for r in response):
@@ -4743,7 +4763,7 @@ class Paper(Sessions):
                                                   ensure_ascii=False, indent=2) + '\n',
                       **{f'parts/{name}.tex': text for name, text in self.parts.items()}})
         prompt = RESOLVE_PROMPT.format(
-            spans='Its ' + '; '.join(f'lines {a} to {b} are `parts/{name}.tex`' for name, a, b in spans) + '.',
+            spans=part_spans(spans),
             papers=papers, titles=RESOLVE_TITLES[self.keep_title], title_kept=RESOLVE_TITLE_KEPT if self.keep_title else '',
             plan_keys=PLAN_KEYS + PLAN_ACCEPTS + main_note(self.materials), **self.research_note())
         return self.session('resolve', prompt, files, read, self.writer)
@@ -4814,9 +4834,10 @@ class Paper(Sessions):
         found = {section['id']: [] for section in sections}
         found.update({section['id']: result for section, result in zip(covered, results)})
         found = {sid: findings for sid, findings in found.items() if findings is not None}
-        self.event('coverage', round=1 + sum(event['event'] == 'coverage' for event in self.log),
-                   sections=[section['id'] for section in covered],
-                   uncovered=[finding for findings in found.values() for finding in findings])
+        if covered:  # where no section has running text nothing was compared, and the log receives no event
+            self.event('coverage', round=1 + sum(event['event'] == 'coverage' for event in self.log),
+                       sections=[section['id'] for section in covered],
+                       uncovered=[finding for findings in found.values() for finding in findings])
         return found
 
     def cover_section(self, section, entries, tex, spans):
@@ -4914,8 +4935,9 @@ class Paper(Sessions):
         abstract with the first section. What is reported is entered in `closed` and stays in the
         paper: no repair follows, as none follows for a numbered statement that such a repair changed.
         The log says which sections are due: those of the parts that a `repair` event names after
-        the first `closing` event, unless a later `coverage` event names the section. A run that had
-        no closing pass launches nothing here."""
+        the first `closing` event, unless a later `coverage` event names the section. No event names
+        a section without running text, so such a section stays due, and each later call finds again
+        that it has nothing to compare. A run that had no closing pass launches nothing here."""
         begun = next((number for number, event in enumerate(self.log) if event['event'] == 'closing'), len(self.log))
         home = part_homes(self.plan)
         due = set()
@@ -5388,7 +5410,7 @@ class Paper(Sessions):
         listed = self.listed()
         for item in self.open:
             say('')
-            say(f"{item['check']}: {len(item['problems'])} open after {item['after_repairs']} repairs. Acting on one: "
+            say(f"{item['check']}: {len(item['problems'])} open after {counted(item['after_repairs'], 'repair')}. Acting on one: "
                 f"{does.get(item['check'], 'nothing')}.")
             for number, check, _, problem in listed:
                 if check != item['check']:
@@ -5479,11 +5501,13 @@ class Paper(Sessions):
 
         What was done is in `closed`, which the last `end` event of the log carries: for each passage
         that was removed its text and the element that came nearest, for each statement that was
-        restated its text before and after, the difference, and the verdict after, and for each
-        passage that the last comparison of the running text reported what that comparison says of
-        it. A statement is restated once in a run. The open list is then empty, unless the manuscript
-        is left failing its machine checks or its typesetting, or holds findings of the readings,
-        which only a run made before the stage `resolve` existed leaves open."""
+        restated its text before and after, the difference, and the verdict after, and of the step
+        `last` each statement that was found to differ with the difference, each line that is still
+        too wide as the typesetting reports it, and each passage that the comparison of the running
+        text reported with what that comparison says of it. A statement is restated once in a run.
+        The open list is then empty, unless the manuscript is left failing its machine checks or its
+        typesetting, or holds findings of the readings, which only a run made before the stage
+        `resolve` existed leaves open."""
         tex, spans, rows = self.assemble()
         fresh = [row for row in rows if row['comparison']['verdict'] == 'not compared']
         if fresh:
@@ -5584,8 +5608,7 @@ class Paper(Sessions):
                  'records.md': render_records(self.materials, {row['element'] for row in rows}, self.layout),
                  **{name: content for name, content in self.records().items() if name.startswith('elements')},
                  **{f'parts/{name}.tex': content for name, content in self.parts.items()}}
-        lines = '; '.join(f'lines {a} to {b} are `parts/{name}.tex`' for name, a, b in spans)
-        changed = self.session('restate', RESTATE_PROMPT.format(spans='Its ' + lines + '.'), files, read, self.writer,
+        changed = self.session('restate', RESTATE_PROMPT.format(spans=part_spans(spans)), files, read, self.writer,
                                attempts=CLOSING_ATTEMPTS)
         with self.lock:
             # Recorded before the parts are replaced, so that a pass stopped after this still says which statements
@@ -5654,8 +5677,7 @@ class Paper(Sessions):
                         for number, problem in enumerate(present, 1)]
             files = {'paper.tex': tex, 'removals.json': json.dumps(removals, ensure_ascii=False, indent=2) + '\n',
                      **{f'parts/{name}.tex': content for name, content in self.parts.items()}}
-            lines = '; '.join(f'lines {a} to {b} are `parts/{name}.tex`' for name, a, b in spans)
-            changed = self.session('remove', REMOVE_PROMPT.format(spans='Its ' + lines + '.'), files, read, self.writer,
+            changed = self.session('remove', REMOVE_PROMPT.format(spans=part_spans(spans)), files, read, self.writer,
                                    attempts=CLOSING_ATTEMPTS)
             self.keep(changed)
         self.event('removed', passages=[problem['quote'] for problem in problems], changed=sorted(changed))
@@ -5719,8 +5741,10 @@ class Paper(Sessions):
                 self.narrow, self.kept, self.resolving = state.get('narrow'), state.get('kept', []), state.get('resolve')
                 self.closed, self.placed = state.get('closed', []), state.get('placed')
 
-    def preview(self, lines):
-        """What the run would do next and what its sessions would be given, without launching one or writing a file."""
+    def preview(self, lines, draft=False):
+        """What the run would do next and what its sessions would be given, without launching one or writing a file.
+
+        With `draft` the run makes the draft of a paper (draft): its sections are sketched, and none is written."""
         say = lines.append
         if self.plan is None:
             files = self.planning_kit()
@@ -5735,39 +5759,57 @@ class Paper(Sessions):
                     (f"elements/, {sum(map(under('elements/'), files))} records, which it opens as a decision needs them",
                      under('elements/'))):
                 say(f'  {size(files, wanted):9d}  {words}')
-            say('The sections are written after the plan, and their briefs are made from it.')
+            say(f"The sections are {'sketched' if draft else 'written'} after the plan, and their briefs are made from it.")
         else:
             sections = self.plan['sections']
-            todo = [section['id'] for section in sections if not self.written(section)]
-            say(f"The plan is there and passes the check: {len(sections)} sections, {len(self.plan['statements'])} numbered "
-                f"statements, {len(self.plan['notation'])} entries of notation.")
-            say('Parts that are written: ' + (', '.join(name for name in self.parts) or 'none') + '.')
-            if todo:
-                say('Sections that are still to be written, ' + ('the introduction first and the others '
-                                                                 if todo[0] == sections[0]['id'] and len(todo) > 1 else '')
-                    + f'up to {self.parallel} at a time: ' + ', '.join(todo) + '.')
-            elif self.narrow is not None:
-                step = 'compare' if self.narrow['step'] == 'done' else self.narrow['step']
-                say(f"Every section is written. The run was stopped in the last repair of {len(self.narrow['findings'])} "
-                    f'findings, at the step "{step}" of repair, settle, read, undo'
-                    + (' and compare; it would be continued there, and then end.' if self.narrow.get('pass')
-                       else '; it would be continued there, and the stages after it would run.'))
-            elif self.resolving is not None:
-                step = self.resolving['step']
-                say('Every section is written. The run was stopped in the stage `resolve` after its session had left '
-                    f'its output, at the step "{step}" of place, settle, read, undo; it would be continued there '
-                    'without that session being launched again, and the stages after it would run.')
+            say(f"The plan is there and passes the check: {counted(len(sections), 'section')}, "
+                f"{counted(len(self.plan['statements']), 'numbered statement')}, "
+                f"{counted(len(self.plan['notation']), 'entry', 'entries')} of notation.")
+            if draft:
+                # A draft has no parts. Its sections are sketched side by side, and a sketch that was accepted is kept
+                # in <out>/sketch (sketch_section), so the sessions that are left are those of the other sections.
+                todo = [section['id'] for section in sections
+                        if not (self.out / 'sketch' / (section['id'] + '.json')).is_file()]
+                if not todo:
+                    say('Every section is sketched. The sketches that have not been compared with their elements would '
+                        'be compared, and the run would end with draft.json.')
+                    return lines
+                say(f'Sections that are still to be sketched, up to {self.parallel} at a time: ' + ', '.join(todo) + '.')
             else:
-                done = [name for name, _ in STAGES if name in self.done]
-                say('Every section is written. The manuscript would be settled, and then the stages after the writing would '
-                    'run' + (', of which these are complete: ' + ', '.join(done) if done else '') + '.')
-            say('What a session that writes or repairs a section would be given, in bytes. "read" is what its prompt has it '
-                'read in full: the brief, the method, the writing preferences, the account of the papers and the papers of '
-                'the section, and for the introduction root.md. "beside" is what it opens when it needs it: root.md for '
-                'the other sections, plan.json, references.bib, elements.md and elements/.')
+                todo = [section['id'] for section in sections if not self.written(section)]
+                say('Parts that are written: ' + (', '.join(name for name in self.parts) or 'none') + '.')
+                if todo:
+                    say('Sections that are still to be written, ' + ('the introduction first and the others '
+                                                                     if todo[0] == sections[0]['id'] and len(todo) > 1 else '')
+                        + f'up to {self.parallel} at a time: ' + ', '.join(todo) + '.')
+                elif self.narrow is not None:
+                    step = 'compare' if self.narrow['step'] == 'done' else self.narrow['step']
+                    say(f"Every section is written. The run was stopped in the last repair of {len(self.narrow['findings'])} "
+                        f'findings, at the step "{step}" of repair, settle, read, undo'
+                        + (' and compare; it would be continued there, and then end.' if self.narrow.get('pass')
+                           else '; it would be continued there, and the stages after it would run.'))
+                elif self.resolving is not None:
+                    step = self.resolving['step']
+                    say('Every section is written. The run was stopped in the stage `resolve` after its session had left '
+                        f'its output, at the step "{step}" of place, settle, read, undo; it would be continued there '
+                        'without that session being launched again, and the stages after it would run.')
+                else:
+                    done = [name for name, _ in STAGES if name in self.done]
+                    say('Every section is written. The manuscript would be settled, and then the stages after the writing would '
+                        'run' + (', of which these are complete: ' + ', '.join(done) if done else '') + '.')
+            # A sketching session is given what a writer is given except the writing preferences (sketch_section).
+            say(f"What a session that {'sketches' if draft else 'writes or repairs'} a section would be given, in bytes. "
+                '"read" is what its prompt has it read in full: the brief, the method, '
+                + ('' if draft else 'the writing preferences, ') + 'the account of the papers and the papers of the '
+                'section, and for the introduction root.md. "beside" is what it opens when it needs it: root.md for the '
+                'other sections, plan.json, references.bib, elements.md and elements/.')
             say(f"  {'section':14s} {'brief':>8s} {'elements':>8s} {'by statement':>12s} {'papers':>8s} {'read':>8s} {'beside':>8s}")
             for number, section in enumerate(sections):
+                if draft and section['id'] not in todo:
+                    continue  # its sketch is kept, so no session is launched for it
                 files = self.kit(section)
+                if draft:
+                    del files['user-writing-preferences.md']
                 aside = lambda name: (name.startswith('elements') or name in ('plan.json', 'references.bib')
                                       or (name == 'root.md' and number > 0))
                 say(f"  {section['id']:14s} {size(files, lambda name: name == 'brief.md'):8d} {len(self.layout.full[section['id']]):8d} "
@@ -5882,12 +5924,12 @@ def produce(instance, out, tex=None, choice=None, parallel=PARALLEL, resume=Fals
         run.materials = read_json(out / 'materials.json')
         same_canon(out, run.materials, materials, 'the run cannot be continued')
         run.take_up()
-        said.append(f"The materials of the canon are those of materials.json: {len(run.materials['elements'])} elements.")
+        said.append(f"The materials of the canon are those of materials.json: {counted(len(run.materials['elements']), 'element')}.")
         said += chosen_said(run.materials)
         run.event('resume', plan=run.plan is not None, parts=list(run.parts), done=dict(run.done), parallel=run.parallel)
     else:
         run.materials = materials
-        said.append(f"The materials: {len(materials['elements'])} elements that the formal proof of the root rests on.")
+        said.append(f"The materials: {counted(len(materials['elements']), 'element')} that the formal proof of the root rests on.")
         said += chosen_said(materials)
         lost = sorted({e['source'] for e in materials['elements'] if e['source']} - set(materials['bibliography_keys']))
         if not dry:
@@ -5923,7 +5965,7 @@ def produce(instance, out, tex=None, choice=None, parallel=PARALLEL, resume=Fals
             said.append(f'The paper is written from the draft in {from_draft}: its plan is brought to these materials '
                         'by script, and a planning session is launched only when the check of the plan then finds '
                         'problems. What follows describes a planning session of a run without a draft.')
-        depmap.say('\n'.join(run.preview(said)))  # names of elements and the folder of a draft, as in Paper.finish
+        depmap.say('\n'.join(run.preview(said, draft)))  # names of elements and the folder of a draft, as in Paper.finish
         return 0
     with stops_recorded(run):
         if run.narrow is not None and run.narrow.get('pass'):
@@ -6006,7 +6048,7 @@ def act_on_open(instance, out, tex=None, choice=None, parallel=PARALLEL, numbers
         # A character that encoding lacks is printed as an escape instead of ending the command (depmap.say).
         depmap.say('\n'.join(run.listing([
             'Dry run: no session is launched and nothing is written.',
-            f"The run in {out} came to its end ({ended['status']}) with {len(listed)} findings left open. --open-findings "
+            f"The run in {out} came to its end ({ended['status']}) with {counted(len(listed), 'finding')} left open. --open-findings "
             'acts on all of them; followed by numbers of this list, as in --open-findings 2,5-7, it acts on those, and '
             'the others stay open as they are.'])))
         return 0
@@ -6083,10 +6125,12 @@ def close_open(instance, out, tex=None, choice=None, parallel=PARALLEL, gate=Non
     What the comparisons left open is closed as Paper.close describes: a numbered statement that
     differs from its element is restated as the element says it, and a passage of running text that
     no element covers is taken out of the manuscript. The run then ends anew, and its `end` event
-    carries what was done under `closed`. The exit code is 2 only when the manuscript is left
-    failing its machine checks or its typesetting. A caller that conducts a run with nobody to ask
-    uses this where a person would use --open-findings. A pass that was stopped is taken up by
-    --resume, which ends the run with what is still open, and then by this function again."""
+    carries what was done under `closed`. The exit code is 2 only when the open list is not empty
+    after that (Paper.close): the manuscript is left failing its machine checks or its typesetting,
+    or the run was made before the stage `resolve` existed and left findings of the readings open.
+    A caller that conducts a run with nobody to ask uses this where a person would use
+    --open-findings. A pass that was stopped is taken up by --resume, which ends the run with what
+    is still open, and then by this function again."""
     run, _ = ended_run(instance, out, tex, choice, parallel, False, gate)
     run.event('closing', open=[{'check': item['check'], 'problems': len(item['problems'])} for item in run.open],
               parallel=run.parallel)
@@ -6138,7 +6182,7 @@ def typeset_only(instance, out, tex=None, choice=None, parallel=PARALLEL, title_
     run.kept = list(latest.get('kept', []))
     run.closed = list(latest.get('closed', []))
     run.materials = read_json(out / 'materials.json')
-    run.take_plan(read_json(out / 'plan.json'), read_file(out / 'study.md') if (out / 'study.md').is_file() else '')
+    run.take_plan(read_json(out / 'plan.json'), None)  # no session of this pass receives the account of the papers
     run.sketched = run.recorded_draft()  # the briefs of a repair carry the drafted statements, as before
     if authors is not None:
         run.authors, run.codes = authors, codes

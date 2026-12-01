@@ -40,7 +40,8 @@ SCRIPT = Path(__file__).resolve()
 MIB = 1024 * 1024
 POLL = 0.25
 # A client that waits for a job looks for the job's result file, which costs a file-system lookup, and reads
-# the broker's whole state only at the start and at its timeout, since that file grows with the instance's jobs.
+# the broker's whole state only at the start and at its timeout, since that file holds every job and build that
+# has not ended and those that ended lately (Broker.save).
 WAIT_FIRST = 0.25  # the first pause of a waiting client; each later pause is half as long again
 WAIT_CAP = 1.0  # the longest pause between two looks for the result file
 STATE_SECONDS = 10.0  # the broker writes state.json at most this often, and at once in the cases Broker.save names
@@ -685,6 +686,19 @@ def remove_request(path):
     return True
 
 
+def build_result(build):
+    """The record of a build that has ended, as its result.json holds it and as the state file holds it from then on.
+
+    It holds what is read after the build (report_build, canon.build_outcome, check.audit_formal, and
+    broker_status from the state file): the record without `sources`, and of each module's row its key, job,
+    status, exit code, reason and measurements. The rest of a row is read only while the build runs, from the
+    state the broker holds, and a build of a canon has a row for every module of the canon. A result.json or a
+    state file that an earlier broker wrote holds the whole record; what is read of either is the same."""
+    rows = {name: {key: row[key] for key in ("key", "job", "status", "exit_code", "reason", "measured") if key in row}
+            for name, row in build["modules"].items()}
+    return {**{key: value for key, value in build.items() if key != "sources"}, "modules": rows}
+
+
 class Broker:
     def __init__(self, instance, log_path=None):
         self.paths = Paths(instance)
@@ -724,8 +738,9 @@ class Broker:
         """Write the calibration table and the library's sizes if they changed, and the state when it is due.
 
         The state holds every job and build that has not ended and those that ended lately (prune),
-        a build with a row for every module it reached. The whole of it is written each time, and
-        the broker measures and starts nothing meanwhile. So a change waits until STATE_SECONDS have
+        a build with a row for every module it reached. The whole of it is written each time, a build
+        that has ended in the form of its result.json (build_result), and the broker measures and
+        starts nothing meanwhile. So a change waits until STATE_SECONDS have
         passed since the last write, with these exceptions, which are written at once (`now`) or at
         the end of the poll (`urgent`):
 
@@ -743,7 +758,12 @@ class Broker:
         if self.library:
             self.library.save()
         if self.dirty and (now or self.urgent or time.monotonic() - self.written_at >= STATE_SECONDS):
-            write_json_compact(self.paths.state, self.state)  # without indentation, for its size
+            # A build that has ended is written as its result.json holds it. Nothing reads the rest of its rows
+            # once it is over, and in one running instance the builds that had ended, written whole, were
+            # most of the file.
+            builds = {build_id: build if build["status"] in ACTIVE else build_result(build)
+                      for build_id, build in self.state["builds"].items()}
+            write_json_compact(self.paths.state, {**self.state, "builds": builds})  # without indentation, for its size
             self.dirty = self.urgent = False
             self.written_at = time.monotonic()
         if not self.dirty:
@@ -1016,7 +1036,7 @@ class Broker:
                      cached=sum(m["status"] == "cached" for m in build["modules"].values()))
             self.settle_build(build)
         else:
-            write_json(folder / "result.json", build)
+            write_json(folder / "result.json", build_result(build))
 
     def advance_build(self, build):
         """Give every module whose imports are settled its key, and then take it from the cache or give it a compile job.
@@ -1120,13 +1140,8 @@ class Broker:
         self.settle_build(build)
 
     def settle_build(self, build):
-        """Close a build after its modules end, retaining an explicit build cancellation.
-
-        The result.json written here holds what is read after the build (report_build, canon.build_outcome,
-        check.audit_formal): the record without `sources`, and of each module's row its key, job, status, exit
-        code, reason and measurements. The rest of a row is read only while the build runs, from the state, and
-        a build of a canon has a row for every module of the canon. A result.json that an earlier broker wrote
-        holds the whole record; what is read of either is the same."""
+        """Close a build after its modules end, retaining an explicit build cancellation, and write its record
+        into its result.json (build_result)."""
         if build["status"] not in ACTIVE:
             return
         modules = build["modules"]
@@ -1145,10 +1160,7 @@ class Broker:
             build["status"] = modules[broken]["status"]
             build["reason"] = f"module {broken} {modules[broken]['status']}: {modules[broken].get('reason')}"
         build["finished_at"] = time.time()
-        rows = {name: {key: row[key] for key in ("key", "job", "status", "exit_code", "reason", "measured") if key in row}
-                for name, row in modules.items()}
-        write_json(self.paths.build(build["id"]) / "result.json",
-                   {**{key: value for key, value in build.items() if key != "sources"}, "modules": rows})
+        write_json(self.paths.build(build["id"]) / "result.json", build_result(build))
         self.dirty = True
         self.log(event="build_" + build["status"], build=build["id"], session=build["session"], reason=build["reason"])
 
@@ -1863,6 +1875,27 @@ def started_brokers(paths):
         return [one for one in STARTED[paths.instance] if one.poll() is None]
 
 
+def end_brokers(paths):
+    """End the instance's broker, the one whose receipt is alive, and the brokers that this process started
+    for it (started_brokers), and wait up to 30 seconds for them to end.
+
+    For a command that leaves no broker behind in a folder it made: `init`, and the finalize pipeline for its
+    work folder (runner.initialize, finalize.Run.stop_broker). Each broker is ended with the processes it
+    started, so a compile that still runs there ends as well; the broker of a running research is ended
+    alone instead, and its compiles go on (reference/operations.md). On Windows a virtual environment's
+    python.exe is a redirector, and the broker is its child process: a broker without a receipt is reached
+    through the process that started it."""
+    info, started = broker_alive(paths), started_brokers(paths)
+    if info:
+        terminate_tree(info["process"]["pid"])
+    for process in started:
+        terminate_tree(process.pid)
+    deadline = time.monotonic() + 30
+    while ((info and alive(info["process"])) or any(process.poll() is None for process in started)) \
+            and time.monotonic() < deadline:
+        time.sleep(0.1)
+
+
 def ensure_broker(paths):
     """The live broker's receipt. When none is alive, a caller outside a session starts one, and a
     session's client waits for the runner's.
@@ -1870,7 +1903,7 @@ def ensure_broker(paths):
     The broker is shared: one started inside a session's job would end with that session and take
     the other sessions' compiles with it. So the start asks to leave the caller's job. Outside any
     job the request changes nothing. A session's job refuses it, and the client then starts nothing:
-    the runner keeps a broker alive (runner.ensure_broker), so the client waits for that one and
+    the runner keeps a broker alive (Runner.ensure_broker), so the client waits for that one and
     otherwise says why none came. The lock settles a race between two starts."""
     info = broker_alive(paths)
     if info:
@@ -2073,7 +2106,11 @@ def relay(stdout_log, stderr_log):
 
 
 def report_build(paths, build):
-    """Relay each target's Lean output, cached or fresh, then one summary line for the whole build."""
+    """Relay each target's Lean output, cached or fresh, then one summary line for the whole build.
+
+    The line has a row for each module that was not taken from the cache and names the cached modules in
+    one list. The row of a cached module would say the same of each but its name, and a session's build of
+    a canon takes nearly every module from the cache."""
     modules = build.get("modules", {})
     for name in build.get("targets", []):
         entry = modules.get(name) or {}
@@ -2081,14 +2118,14 @@ def report_build(paths, build):
             relay(paths.job(entry["job"]) / "stdout.log", paths.job(entry["job"]) / "stderr.log")
         elif entry.get("status") == "cached":
             relay(paths.cache / (entry["key"] + ".stdout.log"), paths.cache / (entry["key"] + ".stderr.log"))
-    rows = [{"module": name, "status": m.get("status"), "exit_code": m.get("exit_code"),
-             "cached": m.get("status") == "cached", "reason": m.get("reason"),
+    rows = [{"module": name, "status": m.get("status"), "exit_code": m.get("exit_code"), "reason": m.get("reason"),
              "measured": {k: (m.get("measured") or {}).get(k) for k in ("peak_mb", "seconds")}}
-            for name, m in modules.items()]
+            for name, m in modules.items() if m.get("status") != "cached"]
     # Successful modules must not mask negative subprocess return codes.
     exit_codes = [m["exit_code"] for m in modules.values() if m.get("exit_code") not in (None, 0)]
     summary = {"build": build["id"], "status": build["status"], "exit_code": max(exit_codes, default=0),
                "reason": build.get("reason"), "targets": build.get("targets", []), "modules": rows,
+               "cached": [name for name, m in modules.items() if m.get("status") == "cached"],
                "dir": str(paths.build(build["id"]))}
     print("lean-broker: " + json.dumps(summary, ensure_ascii=True), file=sys.stderr, flush=True)
     if build["status"] == "finished":

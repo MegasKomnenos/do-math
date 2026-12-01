@@ -294,6 +294,10 @@ class SearchCase(InstanceCase):
         """The files by which searches wait for a reading of a part (search.joint_entry), in their order."""
         return sorted(self.home.glob('joint/*/*.json'))
 
+    def ledger(self):
+        """The lines of the ledger of the instance's searches and tests (search.record), in their order."""
+        return [json.loads(row) for row in (self.home / 'ledger.jsonl').read_text(encoding='utf-8').splitlines()]
+
     def side_by_side(self, first, second, ready=None):
         """Start two search commands, each in a thread (background), so that one reading takes the questions of
         both: every slot of the instance is held until the first command's process holds the lock of the
@@ -322,6 +326,13 @@ class SearchCase(InstanceCase):
         if established:
             text += f'## Established\n\n{established}\n\n'
         path.write_text(text + f'## Where it stops\n\n{stops}\n', encoding='utf-8', newline='\n')
+
+    def replaced_record(self):
+        """A replaced text of Small.sumTwo under canon/history, which a search with --history reads."""
+        history = self.instance / 'canon' / 'history' / 'Small' / 'sumTwo'
+        history.mkdir(parents=True)
+        (history / '000002-record.md').write_text('# Small.sumTwo: record replaced\n\n+An earlier wording.\n',
+                                                  encoding='utf-8')
 
     def small_parts(self, limit=420):
         """Parts of at most so many characters. At 420 the test canon is four of them: the two modules directly
@@ -370,7 +381,8 @@ class CorpusTests(SearchCase):
 
     def parts(self, model=None, **request):
         model = model or replay(self.instance)
-        corpus, texts = search.build_parts(self.instance, {'folders': [], 'history': False, **request}, model)
+        corpus, texts = search.build_parts(self.instance, {'folders': [], 'history': False, **request}, model,
+                                           read_json(self.instance / 'runner' / 'state.json'))
         return model, corpus, texts
 
     def grown(self, model, modules):
@@ -517,10 +529,7 @@ class CorpusTests(SearchCase):
 
     def test_unpublished_work_and_history_are_parts_of_their_own(self):
         candidate = self.unpublished()
-        history = self.instance / 'canon' / 'history' / 'Small' / 'sumTwo'
-        history.mkdir(parents=True)
-        (history / '000002-record.md').write_text('# Small.sumTwo: record replaced\n\n+An earlier wording.\n',
-                                                  encoding='utf-8')
+        self.replaced_record()
         _, corpus, texts = self.parts(history=True)
         # The work of each session is a part of its own, however little it is.
         self.assertEqual([part['kind'] for part in corpus['parts']], ['canon', 'unpublished', 'unpublished', 'history'])
@@ -754,14 +763,14 @@ class LightTests(SearchCase):
         return search.read_turns(base, texts, search.hits_of('canon'), request, home, refused)
 
     def test_a_question_whose_turn_gave_no_answer_in_the_form_asked_for_is_asked_again_in_another_session(self):
-        found = answer(hits=[{'request': 1, 'name': 'Small.one', 'why': 'One.'}])
+        found = answer(hits=[{'name': 'Small.one', 'why': 'One.'}])
         self.script([{'request': 'Question one.', 'times': 1, 'answer': 'Not in the form.'},
                      {'request': 'Question one.', 'answer': found},
                      {'request': 'Question two.', 'answer': 'Never in the form.'}])
         with patch.object(search, 'LIGHT_TRIES', 3):
             outcomes = self.read_turns(['Question one.', 'Question two.'], {})
         self.assertEqual(outcomes, [
-            {'ok': True, 'answer': [{'question': 1, 'name': 'Small.one', 'match': 'related', 'why': 'One.'}]},
+            {'ok': True, 'answer': [{'name': 'Small.one', 'match': 'related', 'why': 'One.'}]},
             {'ok': False, 'reason': 'the light session did not answer in the form it was asked for'}])
         # Each session asked every question that had no outcome yet; the second was given up after three tries.
         calls = self.calls()
@@ -773,7 +782,7 @@ class LightTests(SearchCase):
 
     def test_a_refusal_of_the_provider_leaves_the_questions_not_answered_unavailable_and_starts_no_session(self):
         self.script([{'request': 'Question two.', 'refuse': 'usage_limit'},
-                     {'answer': answer(hits=[{'request': 1, 'name': 'Small.one', 'why': 'One.'}])}])
+                     {'answer': answer(hits=[{'name': 'Small.one', 'why': 'One.'}])}])
         refused = {}
         outcomes = self.read_turns(['Question one.', 'Question two.', 'Question three.'], refused)
         # The turn answered before the refusal stands.
@@ -841,8 +850,8 @@ A search can miss: that it found nothing is no evidence that the canon holds not
         self.assertNotIn('Small.invented', text)
         self.assertNotIn('Named twice', text)  # the first time an element is named is the one that counts
         call, = self.calls()
-        self.assertIn('There is one request.\n\nBEGIN REQUESTS\nRequest 1\n'
-                      'Where is the sum of the first two odd numbers worked out?\nEND REQUESTS', call['request'])
+        self.assertIn('BEGIN REQUEST\nWhere is the sum of the first two odd numbers worked out?\nEND REQUEST\n',
+                      call['request'])
         self.assertTrue(call['system'].startswith(search.READER))
         self.assertIn('\nBEGIN PART\n', call['system'])
         # The files of the search, under the instance's runner folder, named by the request and the number of
@@ -1210,13 +1219,13 @@ Read:
                 self.assertIn(search.MATCHES, asked)
                 form, = (line for line in asked.splitlines() if line.startswith('{"'))
                 self.assertIn('"match": "<direct or related>"', form)
-                # The form is JSON once its placeholders are filled in, the number of the request among them.
-                json.loads(form.replace('<direct or related>', 'direct').replace('<the number of the request>', '1'))
+                # The form is JSON as it stands: each placeholder is the text of a string.
+                json.loads(form)
         # The approaches have a form of their own, which names each approach by its element and its key.
         form, = (line for line in search.ASKED['approaches'].splitlines() if line.startswith('{"'))
         self.assertIn('"approach": "<the key of the approach', form)
         self.assertIn('"match": "<direct or related>"', form)
-        json.loads(form.replace('<the number of the request>', '1'))
+        json.loads(form)
         for said in ('Say of every match which of two kinds it is:', '\n- "direct": it states or decides what the request asks for.',
                      '\n- "related": it does part of the work the request describes, or the request would use it',
                      'The kind is a judgment of the mathematics', 'When you are unsure whether something matches, include it',
@@ -1226,9 +1235,6 @@ Read:
         self.command(self.searcher(), '--file', self.request())
         call, = self.calls()
         self.assertIn(search.ASKED['canon'], call['system'])
-
-    def ledger(self):
-        return [json.loads(row) for row in (self.home / 'ledger.jsonl').read_text(encoding='utf-8').splitlines()]
 
     def test_the_ledger_has_a_line_for_each_light_session_and_one_for_the_run_and_none_for_an_answer_given_again(self):
         self.small_parts()
@@ -1385,10 +1391,7 @@ Read:
         self.assertEqual(len(self.calls()), 3)
 
     def test_the_history_is_read_when_asked_for_and_a_hit_is_an_element_whose_texts_were_read(self):
-        history = self.instance / 'canon' / 'history' / 'Small' / 'sumTwo'
-        history.mkdir(parents=True)
-        (history / '000002-record.md').write_text('# Small.sumTwo: record replaced\n\n+An earlier wording.\n',
-                                                  encoding='utf-8')
+        self.replaced_record()
         self.script([{'system': '<history', 'answer': answer(hits=[
             {'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Its earlier record worded the value differently.'},
             {'name': 'Small.sumZero', 'match': 'direct', 'why': 'An element of the canon, but none of its texts was given.'}])}])
@@ -1578,7 +1581,7 @@ Read:
                                 ((self.instance, '--file', self.request(), '--effort', 'huge'), 'effort'),
                                 ((self.searcher(),), '--file'),
                                 ((self.searcher(), '--file', self.request('  \n', 'empty.md')), 'is empty'),
-                                ((self.root, '--file', self.request()), 'not a session directory')):
+                                ((self.root, '--file', self.request()), 'not a session folder')):
             code, text = self.command(*arguments)
             self.assertEqual(code, 1, text)
             self.assertIn(said, json.loads(text)['error'])
@@ -1660,19 +1663,19 @@ Read:
     def test_several_request_files_are_one_search_that_answers_each_question_by_itself(self):
         one = self.request('Where is the sum of two odd numbers?', 'one.md')
         two = self.request('Where is the sum of three odd numbers?', 'two.md')
-        # Each turn is given one question, as its request 1.
+        # Each turn is given one question.
         self.script([{'request': 'two odd numbers', 'answer': answer(hits=[
-                         {'request': 1, 'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Four.'}])},
+                         {'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Four.'}])},
                      {'request': 'three odd numbers', 'answer': answer(hits=[
-                         {'request': 1, 'name': 'Small.sumThree', 'match': 'direct', 'why': 'Nine.'},
-                         {'request': 1, 'name': 'Small.sumTwo', 'why': 'Two terms, beside three.'}])}])
+                         {'name': 'Small.sumThree', 'match': 'direct', 'why': 'Nine.'},
+                         {'name': 'Small.sumTwo', 'why': 'Two terms, beside three.'}])}])
         code, text = self.command(self.searcher(), '--file', one, '--file', two)
         self.assertEqual(code, 0, text)
         # One light session read the part for both questions, each in a turn of its own and in their order.
         calls = self.calls()
         self.assertEqual([(call['pid'], call['turn']) for call in calls], [(calls[0]['pid'], 1), (calls[0]['pid'], 2)])
         for call, question in zip(calls, ('Where is the sum of two odd numbers?', 'Where is the sum of three odd numbers?')):
-            self.assertIn(f'There is one request.\n\nBEGIN REQUESTS\nRequest 1\n{question}\nEND REQUESTS', call['request'])
+            self.assertIn(f'BEGIN REQUEST\n{question}\nEND REQUEST\n', call['request'])
         # The answer has a part for each question, in the order of the files, under a line that names the file and
         # with the sections an answer of one question has; what was read stands once, at the end.
         heads = [f'Question 1 of 2: {one.resolve()}', f'Question 2 of 2: {two.resolve()}']
@@ -1724,9 +1727,9 @@ Read:
         questions = ['Where is the sum of two odd numbers worked out?', 'Where is the sum of three odd numbers worked out?',
                      'Where is the sum of no odd numbers worked out?']
         files = [self.request(text, f'q{number}.md') for number, text in enumerate(questions, 1)]
-        self.script([{'request': 'two odd', 'answer': answer(hits=[{'request': 1, 'name': 'Small.sumTwo', 'why': 'Two.'}])},
-                     {'request': 'three odd', 'answer': answer(hits=[{'request': 1, 'name': 'Small.sumThree', 'why': 'Three.'}])},
-                     {'request': 'no odd', 'answer': answer(hits=[{'request': 1, 'name': 'Small.sumZero', 'why': 'None.'}])}])
+        self.script([{'request': 'two odd', 'answer': answer(hits=[{'name': 'Small.sumTwo', 'why': 'Two.'}])},
+                     {'request': 'three odd', 'answer': answer(hits=[{'name': 'Small.sumThree', 'why': 'Three.'}])},
+                     {'request': 'no odd', 'answer': answer(hits=[{'name': 'Small.sumZero', 'why': 'None.'}])}])
         arguments = [argument for path in files for argument in ('--file', path)]
         # A window of one token: a session is given its first request whatever its size, and has no room for a second.
         with patch.object(light, 'WINDOW_TOKENS', 1):
@@ -1736,7 +1739,7 @@ Read:
         self.assertEqual([call['turn'] for call in calls], [1, 1, 1])
         self.assertEqual(len({call['pid'] for call in calls}), 3)  # three light sessions
         for call, question in zip(calls, questions):
-            self.assertIn(f'\nRequest 1\n{question}\nEND REQUESTS', call['request'])
+            self.assertIn(f'BEGIN REQUEST\n{question}\nEND REQUEST\n', call['request'])
         self.assertEqual(len({call['system'] for call in calls}), 1)
         self.assertNotIn('Incomplete', text)
         folder, = self.folders()
@@ -1763,9 +1766,6 @@ class JointTests(SearchCase):
         # until both wait for their part (side_by_side).
         self.configure(search={'model': 'claude/sonnet', 'effort': 'low', 'parallel': 4})
 
-    def ledger(self):
-        return [json.loads(row) for row in (self.home / 'ledger.jsonl').read_text(encoding='utf-8').splitlines()]
-
     def asking(self, *files):
         """The folder of the search whose request files are these."""
         folder, = (path for path in self.folders() if (path / 'request.json').is_file()
@@ -1773,13 +1773,13 @@ class JointTests(SearchCase):
         return folder
 
     def test_two_searches_of_three_questions_that_wait_for_the_same_part_are_answered_by_one_light_session(self):
-        # Each question has a hit of its own, which the stand-in gives in the turn that asks it, as request 1.
+        # Each question has a hit of its own, which the stand-in gives in the turn that asks it.
         hit_of = {'Where is the sum defined?': 'Small.oddSum', 'What lies below the root?': 'Small.root',
                   'What do no odd numbers add up to?': 'Small.sumZero', 'What do two odd numbers add up to?': 'Small.sumTwo',
                   'What do three odd numbers add up to?': 'Small.sumThree', 'How does one more odd number change it?':
                   'Small.sumSucc'}
         self.script([{'request': f'\n{question}\n', 'answer': answer(hits=[
-            {'request': 1, 'name': name, 'match': 'direct', 'why': 'For: ' + question}])} for question, name in hit_of.items()])
+            {'name': name, 'match': 'direct', 'why': 'For: ' + question}])} for question, name in hit_of.items()])
         questions = list(hit_of)
         first_files = [self.request(text, f'a{number}.md') for number, text in enumerate(questions[:3], 1)]
         second_files = [self.request(text, f'b{number}.md') for number, text in enumerate(questions[3:], 1)]
@@ -1799,7 +1799,7 @@ class JointTests(SearchCase):
         self.assertEqual([(call['pid'], call['turn']) for call in calls], [(calls[0]['pid'], turn) for turn in range(1, 7)])
         self.assertEqual(sorted(order), sorted(questions))
         for call, question in zip(calls, order):
-            self.assertIn(f'There is one request.\n\nBEGIN REQUESTS\nRequest 1\n{question}\nEND REQUESTS', call['request'])
+            self.assertIn(f'BEGIN REQUEST\n{question}\nEND REQUEST\n', call['request'])
         # Each search is given the hits of its own questions, numbered as its own files are, and none of the other's.
         for files, text, own in ((first_files, first_text, questions[:3]), (second_files, second_text, questions[3:])):
             folder = self.asking(*files)
@@ -1842,27 +1842,27 @@ class JointTests(SearchCase):
         # A search whose process died while it waited for the part: no process holds the lock of its folder.
         dead = self.home / 's-dead-r1'
         (dead / 'parts' / '01').mkdir(parents=True)
-        write_json(box / 's-dead-r1-01.json', {'folder': str(dead), 'part': 1, 'key': dead.name,
+        write_json(box / 's-dead-r1-01.json', {'folder': str(dead), 'part': 1,
                                                'questions': ['A question that nobody waits for.']})
         # A search whose process is at work and whose outcome is written already.
         done = self.home / 's-done-r1'
         (done / 'parts' / '01').mkdir(parents=True)
         write_json(done / 'parts' / '01' / 'outcome.json', {'ok': True, 'answer': []})
         written = (done / 'parts' / '01' / 'outcome.json').read_bytes()
-        write_json(box / 's-done-r1-01.json', {'folder': str(done), 'part': 1, 'key': done.name,
+        write_json(box / 's-done-r1-01.json', {'folder': str(done), 'part': 1,
                                                'questions': ['A question answered already.']})
         # A search whose folder is no longer there, and one whose process is at work and which asks nothing.
         gone = self.home / 's-gone-r1'
-        write_json(box / 's-gone-r1-01.json', {'folder': str(gone), 'part': 1, 'key': gone.name,
+        write_json(box / 's-gone-r1-01.json', {'folder': str(gone), 'part': 1,
                                                'questions': ['A question of a search that was removed.']})
         empty = self.home / 's-empty-r1'
         (empty / 'parts' / '01').mkdir(parents=True)
-        write_json(box / 's-empty-r1-01.json', {'folder': str(empty), 'part': 1, 'key': empty.name, 'questions': []})
+        write_json(box / 's-empty-r1-01.json', {'folder': str(empty), 'part': 1, 'questions': []})
         with InstanceLock(done / 'worker.lock', holder='search'), InstanceLock(empty / 'worker.lock', holder='search'):
             code, text = self.command(self.searcher(), '--file', self.request('Another request.', 'other.md'))
         self.assertEqual(code, 0, text)
         call = self.calls()[-1]
-        self.assertIn('There is one request.\n\nBEGIN REQUESTS\nRequest 1\nAnother request.\nEND REQUESTS', call['request'])
+        self.assertIn('BEGIN REQUEST\nAnother request.\nEND REQUEST\n', call['request'])
         for said in ('nobody waits', 'answered already', 'was removed'):
             self.assertFalse(any(said in call['request'] for call in self.calls()), said)
         self.assertEqual(len(self.calls()), 2)
@@ -1879,7 +1879,7 @@ class JointTests(SearchCase):
     def test_a_question_whose_reading_was_cut_off_is_read_by_the_next_reader(self):
         # Every request a light session is given has a hit, so that each search's hit is there whichever reading
         # takes its question.
-        self.script([{'answer': answer(hits=[{'request': 1, 'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Four.'}])}])
+        self.script([{'answer': answer(hits=[{'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Four.'}])}])
         real, runs = light.run_turns, []
 
         def cut(*args, **kwargs):
@@ -1901,7 +1901,7 @@ class JointTests(SearchCase):
         # The session of the reading that was cut off was asked both questions, one in each turn.
         cut_off, after = self.calls()[:2], self.calls()[2]
         self.assertEqual({call['pid'] for call in cut_off}, {cut_off[0]['pid']})
-        self.assertEqual(sorted(call['request'].split('\nRequest 1\n')[1].split('\n')[0] for call in cut_off),
+        self.assertEqual(sorted(call['request'].split('BEGIN REQUEST\n')[1].split('\n')[0] for call in cut_off),
                          ['Request 1.', 'Request 2.'])
         # The question of the search that waited stayed when the reading was cut off, and the next reading read it.
         self.assertNotEqual(after['pid'], cut_off[0]['pid'])
@@ -2072,8 +2072,8 @@ class AnswerTests(SearchCase):
         self.assertNotIn('which belongs to the pipeline of the session that asked', text)
 
     def test_the_approaches_tried_on_the_statements_are_read_and_a_hit_must_name_an_approach_of_its_part(self):
-        # An idea of two paragraphs, longer than the few hundred characters an entry was once cut to, and where it
-        # stops longer than the 300 characters the answer once gave of it.
+        # An idea of two paragraphs, longer than the few hundred characters an entry was once cut to, and a long
+        # account of where it stops: the light session is given both whole, and the answer holds neither.
         idea = (' '.join(f'Pair the odd number {number} with its mirror.' for number in range(20)) + '\n\n'
                 + ' '.join(f'Then fold pair {number} onto the middle.' for number in range(20)))
         stops = ' '.join(f'The pairing of step {number} is not carried out.' for number in range(12))
@@ -2168,6 +2168,50 @@ Hits in unpublished work (0), not reviewed
         self.assertEqual([(hit['name'], hit['approach'], hit['match']) for hit in result['hits']['approaches']],
                          [('Small.sumTwo', 'pairing', 'direct'), ('Small.sumSucc', 'telescoping', 'related')])
         self.assertEqual(result['read']['approach_elements'], 2)
+
+    def test_an_assessment_that_several_entries_of_a_statement_share_is_given_to_the_light_session_once(self):
+        # Publication writes review's assessment of a change under every entry the change carried
+        # (canon.apply_written). Two entries of Small.sumTwo end in the same assessment; between them in the
+        # order of the keys stands an entry with an assessment of its own, and a fourth entry has none.
+        shared = 'Change c1 (revision 2): Both ways stop at\nthe middle term.'
+        for key, review in (('folding', shared), ('halving', 'Change c2 (revision 3): The halves differ.'),
+                            ('pairing', shared), ('summing', None)):
+            self.approach('Small.sumTwo', key, f'The {key} way', f'Try {key}.', f'The {key} stops.')
+            if review:
+                path = self.instance / 'canon' / 'approaches' / 'Small' / 'sumTwo' / (key + '.md')
+                path.write_text(path.read_text(encoding='utf-8') + f'\n## Review\n\n{review}\n', encoding='utf-8',
+                                newline='\n')
+        self.script([{'system': '<approaches element="Small.sumTwo"', 'answer': answer(hits=[
+            {'name': 'Small.sumTwo', 'approach': 'pairing', 'match': 'direct', 'why': 'It paired the terms.'},
+            {'name': 'Small.sumTwo', 'approach': 'halving', 'why': 'It halved the sum.'}])}])
+        code, text = self.command(self.searcher(), '--file', self.request())
+        self.assertEqual(code, 0, text)
+        given = next(call['system'] for call in self.calls() if '<approaches element="Small.sumTwo"' in call['system'])
+        opening = '\n<approaches element="Small.sumTwo" module="Small.Sums.Low">\n'
+
+        def entry(key):
+            return f'- {key}: The {key} way\n  Idea: Try {key}.\n  Where it stops: The {key} stops.\n'
+
+        # The two entries stand in a block of their own without the assessment, and the last line of the block
+        # gives it once. The entry with an assessment of its own keeps it as a section, and the entry without
+        # one is given as it is; each of the two is a block as well.
+        self.assertEqual(given.split('\nBEGIN PART\n')[1], (
+            opening + entry('folding') + entry('pairing')
+            + 'Review of every approach of this block: Change c1 (revision 2): Both ways stop at the middle term.\n'
+            + '</approaches>\n'
+            + opening + entry('halving') + '  Review: Change c2 (revision 3): The halves differ.\n</approaches>\n'
+            + opening + entry('summing') + '</approaches>\n\nEND PART\n'))
+        # The instructions name that last line by its words.
+        self.assertIn('"Review of every approach of this block:"', search.GIVEN['approaches'])
+        # A hit names an entry by its statement and its key, whichever block held it, and the statement is one
+        # element in what the part holds and in what was read.
+        folder, = self.folders()
+        self.assertEqual([part['elements'] for part in read_json(folder / 'parts.json')['parts'][1:]],
+                         [['Small.sumTwo']])
+        result = read_json(folder / 'result.json')
+        self.assertEqual([(hit['name'], hit['approach'], hit['match']) for hit in result['hits']['approaches']],
+                         [('Small.sumTwo', 'pairing', 'direct'), ('Small.sumTwo', 'halving', 'related')])
+        self.assertIn('- the approaches tried on 1 element of that scope\n', text)
 
     def test_an_answer_says_once_that_the_entries_of_approaches_are_not_shown_and_only_where_it_names_one(self):
         self.approach('Small.sumTwo', 'pairing', 'Pairing the odd numbers', 'Pair the first odd number with the last.',
@@ -2315,10 +2359,7 @@ Named in your request, and so not repeated here: `Small.sumTwo` (direct), `Small
         self.assertEqual(self.calls(), [])
 
     def test_what_a_search_keeps_of_the_research_for_its_answer_gives_the_answer_the_research_gives(self):
-        history = self.instance / 'canon' / 'history' / 'Small' / 'sumTwo'
-        history.mkdir(parents=True)
-        (history / '000002-record.md').write_text('# Small.sumTwo: record replaced\n\n+An earlier wording.\n',
-                                                  encoding='utf-8')
+        self.replaced_record()
         self.script([{'system': '<history element="Small.sumTwo"', 'answer': answer(hits=[
                          {'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Its earlier record.'}])},
                      {'answer': answer(hits=[{'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Four.'},
@@ -2335,11 +2376,10 @@ Named in your request, and so not repeated here: `Small.sumTwo` (direct), `Small
         self.assertEqual(set(kept), {'elements'})
         self.assertEqual(set(kept['elements']), set(model['elements']))
         self.assertTrue(all(set(element) == {'head', 'module', 'brief'} for element in kept['elements'].values()))
-        # The answer, both forms of it, as the research gives it and as what was kept of it gives it: a direct hit
-        # with its line, related hits with their standing or kind, a hit named in the request, and one of the history.
-        given = search.render(request, corpus, outcomes, kept, folder / 'answer.txt')
-        self.assertEqual(given, search.render(request, corpus, outcomes, model, folder / 'answer.txt'))
-        whole, printed = given[:2]
+        # The answer, both forms of it, as what was kept gives it, says of each hit what the research says of it: a
+        # direct hit with its line, related hits with their standing or kind, a hit named in the request, and one of
+        # the history.
+        whole, printed = search.render(request, corpus, outcomes, kept, folder / 'answer.txt')[:2]
         elements = model['elements']
         self.assertIn(f"- {head(elements['Small.sumTwo'])}\n  filed in Small.Sums.Low\n  why: Four.\n", printed)
         self.assertIn('- Small.oddSum · def · in Small.Defs — The definition.\n', printed)
@@ -2479,7 +2519,7 @@ class NoticeTests(SearchCase):
         self.assertEqual(self.messages(session), [])
         self.assertEqual(list((folder / 'notify').glob('*.json')), [])  # the lock file of a waiting command stays
 
-    def test_no_message_goes_to_a_session_whose_command_is_waiting_and_one_goes_when_that_command_was_ended(self):
+    def test_no_message_goes_to_a_session_whose_command_is_waiting_when_its_search_ends(self):
         session, request = self.told(), self.request()
         folder = self.interrupted(session, '--file', request)
         # A second command of the session waits for the answer when the search ends: it will print the answer,
@@ -2495,24 +2535,16 @@ class NoticeTests(SearchCase):
         code, text = self.command(session, '--file', request)
         self.assertEqual(code, 0, text)
         self.assertEqual((self.messages(session), list((folder / 'notify').glob('*.json'))), ([], []))
-        # A command that is ended before the answer comes frees its lock with its process, and its notice is sent
-        # when the search ends.
-        other = self.request('Another request.', 'other.md')
-        folder = self.interrupted(session, '--file', other)
-        search.work(folder)
-        message, = self.messages(session)
-        self.assertIn(f'Request: {other.resolve()}\n', message['text'])
-        self.assertEqual(list((folder / 'notify').glob('*.json')), [])
 
     def test_the_message_names_the_request_files_searched_and_counts_the_hits_of_each_question(self):
         session = self.told()
         one = self.request('Where is the sum of two odd numbers?', 'one.md')
         two = self.request('Where is the sum of three odd numbers?', 'two.md')
         self.script([{'request': 'two odd numbers', 'answer': answer(hits=[
-                         {'request': 1, 'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Four.'}])},
+                         {'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Four.'}])},
                      {'request': 'three odd numbers', 'answer': answer(hits=[
-                         {'request': 1, 'name': 'Small.sumThree', 'match': 'direct', 'why': 'Nine.'},
-                         {'request': 1, 'name': 'Small.sumTwo', 'why': 'Two terms, beside three.'}])}])
+                         {'name': 'Small.sumThree', 'match': 'direct', 'why': 'Nine.'},
+                         {'name': 'Small.sumTwo', 'why': 'Two terms, beside three.'}])}])
         folder = self.interrupted(session, '--file', one, '--file', two)
         # The first file holds another question by now; the message names the files the search was given and
         # quotes no question.
@@ -2530,10 +2562,7 @@ class NoticeTests(SearchCase):
         self.assertNotIn('Where is the sum', message['text'])
 
     def test_the_message_of_a_search_that_read_the_history_counts_the_hits_in_the_replaced_texts(self):
-        history = self.instance / 'canon' / 'history' / 'Small' / 'sumTwo'
-        history.mkdir(parents=True)
-        (history / '000002-record.md').write_text('# Small.sumTwo: record replaced\n\n+An earlier wording.\n',
-                                                  encoding='utf-8')
+        self.replaced_record()
         self.script([{'system': '<history element="Small.sumTwo"', 'answer': answer(hits=[
             {'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Its earlier record worded the value differently.'}])}])
         session = self.told()
@@ -2809,7 +2838,7 @@ class PiecesTests(unittest.TestCase):
         # since no other request was asked.
         rows = search.hits_of('canon')(json.dumps({'hits': [
             {'name': 'A'}, {'request': 1, 'name': 'B'}, {'request': 2, 'name': 'C'}]}))
-        self.assertEqual([(row['name'], row['question']) for row in rows], [('A', 1), ('B', 1), ('C', 1)])
+        self.assertEqual(rows, [{'name': name, 'match': 'related', 'why': ''} for name in 'ABC'])
         # Every row is kept, more than the ten a light session was once asked for, with its place and its reason
         # whole, each on one line.
         long = 'word\n' * 300
@@ -2830,13 +2859,13 @@ class PiecesTests(unittest.TestCase):
         self.assertEqual(len(others), 3)
         self.assertNotIn(sha, others)
 
-    def test_the_request_of_a_turn_stands_under_the_number_one_and_every_match_is_asked_for(self):
-        self.assertIn('There is one request.\n\nBEGIN REQUESTS\nRequest 1\nOne.\nEND REQUESTS\n',
-                      search.request_text('One.'))
+    def test_the_message_of_a_turn_holds_its_one_request_without_a_number_and_every_match_is_asked_for(self):
+        self.assertIn('\nBEGIN REQUEST\nOne.\nEND REQUEST\n', search.request_text('One.'))
+        self.assertIn('Each user message holds one request.', search.REQUEST_SAID)
         for kind, asked in search.ASKED.items():
             with self.subTest(kind=kind):
                 form, = (line for line in asked.splitlines() if line.startswith('{"'))
-                self.assertIn('{"request": <the number of the request>, ', form)
+                self.assertNotIn('"request"', form)
                 self.assertIn('Name every ', asked)
                 self.assertNotIn('at most', asked)
         self.assertNotIn('at most', search.BLIND)
@@ -3168,7 +3197,7 @@ END LEVEL
         # Nothing else in the session's output changed, and the ledger has the line of the test.
         self.assertEqual(sorted(path.name for path in (output / 'descriptions').iterdir()),
                          ['modules', 'purposes.json', 'tests.json'])
-        used, closing = (json.loads(row) for row in (self.home / 'ledger.jsonl').read_text(encoding='utf-8').splitlines())
+        used, closing = self.ledger()
         self.assertEqual((used['kind'], used['key'], used['session'], used['light_sessions'], used['cost_usd'], 'read' in used),
                          ('descent-test', work.name, 'swriter', 1, 0.0125, False))
         self.assertEqual((closing['kind'], closing['key'], closing['light_sessions'], closing['read']),

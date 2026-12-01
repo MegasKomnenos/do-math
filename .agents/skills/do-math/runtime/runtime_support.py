@@ -168,7 +168,8 @@ def holds_json(path, value):
 
 
 def write_text(path, content):
-    """Publish a complete UTF-8 file with the same Windows sharing retry."""
+    """Publish a complete UTF-8 file in one step, as write_json publishes a state file (_write_chunks): readers see
+    either complete version, and the replacement is retried while Windows refuses it (replace_file)."""
     _write_chunks(path, (content,))
 
 
@@ -181,7 +182,7 @@ def append_lines(path, data):
     such a write, or a write that failed after a part of it was taken, leaves a last line without its line
     end, and the first line appended after it would stand on that line and be lost with it. So where the
     file is there and does not end in a line end, the write begins with one. The cut line is then a line
-    by itself, which the readers of such a file leave out, and every line appended is whole.
+    by itself, which the readers of such a file leave out (appended_objects), and every line appended is whole.
 
     One writer appends at a time, under the lock `<name>.lock` beside the file. The threads of one search
     and the processes of several append to the ledger of the searches at the same moment (search.record),
@@ -210,6 +211,25 @@ def append_lines(path, data):
                 rest = rest[os.write(stream.fileno(), rest):]
             os.fsync(stream.fileno())
 
+
+
+def appended_objects(path):
+    """The JSON objects that stand whole on the lines of a file its writers only ever append to (append_lines),
+    in the order of the lines.
+
+    A line that is no JSON object is left out: what a write that was cut left behind, which append_lines leaves
+    as a line by itself, and an empty line. The file is read as bytes, one line at a time, and each line is
+    decoded by itself. So a line cut inside a character of several bytes, which is no UTF-8, is left out like
+    any other cut line, where the file read as text would be unreadable as a whole, and the file is never held
+    whole. A file that cannot be opened or read raises the system's error; each caller says what that means."""
+    with Path(path).open('rb') as stream:
+        for line in stream:
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(entry, dict):
+                yield entry
 
 
 def _write_chunks(path, chunks):
@@ -454,6 +474,14 @@ def alive(identity):
 
 
 
+def runner_alive(instance):
+    """Whether a runner of the instance lives: the process that the start record of its latest runner names,
+    runner/process.json (Runner.run). An instance in which no runner was ever started has no such record."""
+    receipt = Path(instance) / "runner/process.json"
+    return receipt.exists() and alive(read_json(receipt)["process"])
+
+
+
 def terminate_process(identity):
     """Verify creation identity on the same handle used to terminate the process."""
     if os.name == "nt":
@@ -500,9 +528,14 @@ def popen_options(detached=False, breakaway=False):
 
 
 
+def git_environment():
+    """The environment in which the runtime runs Git on an instance's repository: the caller's without its GIT_
+    variables. A caller's Git environment must not redirect the command to another repository."""
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+
 def git(instance, *args):
-    # A caller's Git environment must not redirect this instance's repository.
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env = git_environment()
     # core.fsync=all: left to its default, Git does not send to the disk the loose objects, the index and the
     # reference that a commit writes. The runner saves, through to the disk, that a publication is done once
     # its commit is made, so after a loss of power the repository has to hold that commit whole.
@@ -584,7 +617,12 @@ def contain_session_processes():
     so the job that once let the Lean broker leave let every computation run from the session's
     shell leave too. The shared broker is therefore never started from inside a session
     (lean_broker.ensure_broker); the runner starts it outside every session's job.
-    Returns a short status for the session folder; failure leaves the session uncontained."""
+    The paper command and the finalize pipeline call this for their own process as well, where paper.py and
+    finalize.py are run as programs: the sessions such a command launches then end with the command, and so
+    does the compile service of the pipeline, which the pipeline starts inside this job without the request
+    to leave it (finalize.Run.ensure_broker).
+    Returns a short status. The session host keeps it in the session folder (session_host) and the two
+    commands do not read it; failure leaves the caller uncontained."""
     global _SESSION_JOB
     if os.name != "nt":
         return {"contained": False, "reason": "not windows"}
@@ -689,10 +727,10 @@ def remove_tree(path):
     """Remove a directory tree that its caller has finished with.
 
     Windows refuses to remove a read-only file or directory. Git creates its object files read-only,
-    and shutil.copytree keeps the flag in its copy. No caller needs the tree it removes: a folder of a finished
-    session whose files are in its verified archive, a staging copy of files that remain where they were
-    copied from, a folder that the finalize command made and makes again or has finished with, the
-    fixture of a test. The flag protects nothing there, so it is cleared where Windows refuses. Windows refuses
+    and shutil.copytree keeps the flag in its copy. No caller needs the tree it removes: it is, for example, a
+    folder of a finished session whose files are in its verified archive, a staging copy of files that remain
+    where they were copied from, a folder that the finalize pipeline made and makes again or has finished with,
+    or the fixture of a test. The flag protects nothing there, so it is cleared where Windows refuses. Windows refuses
     in the same way a file or directory that another process holds for a moment, and the removal then waits
     for it as the removal of one file does (_retried)."""
     def clear_read_only(function, name, error):
@@ -746,7 +784,7 @@ def archive_work(session):
     if not work.is_dir():
         return False
     if work.is_symlink() or work.is_junction() or work.resolve().parent != session.resolve():
-        raise ValueError('work archive must remain inside its session directory')
+        raise ValueError('work archive must remain inside its session folder')
     if not _packed(session, "work.tar.xz", _tree_entries(session, "work")):
         raise RuntimeError(f"work/ does not match work.tar.xz; work/ kept: {session}")
     remove_tree(work)
@@ -786,7 +824,7 @@ def archive_raw(session):
 
 
 def archive_subagents(session):
-    """Replace the conversations of the agents that a finished session delegated to with subagents.tar.xz,
+    """Replace the conversations of a finished session's sub-agents with subagents.tar.xz,
     verified as archive_work verifies work/.
 
     The Claude CLI writes the conversation of each such agent under subagents/ in the folder it keeps beside

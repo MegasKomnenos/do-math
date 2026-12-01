@@ -14,7 +14,11 @@ those lines and as 12.5pt too wide with them.
 The script of a scenario gives, for a key, what the sessions with that key write, one entry for each
 session in turn and the last entry for every later one. A session looks for `<kind>:<section>`, then,
 when its section is `<word>-<rest>`, as that of a repair of one section is, for `<kind>:<word>`, then
-for `<kind>`. Sessions may run side by side, so the record of the calls is kept under a lock file.
+for `<kind>`. An entry maps each file to its text. With the key `@stopped` it stands for a session
+that a safeguard of the AI system stopped, and with `@refused` for one whose provider has no capacity
+for the model: the session writes the files of the entry, prints what the CLI prints in that case and
+ends with the exit code 1. Sessions may run side by side, so the record of the calls is kept under a
+lock file.
 The last repair of findings is a narrow one, and its sessions have the section `narrow-<kind>` or
 `narrow-<kind>-<section>`, so `repair:narrow` scripts all of them; the session that then reads the
 changed passages has the kind `changes`. The session that resolves what the readings left open has
@@ -71,8 +75,6 @@ def stand_in_session(scenario):
         if key is not None:
             entries = script[key]
             entry = entries[min(sum(c['key'] == key for c in calls), len(entries) - 1)]
-            # An entry `{'@stopped': ...}` stands for a session that a safeguard of the AI system stopped, and an entry
-            # `{'@refused': ...}` for one whose provider has no capacity for the model.
             stopped, refused = '@stopped' in entry, '@refused' in entry
             for name, content in entry.items():
                 if name not in ('@stopped', '@refused'):
@@ -83,6 +85,13 @@ def stand_in_session(scenario):
         record.write_text(json.dumps(calls), encoding='utf-8')
     finally:
         lock.unlink()
+    return ended(stopped, refused)
+
+
+def ended(stopped, refused):
+    """Write what the CLI of a session writes as it ends, and return its exit code. `refused` stands for a provider
+    that has no capacity for the model, `stopped` for a safeguard of the AI system that stopped the session, and
+    neither for a session that did its work. tests/finalize_cli.py ends its sessions with this function as well."""
     if refused:
         # What the Codex CLI writes when the provider has no capacity for the model.
         print(json.dumps({'type': 'error', 'message': 'Selected model is at capacity'}))

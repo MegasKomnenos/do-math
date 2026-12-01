@@ -177,13 +177,28 @@ def claude_answer(event: dict) -> bool:
     """Whether a Claude stream event is a response that a model gave to the session itself.
 
     A message that the CLI writes itself, as it does to report an error of the API, names the
-    model `<synthetic>`. An event of an agent the session delegated to names the tool call that
-    started the agent. The usage-limit detection below and retention.refusal both read this
-    rule here."""
+    model `<synthetic>`. An event of a sub-agent names the tool call that
+    started the agent. The usage-limit detection below, retention.refusal and
+    command_sessions.stopped_by_safeguard read this rule here."""
     message = event.get("message")
     return (event.get("type") == "assistant" and not event.get("is_api_error_message")
             and not event.get("parent_tool_use_id") and isinstance(message, dict)
             and isinstance(message.get("model"), str) and message["model"] != "<synthetic>")
+
+
+def stream_event(line: str) -> dict | None:
+    """The JSON object that one line of a file written by a CLI holds, or None where it holds none.
+
+    A CLI writes one JSON object on each line of its stream and of its transcript, and whatever it
+    prints on each line of its error log. A line that is no JSON, that holds JSON other than an
+    object, or whose JSON is nested more deeply than the decoder follows is passed over. The
+    usage-limit detection below, retention.events and retention.conversation read this rule here,
+    so every reader of such a file passes over the same lines."""
+    try:
+        event = json.loads(line)
+    except (ValueError, RecursionError):
+        return None
+    return event if isinstance(event, dict) else None
 
 
 def detect_usage_limit(
@@ -205,9 +220,9 @@ def detect_usage_limit(
 
     A Claude refusal counts when no response of a model to the session itself follows it in
     the stream. The CLI writes an error of the API into the stream where it occurs, that of a
-    delegated agent included, and the turn can go on after it: in the streams of one research a
+    sub-agent included, and the turn can go on after it: in the streams of one research a
     turn of a session went on to its end after such an error of its own, and another after a
-    refusal that a delegated agent met. A response that follows shows that the turn went on, so
+    refusal that a sub-agent met. A response that follows shows that the turn went on, so
     the refusal before it did not end the turn and keeps no session from the provider. A
     provider that is at its limit refuses the session's next request as well, and that refusal
     is then the last.
@@ -220,11 +235,8 @@ def detect_usage_limit(
     for path in (stdout_path, stderr_path):
         with open(path, encoding="utf-8", errors="replace") as stream:
             for line in stream:
-                try:
-                    event = json.loads(line)
-                except (ValueError, RecursionError):
-                    continue
-                if not isinstance(event, dict):
+                event = stream_event(line)
+                if event is None:
                     continue
                 reset = None
                 if provider == "codex":

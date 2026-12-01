@@ -1,10 +1,11 @@
-"""What the finalize command does without a session: the scripts of its stages.
+"""What the finalize pipeline does without a session: the scripts of its stages.
 
 Every function here reads files and writes files, and none launches a session or decides the order
 of the work; `finalize.py` calls them, and a test can call each alone. They are grouped as the
-stages use them: the research as Git has it, the take of step 1, the checks of a library, the lists
-of records, the views, the build files and the registry's files of the freeze, the knowledge archive
-and the ledger of the history, and the documents with the stand-alone check of the package.
+stages use them: the research as Git has it, the modules of a library, the take of step 1, the
+checks of a library, the views, the lists of records, the parts of a library, the texts a session is
+given, the build files and the registry's files of the freeze, the knowledge archive and the ledger
+of the history, the documents, and the stand-alone check of the package.
 """
 import bz2
 import gzip
@@ -26,9 +27,9 @@ import canon
 from canon import (BIB_ENTRY, CanonError, IMPORT_LINE, declaration_text, header_scan, library_modules, module_file,
                    name_path, parse_record, path_name, sha256_text, tree_hash)
 from command_sessions import read_file as read_text
-from runtime_support import git, popen_options, read_json, write_text as write_file
+from runtime_support import git, git_environment, popen_options, read_json, write_text as write_file
 
-MAX_LINES = 10_000       # physical lines of a Lean file, the registry's rule and the canon's
+MAX_LINES = 10_000       # physical lines of a Lean file, the registry's rule
 CHALLENGE_LINES = 1_000   # the registry's limits on Challenge.lean
 CHALLENGE_BYTES = 100 * 1024
 CHALLENGE_IMPORTS = ('Init', 'Lean', 'Std', 'Mathlib')
@@ -114,7 +115,7 @@ def git_members(repository, commit, paths):
 
     The files come as Git stores them: `core.autocrlf` is off for the command, so no line ending is
     converted on the way out."""
-    environment = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
+    environment = git_environment()
     process = subprocess.Popen(['git', '-C', str(repository), '-c', 'core.autocrlf=false', 'archive', '--format=tar',
                                 commit, '--', *paths], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=environment,
                                **popen_options())
@@ -210,7 +211,10 @@ def import_order(imports, modules):
 
 
 def definition_modules(first_lean, library, root_module):
-    """The modules the root's module imported in the first commit, directly or through one another, in import order."""
+    """The modules the root's module imported in the first commit, directly or through one another, in import order.
+
+    The lock that keeps a publication from changing these modules finds them in the first commit through Git
+    (canon.definition_modules), so the two rules change together."""
     imports = local_imports(first_lean, library)
     if root_module not in imports:
         raise CanonError(f'the first commit has no module {root_module}')
@@ -809,8 +813,8 @@ def selection_digest(model, index):
         under |= reached
         modules = sorted({entries[name]['module'] for name in reached})
         lines += [f'### `{proof}`', '',
-                  f'It rests on {len(reached)} elements in {len(modules)} modules, '
-                  f'{sum(lines_of(entries[name]) for name in reached)} lines of declarations.', '',
+                  f"It rests on {counted(len(reached), 'element')} in {counted(len(modules), 'module')}, "
+                  f"{counted(sum(lines_of(entries[name]) for name in reached), 'line')} of declarations.", '',
                   'Modules: ' + ', '.join(f'`{module}`' for module in modules) + '.', '', 'The units among them:', '']
         lines += [f"- `{name}`: {elements[name]['description']}" for name in sorted(reached)
                   if elements[name]['weight'] == 'unit']
@@ -1112,7 +1116,10 @@ def formalization(title, decision, bibliography, config, licence, models, librar
     review = config['human_review']
     if review['status'] == 'none':
         status = {'status': 'agent-reviewed', 'reviewers': [],
-                  'notes': 'The review sessions of do-math judged every proof that the research published. AI sessions '
+                  'notes': 'The review sessions of do-math judged every proof that the research published, except a '
+                           'proof that a session added while it organized the library, for instance to show that two '
+                           'definitions agree: such a proof was published without a review, once Lean had found it '
+                           'complete from the axioms that the research allowed. AI sessions '
                            'then made the library of this package from the library of the research: they removed what '
                            'the presented proof does not use, and they may have simplified proofs, derived the '
                            'proposition from the main theorem, or added declarations that the paper states. Lean '
@@ -1525,11 +1532,6 @@ def archive_members(archive, wanted=lambda name: True):
     return found
 
 
-def archive_names(archive):
-    with lzma.open(archive, 'rb') as packed, tarfile.open(fileobj=packed, mode='r|') as stream:
-        return [member.name for member in stream if member.isreg()]
-
-
 def manifest_sha(manifest):
     """The SHA-256 that a knowledge archive's MANIFEST.md states."""
     found = re.search(r'SHA-256 of the archive: `([0-9a-f]{64})`', read_text(manifest))
@@ -1599,31 +1601,24 @@ def ledger(members):
                        record=folder + '/questions.json')
         rows.append(row)
     number = max((row['event'] for row in rows), default=0)
-    for prefix, kind in (('canon/approaches/', 'approach'), ('canon/questions/', 'question')):
-        for name in sorted(members):
-            if not name.startswith(prefix) or not name.endswith('.md'):
-                continue
-            number += 1
-            text = members[name].decode('utf-8-sig').replace('\r\n', '\n')
-            inner = PurePosixPath(name[len(prefix):])
-            title = re.search(r'^title:\s*(.*)$', text, re.M)
-            rows.append({'event': number, 'date': '', 'kind': kind, 'by': '',
-                         'title': title[1].strip() if kind == 'approach' and title else inner.stem,
-                         'description': text, 'elements': [path_name(inner.parent)] if kind == 'approach' else [],
-                         'review': '', 'contribution': '', 'questions': [inner.stem] if kind == 'question' else [],
-                         'record': name})
     retired = re.compile(r'canon/history/(.+)/\d+-approaches/[^/]+\.md')
-    for name in sorted(members):
-        found = retired.fullmatch(name)
-        if not found:
-            continue
+    # The lines after the events, in their order: what stands under the canon's approaches, the questions, and the
+    # approaches that went to the history. Each with its kind and, for an approach, the folder of its statement.
+    after = [(name, kind, PurePosixPath(name[len(prefix):]).parent)
+             for prefix, kind in (('canon/approaches/', 'approach'), ('canon/questions/', 'question'))
+             for name in sorted(members) if name.startswith(prefix) and name.endswith('.md')]
+    after += [(name, 'approach', PurePosixPath(found[1])) for name in sorted(members)
+              if (found := retired.fullmatch(name))]
+    for name, kind, statement in after:
         number += 1
         text = members[name].decode('utf-8-sig').replace('\r\n', '\n')
+        stem = PurePosixPath(name).stem
         title = re.search(r'^title:\s*(.*)$', text, re.M)
-        rows.append({'event': number, 'date': '', 'kind': 'approach', 'by': '',
-                     'title': title[1].strip() if title else PurePosixPath(name).stem, 'description': text,
-                     'elements': [path_name(PurePosixPath(found[1]))], 'review': '', 'contribution': '',
-                     'questions': [], 'record': name})
+        rows.append({'event': number, 'date': '', 'kind': kind, 'by': '',
+                     'title': title[1].strip() if kind == 'approach' and title else stem,
+                     'description': text, 'elements': [path_name(statement)] if kind == 'approach' else [],
+                     'review': '', 'contribution': '', 'questions': [stem] if kind == 'question' else [],
+                     'record': name})
     return rows
 
 
@@ -1801,9 +1796,13 @@ def provenance_lines(given):
 
 def readme_text(facts, root_words, root_statement, main_statement, outline, obtained, check_output, config, licence,
                 fails, cited_rows, origin, instances=(), not_done=()):
-    """`README.md` of a package. The two prose sections come from a session; every other sentence is written here.
+    """`README.md` of a package. The two prose sections come from a session of the documents stage. The result in
+    words and the texts of `origin` come from earlier stages, and the notes of a review by a person from the
+    configuration. Every other sentence is the program's.
 
-    `origin` is what `provenance` returns; its texts are the selection's and stand under the result.
+    `root_words` is the result in words: the selection's sentence and, where the record of the root has a
+    statement, the proposition as that record states it (finalize.Run.documents). `origin` is what `provenance`
+    returns; its texts are the selection's and stand under the result.
     `instances` are the statements that the paper proves from a cited general theorem, as the
     correspondence file lists them. `not_done` are the checks of the run that were not made, each
     in a sentence."""
@@ -1835,9 +1834,10 @@ def readme_text(facts, root_words, root_statement, main_statement, outline, obta
               '- A script compared the definitions and the statement of the proposition with their first form, which '
               'was fixed before the research began: the definition files byte for byte apart from the form of their '
               'line endings, the statement by the term that Lean elaborates. They are the same.',
-              f"- Every public declaration has a record under `records/` ({counted(facts['records'], 'record')}). An AI "
-              'session wrote each record from the Lean text, and an AI session that did not write it compared it with '
-              'that text.',
+              f"- Every public declaration has a record under `records/` ({counted(facts['records'], 'record')}). AI "
+              'sessions wrote the records. Each record that was written anew while this package was made was written '
+              'from the Lean text, and an AI session that did not write it compared it with that text. The other '
+              "records are the research's own, and this comparison was not made for them.",
               f"- The paper states {counted(facts['statements'], 'numbered statement')}. An AI session compared each "
               'with the declaration it states, and `paper/correspondence.json` has its verdict for each.'
               + (f" For {facts['statements_differing']} of them the verdict is `differs`: what the paper states is "
@@ -1849,8 +1849,11 @@ def readme_text(facts, root_words, root_statement, main_statement, outline, obta
               '- The research, the library, the records, the paper and this document were produced by AI sessions run '
               f"by do-math. The sessions that made this package from the research ran on {facts['models']}. do-math is "
               'a program that conducts mathematical research in Lean: its sessions state and prove in Lean, other '
-              'sessions review each publication, and what is published enters the library with its records, each '
-              'proof with the judgment of its review, whether or not that review confirmed the proof. '
+              'sessions review that work before it is published, and what is published enters the library with its '
+              'records, each proof with the judgment of its review, whether or not that review confirmed the proof. '
+              'One kind of proof is published without a review: a proof that a session adds while it organizes the '
+              'library, for instance to show that two definitions agree. Lean has to find such a proof complete '
+              'from the axioms that the research allows. '
               f'{human}',
               '- Not checked: the files under `lean/` that are prepared for a formal-proof registry, which the last '
               "section of this document describes. That registry's verifier was not run on them, and the "

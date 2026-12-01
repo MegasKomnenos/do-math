@@ -76,13 +76,13 @@ CONTEXT_MESSAGE = (
     'be checked here by the session that knows how it was found. The session after you has what you wrote and not '
     'the reasoning behind it, and has to establish the result again before it builds on it. What you hand on '
     'unchecked is still worth having when the report says that it is unchecked and what the check would be. A '
-    'computation, a compile or a delegated agent that is still at work ends with this session: the broker '
+    'computation, a compile or a sub-agent that is still at work ends with this session: the broker '
     'cancels a compile that is under way, and on Windows every process this session started ends with it. Its '
     'result can still be had by waiting for it, which is worth the wait where the result bears on what is done '
     'next and its end is in sight. One that you stop, or that ends with the session, can be repeated only from '
     'what the report says of it: the command, its input and how far it got. The session itself does not end, '
-    'though, while a command that you left running in the background of your shell tool, or an agent that you '
-    'delegated to, is still at work: the process of the CLI stays until each of them has ended or has been '
+    'though, while a command that you left running in the background of your shell tool, or a sub-agent, is '
+    'still at work: the process of the CLI stays until each of them has ended or has been '
     'stopped at its time limit, which can take more than an hour, and only then is your answer read and the '
     'new session launched. Leaving one at work is therefore the same as waiting for it, so stop what you have '
     'judged not worth the wait before you answer, a computation by its process ID.\n\n'
@@ -168,7 +168,7 @@ def end_decision(path, request):
     if not isinstance(data, dict) or set(data) != {'request_id', 'decision', 'basis', 'explanation'}:
         return None, 'End decision needs exactly the fields request_id, decision, basis and explanation, and no others.'
     if data['request_id'] != request['id']:
-        return None, 'End decision belongs to another reconsideration request.'
+        return None, 'End decision belongs to another request.'
     bases = ENDING_BASES + ((HANDED_OVER,) if 'context' in request else ())
     if data['decision'] != 'end' or data['basis'] not in bases:
         return None, 'End decision needs decision=end and basis=' + ' or '.join(bases) + '.'
@@ -260,7 +260,7 @@ def request_context(line):
         usage = event['message']['usage']
         return sum(usage.get(key) or 0
                    for key in ('input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens'))
-    except (ValueError, KeyError, TypeError, AttributeError):
+    except (ValueError, RecursionError, KeyError, TypeError, AttributeError):
         return None  # the stream is the CLI's: a line of another form is not one of these
 
 
@@ -350,6 +350,26 @@ def run_turn(session, folder, command, state):
     return result
 
 
+def own_ending(submitted, state, role):
+    """The decision by which the session itself ends, read from the decision that the turn left in
+    `submitted`, and what its check found wrong with it: (decision, problem), each None where there is none.
+
+    A producing role and a peer answer every request with a decision. A review and an organizer end
+    with their output; a decision of theirs is read only where it answers the request of
+    CONTEXT_MESSAGE, and counts only where it hands the task over. A turn that no request started and
+    that was sent no such message was asked for no decision, and none is read. What the check found is
+    kept beside `submitted` as the turn's decision-check.json."""
+    request = state['request']
+    output_role = role in OUTPUT_ROLES
+    if request is None or (output_role and 'context' not in request):
+        return None, None
+    decision, problem = end_decision(submitted, request)
+    write_json(submitted.with_name('decision-check.json'), {'decision': decision, 'error': problem})
+    if decision is not None and output_role and decision['basis'] != HANDED_OVER:
+        decision = None
+    return decision, problem
+
+
 def supervise(session, launch):
     """Run the initial turn and at most the configured number of resumption turns."""
     session = Path(session)
@@ -385,12 +405,8 @@ def supervise(session, launch):
             # Without a valid decision the files are as the session left them, and the runner starts a new
             # session of the role from them. A session that is sent no message has its compaction and does not
             # end in this way; for it the turn failed as any other.
-            decision = None
-            output_role = policy['role'] in OUTPUT_ROLES
-            if state['request'] is not None and (not output_role or 'context' in state['request']):
-                decision, problem = end_decision(submitted, state['request'])
-                write_json(folder / 'decision-check.json', {'decision': decision, 'error': problem})
-            if decision is not None and (not output_role or decision['basis'] == HANDED_OVER):
+            decision = own_ending(submitted, state, policy['role'])[0]
+            if decision is not None:
                 authorize(session, state, 'worker', decision['basis'], decision['explanation'])
             else:
                 authorize(session, state, 'runner', CONTEXT_LIMIT,
@@ -403,12 +419,8 @@ def supervise(session, launch):
             # same, read as at the end of a turn below and as at the limit of the window above. Without such an
             # answer the session ended without a decision of its own, which is an interruption (Runner.finish);
             # so is the operator's cancellation, whatever the session wrote.
-            decision = None
-            output_role = policy['role'] in OUTPUT_ROLES
-            if not cancelled and state['request'] is not None and (not output_role or 'context' in state['request']):
-                decision, problem = end_decision(submitted, state['request'])
-                write_json(folder / 'decision-check.json', {'decision': decision, 'error': problem})
-            if decision is not None and (not output_role or decision['basis'] == HANDED_OVER):
+            decision = None if cancelled else own_ending(submitted, state, policy['role'])[0]
+            if decision is not None:
                 authorize(session, state, 'worker', decision['basis'], decision['explanation'])
             else:
                 authorize(session, state, 'runner', 'interrupted',
@@ -433,14 +445,8 @@ def supervise(session, launch):
                 authorize(session, state, 'runner', 'resume_unavailable', str(exc))
                 return result
         error = rejected
-        decision = problem = None
-        # A producing role and a peer answer every request with a decision. A review and an organizer end
-        # with their output; a decision of theirs is read only where it answers the request of
-        # CONTEXT_MESSAGE, and counts only where it hands the task over.
-        if state['request'] is not None and (not output_role or 'context' in state['request']):
-            decision, problem = end_decision(submitted, state['request'])
-            write_json(folder / 'decision-check.json', {'decision': decision, 'error': problem})
-        if decision is not None and (not output_role or decision['basis'] == HANDED_OVER):
+        decision, problem = own_ending(submitted, state, policy['role'])
+        if decision is not None:
             authorize(session, state, 'worker', decision['basis'], decision['explanation'])
             return result
         if output_role:
@@ -453,10 +459,10 @@ def supervise(session, launch):
                 return result
             error = 'The transport check of your output found: ' + '; '.join(problems)
         if problem is not None:
-            error = problem if error is None else error + ' Ending decision check: ' + problem
+            error = problem if error is None else error + ' End decision check: ' + problem
         if limit is not None:
             notice = OUTPUT_LIMIT_NOTICE.format(message=limit)
-            error = notice if error is None else notice + (' ' if output_role else ' Ending decision check: ') + error
+            error = notice if error is None else notice + (' ' if output_role else ' End decision check: ') + error
         if number >= state['maximum']:
             explanation = ('The configured maximum of resumptions has been reached, and the output still does not pass '
                            'the transport check.' if output_role else

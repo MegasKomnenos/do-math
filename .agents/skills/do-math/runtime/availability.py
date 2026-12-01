@@ -38,7 +38,7 @@ def retain_snapshot(session, view):
 
 
 def opening_since(observed, current):
-    """Why work may have opened since a report of full occupancy: new remaining work, or an occupation that ended."""
+    """Why work may have opened since a report of full occupancy: new remaining work, or an occupancy that ended."""
     for name, sections in current['elements'].items():
         if name not in observed['elements']:
             return 'new_or_reopened_element'

@@ -16,19 +16,19 @@ When you take on a statement or a question, you may also search in order to lear
 
 Before searching outside, find out what earlier sessions of this instance have already obtained. Every source the canon uses has an entry in `canon/bibliography.bib`, and a text search of that file for an author's name or a title shows whether a paper is already there. A result taken from a source is an element whose record names the source's key in its header and says, in its `## Literature` part, how much of the source was read; a text search of `canon/records/` for the key finds those elements.
 
-Where a record gives the reference under which the scholarly tool retained a source, you can read that source with `extract` without retrieving it again. A source that an earlier session confirmed can be used at the depth its record states. If your use needs more than was read, for example the proof where only the statement was read, go to the source for that part and say so.
+Where a record gives the reference under which the literature server retained a source, you can read that source with `extract` without retrieving it again. A source that an earlier session confirmed can be used at the depth its record states. If your use needs more than was read, for example the proof where only the statement was read, go to the source for that part and say so.
 
 Look also in the imported library. Mathlib contains a large part of classical mathematics, and a result it already has is used directly in a proof, by the library's name for it, without a citation and without an element.
 
 ## Search
 
-The instance's literature tool is scholarly-mcp. When it is attached to your session, use it first. Begin with `list_sources` to see which sources it serves, and read a source's query syntax and capabilities with `describe_source`. Then use `search` to query the source and `fetch` to obtain a specific item by its identifier. The server retains large results and returns a reference to each; passing that reference to `extract` reads records, fields or pages from what the call retained.
+The instance's literature server is scholarly-mcp. When it is attached to your session, use it first. Begin with `list_sources` to see which sources it serves, and read a source's query syntax and capabilities with `describe_source`. Then use `search` to query the source and `fetch` to obtain a specific item by its identifier. The server retains large results and returns a reference to each; passing that reference to `extract` reads records, fields or pages from what the call retained.
 
 Sessions receive the sources that are reached through public interfaces. Among them are the indexes zbMATH, OpenAlex and Semantic Scholar, the registry of publications Crossref and the preprint server arXiv. Sources that require an institutional login are not offered to sessions, so MathSciNet cannot be searched and the full text of many journal articles cannot be retrieved; a request for such a source is answered with the code `source_not_enabled`, which says nothing about whether the work exists. When you need a paper that can be reached only through such a source, look for a preprint or an author's own copy. If there is none, note the paper as not read, and say what you relied on in its place, for example the abstract or another paper's account of it.
 
 When the question is whether a result is known, include zbMATH. Many of its entries carry a summary written by a reviewer, and its entries carry a subject classification and links to cited and citing works; it covers published mathematics more completely than a preprint server or a general search engine does. Follow both the works a useful paper cites and the later works that cite it, when that helps to establish coverage or to locate a development.
 
-Web search and the pages of preprint servers and authors supplement this, and they are what you use when the scholarly tool is not attached or a source is unavailable through it.
+Web search and the pages of preprint servers and authors supplement this, and they are what you use when the literature server is not attached or a source is unavailable through it.
 
 Interpret the outcome of each search exactly. An empty result says that this source returned nothing for this expression. A result marked restricted, or a database error, says nothing about whether the work exists. A result with the code `rate_limited` says that the source refused the request for the moment because too many requests had reached it from this machine, which other sessions share; try again after the interval the result names, or later. Any assertion that something is new, or absent from the literature, must be bounded by the sources and the search scope actually examined.
 
@@ -38,7 +38,7 @@ Keep a search log as you go, in a file under `work/literature/`. Its purpose is 
 
 - the question the search was meant to answer;
 - each search made: the source or tool, the expression exactly as submitted, and what came back, including searches that returned nothing, were restricted or failed;
-- each source read: its identifier and location, the artifact reference when the scholarly tool retained it, and what was read there, down to the theorem or equation numbers confirmed;
+- each source read: its identifier and location, the artifact reference when the literature server retained it, and what was read there, down to the theorem or equation numbers confirmed;
 - what could not be read or was not consulted, such as a paper behind an access barrier or a scanned document without a text layer;
 - what was not searched for, when a reader might otherwise assume it was.
 
@@ -50,12 +50,12 @@ The log stays in your session's working files, which later sessions cannot open.
 
 A result that you take from a source and use enters the canon as an element, like any other result. Its statement is written in Lean, in terms of the instance's own definitions, and its record carries what a later reader needs in order to rely on it. A producing session leaves this material in its report, and the peer writes the element, its record and the bibliography entry into the candidate.
 
-The statement is where a citation most often goes wrong. The source states its theorem for its own objects and in its own conventions, and the Lean statement speaks of the instance's definitions. Retain the source's definitions, its exact statement and its assumptions, and explain how its notation and conventions correspond to the objects here. A theorem remembered from an abstract or taken from a secondary account needs confirmation against the source before it can support anything. A citation lets a reader check your account against its source; it does not supply an application argument you left out.
+The statement is where a citation most often goes wrong. The source states its theorem for its own objects and in its own conventions, and the Lean statement speaks of the instance's definitions. Retain the source's definitions, its exact statement and its assumptions, and explain how its notation and conventions correspond to the objects here. A theorem remembered from an abstract or taken from a secondary account needs confirmation against the source before it can support anything.
 
 The record of such an element has the following beyond what every record has.
 
 - The header key `source` gives the key of the source's entry in the bibliography.
-- The `## Literature` part gives the precise location of the result in the source, how much of the source was read, and where the statement stands in what was read: whether it is a main theorem with a proof, a remark stated without proof, or a result the source attributes to earlier work. For how much was read, say whether it was the full text, named parts or the abstract only, and whether you read the proof of what you use or only its statement. When the scholarly tool retained the item, give the reference it returned as well, so that a later session can read the same copy.
+- The `## Literature` part gives the precise location of the result in the source, how much of the source was read, and where the statement stands in what was read: whether it is a main theorem with a proof, a remark stated without proof, or a result the source attributes to earlier work. For how much was read, say whether it was the full text, named parts or the abstract only, and whether you read the proof of what you use or only its statement. When the literature server retained the item, give the reference it returned as well, so that a later session can read the same copy.
 - The `## Proof` part is what makes the statement count as having a proof. For a cited result it says that the proof is the one in the source and where it is found, and it gives the argument that leads from the source's statement to the Lean statement wherever the two are not literally the same. If you worked the proof through, write it out. If only the statement was read, say so here as well; review judges the element on what was read.
 
 A `## Literature` part might read:
@@ -63,7 +63,7 @@ A `## Literature` part might read:
 ```markdown
 ## Literature
 
-[AuthorAuthor2003], Theorem 4.3. Retained by the scholarly tool as <reference>.
+[AuthorAuthor2003], Theorem 4.3. Retained by the literature server as <reference>.
 
 Read: sections 2 and 4 of the arXiv version (v2) in full, including the proof of Theorem 4.3; the journal version was not seen.
 

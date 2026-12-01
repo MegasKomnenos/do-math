@@ -4,8 +4,13 @@ Run as `finalize_cli.py session <scenario folder>` it reads session.json in its 
 what `script.json` of the scenario gives for that kind of session: for the key `<kind>:<section>`,
 or else `<kind>`, one entry for each session in turn and the last entry for every later one. An
 entry maps a path under the session's folder to its text; the key `@copy` lists pairs of paths, each
-a file or folder of the session copied to another place in it. Every call is recorded with the files
-the session was given. Run as `finalize_cli.py lake ...` it is Lake: `build` succeeds unless
+a file or folder of the session copied to another place in it. An entry with the key `@stopped` stands
+for a session that a safeguard of the AI system stopped, one with `@refused` for one whose provider has
+no capacity for the model, and one with `@failed` for one whose CLI ended with an error that is neither,
+before the session wrote anything: the stand-in then prints what such a CLI prints and ends with exit
+code 1, and the value of the key is not read. Every call is recorded with the files the session was
+given. Run as `finalize_cli.py lake ...` it is Lake, and it adds the arguments of every call as one line
+to `lake-calls.txt` of the scenario: `build` succeeds unless
 `lake.json` of the scenario names a text that Challenge.lean then holds, and writes into `built.json` of the
 scenario the packages folder that the manifest of the built project names; `env lean DoMathExtract.lean`
 runs the stand-in compiler's extraction, after one more hypothesis was put behind the text of Challenge.lean
@@ -24,7 +29,7 @@ import shutil
 import sys
 import time
 
-THIS = Path(__file__).resolve()
+from paper_cli import ended  # what the CLI of a session writes as it ends, which the two stand-ins share
 
 
 def stand_in_session(scenario):
@@ -51,9 +56,6 @@ def stand_in_session(scenario):
         if key is not None:
             entries = script[key]
             entry = entries[min(sum(c['key'] == key for c in calls), len(entries) - 1)]
-            # An entry `{'@stopped': ...}` stands for a session that a safeguard of the AI system stopped, an entry
-            # `{'@refused': ...}` for one whose provider has no capacity for the model, and an entry `{'@failed': ...}`
-            # for one whose CLI ended with an error that is neither, before the session wrote anything.
             stopped, refused, failed = '@stopped' in entry, '@refused' in entry, '@failed' in entry
             for source, target in entry.get('@copy', []):
                 if (folder / source).is_dir():
@@ -74,21 +76,7 @@ def stand_in_session(scenario):
         # An error of the CLI that is no refusal of the provider, as when the connection to it is lost.
         print(json.dumps({'type': 'error', 'message': 'stream disconnected before completion'}))
         return 1
-    if refused:
-        # What the Codex CLI writes when the provider has no capacity for the model.
-        print(json.dumps({'type': 'error', 'message': 'Selected model is at capacity'}))
-        return 1
-    if stopped:
-        # What the Claude CLI writes when the model refuses a request and the CLI has no other model to give it to.
-        message = "API Error: the model's safeguards flagged this message. Try rephrasing the request or change your model."
-        print(json.dumps({'type': 'assistant', 'is_api_error_message': True, 'error': 'invalid_request',
-                          'message': {'model': '<synthetic>', 'role': 'assistant', 'stop_reason': 'refusal',
-                                      'content': [{'type': 'text', 'text': message}]}}))
-        print(json.dumps({'type': 'result', 'subtype': 'success', 'is_error': True, 'stop_reason': 'refusal',
-                          'terminal_reason': 'api_error', 'result': message}))
-        return 1
-    print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': 'Scripted session.'}}))
-    return 0
+    return ended(stopped, refused)
 
 
 def stand_in_lake(scenario, arguments):
@@ -108,7 +96,6 @@ def stand_in_lake(scenario, arguments):
         (scenario / 'built.json').write_text(json.dumps({'packagesDir': manifest['packagesDir']}), encoding='utf-8')
         return 0
     if arguments[:2] == ['env', 'lean'] and arguments[2] == 'DoMathExtract.lean':
-        sys.path.insert(0, str(THIS.parent))
         import canon_lean
         other = settings.get('elaborates_otherwise')
         if other:
@@ -119,7 +106,6 @@ def stand_in_lake(scenario, arguments):
                                  encoding='utf-8', newline='\n')
         return canon_lean.extract('.', 'DoMathExtract.lean')
     if arguments[:2] == ['env', 'lean'] and arguments[2] == 'Check.lean':
-        sys.path.insert(0, str(THIS.parent))
         import canon_lean
         text = Path('Check.lean').read_text(encoding='utf-8')
         # As in Lean, a name is known when a module that the file imports, directly or through others, declares it.

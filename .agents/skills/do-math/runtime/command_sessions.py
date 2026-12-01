@@ -45,7 +45,7 @@ REFUSED = ('Nothing is to be repaired by hand, and no output of a session is in 
 SELF_SCHEDULING = ('ScheduleWakeup', 'CronCreate', 'CronDelete', 'CronList', 'Monitor')
 AGAIN = '''
 
-A session before this one had the same task, and the script could not use what it left, for these reasons:
+A session before this one had the same task, and what it left could not be used, for these reasons:
 
 {problems}
 

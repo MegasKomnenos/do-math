@@ -1,16 +1,15 @@
 """Check transport structure and evidence identities; sessions judge mathematics."""
 import argparse
-from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
 import re
 
 from availability import no_research_outcome, reported_availability
-from canon import (BESIDE_CANDIDATE, PREPARED, CanonError, beyond_allowed, load_change, name_path, remove_derived,
-                   tree_hash)
+from canon import (BESIDE_CANDIDATE, PREPARED, CanonError, beyond_allowed, load_change, name_path, relative_file,
+                   remove_derived, tree_hash)
 from canon_index import check_reports, folders_of
-from coordination import section_entries
+from coordination import pipeline_sessions, section_entries
 from knowledge import ROOT_QUESTION, canonical_question, has_proof, is_statement, replay, settle
 # Loaded with this module and not inside audit_formal: a session host checks a review's output when the session
 # ends, possibly hours after it started, and a module it first loaded then would come from the installation as it
@@ -45,7 +44,8 @@ def text(value, name):
     return value
 
 
-# The ID rule of questions, concerns and proposals. The questions command applies it to operator questions as well.
+# The ID rule of questions, concerns, proposals and approach entries. The questions command applies it to operator
+# questions as well.
 IDENTIFIER = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]*')
 
 
@@ -67,7 +67,6 @@ def array(value, name):
 
 
 def file(root, name):
-    from canon import relative_file
     try:
         return relative_file(root, name)
     except CanonError as exc:
@@ -136,12 +135,17 @@ def prepared_candidate(root):
     return receipt
 
 
-def carried_by(model, declaration):
+def carried_by(model, declaration, replaced=()):
     """What a settled statement has through the proof of this declaration alone: 'settled', 'formal', both or neither.
 
     A statement is settled through its settled proofs and formal through those of them that are
     formal. When one declaration holds the only such proof, replacing that proof decides whether the
-    statement stays settled, or stays formal."""
+    statement stays settled, or stays formal.
+
+    `replaced` names the declarations whose proofs one candidate replaces together. The other proofs among
+    them are not counted: they go out with this one, so none of them keeps the statement settled, or formal,
+    for it. A candidate that replaces every proof through which a statement is settled is thus held to the
+    conditions for each of them (stays_settled, unaccepted)."""
     elements = model['elements']
     element = elements.get(declaration)
     if element is None or not element.get('statement_of'):
@@ -149,7 +153,7 @@ def carried_by(model, declaration):
     statement = elements[element['statement_of']]
     if not statement['statement_settled']:
         return set()
-    settled = [p for p in statement['proofs'] if elements[p]['settled']]
+    settled = [p for p in statement['proofs'] if elements[p]['settled'] and (p == declaration or p not in replaced)]
     formal = [p for p in settled if elements[p]['formal']]
     return ({'settled'} if settled == [declaration] else set()) | ({'formal'} if formal == [declaration] else set())
 
@@ -159,9 +163,19 @@ def settled_apart(model, declaration):
 
     A statement that is settled here is settled through proofs that do not rest on that declaration.
     The standings are computed again on a copy of the model, by the computation that made it
-    (knowledge.settle)."""
-    trial = deepcopy(model)
-    trial['verdicts'][declaration] = {'element': declaration, 'correct': 'not_confirmed', 'accepted': False}
+    (knowledge.settle). The copy holds anew the table of the verdicts, where the declaration is given a
+    proof that is not confirmed, and what the computation writes: the keys of the model, each element with
+    its lists of concerns and findings, and each question. What the computation only reads, the copy shares
+    with the model. The runner asks this inside a pass, once for each replaced proof that alone settles its
+    statement (Runner.finish, Runner.advance_build), and copying the whole model of a research of 7,474
+    elements took twelve seconds each time."""
+    trial = {**model,
+             'verdicts': {**model['verdicts'],
+                          declaration: {'element': declaration, 'correct': 'not_confirmed', 'accepted': False}},
+             'elements': {name: {**element, 'concerns': list(element['concerns']),
+                                 'findings': list(element['findings'])}
+                          for name, element in model['elements'].items()},
+             'questions': {qid: dict(question) for qid, question in model['questions'].items()}}
     settle(trial)
     return trial['elements']
 
@@ -181,24 +195,25 @@ def named_additions(receipt, declaration):
     return found
 
 
-def unaccepted(model, receipt, rows, declaration):
+def unaccepted(model, receipt, rows, declaration, replaced=()):
     """Of the new proof of one declaration and the theorems of the candidate on which it rests (named_additions),
     those that an assessment does not both confirm and accept; none where no statement is settled, or formal,
     through the proof of that declaration alone (carried_by).
 
     This is the condition of stays_settled that review's verdicts decide and no machine can. `rows` are the
-    elements of the assessment. The check of the assessment asks it of the research as it is when the review
+    elements of the assessment, and `replaced` names the declarations whose proofs review lets the candidate
+    replace (carried_by). The check of the assessment asks it of the research as it is when the review
     ends (assessment_check). A statement can come to be settled through that proof alone afterwards, while the
     candidate waits for its publication, and the review was then not asked for these verdicts, so the runner
     asks it again when it applies the candidate (Runner.advance_build)."""
-    if not carried_by(model, declaration):
+    if not carried_by(model, declaration, replaced):
         return []
     given = {row['element']: row for row in rows}
     return [name for name in [declaration, *named_additions(receipt, declaration)]
             if given[name].get('correct') != 'confirmed' or given[name].get('accepted') is not True]
 
 
-def stays_settled(model, receipt, declaration):
+def stays_settled(model, receipt, declaration, replaced=()):
     """A settled statement's proof is replaced only by a proof under which the statement stays settled.
 
     A settled statement rests on settled statements only, in every revision of the canon. What a machine can
@@ -216,13 +231,17 @@ def stays_settled(model, receipt, declaration):
     this again of the research as it is when it applies the candidate, and with it whether the assessment
     confirms and accepts what the statement then needs (unaccepted). A candidate that no longer passes goes to
     a replacement peer with the reason (Runner.advance_build)."""
-    carried = carried_by(model, declaration)
+    # `replaced` names the declarations whose proofs the candidate replaces together (carried_by).
+    carried = carried_by(model, declaration, replaced)
     if not carried:
         return
     elements, entries = model['elements'], receipt['entries']
     statement = elements[declaration]['statement_of']
+    # Said where other proofs settle the statement as well and the candidate replaces each of them.
+    together = '' if carried <= carried_by(model, declaration) else (
+        ' and through proofs that this candidate replaces with it')
     need(entries[declaration]['lean_proof'] == 'complete',
-         f'{statement} is settled through the proof of {declaration}; that proof is replaced only by a proof that is '
+         f'{statement} is settled through the proof of {declaration}{together}; that proof is replaced only by a proof that is '
          'complete in Lean and names settled statements or theorems that this candidate adds with their proofs, so '
          'that the statement stays settled. A further proof of another kind enters as a declaration of its own '
          'with "proves"')
@@ -279,7 +298,7 @@ def change_check(root, model, owner, held=()):
         statement = model['elements'].get(item['declaration'], {}).get('statement_of')
         if statement and model['elements'][statement]['statement_settled']:
             # A settled statement can no longer be taken, so no section is asked for it.
-            stays_settled(model, receipt, item['declaration'])
+            stays_settled(model, receipt, item['declaration'], [other['declaration'] for other in change['replace']])
         else:
             need(statement in held,
                  f"replacing the proof of {item['declaration']} requires holding a section on "
@@ -414,7 +433,9 @@ def assessment_check(data, root, candidate, model, instance, sid):
                 # that rests on settled statements (unaccepted). The theorems of this candidate on which the new
                 # proof rests (named_additions) have their verdicts from this assessment and from no other, and the
                 # check of the peer's candidate found what their proofs name of the canon settled (stays_settled).
-                withheld = unaccepted(model, receipt, rows, row['element']) if row['replaces'] else []
+                # The proofs that this assessment puts in place go out together (carried_by).
+                withheld = unaccepted(model, receipt, rows, row['element'],
+                                      [r['element'] for r in rows if r.get('replaces') is True]) if row['replaces'] else []
                 need(row['element'] not in withheld,
                      f"{row['element']} holds the proof through which a settled statement is settled; a new proof takes "
                      'its place only when you confirm and accept it, so answer "replaces": false otherwise')
@@ -562,8 +583,7 @@ def pipeline_sections(instance, state, pipeline, model, session):
     if pipeline is None:
         return set()
     entry = state['pipelines'][pipeline]
-    owners = [entry['producer'], *entry['previous_peers'], entry['peer'], session]
-    return {s['element'] for sid in dict.fromkeys(x for x in owners if x)
+    return {s['element'] for sid in dict.fromkeys([*pipeline_sessions(entry), session])
             for s in section_entries(instance, sid, model)}
 
 

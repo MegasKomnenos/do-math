@@ -109,7 +109,9 @@ class LibrarySizes(unittest.TestCase):
         self.assertEqual(sorted(runtime_support.read_json(self.index)), ["Init", "Init.Prelude", "Mathlib.A", "Mathlib.B", "Mathlib.C"])
         # A later broker answers from the file without reading the library again.
         self.assertEqual(self.library(roots=[]).closure_mb(["Mathlib.C"]), 19.0)
+        written = runtime_support.file_stamp(self.index)
         library.save()  # nothing new: the file is not rewritten
+        self.assertEqual(runtime_support.file_stamp(self.index), written)
         self.index.write_text("{not json", encoding="utf-8")
         self.assertEqual(self.library().closure_mb(["Mathlib.B"]), 9.0)  # an unreadable file is read over
 
@@ -153,9 +155,6 @@ class EstimatedBaselines(BrokerFixture):
         self.until(lambda: self.finished(job_id))
         job = self.broker.state["jobs"][job_id]
         return job, self.broker.calibration.entry(job["closure"])
-
-    def calibrations(self):
-        return [j for j in self.broker.state["jobs"].values() if j["kind"] == "calibration"]
 
     def test_a_set_between_measured_sizes_is_estimated_and_not_measured(self):
         self.line()

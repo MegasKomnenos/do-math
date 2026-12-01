@@ -10,7 +10,8 @@ with the drawing, that guide and the data put in; what it does with them is desc
 
 The layout is written here and needs nothing beyond Python. It gives each card and each group a
 rectangle and each edge one path. Units are placed in layers from left to right so that every
-edge runs to a later layer, and each group is a horizontal band. The order inside a layer is
+edge runs to a later layer (an edge that closes a cycle runs to an earlier one), and each group
+is a horizontal band. The order inside a layer is
 chosen by barycentre sweeps over the edges to the next layer, and the vertical positions are
 relaxed towards those neighbours. The lines run at right angles with rounded corners. The edges
 that leave one card with one meaning are one net, drawn as one line that branches, with a dot at
@@ -25,9 +26,10 @@ draws only those in its window. The words on a line name its folded steps where 
 card, and count them where the names would.
 
 No font is read or embedded: text widths are estimated from character classes, which is why cards
-keep a margin, and the drawing typesets no formula. The colours are given in the order the cards
-stand in, which already makes neighbours differ. One router puts every line on a track or a lane, so
-nothing is left to push apart. The checks of the lines on the finished geometry are tests, in
+keep a margin, and the drawing typesets no formula. The thin lines that leave one card have one
+colour: a colour of the palette, made lighter where the card is a definition. The palette is given
+out to those cards in the order they stand in, so two cards that follow each other in that order
+take different colours of it. The checks of the lines on the finished geometry are tests, in
 tests/test_depmap.py.
 """
 from bisect import bisect_right, insort
@@ -90,6 +92,8 @@ CARD = {'statement': ('#FFFFFF', '#AEBDC9', 1.1), 'definition': ('#F4F7F9', '#B4
         'proof': ('#F6F1FB', '#AD9FC6', 1.1), 'root': ('#FFF8E1', '#C9A63C', 1.8)}
 CARD_RADIUS, SHADE, SHADE_OPACITY, SHADE_DROP = 9, '#16283A', 0.06, 3
 BAR_LEFT, BAR_WIDTH, BAR_INSET = 8, 4, 11  # the mark of a standing: a rounded bar inside the left edge of its card
+# The words and the colour of each standing. The words are those of knowledge.STANDINGS, which the views and
+# the canon commands print; they are written out here because this module reads nothing of the runtime.
 STANDINGS = {'no_proof': ('no proof', '#B8475A'), 'not_confirmed': ('proof not confirmed', '#C57A35'),
              'held': ('correct, held back', '#BFA02A'), 'accepted': ('accepted', '#3C9068')}
 KINDS = {'theorem': 'statement', 'def': 'definition', 'opaque': 'opaque definition', 'inductive': 'inductive type'}
@@ -261,7 +265,7 @@ def via_text(data, edge, shown=VIA_SHOWN):
     if not names:
         return None
     if not shown:
-        return f"via {len(names)} step{'s' if len(names) > 1 else ''}"
+        return 'via ' + number(len(names), 'step')
     more = len(names) - shown
     return 'via ' + ', '.join(names[:shown]) + (f' and {more} more' if more > 0 else '')
 
@@ -887,9 +891,8 @@ def scope_words(data):
     if data.get('scope') == 'all':
         return 'every unit of the library'
     state = str(data.get('root_state') or '')
-    # The map starts from the root, and from a settled refutation of it as well. From each statement it reaches it
-    # goes on to what every proof of the statement names, whatever the standing of that proof, and to what the
-    # statement mentions (depmap.derive).
+    # The map starts from the root, and from a settled refutation of it as well. What it goes on to from each item
+    # it reaches is said in depmap.py, under Units.
     if state == 'contested' or state.endswith('refuted'):
         return 'the units reached from the root and from its refutation'
     return 'the units reached from the root'

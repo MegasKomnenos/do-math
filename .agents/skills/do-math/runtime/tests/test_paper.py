@@ -881,7 +881,7 @@ class ManuscriptTests(PaperCase):
         self.assertEqual(self.problems(proof=PROOF + 'The root of the induction is the case $n = 0$; we expand $x_n$.\n'), '')
 
     def test_the_words_lean_and_mathlib_are_found_anywhere_in_a_part(self):
-        said = 'the paper does not mention Lean, and this part has the words '
+        said = 'the paper does not mention Lean, and this text has the words '
         where = ' (method, section "The implementation does not show")'
         self.assertIn('intro: ' + said + 'Lean' + where,
                       self.problems(intro=INTRO + 'Theorem~\\ref{thm:main} has been verified in Lean 4.\n'))
@@ -966,7 +966,8 @@ class ManuscriptTests(PaperCase):
 
 
 class TypesettingTests(unittest.TestCase):
-    """What the script writes around the parts for TeX and reads from the log of TeX. No instance is needed."""
+    """What the script writes around the parts for TeX, how it runs the TeX command, and what it reads from the
+    log of TeX. No instance is needed."""
 
     def test_the_running_head_is_the_title_with_its_formulas_left_as_they_are(self):
         # amsart capitalizes the title for the head, and with no author it does so twice, formulas included.
@@ -1761,7 +1762,7 @@ class RunTests(PaperCase):
         where = ' (method, section "The implementation does not show")'
         self.assertEqual(sorted(findings), sorted([
             'intro: Lean names of the canon appear: Small.root; the paper calls an object by its mathematical name' + where,
-            'intro: the paper does not mention Lean, and this part has the words Lean, Mathlib' + where,
+            'intro: the paper does not mention Lean, and this text has the words Lean, Mathlib' + where,
             'tools: Lean names of the canon appear: Small.oddSum_succ; the paper calls an object by its mathematical name'
             + where]))
         tex = (self.out / 'paper.tex').read_text(encoding='utf-8')
@@ -3135,12 +3136,14 @@ class SideBySideTests(PaperCase):
 
 
 class OpenFindingsTests(PaperCase):
-    """A run that came to its end with findings left open, taken up again with --open-findings.
+    """A run that came to its end, taken up again with --open-findings.
 
-    The run of these tests is one that the command made before it had the stages `resolve` and `coverage`: it
-    ends after the comparison of the statements, so the findings of its reading are in its open list. The
-    option still acts on such findings, and after a pass it compares the running text of the sections that the
-    pass changed."""
+    Five of these tests start from the run of `leave_open`, which is one that the command made before it had
+    the stages `resolve` and `coverage`: it ends after the comparison of the statements, so the findings of
+    its reading are in its open list. The option still acts on such findings, and after a pass it compares
+    the running text of the sections that the pass changed. The other three start from a run that went
+    through every stage: one that was typeset later, in one test, and in two a run that ended with nothing
+    open, which one of them takes up with --typeset-only for what the command prints at its end."""
 
     # The difference is longer than a line of a terminal: the list of the open findings gives it whole.
     DIFFERENCE = ('The manuscript has k^2 + 2k = (k + 1)^2. The element has k^2 + (2k + 1) = (k + 1)^2, so the statement '
@@ -3190,11 +3193,11 @@ class OpenFindingsTests(PaperCase):
         for words in ('Dry run: no session is launched and nothing is written.',
                       'came to its end (open_findings) with 3 findings left open',
                       'as in --open-findings 2,5-7',
-                      f'{paper.READING}: 2 open after 1 repairs.',
+                      f'{paper.READING}: 2 open after 1 repair.',
                       '    1. Lemma 2.2 [part tools]', '       quote: Expand the right-hand side.',
                       '       problem: The expansion is not carried out.', '       open because: ' + self.kept,
                       '    2. the proof [part proof]',
-                      f'{paper.COMPARISON}: 1 open after 1 repairs.',
+                      f'{paper.COMPARISON}: 1 open after 1 repair.',
                       '    3. the statement with \\label{lem:square}', '       difference: ' + self.DIFFERENCE):
             self.assertIn(words, said)
         self.assertEqual((self.tree(), len(self.calls())), (before, launched))
@@ -3819,6 +3822,8 @@ class DraftTests(PaperCase):
         self.assertEqual(sorted(path.name for path in (self.out / 'sketch').iterdir()),
                          ['intro.compared.json', 'intro.json', 'proof.json', 'tools.json'])
         self.assertFalse((self.out / 'draft.json').exists())
+        # Every section has its sketch, so a dry run of the continuation names no section that is still to be sketched.
+        self.assertIn('Every section is sketched.', self.said(['--resume', '--dry-run', '--tex', *TEX])[1])
         # The run is continued as the draft it was begun as, with the one session that is missing.
         self.assertEqual(self.run_paper(drafting(), resume=True), 0)
         self.assertEqual(self.kinds(launched), [('compare', 'tools')])
@@ -3827,6 +3832,36 @@ class DraftTests(PaperCase):
         # A run makes the draft of a paper or writes the paper from a draft, and not both.
         with self.assertRaisesRegex(paper.Stop, 'a run is one of the two'):
             paper.produce(self.read_from, self.root / 'other', TEX, draft=True, from_draft=self.out)
+
+    def test_a_dry_run_of_a_draft_says_what_is_sketched_and_what_a_sketching_session_is_given(self):
+        # Before the plan, a dry run says that the sections of a draft are sketched after it. It writes nothing.
+        code, said = self.said(['--draft', '--dry-run', '--tex', *TEX])
+        self.assertEqual(code, 0)
+        self.assertIn('The sections are sketched after the plan, and their briefs are made from it.', said)
+        script = drafting()
+        script['sketch:tools'] = [{}]  # the sketch of one section leaves nothing, twice
+        with self.assertRaises(paper.Stop):
+            self.run_paper(script, draft=True)
+        launched = len(self.calls())
+        # The run has the sketch of the first section. A dry run of its continuation names the sections that have
+        # none, and gives for each of them, and for no other, what its sketching session would be given.
+        code, said = self.said(['--resume', '--dry-run', '--tex', *TEX])
+        self.assertEqual(code, 0)
+        self.assertIn('This run makes the draft of the paper', said)
+        self.assertIn('Sections that are still to be sketched, up to 4 at a time: tools, proof.', said)
+        self.assertIn('What a session that sketches a section would be given, in bytes.', said)
+        for words in ('Parts that are written', 'still to be written', 'writes or repairs', '\n  intro '):
+            self.assertNotIn(words, said)
+        row = re.search(r'\n  tools +\d+ +\d+ +\d+ +\d+ +(\d+) +(\d+)', said)
+        self.assertIsNotNone(row, said)
+        # The bytes are those of the files that the session then finds in its folder: a sketching session is given
+        # what a writer is given except the writing preferences.
+        self.assertEqual(self.run_paper(drafting(), resume=True), 0)
+        sketching = self.calls()[launched]
+        self.assertEqual((sketching['kind'], sketching['section']), ('sketch', 'tools'))
+        self.assertEqual(int(row[1]) + int(row[2]),
+                         sum((self.folder(sketching) / name).stat().st_size for name in sketching['given']
+                             if name not in ('prompt.txt', 'session.json')))
 
     def test_a_run_that_was_cut_before_its_kind_was_on_record_is_no_run_to_continue(self):
         # The process ends while the new run writes the event that says what kind of run it is.
@@ -4078,6 +4113,10 @@ class FromDraftTests(PaperCase):
         with self.assertRaisesRegex(paper.Stop, '"instances" in draft.json, when it is there, is an array of objects'):
             self.run_paper(written_from_draft(), from_draft=self.draft_folder(draft={**DRAFT, 'instances': [{'element': 'x'}]}))
         shutil.rmtree(self.root / 'draft')
+        # So is a draft in which such a list is no array: the command names the list and does not end on a TypeError.
+        with self.assertRaisesRegex(paper.Stop, '"attributions" in draft.json, when it is there, is an array of objects'):
+            self.run_paper(written_from_draft(), from_draft=self.draft_folder(draft={**DRAFT, 'attributions': 1}))
+        shutil.rmtree(self.root / 'draft')
         folder = self.draft_folder(draft={**DRAFT, 'attributions': [quoted], 'instances': [instance]})
         # The introduction says of the cited work something that the words kept of it do not show.
         claim = 'The expansion of a square goes back to the first book of the Elements \\cite[Book I]{euclid}.'
@@ -4177,7 +4216,7 @@ class FromDraftTests(PaperCase):
         # A pass over the open findings compares the canon with the materials of the run in the same way.
         code, said = self.said(['--open-findings', '--dry-run', '--tex', *TEX])
         self.assertEqual(code, 0)
-        self.assertIn('came to its end (open_findings) with 1 findings left open', said)
+        self.assertIn('came to its end (open_findings) with 1 finding left open', said)
 
     def test_a_run_that_keeps_its_title_sends_back_a_plan_with_another_title_and_keeps_a_finding_about_the_title(self):
         # As the finalize pipeline has the paper written: from its draft, whose title it has already written into a
@@ -4480,7 +4519,7 @@ class MainResultTests(PaperCase):
         launched = len(self.calls())
         code, said = self.said(['--open-findings', '--dry-run', '--tex', *TEX])
         self.assertEqual(code, 0)
-        self.assertIn('came to its end (open_findings) with 1 findings left open', said)
+        self.assertIn('came to its end (open_findings) with 1 finding left open', said)
         self.assertEqual(self.run_paper(around_the_step(), only=True), 2)
         self.assertEqual(read_json(self.out / 'correspondence.json')['main_result'], 'Small.sq_step')
         self.assertEqual(len(self.calls()), launched)
@@ -4866,7 +4905,7 @@ def asserting(kept=None):
 
 
 class CoverageTests(PaperCase):
-    """The running text of the manuscript compared with the elements, after everything else."""
+    """The running text of the manuscript compared with the elements, and the pass that closes what a finished run left open."""
 
     def test_the_running_text_is_what_stands_outside_the_statements_and_the_proofs(self):
         tools = TOOLS.replace('The sum $S_{n+1}$ exceeds $S_n$ by $2n + 1$.', '\n'.join([
@@ -4969,7 +5008,7 @@ class CoverageTests(PaperCase):
         launched = len(self.calls())
         code, said = self.said(['--open-findings', '--dry-run', '--tex', *TEX])
         self.assertEqual(code, 0)
-        for words in (f'{paper.COVERAGE}: 1 open after 1 repairs.', '    1. the running text of the section "Preliminaries" [part tools]',
+        for words in (f'{paper.COVERAGE}: 1 open after 1 repair.', '    1. the running text of the section "Preliminaries" [part tools]',
                       '       open because: ' + paper.KEPT + reason):
             self.assertIn(words, said)
         # Acting on it: the sentence is reworded and still says more than an element states, which the comparison
@@ -5036,6 +5075,22 @@ class CoverageTests(PaperCase):
         self.assertEqual(end['closed'], [{'kind': 'removed', **REPORTED},
                                          {'kind': 'uncovered', **REPORTED, 'quote': added,
                                           'asserts': 'The sums are not negative.'}])
+
+    def test_a_section_without_running_text_that_a_repair_changed_in_the_closing_pass_leaves_no_coverage_event(self):
+        reason = 'The bound is the content of Lemma 2.1.'
+        self.taken_up(('uncovered', reason), lambda: self.assertEqual(self.run_paper(asserting(kept=reason)), 2))
+        launched, compared = len(self.calls()), self.events('coverage')
+        # The session that takes the sentence out also drops the heading of the proof in the section `proof`, which
+        # consists of that one proof. The repair that the machine checks then ask for puts the heading back.
+        script = good()
+        script['remove'] = [{'output/tools.tex': TOOLS,
+                             'output/proof.tex': PROOF.replace('[Proof of Theorem~\\ref{thm:main}]', '')}]
+        script['repair:machine'] = [{'output/proof.tex': PROOF}]
+        self.assertEqual(self.close(script), 0)
+        self.assertEqual((self.events('repair')[-1]['changed'], self.part('proof')), (['proof'], PROOF))
+        # The section has no running text, so no session compares it, and the log receives no `coverage` event.
+        self.assertEqual(self.kinds(launched), [('remove', None), ('repair', 'machine-proof'), *PLACED])
+        self.assertEqual(self.events('coverage'), compared)
 
     def test_what_one_repair_left_uncovered_is_taken_out_and_the_run_ends_without_a_person(self):
         reason = 'The bound is the content of Lemma 2.1.'

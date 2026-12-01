@@ -104,6 +104,13 @@ def question_entry(instance, sid, model):
     return {**held, 'id': canonical_question(model, held['id']), 'session': sid}
 
 
+def pipeline_sessions(pipeline):
+    """The sessions whose sections belong to a pipeline, each once: its producer, its earlier peers and its
+    present peer."""
+    return list(dict.fromkeys(sid for sid in (pipeline['producer'], *pipeline['previous_peers'], pipeline['peer'])
+                              if sid))
+
+
 def board(instance, state=None, model=None):
     """Producing work and its sections or question. A pipeline's occupancy ends with its review.
 
@@ -116,8 +123,7 @@ def board(instance, state=None, model=None):
     for pid, pipeline in state['pipelines'].items():
         if pipeline['stage'] == 'done':
             continue
-        owners = [pipeline['producer'], *pipeline['previous_peers'], pipeline['peer']]
-        sections = [s for sid in dict.fromkeys(x for x in owners if x) for s in section_entries(instance, sid, model)]
+        sections = [s for sid in pipeline_sessions(pipeline) for s in section_entries(instance, sid, model)]
         question = None
         if pipeline['role'] == 'explore':
             held = question_entry(instance, pipeline['producer'], model)
@@ -161,8 +167,6 @@ def question_availability(instance, state=None, model=None, rows=None):
     leases = question_lease_table(instance, state, model)
     free = [qid for qid, q in model['questions'].items()
             if q['canonical'] == qid and q['state'] == 'open' and qid not in occupied and qid not in leases]
-    # Only an explorer still producing, or still waiting to launch, can go on to choose; an
-    # exploration that reached peer without a question will never take one.
     choosing = [row['pipeline'] for row in rows
                 if row['role'] == 'explore' and not row['question'] and row['stage'] in ('producing', 'queued')]
     return {'free': free, 'occupied': occupied, 'choosing': choosing}
@@ -404,6 +408,8 @@ def section(session, element, request_file):
     inp, instance = context(session)
     sid = inp['session']
     request = read_json(request_file)
+    if not isinstance(request, dict):
+        raise ValueError('a section request is an object')
     whole = request.get('whole', False)
     reasons = request.get('reasons', {})
     new = request.get('new')
@@ -438,7 +444,7 @@ def section(session, element, request_file):
         if whole and others:
             return refuse('Sections of other sessions exist on this element, so the whole element cannot be registered.')
         if whole and any(s['whole'] for s in existing):
-            return refuse('Your processing already holds this whole element.')
+            return refuse('Your pipeline already holds this whole element.')
         if not whole and any(s['statement'] and ' '.join(s['statement'].split()) == ' '.join(statement.split())
                              for s in existing):
             return refuse('A section with this exact statement is already registered on this element.')
@@ -484,7 +490,7 @@ def question_blocked(model, rows, table, question, pipeline, sid):
     already held it keeps it through its peer and review, since occupancy is read from declarations.
 
     After an organizer merges two held questions, both explorations hold the merged one; neither
-    occupation is cut short, and no further explorer can take the question while either lasts."""
+    occupancy is cut short, and no further explorer can take the question while either lasts."""
     if model['questions'][question]['state'] != 'open':
         if question == ROOT_QUESTION:
             return ('Question ' + ROOT_QUESTION + ' is resolved: the root is formally settled, as the frontier shows. '
@@ -602,7 +608,7 @@ def updates(session):
     if inp.get('pipeline') and inp['role'] != 'review':
         held = state['pipelines'][inp['pipeline']]
         handed = state['jobs'][inp['pipeline'] + ':producer']['task'].get('continues', [])
-        before = [*(Path(folder).name for folder in handed), held['producer'], *held['previous_peers'], held['peer']]
+        before = [*(Path(folder).name for folder in handed), *pipeline_sessions(held)]
         inboxes += [(instance / 'sessions' / sid / 'inbox', sid)
                     for sid in dict.fromkeys(before) if sid and sid != inp['session']]
     # In the order of arrival. The name of a file is the random ID of a message or the ID of a publication, so

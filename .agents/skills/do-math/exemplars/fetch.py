@@ -254,14 +254,11 @@ def is_comment_line(line):
 
 
 def drop_comments(text):
-    """Leave out what the authors commented out.
+    """Leave out what the authors commented out, as the head of this file says.
 
-    Dropped: every line whose first character that is not a blank is %, and
-    every comment environment, from \\begin{comment} to \\end{comment}.  Kept:
-    a % after text on a line, and everything inside verbatim, lstlisting and
-    similar environments.  Text that stands on the line of \\begin{comment}
-    before it, or on the line of \\end{comment} after it, is kept.  A paper
-    that declares an environment of its own named comment keeps it.
+    Text that stands on the line of \\begin{comment} before it, or on the line
+    of \\end{comment} after it, is kept.  A paper that declares an environment
+    of its own named comment keeps it.
     """
     own_comment = OWN_COMMENT_RE.search(code_of(text)) is not None
     out = []

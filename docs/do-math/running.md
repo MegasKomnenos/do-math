@@ -34,7 +34,7 @@ To install, clone this repository. The skill is the folder `.claude/skills/do-ma
 
 ## Starting by hand
 
-A manual start takes the same steps as the operator takes. An instance is created from a root file and a folder that holds the beginning of the Lean library, usually with a settings file, all of which you prepare outside the new instance directory. The subsections below take them in order, with the records and the checks that belong to the Lean folder, and then come to creating the instance, confirming the root, standing inputs and starting the runner. Everything inside an instance is written in English, so the root file and the records are in English whatever language you work in.
+A manual start takes the same steps as the operator takes. An instance is created from a root file and a folder that holds the beginning of the Lean library, usually with a settings file, all of which you prepare outside the new instance folder. The subsections below take them in order, with the records and the checks that belong to the Lean folder, and then come to creating the instance, confirming the root, standing inputs and starting the runner. Everything inside an instance is written in English, so the root file and the records are in English whatever language you work in.
 
 ### The root file
 
@@ -53,7 +53,7 @@ The folder holds the first state of the instance's Lean library, which `init` co
 <canon folder>/
   lean/<Library>/Defs.lean     the definitions of the objects the statement speaks of
   lean/<Library>/Root.lean     the root statement, importing the definitions
-  records/<name path>.md       one record for each declaration
+  records/<Name>.md            one record for each declaration, at the path that follows its name
   bibliography.bib             optional: sources of definitions or statements taken from the literature
 ```
 
@@ -263,7 +263,7 @@ All runner commands have the form `python <skill>/runtime/runner.py <command> <i
 | `run` | Run the runner in the foreground for observation. |
 | `status` | Show the root's state, whether the runner is alive and whether it has finished, the sessions and the pending work, the board, the blocks on providers and models, the root check, the Lean broker, and what the sessions used in tokens and cost. It changes nothing. |
 | `stop` / `resume` | Stop or resume the launching of new sessions and of further turns of running sessions; a turn is one run of a session's CLI process. `stop` does not end the run: the runner stays alive, the turns that are running finish, and publication goes on. The stop is recorded in the instance, so if the runner process has ended in the meantime, run `resume` to clear it and then `start`. |
-| `reconsider-attempts` | Ask for one attempt to look again for available work. After an attempt has reported that every statement that remains is occupied, the runner launches no further attempts until an occupation ends, a statement newly appears among the work that remains, or this command is given; `status` shows that wait under `attempt_dispatch`. |
+| `reconsider-attempts` | Ask for one attempt to look again for available work. After an attempt has reported that every statement that remains is occupied, the runner launches no further attempts until a section's occupancy ends, a statement newly appears among the work that remains, or this command is given; `status` shows that wait under `attempt_dispatch`. |
 | `input --file <file>` | Supply a standing input to the sessions launched from now on. |
 | `message <id> --file <file>` | Send the text of the file into the identified running session as a message from the operator. A session launched on Claude Code receives it together with the results of its next tool calls; the command refuses a session that receives no messages, as a Codex session receives none, and a session that is no longer running. A message reaches that one session and no later one, so a condition of yours for the research still goes into `input`. |
 | `review --element <name>` | Request a comprehensive review of published elements. `--element` takes the declaration's name and may be repeated; `--concern <id>` and `--reason <text>` can identify the issue. |
@@ -297,7 +297,7 @@ Two further commands work from the canon: one draws the dependency map and the o
 
 ### The dependency map
 
-`python <skill>/runtime/depmap.py <instance> --out <folder>` draws the dependency map of the research from the canon as it stands. It can be run at any time, including while the instance is running, and it writes nothing into the instance. The map starts at the root and follows what every proof of a statement names, whatever the standing of that proof, and what the statement itself mentions. It shows the units reached in this way, grouped by the folder of their module, and folds the steps into the lines that pass through them; `--all` shows every unit of the canon. The folder receives the drawing as `dependency_map.svg`, the same drawing for a browser as `dependency_map.html`, and the data it was made from as `dependency_map.json`.
+`python <skill>/runtime/depmap.py <instance> --out <folder>` draws the dependency map of the research from the canon as it stands. It can be run at any time, including while the instance is running, and it writes nothing into the instance. The map starts at the root and follows what every proof of a statement names, whatever the standing of that proof, and what the statement itself mentions; from a definition it follows what the body and the type of the definition name. It shows the units reached in this way, grouped by the folder of their module, and folds the steps into the lines that pass through them; `--all` shows every unit of the canon. The folder receives the drawing as `dependency_map.svg`, the same drawing for a browser as `dependency_map.html`, and the data it was made from as `dependency_map.json`.
 
 ### The paper
 

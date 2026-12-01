@@ -11,12 +11,16 @@ from pathlib import Path
 
 from canon import Canon, beyond_allowed, name_path, read_approaches, read_record
 import canon_index
-from runtime_support import append_lines, file_stamp, holds_json, read_bytes, read_json, write_json, write_text
+from runtime_support import (append_lines, appended_objects, file_stamp, holds_json, read_bytes, read_json,
+                             write_json, write_text)
 
 ROOT_QUESTION = 'q0'
 ROOT_QUESTION_STATEMENT = 'The root problem itself, taken as a whole.'
 ROOT_QUESTION_GROUNDS = ('An explorer holding this question investigates the root proposition, its objects and the '
                          'mathematics accumulated around them without a narrower focus.')
+# The words of each standing, as the views and the canon commands print them. depmap/draw.py holds the same
+# words for the cards of the map, written out there because the drawing reads nothing of the runtime; a
+# change of a word is made in both.
 STANDINGS = {'no_proof': 'no proof', 'not_confirmed': 'proof not confirmed',
              'held': 'correct, held back', 'accepted': 'accepted'}
 REMAINING = ('no_proof', 'not_confirmed', 'held')
@@ -248,7 +252,8 @@ def change_event(model, event, files):
 
 
 def organization_event(model, event, files):
-    """An organizer's change. What it adds was proved in Lean from the allowed axioms and enters accepted."""
+    """An organizer's change. A statement it adds was proved in Lean from the allowed axioms and enters accepted.
+    A definition it adds has no proof, and its verdict says so."""
     data, applied = files['organization.json'], files['applied.json']
     oid = event['id']
     modules_brought(model, applied, event['sequence'])
@@ -258,9 +263,15 @@ def organization_event(model, event, files):
             model['question_aliases'][source] = target
             model['questions'][target]['resolutions'] += model['questions'][source]['resolutions']
     for name in applied['added']:
-        model['verdicts'][name] = {'element': name, 'correct': 'confirmed', 'accepted': True, 'change': oid,
-                                   'sequence': event['sequence'],
-                                   'reason': 'Proved in Lean from the allowed axioms; added by the organizer.'}
+        # Lean's check of a proof stands where review's judgment of it would. A definition has no proof, so it
+        # takes the verdict that a definition has after a review (check.py), with the reason that no review
+        # judged it. A name that is no element any more is a statement: only another proof is ever retired.
+        proved = name not in model['elements'] or is_statement(model['elements'][name])
+        model['verdicts'][name] = {
+            'element': name, 'correct': 'confirmed' if proved else 'not_applicable', 'accepted': proved,
+            'change': oid, 'sequence': event['sequence'],
+            'reason': ('Proved in Lean from the allowed axioms; added by the organizer.' if proved else
+                       'A definition; added by the organizer, and no review has judged it.')}
     for item in applied.get('retired', []):
         # The proof that stood under the alternative's name now stands under the statement's own.
         verdict = model['verdicts'].pop(item['alternative'], None)
@@ -358,18 +369,16 @@ def carried_entries(instance):
     passed over: what an append that was cut left behind, an empty line, and a line that lacks a file which
     a replay reads of such a folder. A file that is not there or cannot be read has no lines."""
     try:
-        with (Path(instance) / CARRIED_EVENTS).open('rb') as stream:
-            for line in stream:
-                try:
-                    entry = json.loads(line)
-                    kind, files = entry['event']['kind'], entry['files']
-                    whole = (isinstance(entry['name'], str) and all(file in files for file in EVENT_FILES[kind])
-                             and all(file in files or file in entry['absent']
-                                     for file in OPTIONAL_EVENT_FILES.get(kind, ())))
-                except (ValueError, KeyError, TypeError):
-                    continue
-                if whole:
-                    yield entry
+        for entry in appended_objects(Path(instance) / CARRIED_EVENTS):
+            try:
+                kind, files = entry['event']['kind'], entry['files']
+                whole = (isinstance(entry['name'], str) and all(file in files for file in EVENT_FILES[kind])
+                         and all(file in files or file in entry['absent']
+                                 for file in OPTIONAL_EVENT_FILES.get(kind, ())))
+            except (KeyError, TypeError):
+                continue
+            if whole:
+                yield entry
     except OSError:
         return
 
@@ -510,7 +519,12 @@ def settle(model):
     names is settled. A statement with several proofs is settled as soon as one of them is.
     A statement and its negation that both carry settled proofs are contested, and nothing rests on
     either until a review locates the failure. Definitions and library declarations have no standing
-    and do not enter the computation."""
+    and do not enter the computation.
+
+    The computation sets keys of the model, of each element and of each question, and appends to each
+    element's lists of concerns and findings. It writes nothing else. check.settled_apart computes on a
+    model that shares everything else with the one it was given, so where this function comes to write
+    anything else, the copy made there is extended with it."""
     elements = model['elements']
     allowed = set(model['allowed_axioms'])
     proofs = {}
@@ -816,13 +830,19 @@ def describe(row):
     return text
 
 
-def frontier_lines(model, holders=None):
-    """The frontier as text. holders maps an element to the number of sessions holding sections on it."""
+def frontier_lines(model, board=()):
+    """The frontier as text. `board` is the rows of the board, one for each pipeline that is not done
+    (coordination.board). A line gives the number of rows that hold its element, which is the number of
+    pipelines whose sessions hold sections on it."""
+    holders = {}
+    for row in board:
+        for element in row['elements']:
+            holders[element] = holders.get(element, 0) + 1
     lines = []
     for row in model['frontier']:
         label = {'statement': '', 'proof': 'other proof: ', 'repeat': ''}[row['kind']]
-        held = (holders or {}).get(row['name'])
-        tail = f" · held by {held} session{'s' if held != 1 else ''}" if held else ''
+        held = holders.get(row['name'])
+        tail = f" · held by {held} pipeline{'s' if held != 1 else ''}" if held else ''
         step = ' (step)' if row['weight'] == 'step' and row['kind'] != 'repeat' else ''
         lines.append(f"{'  ' * row['depth']}- {label}`{row['name']}`{step} — {row['short']} — {describe(row)}{tail}")
     return lines
@@ -950,14 +970,15 @@ def escape(text):
     return str(text).replace('<', '&lt;').replace('>', '&gt;')
 
 
-def render(instance, model, board, leases=None, research=True):
+def render(instance, model, board, leases=None, research=True, state=None):
     """Write the derived views of an instance.
 
     frontier.md and board.md show who holds what, so they follow the board. index.md, folders.md and
     state.json hold the research alone: folders.md is the folder level of the index of the canon, made from
     the model and the summary of the descriptions (canon_index.folder_level). A caller whose model is the one
     these three were last written from passes `research=False`, and they are then left as they are, neither
-    built nor read."""
+    built nor read. `state` is the runner's state, from which the frontier takes the comprehensive reviews
+    of each concern; a caller that holds it passes it, and it is read from runner/state.json otherwise."""
     instance = Path(instance)
     base = instance / 'knowledge'
 
@@ -971,23 +992,19 @@ def render(instance, model, board, leases=None, research=True):
             pass
         write_text(path, content)
 
-    state = read_json(instance / 'runner/state.json')
+    state = state or read_json(instance / 'runner/state.json')
     investigations = [j for j in state['jobs'].values() if j['role'] == 'review' and j['task']['kind'] == 'comprehensive']
 
     def investigation(cid):
         matches = [j for j in investigations if cid in j['task']['concerns']]
         return ', '.join(j['id'] + ' (' + j['status'] + ')' for j in matches) or 'pending assignment'
 
-    holders = {}
-    for row in board:
-        for element in row['elements']:
-            holders[element] = holders.get(element, 0) + 1
     elements = model['elements']
     lines = ['# Frontier', '', f"Revision: {model['sequence']} · Root: `{model['root']}` · State: {model['root_state']}", '',
              'Derived from the root downward along what each proof names. A statement that is settled is not opened. '
              'The work that remains is every line whose proof is not accepted, and every line whose proof names a '
              'statement that has since been refuted. A refuted statement is not among them.', '']
-    lines += frontier_lines(model, holders)
+    lines += frontier_lines(model, board)
     lines += frontier_notes(model, investigation)
     lines += question_lines(model)
     write_view(base / 'frontier.md', '\n'.join(lines) + '\n')
@@ -1044,11 +1061,29 @@ def render(instance, model, board, leases=None, research=True):
         write_json(base / 'state.json', model)
 
 
-def record_summary(instance, index):
-    """What the records declare about their elements, gathered by machine at each publication.
+# The keys of an element's entry in the summary of the records, as record_summary writes it.
+SUMMARY_KEYS = frozenset(('weight', 'short', 'proves', 'refutes', 'source', 'description', 'proof', 'approaches'))
 
-    Replay reads this one file instead of every record. It holds nothing a record does not."""
+
+def record_summary(instance, index, earlier=None, written=()):
+    """What the records declare about their elements, gathered by machine at each publication that applies a candidate.
+
+    Replay reads this one file instead of every record. It holds nothing a record does not.
+
+    A publication gives the summary in place as `earlier` and, as `written`, the elements whose records it
+    put in place (Runner.publish). Only a publication writes a record, and it writes those and no others
+    (canon.apply_written), so the file of every other record is the one from which its entry in `earlier`
+    was gathered. That entry is taken, and only the records of `written` are read. A canon holds a record
+    for every element: in a research of 7,474 records a publication wrote 23 of them on average, and
+    reading them all took between 5 and 19 seconds at each publication. An entry is taken from `earlier`
+    only where it has exactly the keys that this function writes, so a summary that another version of this
+    code wrote is gathered from the records once more. Without `earlier` every record is read: when an
+    instance is created, for the view that a package is made from, and in an instance that has no summary
+    yet (runner.initialize, package.make_view, Runner.publish). The approaches of each element are listed
+    from the folders at every call, because a publication also writes approach entries on statements whose
+    records it leaves as they are (canon.apply_written, Runner.record_declined)."""
     canon = Canon(instance)
+    written = set(written)
     # The folders under canon/approaches that hold an entry, found in one walk of that tree. A statement keeps
     # its approach entries only until one of its proofs is accepted (retire_approaches), so few folders are
     # there. Asked of each element in turn, the file system would answer once for every element of the canon
@@ -1056,14 +1091,16 @@ def record_summary(instance, index):
     held = {path.parent for path in canon.approaches.rglob('*.md')}
     summary = {}
     for name in index['entries']:
-        record = read_record(canon, name)
-        if record is None:
-            continue
-        meta, sections = record['meta'], record['sections']
-        summary[name] = {'weight': meta['weight'], 'short': meta.get('short'), 'proves': meta.get('proves'),
-                         'refutes': meta.get('refutes'), 'source': meta.get('source'),
-                         'description': ' '.join(sections['Description'].split()),
-                         'proof': bool(sections.get('Proof')),
-                         'approaches': (sorted(read_approaches(canon, name))
-                                        if canon.approaches / name_path(name) in held else [])}
+        entry = None if earlier is None or name in written else earlier.get(name)
+        if entry is None or set(entry) != SUMMARY_KEYS:
+            record = read_record(canon, name)
+            if record is None:
+                continue
+            meta, sections = record['meta'], record['sections']
+            entry = {'weight': meta['weight'], 'short': meta.get('short'), 'proves': meta.get('proves'),
+                     'refutes': meta.get('refutes'), 'source': meta.get('source'),
+                     'description': ' '.join(sections['Description'].split()),
+                     'proof': bool(sections.get('Proof'))}
+        summary[name] = {**entry, 'approaches': (sorted(read_approaches(canon, name))
+                                                 if canon.approaches / name_path(name) in held else [])}
     return summary

@@ -259,7 +259,7 @@ class EndingTests(InstanceCase):
                 if role == 'peer':
                     self.assertEqual((directory / 'candidate/report.md').read_text(), 'Research through turn 1.')
                     self.assertEqual(read_json(directory / 'candidate/change.json')['title'], 'Retained investigation')
-                    # The ending decision stays with its turn; it is not frozen into the candidate.
+                    # The end decision stays with its turn; it is not frozen into the candidate.
                     self.assertFalse((directory / 'candidate/end-decision.json').exists())
                     self.assertTrue((directory / 'turns/0001/submitted-end-decision.json').is_file())
                     self.assertEqual(len([j for j in engine.state['jobs'].values()
@@ -295,11 +295,8 @@ class EndingTests(InstanceCase):
         self.assertNotIn(request['id'], prompt)
         # The runner collects that same session with its assessment; no second review takes the assignment.
         engine = Runner(self.instance, self.skill)
-        s = engine.state['sessions'][sid]
-        s.update(read_json(directory / 'exit.json'))
-        s.update(host=None, cli=None)
-        engine.finish(sid, s)
-        self.assertEqual(engine.state['jobs'][s['job']]['status'], 'done')
+        _, job = self.collected(engine, sid, directory)
+        self.assertEqual(job['status'], 'done')
         self.assertEqual(len([j for j in engine.state['jobs'].values() if j['role'] == 'review']), 1)
 
     def test_a_review_that_never_leaves_its_assessment_goes_to_a_new_session_at_the_limit(self):
@@ -309,11 +306,7 @@ class EndingTests(InstanceCase):
         state = read_json(directory / 'end-check.json')
         self.assertEqual((state['resumptions'], state['authorization']['basis']), (1, 'resumption_limit'))
         engine = Runner(self.instance, self.skill)
-        s = engine.state['sessions'][sid]
-        s.update(read_json(directory / 'exit.json'))
-        s.update(host=None, cli=None)
-        engine.finish(sid, s)
-        job = engine.state['jobs'][s['job']]
+        s, job = self.collected(engine, sid, directory)
         self.assertEqual((s['status'], job['status']), ('failed', 'pending'))
         self.assertIn('assessment.json', job['last_error'])
         # The review that takes its place is told why, and where what this one left is kept.
@@ -385,14 +378,14 @@ class EndingTests(InstanceCase):
         first = read_json(directory / 'turns/0001/request.json')
         second = read_json(directory / 'turns/0002/request.json')
         self.assertNotEqual(first['id'], second['id'])
-        self.assertIn('another reconsideration', second['previous_error'])
+        self.assertIn('another request', second['previous_error'])
         self.assertEqual(read_json(directory / 'turns/0001/submitted-end-decision.json')['request_id'], 'old-request')
 
     def test_rejected_decision_is_not_reported_again_after_a_continuing_turn(self):
         _, _, directory = self.prepare(config={'stale_at': 1})
         state = self.run_host(directory)
         self.assertEqual(state['authorization']['basis'], 'resumption_limit')
-        self.assertIn('another reconsideration', read_json(directory / 'turns/0002/request.json')['previous_error'])
+        self.assertIn('another request', read_json(directory / 'turns/0002/request.json')['previous_error'])
         # Turn 2 continued without a decision; the rejected file remains only in turn 1's receipts.
         self.assertIsNone(read_json(directory / 'turns/0003/request.json')['previous_error'])
         self.assertFalse((directory / 'output/end-decision.json').exists())
@@ -432,8 +425,8 @@ class EndingTests(InstanceCase):
                       read_json(directory / 'turns/0001/request.json')['previous_error'])
         told = read_json(directory / 'turns/0002/request.json')['previous_error']
         self.assertIn('no_research is incompatible with registered sections', told)
-        self.assertIn('Ending decision check: ', told)
-        self.assertIn('another reconsideration', told)
+        self.assertIn('End decision check: ', told)
+        self.assertIn('another request', told)
 
     def test_a_defect_of_the_program_met_while_an_opt_out_is_read_ends_the_host_and_is_not_told_to_the_session(self):
         # What a session wrote wrongly in outcome.json fails with a ValueError, and a file that cannot be read
@@ -503,7 +496,7 @@ class EndingTests(InstanceCase):
         self.assertIsNone(read_json(directory / 'turns/0001/request.json')['previous_error'])
         told = read_json(directory / 'turns/0002/request.json')['previous_error']
         self.assertIn('output-token limit', told)
-        self.assertIn('Ending decision check: ', told)
+        self.assertIn('End decision check: ', told)
         self.assertIn('not valid JSON', told)
 
     def test_output_limit_at_the_last_allowed_turn_hands_off_with_the_reason(self):
@@ -552,7 +545,7 @@ class EndingTests(InstanceCase):
         self.assertIn('exceeded the output-token limit', told)
         self.assertIn('The transport check of your output found: ', told)
         self.assertIn('assessment.json', told)
-        self.assertNotIn('Ending decision check', told)
+        self.assertNotIn('End decision check', told)
 
     def test_output_limit_is_resumable_only_for_the_claude_stream(self):
         _, _, directory = self.prepare(config={'output_limit_at': [0]})
@@ -733,14 +726,10 @@ class EndingTests(InstanceCase):
                 thread.join(10)
         # The first turn exited cleanly with a structurally valid candidate, but the operator
         # cancelled the pending resumption: the peer stage is unfinished, not ready for review.
-        s = engine.state['sessions'][sid]
-        s.update(read_json(directory / 'exit.json'))
-        s.update(host=None, cli=None)
-        engine.finish(sid, s)
+        s, job = self.collected(engine, sid, directory)
         # kill-session cancelled the pending resumption, so no further turn was launched.
         self.assertEqual((s['end_check']['authorization']['basis'], s['end_check']['resumptions']), ('interrupted', 0))
         self.assertFalse((directory / 'candidate').exists())
-        job = engine.state['jobs'][s['job']]
         self.assertEqual((job['status'], s['status']), ('pending', 'failed'))
         self.assertIn(str(directory), job['task']['previous_partial_sessions'])
         self.assertFalse(any(j['role'] == 'review' for j in engine.state['jobs'].values()))
@@ -760,11 +749,7 @@ class EndingTests(InstanceCase):
                 if changed:
                     (directory / 'output/report.md').write_text('Rewritten after the candidate was prepared.',
                                                                 encoding='utf-8')
-                s = engine.state['sessions'][sid]
-                s.update(read_json(directory / 'exit.json'))
-                s.update(host=None, cli=None)
-                engine.finish(sid, s)
-                job = engine.state['jobs'][s['job']]
+                s, job = self.collected(engine, sid, directory)
                 stage = engine.state['pipelines'][job['pipeline']]['stage']
                 reviews = [j for j in engine.state['jobs'].values()
                            if j['role'] == 'review' and j['pipeline'] == job['pipeline']]
@@ -1186,7 +1171,6 @@ class EndingConfigurationTests(unittest.TestCase):
     def test_a_stream_that_names_two_conversations_or_no_valid_one_gives_the_host_none_to_resume(self):
         # supervise records resume_unavailable for either refusal, so no other conversation is resumed in the
         # session's name. The stream file is what the CLI wrote; conversation_id is called as supervise calls it.
-        import json
         import tempfile
         from ending import conversation_id
         first, second = '01234567-89ab-cdef-0123-456789abcdef', 'fedcba98-7654-3210-fedc-ba9876543210'
@@ -1269,7 +1253,6 @@ while time.monotonic() < deadline and not list(Path('messages').glob('*.json')):
     def turn(self, session, folder, requests, seconds, state):
         """Run one turn under the host, which keeps `state` as its record of the session; returns the
         messages that wait for the session when the turn has ended."""
-        import json
         (session / 'pack.md' if folder == session else folder / 'prompt.txt').write_bytes(b'')
         command = {'argv': [sys.executable, '-c', self.CLI, json.dumps(requests), str(seconds)],
                    'cwd': str(session)}
@@ -1444,7 +1427,7 @@ class SessionGateTests(unittest.TestCase):
         (folder / 'pack.md').write_bytes(b'')
 
     def test_host_without_go_exits_on_cancel_or_dead_runner_without_starting_a_cli(self):
-        # A failed dispatch, or a restarted runner finding no GO, writes CANCEL (runner.dispatch, Runner.collect).
+        # A failed dispatch, or a restarted runner finding no GO, writes CANCEL (Runner.dispatch, Runner.collect).
         import tempfile
         dead = {'pid': os.getpid(), 'birth': 'a runner that has died'}
         for gate, runner in (('CANCEL', process_identity(os.getpid())), (None, dead)):
@@ -1459,7 +1442,7 @@ class SessionGateTests(unittest.TestCase):
 
     def test_a_missing_key_inside_a_host_or_the_archiver_leaves_the_command_as_it_was_raised(self):
         # A session host and the archiver are detached, and host.log and runner/archive.log are all that says why
-        # one ended. The failures the command expects, such as a continuation file the host cannot use, it turns
+        # one ended. The failures the command expects, such as a guidance file the host cannot use, it turns
         # into one line of JSON (reference/operations.md). A missing key is a defect of the program, and its name
         # alone would not say where, so it leaves `main` as it was raised and Python writes the call stack to the
         # log, as for the broker's job host (test_lean_broker). The host is given a launch file without the

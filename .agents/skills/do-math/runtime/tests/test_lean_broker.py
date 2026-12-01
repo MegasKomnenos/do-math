@@ -62,8 +62,11 @@ class BuildResultTests(unittest.TestCase):
                     summary = json.loads(err.getvalue().split("lean-broker: ", 1)[1])
                     self.assertEqual(summary["status"], status)
                     self.assertEqual(summary["exit_code"], expected_summary)
+                    # A module taken from the cache is named under `cached` and has no row.
+                    cached = ["Basis"] if codes[0] == 0 else []
+                    self.assertEqual(summary.get("cached"), cached)
                     self.assertEqual([(m["module"], m["exit_code"]) for m in summary["modules"]],
-                                     list(zip(("Basis", "Target"), codes)))
+                                     [row for row in zip(("Basis", "Target"), codes) if row[0] not in cached])
 
 
 class StatusTests(unittest.TestCase):
@@ -647,14 +650,11 @@ class BrokerTests(BrokerFixture):
         # The same closure is not calibrated twice.
         second = self.submit(self.session_file("s1", "B.lean"), expect_mb=40)
         self.until(lambda: self.finished(second))
-        self.assertEqual(sum(j["kind"] == "calibration" for j in self.broker.state["jobs"].values()), 1)
+        self.assertEqual(len(self.calibrations()), 1)
         # The broker is the parent of every job host and takes the exit of each one that has ended. A host left
         # untaken stays a zombie on POSIX, and an open handle on Windows, for as long as the broker lives. Three
         # hosts have run here; the last ends just after it has written its exit, so a later poll takes it.
         self.until(lambda: not self.broker.hosts)
-
-    def calibrations(self):
-        return [job for job in self.broker.state["jobs"].values() if job["kind"] == "calibration"]
 
     def test_a_module_file_and_a_plain_file_with_the_same_imports_have_baselines_of_their_own(self):
         # A `module` file reads only the public part of what it imports and loads less of it than a plain file
@@ -919,12 +919,12 @@ class BrokerTests(BrokerFixture):
         job_id = self.submit(self.session_file("s1", imports=("Missing.Module",)), expect_mb=40)
         self.until(lambda: self.finished(job_id))
         job = self.broker.state["jobs"][job_id]
-        calibration = next(j for j in self.broker.state["jobs"].values() if j["kind"] == "calibration")
+        calibration = self.calibrations()[0]
         self.assertEqual((calibration["status"], calibration["exit_code"]), ("finished", 1))
         self.assertIsNone(self.broker.calibration.baseline(job["closure"]))
         self.assertEqual(self.broker.calibration.entry(job["closure"])["failed"]["exit_code"], 1)
         self.assertEqual((job["status"], job["exit_code"], job["waiting_for"]), ("finished", 1, None))
-        self.assertEqual(sum(j["kind"] == "calibration" for j in self.broker.state["jobs"].values()), 1)
+        self.assertEqual(len(self.calibrations()), 1)
         self.assertEqual(job["reserve"]["certain_mb"], 40)  # no baseline: the whole estimate is reserved
         self.assertIn("unknown module", (self.paths.job(job_id) / "stdout.log").read_text(encoding="utf-8"))
 
@@ -935,7 +935,7 @@ class BrokerTests(BrokerFixture):
         job_id = self.submit(self.session_file("s1"), expect_mb=40)
         self.until(lambda: self.finished(job_id))
         job = self.broker.state["jobs"][job_id]
-        calibrations = [j for j in self.broker.state["jobs"].values() if j["kind"] == "calibration"]
+        calibrations = self.calibrations()
         self.assertEqual([(j["status"], j["exit_code"]) for j in calibrations], [("failed", None)])
         self.assertIsNone(self.broker.calibration.entry(job["closure"]))  # nothing recorded: a later compile calibrates again
         self.assertEqual((job["status"], job["exit_code"]), ("failed", None))
@@ -1133,7 +1133,7 @@ class BrokerTests(BrokerFixture):
                          ("finished", 0, self.broker.state["environment_key"]))
         self.assertNotEqual(fresh["closure"], stale["closure"])
         self.assertEqual(self.broker.state["jobs"][blocker]["exit_code"], 0)
-        calibrations = [j for j in self.broker.state["jobs"].values() if j["kind"] == "calibration"]
+        calibrations = self.calibrations()
         self.assertEqual(sorted(j["closure"] for j in calibrations), sorted([stale["closure"], fresh["closure"]]))
         self.assertIn("NEW-EPOCH", (self.paths.job(again) / "stdout.log").read_text(encoding="utf-8"))
 
@@ -1456,7 +1456,7 @@ class BuildTests(BrokerFixture):
         self.assertIn("TARGET-D", out.getvalue())
         summary = json.loads(err.getvalue().split("lean-broker: ", 1)[1])
         self.assertEqual(summary["status"], "finished")
-        self.assertTrue(all(m["cached"] for m in summary["modules"]))
+        self.assertEqual((summary["modules"], summary.get("cached")), ([], ["A", "B", "C", "D"]))
         # A change in B reaches D, a plain file that reads all of B's output; A and C stay cached.
         with (root / "B.lean").open("a", encoding="utf-8") as stream:
             stream.write("-- changed\n")
@@ -1490,8 +1490,7 @@ class BuildTests(BrokerFixture):
         self.assertEqual((basis["reads"], basis["closure"]),
                          ("public", lean_broker.closure_key(environment, imports, False, "public")))
         self.assertEqual((plain["reads"], plain["closure"]), ("full", lean_broker.closure_key(environment, imports)))
-        calibrations = {job["closure"]: Path(job["source"]).read_text(encoding="utf-8")
-                        for job in self.broker.state["jobs"].values() if job["kind"] == "calibration"}
+        calibrations = {job["closure"]: Path(job["source"]).read_text(encoding="utf-8") for job in self.calibrations()}
         self.assertEqual(calibrations, {basis["closure"]: "module\nimport Mathlib.Data.Nat.Basic\n",
                                         plain["closure"]: "import Mathlib.Data.Nat.Basic\n"})
         self.assertEqual({key: self.broker.calibration.entry(key)["reads"] for key in calibrations},
@@ -1514,7 +1513,7 @@ class BuildTests(BrokerFixture):
         module = self.built(root, [target])["modules"]["Target"]
         self.assertEqual((module["status"], module["exit_code"]), ("finished", 0))  # compiled, not taken from the cache
         self.assertNotEqual(module["key"], first["modules"]["Target"]["key"])
-        calibrations = [j for j in self.broker.state["jobs"].values() if j["kind"] == "calibration"]
+        calibrations = self.calibrations()
         self.assertEqual(len({j["closure"] for j in calibrations}), 2)  # the imports were measured again
 
     def test_fresh_review_target_recompiles_while_unchanged_dependency_is_cached(self):
@@ -1531,9 +1530,7 @@ class BuildTests(BrokerFixture):
             olean = Path(module['olean'])
             original_files[name] = {p.name: p.read_bytes()
                                     for p in olean.parent.glob(olean.stem + '.*')}
-            self.assertEqual(set(original_files[name]),
-                             {name + suffix for suffix in
-                              ('.olean', '.olean.server', '.olean.private', '.ir')})
+            self.assertEqual(set(original_files[name]), {name + suffix for suffix in self.EMITTED})
 
         cached = self.build(root, [root / 'Target.lean'], session='sauthor')
         self.until(lambda: self.build_record(cached)['status'] in lean_broker.FINISHED)
@@ -1766,7 +1763,7 @@ class BuildTests(BrokerFixture):
         self.assertNotEqual(module["key"], key)
         olean = Path(module["olean"])
         olean.parent.mkdir(parents=True, exist_ok=True)
-        for suffix in (".olean", ".olean.private", ".olean.server", ".ir"):
+        for suffix in self.EMITTED:
             os.link(self.paths.cache / (key + suffix), olean.with_name(olean.stem + suffix))
         self.until(lambda: self.build_record(build_id)["status"] in lean_broker.FINISHED)
         module = self.build_record(build_id)["modules"]["Target"]
@@ -1896,6 +1893,8 @@ class BuildTests(BrokerFixture):
         cyclic = self.build(root, [root / "X.lean"])
         self.until(lambda: self.build_record(cyclic)["status"] in lean_broker.FINISHED)
         self.assertIn("import cycle", self.build_record(cyclic)["reason"])
+        # A build refused at registration is written as every ended build is (build_result).
+        self.assertNotIn("sources", lean_broker.job_record(self.paths, cyclic))
         source(root / "Mathlib" / "Foo.lean", imports=())
         source(root / "Shadow.lean", imports=("Mathlib.Foo", "Mathlib.Data.Nat.Basic"))
         shadowing = self.build(root, [root / "Shadow.lean"])
@@ -2207,7 +2206,7 @@ class LauncherTests(BrokerFixture):
         self.assertEqual(job["closure"], through_lake)
         launch = runtime_support.read_json(self.paths.job(job_id) / "launch.json")
         self.assertEqual(launch["argv"][:len(self.LAKE)], self.LAKE)
-        calibrations = [j for j in self.broker.state["jobs"].values() if j["kind"] == "calibration"]
+        calibrations = self.calibrations()
         self.assertEqual([(j["closure"], j["direct"]) for j in calibrations], [(through_lake, False)])
         self.assertEqual(self.broker.calibration.entry(through_lake)["excess_mb"], [job["measured"]["excess_mb"]])
         self.assertIsNone(self.broker.calibration.entry(queued))
@@ -2397,12 +2396,29 @@ class ClientAndLifecycleTests(BrokerFixture):
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             self.assertEqual(lean_broker.main(["wait", str(self.instance), build_id, "--timeout", "60"]), 0)
         self.assertIn("TARGET-D", out.getvalue())  # replayed from the cache: nothing was compiled again
-        self.assertIn('"cached": true', err.getvalue())
+        self.assertIn('"cached": ["A", "B", "C", "D"]', err.getvalue())
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertEqual(lean_broker.main(["result", str(self.instance), build_id]), 0)
         record = json.loads(out.getvalue())
         self.assertEqual((record["id"], record["status"]), (build_id, "finished"))
+        # `--fresh-targets`, which a review adds to this command to compile a module itself (roles/review.md),
+        # reaches the build: the target is compiled although the cache holds it, and what it imports is taken
+        # from the cache.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(lean_broker.main(["build", str(self.instance), str(root), "D.lean", "--session", "s1",
+                                               "--expect-mb", "60", "--fresh-targets", "--no-wait"]), 0)
+        fresh_id = json.loads(out.getvalue())["build"]
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            code = lean_broker.main(["wait", str(self.instance), fresh_id, "--timeout", "60"])
+        self.assertEqual(code, 0, err.getvalue())
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(lean_broker.main(["result", str(self.instance), fresh_id]), 0)
+        self.assertEqual({name: row["status"] for name, row in json.loads(out.getvalue())["modules"].items()},
+                         {"A": "cached", "B": "cached", "C": "cached", "D": "finished"})
         # `cancel` through the command line; work that has already completed keeps its outcome.
         out = io.StringIO()
         with contextlib.redirect_stdout(out):

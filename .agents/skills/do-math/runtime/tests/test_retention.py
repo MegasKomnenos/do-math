@@ -146,7 +146,7 @@ class ArchiveTests(unittest.TestCase):
                     self.assertTrue(archive.getmember(name).isfile(), name)
                     self.assertEqual(archive.extractfile(name).read(), b'n,value\n1,1\n', name)
 
-    def test_linked_work_and_linked_conversations_of_delegated_agents_are_refused_and_left_in_place(self):
+    def test_linked_work_and_linked_conversations_of_sub_agents_are_refused_and_left_in_place(self):
         # A link leads outside the session. Archiving through it and then removing work/ would
         # record or remove files the session does not own, so both forms of link are refused.
         def link(path, target):
@@ -169,7 +169,7 @@ class ArchiveTests(unittest.TestCase):
             whole = Path(tmp) / 'whole'
             whole.mkdir()
             link(whole / 'work', outside)
-            for session, message in ((inner, 'contains a link'), (whole, 'inside its session directory')):
+            for session, message in ((inner, 'contains a link'), (whole, 'inside its session folder')):
                 with self.subTest(message=message):
                     with self.assertRaisesRegex(ValueError, message):
                         archive_work(session)
@@ -177,7 +177,7 @@ class ArchiveTests(unittest.TestCase):
                     self.assertFalse((session / 'work.tar.xz.part').exists())
             self.assertEqual((inner / 'work/notes.md').read_bytes(), b'Original mathematics')
             self.assertEqual((outside / 'shared.md').read_bytes(), b'Mathematics outside the session')
-            # The conversations of delegated agents are refused in the same way: where a link stands in the
+            # The conversations of sub-agents are refused in the same way: where a link stands in the
             # place of subagents/, in the place of the folder above it, and inside subagents/.
             agents = Path(tmp) / 'agents'
             (agents / 'subagents').mkdir(parents=True)
@@ -273,8 +273,8 @@ class ArchiveTests(unittest.TestCase):
             self.assertEqual((session / 'cli.stdout.jsonl').read_bytes(), b'A stream that the archive does not hold')
             self.assertEqual((session / 'raw.tar.xz').read_bytes(), saved)
 
-    def test_the_conversations_of_delegated_agents_are_replaced_by_their_archive_and_the_tool_outputs_stay(self):
-        # The Claude CLI keeps the conversation of each agent that a session delegated to under subagents/, in
+    def test_the_conversations_of_sub_agents_are_replaced_by_their_archive_and_the_tool_outputs_stay(self):
+        # The Claude CLI keeps the conversation of each sub-agent of a session under subagents/, in
         # the folder that capture copies as transcript-<id>/. That subagents/ goes into subagents.tar.xz with
         # the directories in it. The tool outputs beside it, which the readable conversation points to, stay.
         # The session here already has its raw.tar.xz, as one whose raw conversation an earlier pass packed:
@@ -566,7 +566,7 @@ class RetentionTests(unittest.TestCase):
                     else:
                         native = storage / 'projects/project' / (identity + '.jsonl')
                         announcement = {'type': 'system', 'session_id': identity}
-                        # The report of a delegated agent that finished while the session was at work in a turn, and
+                        # The report of a sub-agent that finished while the session was at work in a turn, and
                         # a message that the session's hook handed it. The CLI records each as an attachment and as
                         # no message. Beside the message it records what the hook printed, which holds the same text
                         # once more; that and an attachment of any other type are records of the CLI's own.
@@ -637,7 +637,10 @@ class RetentionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
             stream = folder / 'cli.stdout.jsonl'
-            stream.write_text('\n'.join(map(json.dumps, limited)) + '\nnot json\n', encoding='utf-8')
+            # A line that is no JSON and a line whose JSON is nested too deeply to decode are passed over
+            # (cli_adapter.stream_event).
+            stream.write_text('\n'.join(map(json.dumps, limited)) + '\nnot json\n'
+                              + '[' * 100_000 + ']' * 100_000 + '\n', encoding='utf-8')
             self.assertEqual(output_limit(folder, 'claude'), message)
             self.assertIsNone(output_limit(folder, 'codex'))
             stream.write_text('\n'.join(map(json.dumps, other)), encoding='utf-8')
@@ -683,10 +686,10 @@ class RetentionTests(unittest.TestCase):
             self.assertEqual(refusal(folder, 'claude', 'claude/opus', None, 60)['reason'], 'model_refusal')
 
     def test_a_notice_of_usage_credits_that_a_response_to_the_session_follows_did_not_end_the_turn(self):
-        # The CLI writes the notice into the stream where it occurs, also when an agent the session delegated to met
+        # The CLI writes the notice into the stream where it occurs, also when a sub-agent of the session met
         # it under another model, and the turn can go on after it. The forms are those of the usage limit in
         # test_cli_adapter: a response of a model names that model, a message of the CLI's own names `<synthetic>`,
-        # and an event of a delegated agent names the tool call that started the agent.
+        # and an event of a sub-agent names the tool call that started the agent.
         notice = {'type': 'assistant', 'is_api_error_message': True, 'api_error': 'model_requires_usage_credits',
                   'message': {'model': '<synthetic>', 'role': 'assistant', 'content': [{'type': 'text', 'text': 'Credits.'}]}}
 
@@ -706,7 +709,7 @@ class RetentionTests(unittest.TestCase):
             # The session was answered after the notice, so the turn went on and its model is not kept from sessions.
             self.assertIsNone(found(notice, response(), result))
             # A notice after the last response to the session counts, and so does one that only the response to a
-            # delegated agent or the result of the turn follows.
+            # sub-agent or the result of the turn follows.
             self.assertEqual(found(response(), notice), blocked)
             self.assertEqual(found(notice, response(), notice, result), blocked)
             self.assertEqual(found(notice, response(parent='toolu_1'), result), blocked)
@@ -761,7 +764,11 @@ class RetentionTests(unittest.TestCase):
             root = Path(tmp)
             session = root / 'session'
             session.mkdir()
-            project = root / 'profile/.claude/projects/project'
+            # The folder that the CLI keeps for a session whose working folder is `session`: the path of that folder
+            # with `-` in the place of every character that is no letter and no digit. capture looks there before it
+            # asks every folder of the profile, which the other tests of capture have it do.
+            project = root / 'profile/.claude/projects' / ''.join(
+                char if char.isascii() and char.isalnum() else '-' for char in str(session.resolve()))
             stored = project / identity / 'tool-results/call1.txt'
             stored.parent.mkdir(parents=True)
             full_output = 'begin\n' + 'a' * 40000 + 'DECISIVE MIDDLE\nend'
@@ -784,7 +791,7 @@ class RetentionTests(unittest.TestCase):
             self.assertTrue((copy / 'subagents/agent-a1.jsonl').is_file())
             # The readable conversation holds the preview and names the copy that holds the full output.
             self.assertIn(copy.name + '/', (session / 'conversation.md').read_text(encoding='utf-8'))
-            # It also names the archive that the conversations of the delegated agents go into once the work of
+            # It also names the archive that the conversations of the sub-agents go into once the work of
             # the session has finished processing (runtime_support.archive_subagents).
             self.assertIn('subagents.tar.xz', (session / 'conversation.md').read_text(encoding='utf-8'))
 

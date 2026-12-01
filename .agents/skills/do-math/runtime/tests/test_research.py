@@ -1258,7 +1258,8 @@ class CoordinationTests(ScenarioCase):
                                            'the request needs "whole" as Boolean')
         for message, wrong in ((new_form, {'new': bridge, 'whole': True}), (new_form, {'new': {'lean': bridge['lean']}}),
                                (new_form, {'new': {**bridge, 'statement': ' '}}), (new_form, {'new': 'theorem sumDouble'}),
-                               (part_form, {'statement': ' '}), (whole_form, {'whole': 'yes'})):
+                               (part_form, {'statement': ' '}), (whole_form, {'whole': 'yes'}),
+                               ('a section request is an object', [{'whole': True}])):
             write_json(request, wrong)
             with self.subTest(wrong=wrong), self.assertRaisesRegex(ValueError, message):
                 section(c, 'Small.sumSucc', request)
@@ -1701,6 +1702,34 @@ class RunnerTests(ScenarioCase):
         self.assertEqual(recovered.state['sessions'][sid]['status'], 'ended')
         self.assertEqual(recovered.state['jobs'][job['pipeline'] + ':peer']['status'], 'pending')
 
+    def test_a_board_that_cannot_be_read_leaves_an_explorer_that_took_no_question_to_be_collected_again(self):
+        # When an explorer ends without research, the runner records the questions it can have left, and it
+        # reads the board for that, with the declaration of every session whose pipeline is not done
+        # (Runner.finish_no_research). The declaration of another session does not parse here, which fails
+        # that read, on which the runner ends and saves its state (Runner.run). The explorer is not yet
+        # marked as ended in that state, so once the file is repaired the next runner collects the session
+        # again and makes the record.
+        runner = self.runner()
+        sid, session, job = self.ended(runner, 'explore', exit_code=0)
+        write_json(runner.session_dir(sid) / 'output/outcome.json', {'disposition': 'no_research'})
+        # What dispatch keeps with the job of an explorer it launches: the questions that were free then.
+        job['questions_met'] = {'sequence': runner.model['sequence'], 'free': ['q0']}
+        declaration = self.session(runner, 'sother') / 'declaration.json'
+        declaration.write_text('{not json', encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'Expecting property name'):
+            runner.finish(sid, session)
+        self.assertEqual((session['status'], job['status']), ('running', 'running'))
+        self.assertEqual(runner.state['pipelines'][job['pipeline']]['stage'], 'producing')
+        self.assertNotIn('questions_left', runner.state)
+        runner.save()
+        declaration.unlink()
+        recovered = self.runner()
+        recovered.finish(sid, recovered.state['sessions'][sid])
+        ended = recovered.state['sessions'][sid]
+        self.assertEqual((ended['status'], ended['disposition']), ('ended', 'no_research'))
+        self.assertEqual(recovered.state['questions_left'],
+                         {'session': sid, 'sequence': runner.model['sequence'], 'free': ['q0']})
+
     def test_a_defect_of_the_runner_met_while_an_opt_out_is_read_is_not_charged_to_the_session(self):
         # What a session wrote wrongly in outcome.json, or in the report of availability with it, fails with a
         # ValueError, and a file that cannot be read with an OSError: the opt-out or the report is then not
@@ -1885,16 +1914,16 @@ class RunnerTests(ScenarioCase):
         self.check_refusal_continuation({'type': 'error', 'message': "You've hit your usage limit. Try again later."},
                                         'provider:codex', 'claude/opus')
 
-    def test_model_refusal_retains_work_and_keeps_other_models_available(self):
+    def test_model_capacity_refusal_retains_work_and_keeps_other_models_available(self):
         self.check_refusal_continuation({'type': 'error', 'message': 'Selected model is at capacity'},
                                         'model:codex/gpt-6.1-sol', 'codex/other')
 
-    def test_model_refusal_in_a_failed_turn_is_read_as_the_same_refusal(self):
+    def test_model_capacity_refusal_in_a_failed_turn_is_read_as_the_same_refusal(self):
         # retention.refusal reads the capacity message from a turn.failed error as well as from an error event.
         self.check_refusal_continuation({'type': 'turn.failed', 'error': {'message': 'Selected model is at capacity'}},
                                         'model:codex/gpt-6.1-sol', 'codex/other')
 
-    def test_claude_model_refusal_blocks_only_that_model_and_retains_work(self):
+    def test_claude_usage_credits_refusal_blocks_only_that_model_and_retains_work(self):
         # Claude's typed refusal for one model blocks that model, not the claude provider.
         self.check_refusal_continuation({'type': 'assistant', 'is_api_error_message': True,
                                          'api_error': 'model_requires_usage_credits'},
@@ -1905,9 +1934,9 @@ class RunnerTests(ScenarioCase):
         # A safeguard of the AI system stopped a turn of a Claude attempt that had left work: the result of the
         # turn is an error with the stop reason "refusal" and no response follows it (retention.refusal). The
         # task goes on in a new session of the role. The same task on the same model can be stopped again, so
-        # that session is launched on another model of the list, also once the block on the stopped model has
-        # passed and every other job may use that model again. Its pack says that the session before it was
-        # cut off, and not by what.
+        # that session is launched on another model of the list, however long after the stop: the job passes
+        # that model over because of its own session, and the stop sets no block, so every other job goes on
+        # using the model at once. Its pack says that the session before it was cut off, and not by what.
         runner = self.runner()
         runner.settings['roles']['attempt'] = [{'model': name, 'effort': 'xhigh'}
                                               for name in ('claude/fable', 'codex/gpt-6.1-sol', 'claude/opus')]
@@ -1932,7 +1961,6 @@ class RunnerTests(ScenarioCase):
         self.assertEqual((job['status'], job['task']['continues']), ('pending', [str(folder)]))
         self.assertNotIn(job['pipeline'] + ':peer', runner.state['jobs'])
         with patch('runner.time.time', return_value=2000 + 10 ** 6):
-            self.assertEqual(runner.selection('attempt')['model'], 'claude/fable')
             self.assertEqual(runner.selection('attempt', job)['model'], 'codex/gpt-6.1-sol')
             with patch('runner.subprocess.Popen') as host:
                 host.return_value.pid = runner.identity['pid']
@@ -1944,6 +1972,66 @@ class RunnerTests(ScenarioCase):
                       f'{folder / "output/report.md"},', pack)
         # The sub-agents that check its folder read the record of its conversation as well, and the pack names it.
         self.assertIn('conversation.md in its folder', pack)
+
+    def stop_at_a_safeguard(self, folder):
+        """Put into a session folder what a safeguard of the AI system leaves when it stops the session at its
+        first request: as the CLI stream, the message about the error that the Claude CLI writes itself and the
+        result of the turn with the stop reason "refusal" (retention.model_refused), and the end that the host
+        authorizes (cut_off). The message is no response of the model, so the session shows no activity
+        (retention.capture)."""
+        message = "API Error: the model's safeguards flagged this message."
+        (folder / 'cli.stdout.jsonl').write_text('\n'.join(json.dumps(row) for row in (
+            {'type': 'assistant', 'is_api_error_message': True, 'error': 'invalid_request',
+             'message': {'model': '<synthetic>', 'role': 'assistant', 'stop_reason': 'refusal',
+                         'content': [{'type': 'text', 'text': message}]}},
+            {'type': 'result', 'subtype': 'success', 'is_error': True, 'stop_reason': 'refusal',
+             'terminal_reason': 'api_error', 'result': message})), encoding='utf-8')
+        self.cut_off(folder)
+
+    def test_a_producer_that_a_safeguard_stopped_before_it_left_work_blocks_no_model_and_waits_its_own_delay(self):
+        # A safeguard can stop the first request of a session, which then leaves no research material. A CLI
+        # that ended without work for another reason counts against its model. This stop does not: no block
+        # is set, and the job waits the delay of a failure of its own.
+        runner = self.runner()
+        sid, session, job = self.without_material(runner)
+        session.update(model='claude/opus', provider='claude')
+        self.stop_at_a_safeguard(runner.session_dir(sid))
+        with patch('runner.time.time', return_value=1000):
+            runner.finish(sid, session)
+        self.assertEqual(session['refusal']['reason'], 'model_refusal')
+        self.assertFalse(session['retention']['cli_activity'])
+        self.assertEqual((session['status'], job['status'], job['retries'], job['not_before']),
+                         ('failed', 'pending', 1, 1060))
+        self.assertEqual(runner.state['blocks'], {})
+        self.assertNotIn(job['pipeline'] + ':peer', runner.state['jobs'])
+
+    def test_a_processing_session_that_a_safeguard_stopped_blocks_no_model_and_its_job_waits_its_own_delay(self):
+        # The same holds for a session that produces no research of its own, an organizer here: no block is
+        # set, and its job is retried after the delay of a failure of its own.
+        runner = self.runner()
+        key = runner.enqueue('organizer', {'batch': []})
+        sid = 'sstoppedorganizer'
+        folder = runner.session_dir(sid)
+        (folder / 'output').mkdir(parents=True)
+        (folder / 'work').mkdir()
+        write_json(folder / 'input.json', {'instance': str(self.instance), 'session': sid,
+                                           'role': 'organizer', 'task': {'batch': []}})
+        (folder / 'cli.stderr.log').write_text('', encoding='utf-8')
+        session = session_record(sid, 'organizer', key, started_at=900, exit_code=1, model='claude/opus',
+                                 provider='claude')
+        runner.state['sessions'][sid] = session
+        job = runner.state['jobs'][key]
+        job.update(status='running', session=sid)
+        runner.save()
+        self.stop_at_a_safeguard(folder)
+        with patch('runner.time.time', return_value=1000):
+            runner.finish(sid, session)
+        self.assertEqual(session['refusal']['reason'], 'model_refusal')
+        self.assertEqual((session['status'], job['status'], job['retries'], job['not_before']),
+                         ('failed', 'pending', 1, 1060))
+        self.assertEqual(runner.state['blocks'], {})
+        # The organizer that takes its place is told what ended the session before it.
+        self.assertEqual(job['task']['previous_error'], 'model_refusal')
 
     def test_the_models_a_safeguard_stopped_a_job_on_are_passed_over_while_another_remains(self):
         # The rule holds for every role, and it reads the sessions of the job alone: a review job here, with a
@@ -2045,7 +2133,7 @@ class RunnerTests(ScenarioCase):
         runner.finish(sid, session)
         folder = runner.session_dir(sid)
         work, stream = folder / 'work', folder / 'cli.stdout.jsonl'
-        # The conversation of an agent the producer delegated to, where the collection of a Claude session
+        # The conversation of a sub-agent of the producer, where the collection of a Claude session
         # leaves it (retention.capture).
         delegated = folder / 'transcript-0a/subagents/agent-a1.jsonl'
         delegated.parent.mkdir(parents=True)
@@ -2064,7 +2152,7 @@ class RunnerTests(ScenarioCase):
         # receipt, which names the stream by the path it has inside raw.tar.xz.
         self.assertFalse(stream.exists())
         self.assertTrue((folder / 'raw.tar.xz').is_file())
-        # So are the conversations of the delegated agents, into an archive of their own.
+        # So are the conversations of the sub-agents, into an archive of their own.
         self.assertFalse(delegated.parent.exists())
         self.assertTrue((folder / 'subagents.tar.xz').is_file())
         self.assertIn('A retained observation.', (folder / 'conversation.md').read_text(encoding='utf-8'))
@@ -2305,6 +2393,29 @@ class RunnerTests(ScenarioCase):
         self.assertEqual((runner.state['sessions']['stracing']['status'], review['status']), ('integrated', 'failed'))
         self.assertEqual([j['status'] for j in runner.state['jobs'].values()
                           if j['role'] == 'peer' and j['pipeline'] == pipeline['id']], ['pending'])
+
+    def test_a_review_whose_candidate_goes_to_a_new_peer_is_never_saved_as_waiting_for_another_session(self):
+        # A candidate that cannot be published goes to a new peer, and its review is cancelled
+        # (Runner.replace_peer). No save on the way holds the review's job as pending. A runner that started
+        # from such a state, or a pass made again from it after a lack of memory (Runner.run), would launch
+        # another review of the candidate that has just been found unpublishable. The candidate here replaces
+        # a proof that another publication replaced after it was prepared. Every save of the runner is noted,
+        # and the saves themselves are real.
+        runner = self.runner()
+        late = self.candidate(replace={'Small.root': self.root_text(proof='cases n <;> sorry')},
+                              records={'Small/root.md': self.root_record('By cases on $n$.')})
+        self.replace_proof('Small.root', self.root_text(), 'By induction on $n$, comparing consecutive squares.',
+                           engine=runner)
+        saved, save = [], runner.save
+
+        def noting():
+            saved.extend(job['status'] for job in runner.state['jobs'].values()
+                         if job['role'] == 'review' and job['task'].get('candidate') == str(late))
+            save()
+
+        with patch.object(runner, 'save', side_effect=noting):
+            self.publish(late, engine=runner, expect=False)
+        self.assertEqual((saved[0], saved[-1], set(saved)), ('running', 'cancelled', {'running', 'cancelled'}))
 
     # -- launch spacing, exploration requests and priority ----------------------------------------------
 
@@ -2935,7 +3046,7 @@ class RunnerTests(ScenarioCase):
             runner.session_dir(sid).mkdir(parents=True, exist_ok=True)
         write_json(runner.session_dir('sheld') / 'end-check.json', {'status': 'waiting_dispatch'})
         runner.save()
-        # The broker's own state file, which broker_status reads; no broker process is alive.
+        # The broker's own state file, which the command reads for the compiles; no broker process is alive.
         compiles = self.instance / 'runner/lean/state.json'
         compiles.parent.mkdir(parents=True, exist_ok=True)
         write_json(compiles, {'jobs': {'jrun': {'id': 'jrun', 'status': 'running', 'session': 'sheld'}}})
@@ -2946,18 +3057,18 @@ class RunnerTests(ScenarioCase):
 
         with patch('lean_broker.ensure_broker', return_value={'started': True}) as begin, \
                 patch('builtins.print') as shown:
-            refused('stop new dispatch')
+            refused('new dispatch is not stopped')
             (self.instance / 'control/STOP').touch()
             # A session without a held turn is still an active turn and blocks replacement.
-            refused('let active CLI turns finish')
+            refused('CLI turns are still running: sturn')
             # A session whose work waits for publication has no CLI turn, and the refusal says what it waits for.
             runner.state['sessions']['sturn']['status'] = 'publishing'
             runner.save()
-            refused('let the publications under way finish')
+            refused('a publication is under way or waits in state.publish_queue, for the sessions sturn')
             runner.state['sessions']['sturn']['status'] = 'ended'
             runner.save()
             # A compile still running blocks it as well.
-            refused('Lean jobs')
+            refused('Lean compiles are queued or running: jrun')
             begin.assert_not_called()
             write_json(compiles, {'jobs': {}})
             self.assertEqual(main(['restart-broker', str(self.instance)]), 0)
@@ -2977,6 +3088,29 @@ class RunnerTests(ScenarioCase):
         self.assertNotEqual(second, first)
         # The instance is then served by that broker: asked for its state, the live broker is the new process.
         self.assertEqual(broker_status(paths)['broker']['process'], second)
+
+    def test_restart_broker_starts_another_broker_when_the_live_one_ended_before_the_command_could_end_it(self):
+        # The command finds the broker alive and then ends it. A broker that has ended between the two leaves
+        # that call no process to end, and the command goes on to start the broker that takes its place. Which
+        # of the two comes first is a matter of timing, so only that is stood in for: the real call ends the
+        # real broker, and the command is then given the answer of a caller that finds the process gone.
+        paths = Paths(self.instance)
+        first = ensure_broker(paths)['process']
+        (self.instance / 'control/STOP').touch()
+
+        def gone(process):
+            terminate_process(process)
+            deadline = time.monotonic() + 30
+            while alive(process) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            raise RuntimeError('Process no longer exists or cannot be opened')
+
+        with patch('runner.terminate_process', side_effect=gone) as asked, patch('builtins.print') as shown:
+            self.assertEqual(main(['restart-broker', str(self.instance)]), 0, shown.call_args)
+        asked.assert_called_once_with(first)
+        second = json.loads(shown.call_args.args[0])['broker']['process']
+        self.assertFalse(alive(first))
+        self.assertNotEqual(second, first)
 
     def test_cleanup_keeps_the_entries_of_a_published_canon_and_gives_up_the_module_the_publication_replaced(self):
         # The cache of this instance was made as the cache of a research is made: init compiled the canon, a
@@ -3256,6 +3390,38 @@ class RunnerTests(ScenarioCase):
                     self.assertEqual(json.loads(shown.call_args.args[0]), {'error': reason})
         self.assertEqual(list(runner.session_dir('sended').iterdir()), [])
 
+    def test_kill_session_reports_the_cancellation_when_the_cli_ended_before_the_command_could_end_it(self):
+        # kill-session writes CANCEL and then ends the CLI, and the host ends the CLI as well once it sees
+        # CANCEL (ending.run_turn). A CLI that has ended between the command's look at it and its call leaves
+        # that call no process to end. The cancellation stands in the session's folder all the same, so the
+        # command reports the session as terminated. Which of the two comes first is a matter of timing, so
+        # only that is stood in for: the real call ends the real process, and the command is then given the
+        # answer of a caller that finds the process gone.
+        from runtime_support import popen_options, process_identity
+        runner = self.runner()
+        folder = runner.session_dir('srunning')
+        folder.mkdir(parents=True)
+        cli = subprocess.Popen([sys.executable, '-c', 'import sys; sys.stdin.read()'], stdin=subprocess.PIPE,
+                               **popen_options())
+        self.addCleanup(cli.wait)
+        self.addCleanup(cli.stdin.close)  # the process ends when its input ends
+        identity = process_identity(cli.pid)
+        write_json(folder / 'process.json', {'process': identity})
+        runner.state['sessions']['srunning'] = {'id': 'srunning', 'role': 'attempt', 'status': 'running',
+                                                'host': None, 'cli': identity}
+        runner.save()
+
+        def gone(process):
+            terminate_process(process)
+            cli.wait(timeout=30)
+            raise RuntimeError('Process no longer exists or cannot be opened')
+
+        with patch('runner.terminate_process', side_effect=gone) as asked, patch('builtins.print') as shown:
+            self.assertEqual(main(['kill-session', str(self.instance), 'srunning']), 0)
+        asked.assert_called_once_with(identity)
+        self.assertEqual(json.loads(shown.call_args.args[0])['terminated'], 'srunning')
+        self.assertTrue((folder / 'CANCEL').exists())
+
     def test_rejected_settings_edit_keeps_the_last_valid_settings(self):
         runner = self.runner()
         # The settings in force are not the installed ones, which a return to the defaults would give as well.
@@ -3453,8 +3619,8 @@ class InitializeTests(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(remove_tree, self.root)
 
-    def test_a_canon_refused_after_the_directory_was_created_leaves_no_instance(self):
-        # What runner.initialize itself refuses after it has created the directory (reference/operations.md,
+    def test_a_canon_refused_after_the_folder_was_created_leaves_no_instance(self):
+        # What runner.initialize itself refuses after it has created the folder (reference/operations.md,
         # Create and start): a library that does not compile, a root declaration that is not a theorem, and a
         # root that already has a proof, in Lean or in its record. Each case differs in one thing from the
         # canon of the fixture, which init accepts.
@@ -3489,7 +3655,7 @@ class InitializeTests(unittest.TestCase):
         self.assertFalse((self.root / 'unattached').exists())
 
     def test_the_other_refusals_made_before_anything_is_created_leave_nothing_behind(self):
-        # Before it creates the instance directory, init also refuses an empty root file, a canon folder without
+        # Before it creates the instance folder, init also refuses an empty root file, a canon folder without
         # lean/ or with more than one top-level module name, a settings file that is not valid, and a path that
         # exists (reference/operations.md, Create and start). Each case differs in one thing from the input of
         # the last case, which init accepts until it meets the existing path.
@@ -3551,7 +3717,7 @@ class InitializeTests(unittest.TestCase):
         # the end of the wait of its build (lean_broker.ensure_broker). The broker that the build started has no
         # receipt then, and init ends it all the same: left behind, it would go on holding broker.log in the
         # folder of an instance that was not created, and nothing would end it. The stand-in is a broker that
-        # never gets as far as its receipt, as in the test of the finalize command, and the wait is shortened.
+        # never gets as far as its receipt, as in the test of the finalize pipeline, and the wait is shortened.
         # The canon, the settings and init itself are those of the tests above.
         from lean_broker import started_brokers, terminate_tree
         slow = self.root / 'slow_broker.py'

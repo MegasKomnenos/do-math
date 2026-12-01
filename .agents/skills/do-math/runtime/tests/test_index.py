@@ -19,7 +19,7 @@ import canon_index
 import knowledge
 import settings
 from canon import Canon, CanonError, load_change
-from check import check_session, tree_hashes
+from check import Invalid, assessment_check, check_session, comprehensive_check, tree_hashes
 from runner import Runner, main, search_usage, status, uid
 from runtime_support import git, read_json, write_json
 from support import POPEN, InstanceCase, module_text, record_text, session_record, theorem
@@ -628,6 +628,10 @@ class OrganizerDescriptionTests(IndexCase):
             'descriptions/reports.json belongs to the candidate of a peer, and a review reports under "index_reports" '
             'in its assessment. An organizer that finds a description which does not lead to an element rewrites that '
             'description in its own change; remove the file and prepare the change again'])
+        # An organization.json that is no object is refused by `prepare` with what to correct.
+        write_json(session / 'output/organization.json', [])
+        code, printed = self.prepare_command(session)
+        self.assertEqual((code, printed['errors']), (1, ['organization.json is an object']))
 
     def test_prepare_asks_an_organizer_for_three_tests_of_a_folder_and_for_the_line_of_each_module_it_creates(self):
         self.filed()
@@ -1081,7 +1085,6 @@ class ReportTests(IndexCase):
         return self.command_line('index', self.reader(), '--due')[1]
 
     def test_what_the_peer_and_review_report_of_the_index_is_listed_until_the_description_is_written_again(self):
-        from check import Invalid, assessment_check
         self.filed()
         mine, theirs = MINE, THEIRS
         output = self.reporting()
@@ -1140,7 +1143,6 @@ class ReportTests(IndexCase):
         self.assertIn(f'{self.TITLE} (0)\n', self.due())
 
     def test_what_a_comprehensive_review_reports_of_the_index_is_listed_under_the_publication_of_the_review(self):
-        from check import Invalid, comprehensive_check
         self.filed()
         assessment = {'feedback': 'feedback.md', 'findings': [], 'index_reports': [THEIRS]}
         # The check of the assessment asks whether what a report names is in the canon: no candidate is assessed.
@@ -1646,7 +1648,6 @@ class ReportTests(IndexCase):
         self.assertEqual(len(kept.read_text(encoding='utf-8').splitlines()), 2)
 
     def test_review_reports_the_line_of_a_module_that_its_candidate_adds(self):
-        from check import Invalid, assessment_check
         self.filed()
         peer = self.session_folder('speer', 'peer')
         output = self.fill(peer / 'output', {
@@ -1681,7 +1682,7 @@ class ReportTests(IndexCase):
                       + self.listed(origin, 'review', folder, 2) + '\nFolders whose description', self.due())
 
 
-class SettingsUsageAndContextTests(IndexCase):
+class SettingsUsageAndCommandTests(IndexCase):
     def test_the_search_settings_are_a_default_in_code_and_no_key_is_written_into_an_instance(self):
         self.assertEqual(settings.defaults()['search'], {'model': 'claude/sonnet', 'effort': 'medium', 'parallel': 8})
         # An instance from before the search: its settings.json has no such key.

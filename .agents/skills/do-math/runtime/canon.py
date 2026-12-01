@@ -13,9 +13,14 @@ Layout under <instance>/canon/:
     approaches/<Name>/     the approaches tried on an element whose proof is not accepted
     questions/<id>.md      the understanding so far of a question
     evidence/<Name>/       files a record refers to (computations, data)
-    history/<Name>/        what a replacement left behind: the difference and where it went
+    history/<Name>/        what a replacement left behind (the difference and where the current text is), the
+                           approaches set aside when a proof was accepted, and the record of a retired proof
+    history/questions/<id>/  what the replacement of a question's understanding left behind, and the
+                           understanding of a question merged into this one
     bibliography.bib       the sources of every result taken from the literature
-    index.json             the structural index, extracted by machine at each publication
+    index.json             the structural index, extracted by machine at each publication that changes a Lean source
+    records.json           what the records declare about their elements, gathered at each publication that
+                           applies a candidate
     descriptions/          the lines of the modules and the descriptions of the folders (canon_index.py)
 """
 import difflib
@@ -26,7 +31,7 @@ from pathlib import Path, PurePosixPath
 import re
 import shutil
 
-from runtime_support import alive, first_commit, git, read_json, remove_file, remove_tree, replace_file, write_text
+from runtime_support import first_commit, git, read_json, remove_file, remove_tree, replace_file, runner_alive, write_text
 
 EXTRACT_MODULE = 'DoMathExtract'
 ROW_MARK = '@@canon '
@@ -649,7 +654,11 @@ def definition_modules(instance):
     They hold the definitions the root was posed with, and no publication changes their files
     (check_definition_modules). They are read from the instance's first commit: the module of the root from
     the index of that commit, and the imports of each module from the header of its file there. The root's
-    own module is not among them, and neither is a module that the root's module does not reach."""
+    own module is not among them, and neither is a module that the root's module does not reach.
+
+    The finalize pipeline finds the same modules in its copy of the first commit (package.definition_modules)
+    and refuses a research in which one of them has changed (finalize.Run.start), so the two rules change
+    together."""
     instance = Path(instance)
     meta = read_json(instance / 'instance.json')
     commit = first_commit(instance)
@@ -774,10 +783,9 @@ def copy_canon(instance, target, revision):
     except OSError as exc:
         failed = exc
     publication = read_json(instance / 'runner/state.json').get('publication') or {}
-    receipt = instance / 'runner/process.json'
     installing = (publication.get('stage') == 'commit' and not publication.get('installed')
                   and bool(publication.get('changed') or publication.get('removed'))
-                  and receipt.exists() and alive(read_json(receipt)['process']))
+                  and runner_alive(instance))
     if installing or canon.load_index()['revision'] != revision:
         shutil.rmtree(target, ignore_errors=True)
         raise CanonError('a publication was put into the canon, or was being put there, while this command read '
@@ -1303,7 +1311,8 @@ def check_applied(old, new, change, records_by_path, existing_record, allowed_ax
               != sorted({moved.get(u, u) for u in before['uses']} - {item['into']})
               or after['lean_proof'] != before['lean_proof']):
             errors.append(f"after retiring {item['alternative']}, the proof of {item['into']} does not name what "
-                          'the retired proof named; a retirement moves a proof and does not change it')
+                          'the retired proof named, or differs from it in whether it is complete in Lean; a '
+                          'retirement moves a proof and does not change it')
     # The names that a module of a peer's change declares although the canon has them in another module.
     clashing = set()
     for name in sorted(set(new['entries']) & set(old['entries'])):
@@ -1437,15 +1446,21 @@ def check_applied(old, new, change, records_by_path, existing_record, allowed_ax
 
 # ----------------------------------------------------------------------------- applying the written part
 
+def replaced_text(title, old, new, pointer=None):
+    """The text of a history entry for a replaced text: its heading, where the current text is when `pointer`
+    names the place, and the difference that turns the current text into the one that was replaced."""
+    diff = '\n'.join(difflib.unified_diff(new.splitlines(), old.splitlines(), 'current', 'replaced', lineterm=''))
+    where = (f'The current text is at `{pointer}`. The difference below turns the current text into the '
+             'text that was replaced.\n\n') if pointer else ''
+    return f'# {title}\n\n{where}```diff\n{diff}\n```\n'
+
+
 def history_entry(canon, name, kind, revision, change_id, old, new, pointer, folder=None):
     """What a replacement leaves behind: where the current text is, and how the old one differed."""
     folder = canon.history / (folder or name_path(name))
     folder.mkdir(parents=True, exist_ok=True)
-    diff = '\n'.join(difflib.unified_diff(new.splitlines(), old.splitlines(), 'current', 'replaced', lineterm=''))
     write_text(folder / f'{revision:06d}-{kind}.md',
-               f'# {name}: {kind} replaced at revision {revision} by {change_id}\n\n'
-               f'The current text is at `{pointer}`. The difference below turns the current text into the '
-               f'text that was replaced.\n\n```diff\n{diff}\n```\n')
+               replaced_text(f'{name}: {kind} replaced at revision {revision} by {change_id}', old, new, pointer))
 
 
 def apply_written(canon, candidate, change, applied, revision, change_id, contribution, question_id=lambda qid: qid,
@@ -1502,10 +1517,8 @@ def apply_written(canon, candidate, change, applied, revision, change_id, contri
             if old != text:
                 folder = canon.history / 'questions' / qid
                 folder.mkdir(parents=True, exist_ok=True)
-                diff = '\n'.join(difflib.unified_diff(text.splitlines(), old.splitlines(), 'current', 'replaced', lineterm=''))
-                write_text(folder / f'{revision:06d}.md',
-                           f'# Question {qid}: understanding replaced at revision {revision} by {change_id}\n\n'
-                           f'```diff\n{diff}\n```\n')
+                write_text(folder / f'{revision:06d}.md', replaced_text(
+                    f'Question {qid}: understanding replaced at revision {revision} by {change_id}', old, text))
         target.parent.mkdir(parents=True, exist_ok=True)
         write_text(target, text)
     if (candidate / 'evidence').is_dir():
@@ -1596,6 +1609,17 @@ def retire_approaches(canon, name, revision):
             # reads the canon. The entries are in the history, and a folder without entries holds no approach.
             pass
     return True
+
+
+def history_files(canon, name):
+    """The files that the history holds of an element, sorted by path: what each replacement of one of its texts
+    left behind, and the approaches set aside when a proof of it was accepted (history_entry,
+    retire_approaches). `view --part history` prints them, and a search with `--history` reads them
+    (canon_tool.view, search.history_units).
+
+    The folder also holds the folders of the elements whose names extend this name; those are not read."""
+    folder = canon.history / name_path(name)
+    return sorted([*folder.glob('*.md'), *folder.glob('[0-9]*-approaches/*.md')]) if folder.is_dir() else []
 
 
 def read_record(canon, name):

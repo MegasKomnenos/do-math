@@ -348,6 +348,25 @@ class PublicationTests(PublicationCase):
             self.assertFalse(engine.state['complete'])
             self.assertEqual(self.leftovers(), [])
 
+    def test_a_publication_reads_only_the_records_it_put_in_place(self):
+        # A canon holds a record for every element, and the summary of the records is gathered at every publication
+        # of a candidate. Only a publication writes a record, so the summary in place says what every other record
+        # declares: the publication reads the records it wrote and no others, and the summary it leaves is the
+        # one that a reading of every record gives.
+        folder = self.induction()
+        read, names = knowledge.read_record, []
+
+        def noting_the_name(canon, name):
+            names.append(name)
+            return read(canon, name)
+
+        with patch('knowledge.read_record', side_effect=noting_the_name):
+            self.publish(folder, self.verdicts(folder, **HOLD))
+        self.assertEqual(sorted(names), ['Small.oddSum_succ', 'Small.root'])
+        canon = self.canon()
+        self.assertEqual(read_json(canon.root / 'records.json'),
+                         knowledge.record_summary(self.instance, canon.load_index()))
+
     def test_an_accepted_proof_takes_the_place_of_the_old_one_whose_text_and_approaches_go_to_the_history(self):
         first = self.induction()
         _, engine = self.publish(first, self.verdicts(first, **HOLD))
@@ -891,7 +910,8 @@ class InterruptedPublicationTests(PublicationCase):
 
     def test_ended_after_the_index_was_put_in_place_and_before_the_summary_of_the_records(self):
         # The modules, the index and the written part are in place, and the summary of the records is still the one
-        # from before the change. The runner that follows gathers the summary again from the stage it still has.
+        # from before the change. The runner that follows takes the index from the stage it still has and gathers
+        # the summary again from the summary in place and the records that this publication wrote.
         def index_only(path, value):
             if Path(path).name == 'records.json':
                 raise RuntimeError('simulated end of the runner')
@@ -941,16 +961,16 @@ class InterruptedPublicationTests(PublicationCase):
         ended = RuntimeError('simulated end of the runner')
         gather, gathered = runtime.record_summary, []
 
-        def while_the_index_is_the_earlier_one(instance, index):
+        def while_the_index_is_the_earlier_one(instance, index, *given):
             gathered.append((self.canon().load_index()['revision'], 'Small.oddSum_succ' in index['entries']))
-            return gather(instance, index)
+            return gather(instance, index, *given)
 
         with patch('runner.record_summary', side_effect=while_the_index_is_the_earlier_one), \
                 patch('runner.Runner.install_canon', side_effect=ended), self.assertRaisesRegex(RuntimeError, 'simulated'):
             self.publish(folder, self.verdicts(folder, **{'Small.oddSum_succ': doubted}), expect=False)
-        # The summary of the records is gathered, which reads every record of the canon, for the index of the change
-        # while the index in place is the one from before it: a reader does not wait through the gathering with the
-        # elements of the change and without what their records declare.
+        # The summary of the records is gathered for the index of the change while the index in place is the one
+        # from before it: a reader does not wait through the gathering with the elements of the change and without
+        # what their records declare.
         self.assertEqual(gathered, [(0, True)])
         [event] = self.events()
         before = replay(self.instance)
@@ -1710,7 +1730,10 @@ theorem oddSum_zero_square : oddSum 0 = square 0 := by
         self.assertEqual((agreement['standing'], agreement['settled'], agreement['formal']), ('accepted', True, True))
         self.assertEqual((agreement['verdict']['correct'], agreement['verdict']['accepted'], agreement['verdict']['change']),
                          ('confirmed', True, oid))
-        self.assertIsNone(model['elements']['Small.square']['standing'])
+        # The definition has no proof for Lean's check to stand for: it has no standing, and its verdict says so.
+        square = model['elements']['Small.square']
+        self.assertEqual((square['standing'], square['verdict']['correct'], square['verdict']['accepted'],
+                          square['verdict']['change']), (None, 'not_applicable', False, oid))
         self.assertEqual(git(self.instance, 'log', '--format=%s').splitlines()[0], 'Publish ' + oid)
         self.assertEqual(git(self.instance, 'status', '--porcelain', '--', 'knowledge', 'canon'), '')
         self.assertEqual(self.leftovers(), [])
@@ -1924,11 +1947,10 @@ theorem twice (n : Nat) : oddSum n + oddSum n = 2 * (n * n) := by
         self.publish(own, self.verdicts(own, **HOLD), engine=engine)
         pairing, sketch = 'The pairing may skip the first term.', 'The inductive step is only sketched.'
         covers, sound = 'The pairing covers every term from the second on.', 'The induction is sound as far as it goes.'
-        self.event('v1', 'review', {'feedback': 'feedback.md', 'findings': [
-            {'concerns': [], 'status': 'confirmed', 'reason': covers, 'validates': ['Small.root_alt']},
-            {'concerns': [], 'status': 'confirmed', 'reason': sound, 'validates': ['Small.root']}], 'concerns': [
-            {'id': 'pairing', 'targets': ['Small.root_alt'], 'reason': pairing, 'evidence': 'The case n = 1.'},
-            {'id': 'sketch', 'targets': ['Small.root'], 'reason': sketch, 'evidence': 'The record gives no derivation.'}]})
+        self.event('v1', 'review', comprehensive(
+            [finding(covers, validates=['Small.root_alt']), finding(sound, validates=['Small.root'])],
+            [{'id': 'pairing', 'targets': ['Small.root_alt'], 'reason': pairing, 'evidence': 'The case n = 1.'},
+             {'id': 'sketch', 'targets': ['Small.root'], 'reason': sketch, 'evidence': 'The record gives no derivation.'}]))
         engine = runtime.Runner(self.instance, self.skill)  # the runner as it stands after that review
         sid, output = self.retirement(engine, cid)
         self.prepare(output, role='organizer')
@@ -2285,6 +2307,13 @@ class TransportCheckTests(PublicationCase):
         self.assertEqual(self.peer_errors(replace={'Small.twin': settled_text('twin', ['open3'], 'sorry')}), [])
         self.assertEqual(self.peer_errors(replace={
             'Small.twinAlt': theorem('twinAlt', SETTLED['twin'][0], ['open3'], doc=TWIN_ALT)}), [])
+        # Replaced by one candidate, neither proof keeps the statement settled for the other, so each new proof
+        # is held to what the only proof of a settled statement gives way to.
+        self.assert_refused(self.peer_errors(replace={
+            'Small.twin': settled_text('twin', ['open3'], 'sorry'),
+            'Small.twinAlt': theorem('twinAlt', SETTLED['twin'][0], ['open3'], doc=TWIN_ALT)}),
+            ' and through proofs that this candidate replaces with it; that proof is replaced only by a proof that is '
+            'complete in Lean')
 
     def test_a_carried_replacement_goes_to_a_new_peer_once_the_statement_would_no_longer_stay_settled(self):
         self.settled_canon()
@@ -2366,6 +2395,17 @@ class TransportCheckTests(PublicationCase):
 
     # -- the review of a candidate ------------------------------------------------------------------------
 
+    def review_of(self, folder, recorded=False):
+        """A review session that was assigned the frozen candidate `folder` and has written its feedback. With
+        `recorded`, the runner's state holds the session as well."""
+        task = {'kind': 'candidate', 'candidate': str(folder), 'candidate_hashes': runtime.tree_hashes(folder)}
+        session = self.install('sreview', 'review', task)
+        (session / 'output/feedback.md').write_text('Independent assessment.', encoding='utf-8')
+        if recorded:
+            self.engine.state['sessions']['sreview'] = session_record('sreview', 'review', None, started_at=1, exit_code=0)
+            self.engine.save()
+        return session
+
     def reviewed(self, proved=False):
         """A frozen candidate with every kind of element review judges: a definition, a statement without
         a proof, a statement proved in Lean, and the root with a new informal proof. With proved, the canon
@@ -2392,12 +2432,7 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
                      'Small/lead.md': record_text('The even sum exceeds the odd sum by n; not proved.')},
             questions=[{'id': 'speer-why', 'statement': 'Why is each step a square?', 'grounds': 'The proof does not say.'}])
         self.assertEqual(read_json(folder / 'prepared.json')['added'], ['Small.evenSum', 'Small.lead', 'Small.oddSum_succ'])
-        task = {'kind': 'candidate', 'candidate': str(folder), 'candidate_hashes': runtime.tree_hashes(folder)}
-        session = self.install('sreview', 'review', task)
-        (session / 'output/feedback.md').write_text('Independent assessment.', encoding='utf-8')
-        self.engine.state['sessions']['sreview'] = session_record('sreview', 'review', None, started_at=1, exit_code=0)
-        self.engine.save()
-        return folder, session
+        return folder, self.review_of(folder, recorded=True)
 
     def review_errors(self, session, assessment):
         write_json(session / 'output/assessment.json', assessment)
@@ -2461,9 +2496,7 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
 
     def test_a_first_proof_enters_with_review_s_verdict_and_is_not_asked_whether_it_replaces(self):
         folder = self.candidate(replace={'Small.root': SKETCH}, records={'Small/root.md': ROOT_RECORD})
-        task = {'kind': 'candidate', 'candidate': str(folder), 'candidate_hashes': runtime.tree_hashes(folder)}
-        session = self.install('sreview', 'review', task)
-        (session / 'output/feedback.md').write_text('Independent assessment.', encoding='utf-8')
+        session = self.review_of(folder)
         good = self.verdicts(folder)
         self.assertEqual(self.review_errors(session, good), [])
         row = {k: v for k, v in good['elements'][0].items() if k != 'replaces'}
@@ -2486,9 +2519,7 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
                                                                           proof='Pair each odd number with a gnomon.')})
         receipt = read_json(folder / 'prepared.json')
         self.assertEqual((receipt['added'], receipt['replaced']), (['Small.root_alt'], []))
-        task = {'kind': 'candidate', 'candidate': str(folder), 'candidate_hashes': runtime.tree_hashes(folder)}
-        session = self.install('sreview', 'review', task)
-        (session / 'output/feedback.md').write_text('Independent assessment.', encoding='utf-8')
+        session = self.review_of(folder)
         good = self.verdicts(folder)
         self.assertEqual(self.review_errors(session, good), [])
         for value in (True, False):
@@ -2503,11 +2534,7 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
         # and one of the two proofs that settle Small.twin.
         folder = self.candidate(replace={'Small.pair': settled_text('pair', ['low']),
                                          'Small.twin': settled_text('twin', ['low'], 'sorry')})
-        task = {'kind': 'candidate', 'candidate': str(folder), 'candidate_hashes': runtime.tree_hashes(folder)}
-        session = self.install('sreview', 'review', task)
-        (session / 'output/feedback.md').write_text('Independent assessment.', encoding='utf-8')
-        self.engine.state['sessions']['sreview'] = session_record('sreview', 'review', None, started_at=1, exit_code=0)
-        self.engine.save()
+        session = self.review_of(folder, recorded=True)
         # Confirming the new proof of Small.pair, which is complete in Lean, needs the review's own compile.
         with patch('builtins.print'):
             self.assertEqual(verify(session, 64, 120), 0)
@@ -2528,15 +2555,38 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
                 # under any verdict.
                 self.assertEqual(self.review_errors(session, self.judged(good, 'Small.twin', replaces=True, **verdict)), [])
 
+    def test_two_proofs_that_settle_a_statement_give_way_together_only_to_proofs_review_confirms_and_accepts(self):
+        self.settled_canon()
+        # The candidate replaces both proofs that settle Small.twin, each by a proof that is complete in Lean and
+        # names a settled statement, so the peer's check carries it. Replaced together, neither old proof keeps
+        # the statement settled for the other.
+        folder = self.candidate(replace={
+            'Small.twin': settled_text('twin', ['low']),
+            'Small.twinAlt': theorem('twinAlt', SETTLED['twin'][0], ['low'], 'rfl', doc=TWIN_ALT)})
+        self.assertEqual(check_session(self.install('speer', 'peer', {'source_role': 'attempt'}, folder)), [])
+        session = self.review_of(folder, recorded=True)
+        # Confirming the two new proofs, which are complete in Lean, needs the review's own compile.
+        with patch('builtins.print'):
+            self.assertEqual(verify(session, 64, 120), 0)
+        good = {**self.verdicts(folder), 'formal_check': {'build': read_json(session / 'work/verify/outcome.json')['build']}}
+        self.assertEqual(self.review_errors(session, good), [])
+        held = {'correct': 'confirmed', 'accepted': False}
+        self.assert_refused(self.review_errors(session, self.judged(good, 'Small.twinAlt', replaces=True, **held)),
+                            'Small.twinAlt holds the proof through which a settled statement is settled; a new proof '
+                            'takes its place only when you confirm and accept it')
+        # Once review leaves the old proof of Small.twinAlt in place, the statement stays settled through it, and
+        # the new proof of Small.twin may take the place of the old one under any verdict.
+        kept = self.judged(good, 'Small.twinAlt', replaces=False, **held)
+        self.assertEqual(self.review_errors(session, kept), [])
+        self.assertEqual(self.review_errors(session, self.judged(kept, 'Small.twin', replaces=True, **held)), [])
+
     def test_a_new_proof_that_rests_on_theorems_of_its_candidate_takes_the_place_only_when_review_accepts_them(self):
         self.settled_canon()
         # The candidate adds Small.sharpStep, proved in Lean, and Small.sharp, whose written proof names it, and
         # derives Small.pair, which is settled through its own proof alone, from Small.sharp in Lean.
         self.assertEqual(self.peer_errors(**self.sharpened()), [])
         folder = self.candidate(**self.sharpened())
-        task = {'kind': 'candidate', 'candidate': str(folder), 'candidate_hashes': runtime.tree_hashes(folder)}
-        session = self.install('sreview', 'review', task)
-        (session / 'output/feedback.md').write_text('Independent assessment.', encoding='utf-8')
+        session = self.review_of(folder)
         good = self.verdicts(folder)
         self.assertEqual([(row['element'], row['correct'], row['accepted'], row.get('replaces')) for row in good['elements']],
                          [('Small.sharp', 'confirmed', True, None), ('Small.sharpStep', 'confirmed', True, None),
@@ -2807,10 +2857,8 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
             elements = replay(self.instance)['elements']
             return [(elements[n]['standing'], elements[n]['lean_proof']) for n in ('Small.root_alt', 'Small.root')]
 
-        def finding(reason, **changes):
-            self.event(runtime.uid('v'), 'review', {'feedback': 'feedback.md', 'concerns': [],
-                                                    'findings': [{'concerns': [], 'status': 'confirmed', 'reason': reason,
-                                                                  **changes}]})
+        def publish_finding(reason, **changes):
+            self.event(runtime.uid('v'), 'review', comprehensive([finding(reason, **changes)]))
 
         alternative = module_text('/-- Another proof of the root, by pairing terms. -/\n'
                                   'theorem root_alt (n : Nat) : oddSum n = n * n := by\n  sorry')
@@ -2826,11 +2874,11 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
         self.assertEqual(standings(), [('accepted', 'sorry'), ('accepted', 'sorry')])
         self.assertEqual(self.organizer_errors(organization, change, receipt=passed), [])
         # An alternative that is not confirmed does not take the place of an accepted proof.
-        finding('The pairing skips the first term.', invalidates=['Small.root_alt'])
+        publish_finding('The pairing skips the first term.', invalidates=['Small.root_alt'])
         self.assertEqual(standings(), [('not_confirmed', 'sorry'), ('accepted', 'sorry')])
         self.assert_refused(self.organizer_errors(organization, change, receipt=passed), lower)
         # An accepted informal alternative does not take the place of an accepted proof that is complete in Lean.
-        finding('The first term is paired after all.', validates=['Small.root_alt'])
+        publish_finding('The first term is paired after all.', validates=['Small.root_alt'])
         formal = self.candidate(replace={'Small.root': DOC + STATEMENT + '  rfl'})
         self.publish(formal, engine=self.engine)
         self.assertEqual(standings(), [('accepted', 'sorry'), ('accepted', 'complete')])

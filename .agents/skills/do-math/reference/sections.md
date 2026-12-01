@@ -53,5 +53,3 @@ A section request takes one of three forms:
 ```
 
 The first takes the whole of the statement. The second takes an exact part of it. The third registers a statement you have formulated yourself, on the element it is aimed at. `reasons` is needed only when other sessions hold sections on the element.
-
-A registered section cannot be withdrawn.

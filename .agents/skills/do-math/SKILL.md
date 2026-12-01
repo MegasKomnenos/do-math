@@ -61,7 +61,7 @@ When reporting completion, distinguish formal settlement of the root from the ru
 
 Two commands produce the dependency map and the paper from the canon; Operations describes them under "The dependency map and the paper", including the paper method that the user reads and confirms before the first paper is produced.
 
-Once the root is formally proved, one further command, `runtime/finalize.py`, turns the finished instance into a package for publication. [Operations](reference/operations.md) describes it under "Finalizing a finished research". Before the first start, ask the user for the author fields and the human review that its configuration records.
+Once the root is formally proved, one further command, the **finalize pipeline** `runtime/finalize.py`, turns the finished instance into a package for publication. [Operations](reference/operations.md) describes it under "Finalizing a finished research". Before the first start, ask the user for the author fields and the human review that its configuration records.
 
 ## Convey the user's conditions, and judge from the text
 
@@ -73,8 +73,8 @@ The user may also ask you what an element establishes, or whether a proof could 
 
 [Operations](reference/operations.md) lists, under "Commands", each operating command and what it changes; `status` reports and changes nothing of the research.
 
-Operations describes, under "Waiting, fallback and recovery", what the runner does after a provider or model refusal, after an interrupted session, and with a candidate that no longer applies to the canon or does not build on it. Read the actual block or error in status before diagnosing a failure as mathematical.
+Operations describes, under "Waiting, fallback and recovery", what the runner does after a provider or model refusal, after an interrupted session, and with a candidate that no longer applies to the canon or does not build on it. Read the actual block or error in `status` before diagnosing a failure as mathematical.
 
-After a crash or reboot, restart the same instance with `start`; Operations explains, under "Restarts, runner failures and installation updates", how existing processes and unfinished publication are recovered and why shells on Windows need the same privilege level, and, under "Changing Lean", the procedure that a change of Lean or of its libraries requires. Use `kill-session` only for the actual session the user intends to terminate, after checking its role and identity in status. Preserve the runner state and the canon; deleting internal files is not a recovery procedure. Operations says, under "Retention and archives", what is kept of each session, how its archived work is restored, and what the command `cleanup` removes when the instance's volume runs short of room.
+After a crash or reboot, restart the same instance with `start`; Operations explains, under "Restarts, runner failures and installation updates", how existing processes and unfinished publication are recovered and why shells on Windows need the same privilege level, and, under "Changing Lean", the procedure that a change of Lean or of its libraries requires. Use `kill-session` only for the actual session the user intends to terminate, after checking its role and identity in `status`. Preserve the runner state and the canon; deleting internal files is not a recovery procedure. Operations says, under "Retention and archives", what is kept of each session, how its archived work is restored, and what the command `cleanup` removes when the instance's volume runs short of room.
 
-This runtime's interface and formats are defined by the guides under `roles/` and `reference/`, and the implementation under `runtime/`.
+This runtime's interface and formats are defined by the guides under `roles/`, `reference/`, `resume/`, `finalize/` and `exemplars/`, and the implementation under `runtime/`.

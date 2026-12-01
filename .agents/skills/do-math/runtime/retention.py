@@ -1,4 +1,9 @@
-"""Preserve available native transcripts and identify typed CLI refusals."""
+"""A session's conversation as the runtime keeps it, and what the runtime reads from the streams of the session's CLI.
+
+Kept are the native transcripts and the readable conversation (capture) and the use the CLI reported (usage).
+Read from the stream of a turn are the limits of output and of context that ended it (output_limit,
+context_limit) and the typed refusal of a provider or of a model (refusal). model_blocked says whether a block
+in the runner's state keeps sessions from a model."""
 import hashlib
 import json
 import os
@@ -6,7 +11,7 @@ from pathlib import Path
 import re
 import shutil
 import time
-from cli_adapter import claude_answer, codex_error_message, detect_usage_limit
+from cli_adapter import claude_answer, codex_error_message, detect_usage_limit, stream_event
 from runtime_support import copy_to_disk, turn_streams, write_json
 
 
@@ -145,11 +150,8 @@ def conversation(source, destination, native, *, append=False, label=None, note=
             if note:
                 out.write(note + '\n\n')
         for number, line in enumerate(inp, 1):
-            try:
-                event = json.loads(line)
-            except ValueError:
-                continue
-            if not isinstance(event, dict):
+            event = stream_event(line)
+            if event is None:
                 continue
             kind = event.get('type')
             payload = None
@@ -169,7 +171,7 @@ def conversation(source, destination, native, *, append=False, label=None, note=
             elif native and kind == 'attachment':
                 # What reaches a Claude session while it is at work in a turn is recorded by the CLI as an
                 # attachment, and as no message. A notification is one of the type queued_command: the report
-                # of a delegated agent that finished meanwhile, and the notice that a command left in the
+                # of a sub-agent that finished meanwhile, and the notice that a command left in the
                 # background has ended. A message of the runner or of the operator, which the session's hook
                 # hands it (message_hook.py), is one of the type hook_additional_context, with the text in a list.
                 item = event.get('attachment')
@@ -214,11 +216,8 @@ def events(path):
         return
     with Path(path).open(encoding='utf-8', errors='replace') as stream:
         for line in stream:
-            try:
-                item = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(item, dict):
+            item = stream_event(line)
+            if item is not None:
                 yield item
 
 
@@ -242,8 +241,8 @@ def model_refused(event):
     model and a further result: in one research a session worked on for an hour after such a result and
     ended its call with a success. `refusal` below therefore counts the event only where no response to
     the session follows it.
-    refusal below and the sessions of the paper and finalize commands (command_sessions.stopped_by_safeguard) both
-    read this rule here, so a change of the CLI is one edit."""
+    refusal below and the sessions of the paper command and of the finalize pipeline
+    (command_sessions.stopped_by_safeguard) both read this rule here, so a change of the CLI is one edit."""
     return event.get('type') == 'result' and event.get('is_error') is True and event.get('stop_reason') == 'refusal'
 
 
@@ -283,7 +282,7 @@ def usage(session, provider):
 
     A call of the CLI ends with a report, and the file keeps the last report of each turn as the stream
     gave it. Claude reports the cost and, for each model, the token counts of the whole conversation up
-    to that point: the turns before it are in them, and so are the agents the session delegated to,
+    to that point: the turns before it are in them, and so are the session's sub-agents,
     which the `usage` of the same event leaves out. The totals are therefore those of the last turn
     that has a report, and no sum over the turns. The cost is the CLI's own estimate: do-math holds no
     prices, and a report without a cost, as every report of Codex is, leaves the cost None. The reports
@@ -336,7 +335,18 @@ def capture(session, provider):
             paths = root.glob('**/*' + identity + '*.jsonl')
         else:
             root = Path(os.environ.get('CLAUDE_CONFIG_DIR', str(profile / '.claude'))) / 'projects'
-            paths = root.glob('*/' + identity + '.jsonl')
+            # The CLI keeps the conversations of one working folder in one folder of its profile, which it names
+            # after the path of the working folder, with `-` in the place of every character that is no letter and
+            # no digit: the transcript of each of the 1,460 Claude sessions that three researches had retained stood
+            # in the folder so named. A session's CLI runs in the session folder (cli_adapter.build_command), so the
+            # transcript is looked for there first. The profile holds one such folder for every session that ran on
+            # the machine, and asking each of them for the file took between 1.4 and 2.0 seconds where there were
+            # 3,305, once at the collection of every session. They are asked only where the folder named after
+            # this session folder does not hold the file, as under a CLI that names its folders in another way.
+            # os.path.isfile answers False for a path that the system refuses as too long, where Path.is_file
+            # raises the error, which would end the runner (Runner.finish).
+            own = root / re.sub(r'[^A-Za-z0-9]', '-', str(session.resolve())) / (identity + '.jsonl')
+            paths = [own] if os.path.isfile(own) else root.glob('*/' + identity + '.jsonl')
         for path in paths:
             destination = session / ('transcript-' + identity + '.jsonl')
             # Through to the disk (copy_to_disk), this copy and the folder below: the runner saves, through to the
@@ -381,7 +391,7 @@ def capture(session, provider):
     note = ("Where a tool result below shows only a preview, the full output is in the file it names, in the "
             "Claude CLI's folder for this conversation. This session keeps a copy of that folder, with those "
             "output files, as " + ', '.join(name + '/' for name in companions)
-            + '. The conversations of any agents that the session delegated to are under subagents/ in that '
+            + '. The conversations of any sub-agents of the session are under subagents/ in that '
             'copy until the work of the session has finished processing, and from then on inside '
             'subagents.tar.xz in this folder, under the same paths.') if companions else None
     if sources:
@@ -440,7 +450,7 @@ def refusal(folder, provider, model, started, retry_seconds):
     A refusal of the model, and Claude's notice that a model requires usage credits, count on the condition on
     which a refusal of the provider counts (cli_adapter.detect_usage_limit): no response of a model to the
     session itself follows it in the stream. The CLI writes the notice into the stream where it occurs, also
-    when an agent the session delegated to met it under another model, and a call can go on after the result
+    when a sub-agent of the session met it under another model, and a call can go on after the result
     of a turn that the model refused (model_refused). A response that follows shows that the turn went on
     under the session's model."""
     folder = Path(folder)
