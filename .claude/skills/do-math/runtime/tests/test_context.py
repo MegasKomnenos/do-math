@@ -390,6 +390,10 @@ class ContextTests(InstanceCase):
         self.assertIn(f'The last report of the task is {handed / "output/report.md"}, which an earlier session left.',
                       text)
         self.assertNotIn('cut off as well', text)
+        # The check that the paragraph names covers the first and the last two of the earlier sessions; the report
+        # that is the hand-over here is not itself checked (reference/retained-work.md).
+        self.assertIn('your sub-agents check against it what the first and the last two of the earlier sessions '
+                      'left, other than that report, and what the last one left', text)
         # Three sessions were cut off one after another, and only the first of them left a report.
         text = lead('after-three', handed, wrote, early, again)
         self.assertIn(f'so no file stands at {again / "output/report.md"},', text)
@@ -401,6 +405,8 @@ class ContextTests(InstanceCase):
         self.assertIn(f'The last of them was cut off. Its report, {wrote / "output/report.md"},', text)
         self.assertIn('The session before it was cut off as well', text)
         self.assertNotIn('The last report of the task is', text)
+        self.assertIn('your sub-agents check against it what the first and the last two of the earlier sessions '
+                      'left and what the last one left in its work/', text)
         # No folder of the task holds a report: no file is named as the place to start.
         text = lead('after-none', early, again)
         self.assertIn('what they bring you shows where the task stands', text)
@@ -411,6 +417,10 @@ class ContextTests(InstanceCase):
         self.assertIn(f'is in its report, {handed / "output/report.md"},', text)
         self.assertNotIn('The last of them was cut off', text)
         self.assertNotIn('cut off as well', text)
+        # The paragraph names the folders of the check, and the guide says which further folders it covers.
+        self.assertIn('your sub-agents check against that hand-over what the first and the last two of the '
+                      'earlier sessions left,', text)
+        self.assertIn('which folders that check covers', text)
 
     def test_the_commands_of_input_json_run_once_their_placeholders_are_replaced(self):
         # A session has nothing but these argument arrays, so each kind is run as a session runs it.

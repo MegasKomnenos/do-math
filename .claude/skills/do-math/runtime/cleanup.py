@@ -63,14 +63,14 @@ import time
 
 from canon import Canon, library_modules
 from coordination import ACTIVE_STATUSES
-from lean_broker import (ACTIVE, BUILD_ID, FINISHED, JOB_ID, Paths, broker_alive, cached_entry, discover_modules,
-                         ensure_broker, environment_of, module_key, saved_state)
+from lean_broker import (ACTIVE, BUILD_ID, FINISHED, JOB_ID, OWNERS, Paths, broker_alive, cached_entry,
+                         discover_modules, ensure_broker, environment_of, module_key, saved_state)
 from runtime_support import InstanceLock, alive, git, read_json, terminate_process
 
-# The names under which compiles run that no session submitted and whose folders go once the compiles have ended:
-# the runner's builds of a publication, and the build of `init` and what an operator builds under that name. The
-# broker's calibration compiles run under a third name, lean_broker.BROKER_SESSION, and their folders stay.
-OWNERS = ('runner', 'operator')
+# OWNERS are the names under which compiles run that no session submitted (lean_broker.OWNERS), and their folders go
+# once the compiles have ended: the runner's builds of a publication, and the build of `init` and what an operator
+# builds under that name. The broker's calibration compiles run under a third name, lean_broker.BROKER_SESSION, and
+# their folders stay.
 REMOVING = 'removing-'  # the name of a job's or build's folder begins so from the moment it is taken out of sight
 MANIFEST = '.artifacts.json'  # the file that makes a cache entry complete (lean_broker.cached_entry)
 ENTRY_FILE = re.compile(r'([0-9a-f]{32})(\..+)')  # a file of a cache entry: the key, then the suffix

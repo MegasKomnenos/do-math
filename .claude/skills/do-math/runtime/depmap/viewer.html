@@ -673,7 +673,7 @@ __SVG__
   function how(e, here) {       // what a line says about the unit at its other end, read from the unit `here`
     if (e.kind === 'alternative') return here === e.target ? 'a proof of this statement, drawn as its own card' : 'the statement that this card proves';
     if (e.kind === 'refutation') return here === e.target ? 'refutes the root: its statement is the negation of the root' : 'the root, which this statement refutes';
-    var body = unit[e.target].role === 'definition' ? 'definition' : 'proof';
+    var definition = unit[e.target].role === 'definition', body = definition ? 'definition' : 'proof';
     // A line holds two relations, that of the proof and that of the statement, and each is told whole: direct,
     // through folded steps, or both. The page of a folded step lists a line that holds the step in either.
     function told(found, direct, through) {
@@ -682,7 +682,8 @@ __SVG__
       return found.direct ? direct + (steps ? ', and reached through ' + steps : '') : through + steps;
     }
     var proof = told(e.proof, 'named in the ' + body, 'the ' + body + ' reaches it through ');
-    var statement = told(e.statement, 'mentioned in the statement', 'mentioned in the statement through ');
+    var stated = 'mentioned in the ' + (definition ? 'type' : 'statement');   // a definition is mentioned in the type of another
+    var statement = told(e.statement, stated, stated + ' through ');
     return e.kind === 'mention' ? statement + (proof ? '; ' + proof : '') : proof + (statement ? '; ' + statement : '');
   }
   function foldedNames(names) {

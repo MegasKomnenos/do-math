@@ -695,8 +695,8 @@ def element_lines(element, users=True):
     if element['source']:
         lines += [f"A result taken from the literature; bibliography key `{element['source']}`.", '']
     if element['kind'] == 'statement':
-        lines.append(f"At this revision this proof is {STANDINGS[element['standing']]}, "
-                     + ('settled' if element['settled'] else 'unsettled') + ', and '
+        lines.append(f"At this revision this proof has the standing \"{STANDINGS[element['standing']]}\", and it is "
+                     + ('settled' if element['settled'] else 'unsettled') + ' and '
                      + ('formal.' if element['formal'] else 'not formal.'))
         if not element['settled']:
             # What extract adds for such a statement. The method names these lines where it says that a proof which
@@ -5126,7 +5126,10 @@ class Paper(Sessions):
             depmap.say(line)
         if self.closed:
             count = lambda kind: sum(entry['kind'] == kind for entry in self.closed)
-            differing = sum(entry['kind'] == 'differs' or (entry['kind'] == 'restated' and entry['verdict'] != 'same')
+            # A restated statement with the verdict `not compared` was found to differ by no comparison. Either the
+            # comparison after the restatement was not made (session), which a line above says, or the pass was stopped
+            # before it, and the statement is then listed below as open because its present text was not compared.
+            differing = sum(entry['kind'] == 'differs' or (entry['kind'] == 'restated' and entry['verdict'] == 'differs')
                             for entry in self.closed)
             print(f"What the bounded repairs had left open was closed without a person: {count('removed')} passages that "
                   'no element covers, or that say of a cited work what the words copied from it do not show, were taken '
@@ -5818,8 +5821,8 @@ class Paper(Sessions):
                         + f'up to {self.parallel} at a time: ' + ', '.join(todo) + '.')
                 elif self.narrow is not None:
                     step = 'compare' if self.narrow['step'] == 'done' else self.narrow['step']
-                    say(f"Every section is written. The run was stopped in the last repair of {len(self.narrow['findings'])} "
-                        f'findings, at the step "{step}" of repair, settle, read, undo'
+                    say('Every section is written. The run was stopped in the last repair of '
+                        f"{counted(len(self.narrow['findings']), 'finding')}, at the step \"{step}\" of repair, settle, read, undo"
                         + (' and compare; it would be continued there, and then end.' if self.narrow.get('pass')
                            else '; it would be continued there, and the stages after it would run.'))
                 elif self.resolving is not None:

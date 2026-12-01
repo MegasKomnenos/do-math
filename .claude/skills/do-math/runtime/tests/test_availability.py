@@ -146,6 +146,22 @@ class AvailabilityTests(ScenarioCase):
         self.assertTrue(self.runner.attempt_dispatch_ready())
         self.assertIsNone(self.runner.state['attempt_dispatch_gate'])
 
+    def test_a_first_section_registered_after_the_snapshot_makes_the_report_stale(self):
+        _, left, right = self.occupied()
+        idle, _, _ = self.attempt()
+        sid, session, job = self.report()
+        # Between the snapshot that the report names and the collection of the reporting session, an attempt
+        # that held no section registers its first one: it found work where the report found none. Against
+        # the view at the collection that section is no opening, and it would stand in the baseline of the
+        # wait from the start, so an accepted report would hold attempts back with that registration unseen.
+        taken = take(self.runner.session_dir(idle), 'Small.root', 'Cases that nobody held',
+                     {left: 'Different cases', right: 'Different cases'})
+        self.assertTrue(taken['registered'], taken)
+        self.runner.finish(sid, session)
+        self.assertEqual(job['status'], 'done')
+        self.assertEqual(session['availability_report'], {'status': 'stale'})
+        self.assertIsNone(self.runner.state['attempt_dispatch_gate'])
+
     def test_release_allows_exactly_one_probe_until_it_registers(self):
         pipeline, _, other = self.occupied()
         sid, session, _ = self.report()

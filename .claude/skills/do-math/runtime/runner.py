@@ -1748,14 +1748,21 @@ class Runner:
                 self.enqueue('review', {'kind': 'comprehensive', 'concerns': concerns, 'conflicts': conflicts,
                                         'purpose': 'Trace the questioned proofs to their evidence and through the elements that actually use them; report precise findings.'})
         # One formalizer at a time holds a statement whole, whichever of its proofs it was given, so a formalizer
-        # still at work keeps the statement when the proof to formalize becomes another declaration of it.
-        statement = lambda name: model['elements'].get(name, {}).get('statement_of') or name
+        # still at work keeps the statement when the proof to formalize becomes another declaration of it. It keeps
+        # the statement as well when an organizer retires the declaration it was given: that name is then no element,
+        # and its proof stands under the declaration it was retired into (knowledge.organization_event).
+        moved = {alternative: into for into, alternatives in model['retired'].items() for alternative in alternatives}
+        present = lambda name: name if name in model['elements'] else moved.get(name, name)
+        statement = lambda name: model['elements'].get(present(name), {}).get('statement_of') or name
         active = {statement(p['element']) for p in self.state['pipelines'].values()
                   if p['role'] == 'formalizer' and p['stage'] != 'done'}
         for name in formalizable(model):
             if statement(name) not in active:
+                # The changes of the formalizers that were given this proof, also under the name of a declaration
+                # that an organizer has since retired into this one (knowledge.organization_event).
+                given = {name, *model['retired'].get(name, [])}
                 previous = [p['record'] for p in self.state['pipelines'].values()
-                            if p['role'] == 'formalizer' and p['record'] and p['element'] == name]
+                            if p['role'] == 'formalizer' and p['record'] and p['element'] in given]
                 self.producer('formalizer', {'element': name, 'previous_changes': previous})
         # The model keeps the organized changes as a list. They are looked up in a set here, because this
         # runs on every pass and asks it of every published change.
@@ -1782,8 +1789,16 @@ class Runner:
                 session['availability_report'] = {'status': 'invalid', 'error': str(exc)}
         if observed is not None:
             current = self.current_availability()
+            # The report judges the view that its snapshot names, and the session is collected later. The
+            # report is stale where something has happened in between that ends the wait such a report asks
+            # for: the operator asked for a reconsideration (ingest_inputs), work opened, or an attempt that
+            # held no section registered its first one and so found work where the report found none
+            # (attempt_dispatch_ready). The last is asked here against the snapshot: once the report is
+            # accepted, the wait is ended against the view of the pass before, which begins as `current`
+            # and already holds that section.
             if (observed['epoch'] != current['epoch']
-                    or opening_since(observed, current)):
+                    or opening_since(observed, current)
+                    or self.attempt_registered_since(observed, current)):
                 session['availability_report'] = {'status': 'stale'}
             else:
                 self.state['attempt_dispatch_gate'] = {
@@ -1820,18 +1835,21 @@ class Runner:
         `baseline` was taken.
 
         A report of full occupancy is one attempt's judgment that nothing remains to be taken on. An attempt
-        that was running without a section when the report was accepted, and that registers one afterwards,
-        found work where the report found none, so the suppression ends as it does when the attempt of a
-        reassessment registers (attempt_dispatch_ready). No new attempt is launched while attempts are
-        suppressed (dispatch), so the producer of an attempt pipeline whose task was not handed over was
-        launched before the report, and the first section a session registers has the ID that ends in -1
-        (coordination.section). `baseline` is the view of the pass before (attempt_dispatch_ready), so a
-        section that is new against it, on an element that view already had, was registered since that pass;
-        an element that is new there is the opening that opening_since reports.
+        that held no section when the reporting attempt looked, and that registers one afterwards, found work
+        where the report found none. Where it registers before the report is collected, the report is stale:
+        `baseline` is then the view that the report names (finish_no_research). Where it registers after the
+        report was accepted, the suppression ends as it does when the attempt of a reassessment registers:
+        `baseline` is then the view of the pass before (attempt_dispatch_ready), and since no new attempt is
+        launched while attempts are suppressed (dispatch), that attempt was launched before the report. The
+        first section a session registers has the ID that ends in -1 (coordination.section), and the producer
+        of an attempt pipeline whose task was not handed over is a session launched to look for work. A
+        section that is new against `baseline`, on an element that view already had, was registered since
+        that view was taken; an element that is new there is the opening that opening_since reports.
 
         A section that a pipeline adds to those it holds, a peer's section and a section of a session that
-        continues a task (hand_over) do not end the suppression: they extend work that was under way when the
-        report was made, and do not show that an attempt looking for work finds some."""
+        continues a task (hand_over) neither make a report stale nor end the suppression: they extend work
+        that was under way when the report was made, and do not show that an attempt looking for work finds
+        some."""
         registered = {entry for name, sections in current['elements'].items()
                       for entry in set(sections) - set(baseline['elements'].get(name, sections))}
         return any(pipeline['role'] == 'attempt' and pipeline['producer']
@@ -2156,7 +2174,14 @@ class Runner:
                                                 **popen_options(detached=True))
 
     def reload_settings(self):
-        """Apply settings.json when it changes; keep the last valid settings if an edit is rejected."""
+        """Apply settings.json when it changes; keep the last valid settings if an edit is rejected.
+
+        Which statements are formal is computed when the research is read, from `lean.allowed_axioms` as the
+        file holds it then (knowledge.settle), and the runner holds one model from one publication to the
+        next. So where an accepted edit has changed that list, the research is read again here. Otherwise the
+        runner would go on deciding by the earlier list whether the root is solved and which proofs go to a
+        formalizer (tick, populate, dispatch_pending) until something is published, while `status` and every
+        command of a session read the research under the new list."""
         try:
             stamp = file_stamp(self.instance / 'settings.json')
             if stamp == self.settings_stamp and not self.state.get('settings_error'):
@@ -2173,6 +2198,13 @@ class Runner:
         if self.state.get('settings_error'):
             self.state['settings_error'] = None
             self.save()
+        if self.settings['lean']['allowed_axioms'] != self.model['allowed_axioms']:
+            # The model from before is let go first, as where the runner reads the research again (run). The
+            # views that hold the research alone are written again from the new model at the next refresh.
+            self.model = None
+            self.stamp_research()
+            self.model = replay(self.instance)
+            self.last_board = None
 
     def tick(self):
         self.collect()

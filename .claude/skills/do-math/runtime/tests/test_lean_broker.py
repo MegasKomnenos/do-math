@@ -1937,6 +1937,33 @@ class BuildTests(BrokerFixture):
         self.assertNotIn("-R", runtime_support.read_json(self.paths.job(job_id) / "launch.json")["argv"])
         self.until(lambda: self.build_record(build_id)["status"] in lean_broker.FINISHED)
 
+    def test_a_module_of_a_sessions_build_joins_the_queue_when_its_compile_is_made_and_one_of_the_runners_with_its_build(self):
+        # A module's compile is made when the modules it imports have ended. In a session's build it stands in the
+        # queue from that moment, so a compile that another session submitted meanwhile starts before it: standing
+        # at the time of its build, every module of a large build would go ahead of all that was submitted after
+        # the build. In a build of the runner's it does stand at the time of the build, because publications are
+        # made one at a time. One compile runs at a time here, so the order of the starts is the order of the queue.
+        self.write_settings(cpu_threads_budget=1)
+        self.start_broker()
+        self.compiled(self.session_file("s1", "Warm.lean", imports=()))  # the files below share its imports: none
+        started = {}
+        for owner in ("s1", "runner"):
+            root = self.instance / "sessions/s1/work" / ("lean-" + owner)
+            source(root / "First.lean", imports=(), sleep=1, marker=owner)
+            target = source(root / "Second.lean", imports=("First",), marker=owner)
+            build_id = self.build(root, [target], session=owner)
+            self.until(lambda: self.build_record(build_id)["modules"]["First"]["status"] == "running")
+            # Second waits for First and has no compile yet. The file of another session is submitted now.
+            self.assertIsNone(self.build_record(build_id)["modules"]["Second"]["job"])
+            between = self.submit(self.session_file("s2", owner + ".lean", imports=(), marker=owner),
+                                  expect_mb=40, session="s2")
+            self.until(lambda: self.finished(between) and self.build_record(build_id)["status"] in lean_broker.FINISHED)
+            self.assertEqual(self.build_record(build_id)["status"], "finished", self.build_record(build_id))
+            started[owner] = {"second": self.module_job(build_id, "Second")["started_at"],
+                              "between": self.broker.state["jobs"][between]["started_at"]}
+        self.assertLess(started["s1"]["between"], started["s1"]["second"])
+        self.assertLess(started["runner"]["second"], started["runner"]["between"])
+
     def test_a_pruned_build_loses_its_lib_folder_and_keeps_its_result(self):
         # Pruning is the one place the broker deletes a folder. A finished build stays in the state for
         # KEEP_BUILD_SECONDS, the time for which `status` lists it. When a compile ends after that time, the
@@ -2242,9 +2269,12 @@ class ClientAndLifecycleTests(BrokerFixture):
         self.assertEqual((receipt["job"], receipt["session"]), (summary["job"], "s1"))
         self.assertEqual((summary["status"], summary["exit_code"], summary["expect_mb"]), ("finished", 1, 120))
         self.assertGreater(summary["measured"]["peak_mb"], 50)
-        self.assertIn("baseline_mb", summary["measured"])
         record = json.loads(self.cli("result", str(self.instance), summary["job"]).stdout)
         self.assertEqual(record["session"], "s1")
+        # The summary gives the baseline of the imports as the broker's table has it. The table has none where the
+        # broker read the memory of the calibration compile at no poll (Broker.finish), and the summary then has none.
+        table = lean_broker.Calibration(self.paths.calibration)
+        self.assertEqual(summary["measured"].get("baseline_mb"), table.baseline(record["closure"]))
         status = json.loads(self.cli("status", str(self.instance)).stdout)
         self.assertTrue(status["broker_alive"])
         self.assertEqual(status["config"]["memory_budget_mb"], self.budget)

@@ -368,8 +368,8 @@ def change_check(root, model, owner, held=()):
                  f"replacing the proof of {item['declaration']} requires holding a section on "
                  f"{statement or 'it'}; register one through its lease")
     # The new proofs taken together, each proof the candidate brings counted as accepted (unsettled_after).
-    lost = unsettled_after(model, receipt, candidate_records(root, change),
-                           [item['declaration'] for item in change['replace']])
+    records = candidate_records(root, change)
+    lost = unsettled_after(model, receipt, records, [item['declaration'] for item in change['replace']])
     need(not lost,
          f"{', '.join(lost)} would no longer be settled with the new proofs of this candidate in place, also where "
          'review accepts every proof the candidate brings: the new proofs rest on the statements of one another, '
@@ -382,10 +382,14 @@ def change_check(root, model, owner, held=()):
         need(folder in paths, f'approaches/{relative}: its folder follows the name of no element')
         # An entry stands under the statement its approach was aimed at. Under a declaration that is another proof
         # of that statement, the view of the statement does not print it, and it stays in canon/approaches when
-        # the statement is settled through another of its proofs (knowledge.settled_statements).
-        statement = model['elements'].get(paths[folder], {}).get('statement_of')
-        if statement not in (None, paths[folder]):
-            raise Invalid(f'approaches/{relative}: {paths[folder]} is another proof of {statement}; an approach '
+        # the statement is settled through another of its proofs (knowledge.settled_statements). A declaration
+        # that this candidate adds is not in the research yet: its record says which statement it is another
+        # proof of, which Lean confirmed when the candidate was prepared (canon.check_applied).
+        declared = paths[folder]
+        proves = None if declared in model['elements'] else records[folder]['meta'].get('proves')
+        statement = model['elements'].get(proves or declared, {}).get('statement_of') or proves
+        if statement not in (None, declared):
+            raise Invalid(f'approaches/{relative}: {declared} is another proof of {statement}; an approach '
                           'entry stands under the statement it was aimed at, here '
                           f'approaches/{name_path(statement)}/{entry}')
         identifier(entry[:-3])

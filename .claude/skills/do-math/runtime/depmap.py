@@ -38,7 +38,8 @@ Edges. An edge runs from what is used to what uses it, and there is at most one 
     direct       the proof of the target names the source (for a definition: its body does)
     contracted   the proof reaches the source only through folded items; `via` lists every folded
                  item on some such path, and the drawing names or counts them on the line
-    mention      the statement of the target mentions the source, itself or through folded definitions
+    mention      the statement of the target mentions the source (for a definition: its type does), itself or
+                 through folded definitions
     alternative  the source is another proof of the target statement; the two proofs are separate arguments, not joint inputs
     refutation   the source is a statement whose record says that it refutes the root and that Lean
                  confirmed as the root's negation; the root is refuted once that statement is settled

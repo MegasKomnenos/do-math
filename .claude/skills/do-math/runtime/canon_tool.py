@@ -19,7 +19,7 @@ from canon import (BESIDE_CANDIDATE, EXTRACTION, PREPARED, Canon, CanonError, ap
 from coordination import board
 from knowledge import (REMAINING, STANDINGS, canonical_question, frontier_lines, frontier_notes, has_proof,
                        is_statement, question_lines, question_proposal_lines, replay, resolved_question_lines)
-from runtime_support import read_json, write_json
+from runtime_support import LEAN_DEFAULTS, read_json, write_json
 
 
 def context(session):
@@ -39,10 +39,22 @@ def standing(element):
     return STANDINGS.get(element['standing'], element['kind'])
 
 
+def line_standing(element):
+    """The standing of a statement as the line of its declaration gives it (head) and as a search gives it with
+    a related hit (search.compact): `accepted, not settled` for a proof that review accepted and that is not
+    settled, as one that names a statement without a settled proof, and the standing itself otherwise. The
+    value is that of the `settled` line of the view. A proof that is accepted and settled and one that is
+    accepted and rests on something open would otherwise have the same line, and a session reads what the
+    canon already holds off these lines."""
+    words = standing(element)
+    return words + ', not settled' if element['standing'] == 'accepted' and not element['settled'] else words
+
+
 def head(element):
-    """One line for a view that passes over many elements: what the record says, with the current standing."""
+    """One line for a view that passes over many elements: what the record says, with the current standing as
+    line_standing gives it."""
     proves = f" · another proof of {element['statement_of']}" if element['statement_of'] not in (None, element['name']) else ''
-    state = f" · {standing(element)}" if is_statement(element) else ''  # a definition has no proof and no standing
+    state = f" · {line_standing(element)}" if is_statement(element) else ''  # a definition has no proof and no standing
     return f"{element['name']} · {element['kind']} · {element['weight']}{state}{proves} — {element['description']}"
 
 
@@ -97,6 +109,22 @@ def approach_texts(canon, name, keys):
     return '\n\n'.join(texts)
 
 
+def tried_on_statement(canon, element):
+    """What the view of a declaration that is another proof of a statement says of the approaches tried on that
+    statement; None where the declaration is no such proof or the statement carries none.
+
+    The entries stand under the statement's own declaration (reference/records.md), so the view of another
+    proof of the statement holds none of them. A derivation of an open statement from a conjecture is such a
+    declaration, and a session that read its view alone would take the statement for one on which nothing
+    was tried."""
+    statement = element['statement_of']
+    if statement in (None, element['name']):
+        return None
+    tried = len(read_approaches(canon, statement))
+    return (f"{tried} approach{'' if tried == 1 else 'es'} tried on {statement}, the statement this declaration is "
+            f'another proof of: view {statement}') if tried else None
+
+
 def view(instance, model, name, part=None, full=False, loaded_index=None, approach=None):
     """One element as one view: the structure Lean gave, joined by name with what its record says.
 
@@ -141,7 +169,8 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
     if part == 'approaches':
         entries = read_approaches(canon, name)
         if not entries:
-            return 'No approaches recorded.'
+            elsewhere = tried_on_statement(canon, element)
+            return f'No approaches recorded under {name}; {elsewhere}' if elsewhere else 'No approaches recorded.'
         return approach_texts(canon, name, entries)
     if part:
         title = part.capitalize()
@@ -239,6 +268,9 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
         stops = ' '.join(entry['sections']['Where it stops'].split())
         lines.append(f"approach      {key}: {entry['meta']['title']} — stops: "
                      + (stops if len(stops) <= 200 else stops[:200] + ' ...'))
+    elsewhere = tried_on_statement(canon, element)
+    if elsewhere:
+        lines.append('approaches    ' + elsewhere)
     available = [title for title in ('Statement', 'Explanation', 'Proof', 'Literature') if sections.get(title)]
     if full:
         for title in available:
@@ -522,9 +554,13 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
             result['errors'] = refused
             return result
     # Taken with the index above, before any build is waited for: the proofs this candidate was written against,
-    # and the records, approach entries and understanding texts of the canon that its files would replace.
+    # and what the canon holds where its records, approach entries and understanding texts would stand. An
+    # understanding text stands at the question its name stands for now, since a question that an organizer
+    # merged into another has no text of its own (Runner.join_question_texts), so the research is read where
+    # the candidate carries such a text.
     written_before = {item['declaration']: written_base(canon, item['declaration']) for item in change['replace']}
-    texts_before = text_bases(canon, change)
+    research = replay(instance, index) if change['understanding'] else None
+    texts_before = text_bases(canon, change, lambda qid: canonical_question(research, qid))
     state_path = folder / 'state.json'
     state = read_json(state_path) if state_path.exists() else {}
     lean_root = folder / 'lean'
@@ -723,7 +759,10 @@ def main(argv=None):
             return search.descent_test_command(args.session)
         if args.command in ('prepare', 'verify'):
             _, _, instance = context(args.session)
-            expect = args.expect_mb or read_json(instance / 'settings.json')['lean']['calibration_expect_mb']
+            # A key that settings.json leaves out has its default, as it has for the runner and the broker
+            # (settings.validate).
+            lean = {**LEAN_DEFAULTS, **read_json(instance / 'settings.json')['lean']}
+            expect = args.expect_mb or lean['calibration_expect_mb']
             return (prepare if args.command == 'prepare' else verify)(args.session, expect, args.timeout)
         if args.command == 'checkout':
             print(json.dumps(checkout(args.session, args.target)))

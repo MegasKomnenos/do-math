@@ -763,6 +763,69 @@ class PublicationTests(PublicationCase):
         self.assertTrue(aside[0].read_text(encoding='utf-8').startswith(APPROACH))
         self.assertTrue(aside[1].read_text(encoding='utf-8').startswith(FURTHER))
 
+    def test_a_written_text_goes_to_a_replacement_peer_once_another_publication_filled_the_place_it_found_empty(self):
+        # An approach entry under a new key and the first understanding text of a question each take a place that
+        # the canon leaves empty, and the receipt of `prepare` says of each such place that it was empty
+        # (canon.text_bases). For each of the two kinds, two candidates are prepared while the place is empty and
+        # the first is published. Put over it, the second would leave what the first wrote in the history alone.
+        # The runner finds this as it applies the candidate, and a new peer receives the reason, which names the
+        # place.
+        explored = {'role': 'explore', 'question': 'q0'}
+        engine = runtime.Runner(self.instance, self.skill)
+        cases = (
+            ('approaches/Small/root/induction.md', {}, {'approaches': {'Small/root/induction.md': APPROACH}},
+             {'approaches': {'Small/root/induction.md': APPROACH.replace('Compare the sum', 'Relate the sum')}}),
+            ('questions/q0.md', explored, {'understanding': {'q0.md': UNDERSTANDING}},
+             {'understanding': {'q0.md': UNDERSTOOD}}),
+        )
+        for place, pipeline, earlier, later in cases:
+            with self.subTest(place=place):
+                first, second = self.candidate(**earlier), self.candidate(**later)
+                self.assertEqual(read_json(second / 'prepared.json')['text_bases'], {place: None})
+                self.publish(first, engine=engine, **pipeline)
+                before, events = self.canon_bytes(), [event['id'] for event in self.events()]
+                record, _ = self.publish(second, engine=engine, expect=False, **pipeline)
+                self.assertIsNone(record)
+                self.assert_sent_to_a_replacement_peer(
+                    engine, second, place + ' held no text when this candidate was prepared and holds one now',
+                    before, events)
+        # A candidate that was prepared before receipts named the empty places has no such entry in its receipt.
+        # Nothing is asked of the place, and its text is put there as the text of such a candidate was until then.
+        pairing = APPROACH.replace('Induction on the number of terms', 'Pairing each odd number with a gnomon')
+        unnamed = self.candidate(approaches={'Small/root/pairing.md': pairing})
+        write_json(unnamed / 'prepared.json', {**read_json(unnamed / 'prepared.json'), 'text_bases': {}})
+        self.publish(self.candidate(approaches={'Small/root/pairing.md': FURTHER}), engine=engine)
+        self.publish(unnamed, engine=engine)
+        held = self.canon().approaches / 'Small/root/pairing.md'
+        self.assertTrue(held.read_text(encoding='utf-8').startswith(pairing))
+
+    def test_a_text_written_under_the_name_of_a_merged_question_is_tied_to_the_text_of_the_question_that_remains(self):
+        # An organizer merged op-a into op-b, whose understanding text the canon holds. A text that a candidate
+        # writes under the name op-a takes the place of that text (canon.apply_written), so the receipt of
+        # `prepare` names the identity of the text of op-b, under the candidate's own path. Two candidates are
+        # prepared against that text. The first is published, and the second, put over it, would leave what
+        # the first wrote in the history alone: a new peer receives the reason.
+        self.questions('qops', [{'id': name, 'statement': f'What does {name} ask?', 'grounds': 'Unexplained.'}
+                                for name in ('op-a', 'op-b')])
+        explored = {'role': 'explore', 'question': 'op-b'}
+        _, engine = self.publish(self.candidate(understanding={'op-b.md': UNDERSTANDING}), **explored)
+        self.organize(merge_questions=[{'from': 'op-a', 'into': 'op-b', 'reason': 'Both ask the same thing.'}],
+                      engine=engine)
+        held = self.canon().questions / 'op-b.md'
+        identity = hashlib.sha256(held.read_bytes()).hexdigest()
+        first = self.candidate(understanding={'op-a.md': UNDERSTOOD})
+        second = self.candidate(understanding={'op-a.md': UNDERSTANDING.replace('grows', 'increases')})
+        for folder in (first, second):
+            self.assertEqual(read_json(folder / 'prepared.json')['text_bases'], {'questions/op-a.md': identity})
+        self.publish(first, engine=engine, **explored)
+        self.assertTrue(held.read_text(encoding='utf-8').startswith(UNDERSTOOD))
+        before, events = self.canon_bytes(), [event['id'] for event in self.events()]
+        record, _ = self.publish(second, engine=engine, expect=False, **explored)
+        self.assertIsNone(record)
+        self.assert_sent_to_a_replacement_peer(
+            engine, second, 'questions/op-b.md is no longer the text this candidate was written against',
+            before, events)
+
     def test_a_candidate_that_does_not_build_on_the_current_canon_goes_to_a_replacement_peer(self):
         # The receipt says what was true when the peer prepared the candidate; the canon may have moved since,
         # so the runner builds the candidate itself before anything is put in place.
@@ -1997,6 +2060,31 @@ theorem twice (n : Nat) : oddSum n + oddSum n = 2 * (n * n) := by
             self.assertIsNone(record)
             self.assert_sent_to_a_replacement_peer(engine, waiting, 'Small.Alt', before, events)
 
+    def test_a_formalizer_at_work_keeps_the_statement_when_an_organizer_retires_the_proof_it_was_given(self):
+        # The root is settled through root_alt alone, so root_alt is the proof to formalize, and its formalizer
+        # holds the root whole. While that formalizer is at work, an organizer moves the proof under the root's
+        # own name. The proof a new formalizer would be given is then the root's own declaration, and the
+        # formalizer at work still holds the root: no second formalizer is sent to the same statement.
+        cid, engine = self.alternative_proof()
+        engine.populate()
+        job = next(j for j in engine.state['jobs'].values() if j['role'] == 'formalizer')
+        self.assertEqual(job['task']['element'], 'Small.root_alt')
+        with patch('runner.subprocess.Popen') as host:
+            host.return_value.pid = engine.identity['pid']
+            engine.dispatch_pending()
+        self.assertEqual(job['status'], 'running')
+        held = read_json(engine.session_dir(job['session']) / 'declaration.json')['sections']
+        self.assertEqual([(s['element'], s['whole']) for s in held], [('Small.root', True)])
+        sid, output = self.retirement(engine, cid)
+        self.prepare(output, role='organizer')
+        retired = self.finish(engine, sid)
+        self.assertEqual(retired['status'], 'done', retired.get('last_error'))
+        self.assertNotIn('Small.root_alt', engine.model['elements'])
+        self.assertEqual(knowledge.formalizable(engine.model), ['Small.root'])
+        engine.populate()
+        self.assertEqual([(p['element'], p['stage']) for p in engine.state['pipelines'].values()
+                          if p['role'] == 'formalizer'], [('Small.root_alt', 'producing')])
+
     def test_a_retirement_is_made_again_once_the_proof_it_would_displace_has_come_to_stand_higher(self):
         # When the organizer's output is checked the root has no proof under its own name, so the accepted
         # alternative, a written proof, can go into it. A change that waits in the queue ahead of that output
@@ -2017,6 +2105,22 @@ theorem twice (n : Nat) : oddSum n + oddSum n = 2 * (n * n) := by
         root = replay(self.instance)['elements']['Small.root']
         self.assertEqual((root['lean_proof'], root['standing'], root['proofs']),
                          ('complete', 'accepted', ['Small.root', 'Small.root_alt']))
+
+    def test_a_formalizer_is_given_the_changes_of_the_formalizers_of_a_declaration_retired_into_its_element(self):
+        # An earlier formalizer was given root_alt, the proof through which the root is settled, and published a
+        # change that left it without a formal proof. An organizer then moves that proof under the root's own
+        # name. The formalizer that is sent to the root is given the same proof, so its assignment names the
+        # earlier change.
+        cid, engine = self.alternative_proof()
+        engine.state['pipelines']['earlier'] = {'id': 'earlier', 'role': 'formalizer', 'stage': 'done',
+                                                'element': 'Small.root_alt', 'record': 'cearlier'}
+        sid, output = self.retirement(engine, cid)
+        self.prepare(output, role='organizer')
+        retired = self.finish(engine, sid)
+        self.assertEqual(retired['status'], 'done', retired.get('last_error'))
+        engine.populate()
+        job = next(j for j in engine.state['jobs'].values() if j['role'] == 'formalizer')
+        self.assertEqual(job['task'], {'element': 'Small.root', 'previous_changes': ['cearlier']})
 
     def test_a_retired_record_that_went_to_the_history_is_not_moved_again(self):
         # The retirement is interrupted twice while it is installed. The first runner writes the event and the
@@ -2598,6 +2702,18 @@ class TransportCheckTests(PublicationCase):
                             'approach entry stands under the statement it was aimed at, here '
                             'approaches/Small/twin/induction.md')
         self.assertEqual(self.peer_errors(approaches={'Small/open3/induction.md': APPROACH}), [])
+        # A declaration that the candidate itself adds as another proof of Small.open3 is not in the research yet.
+        # Its record says which statement it proves, and an entry under its name is refused in the same way.
+        added = {'modules': {'Small/Third.lean': module_text(theorem('open3Alt', SETTLED['open3'][0]),
+                                                             imports=('Small.Settled',))},
+                 'records': {'Small/open3Alt.md': record_text('The first three odd numbers sum to nine, by another '
+                                                              'argument.', weight='unit', proof='Add five to four.',
+                                                              proves='Small.open3')}}
+        self.assert_refused(self.peer_errors(approaches={'Small/open3Alt/induction.md': APPROACH}, **added),
+                            'approaches/Small/open3Alt/induction.md: Small.open3Alt is another proof of Small.open3; '
+                            'an approach entry stands under the statement it was aimed at, here '
+                            'approaches/Small/open3/induction.md')
+        self.assertEqual(self.peer_errors(approaches={'Small/open3/induction.md': APPROACH}, **added), [])
 
     # -- the review of a candidate ------------------------------------------------------------------------
 

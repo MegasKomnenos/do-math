@@ -2475,9 +2475,9 @@ Hits in unpublished work (0), not reviewed
         # whole reason.
         self.assertIn('- ' + head(elements['Small.sumTwo']) + '\n  filed in Small.Sums.Low\n  why: Four.\n', text)
         self.assertIn(f"{RELATED}\n\n- Small.oddSum · def · in Small.Defs — {long}\n"
-                      f"- Small.root · {search.standing(elements['Small.root'])} · in Small.Root — The root.\n"
-                      f"- Small.sumZero · {search.standing(elements['Small.sumZero'])} · in Small.Sums.Low — Zero.\n"
-                      f"- Small.sumThree · {search.standing(elements['Small.sumThree'])} · in Small.Sums.High — Nine.\n\n"
+                      f"- Small.root · {search.line_standing(elements['Small.root'])} · in Small.Root — The root.\n"
+                      f"- Small.sumZero · {search.line_standing(elements['Small.sumZero'])} · in Small.Sums.Low — Zero.\n"
+                      f"- Small.sumThree · {search.line_standing(elements['Small.sumThree'])} · in Small.Sums.High — Nine.\n\n"
                       'Hits in approaches tried', text)
         self.assertNotIn('Further related hits', text)
         self.assertNotIn('…', text)
@@ -2489,6 +2489,25 @@ Hits in unpublished work (0), not reviewed
         self.assertNotIn(WHOLE, whole)
         result = read_json(folder / 'result.json')
         self.assertEqual((result['text'] + '\n', len(result['hits']['canon'])), (text, 5))
+
+    def test_a_hit_whose_proof_is_accepted_and_not_settled_says_so_on_its_line_in_both_forms_of_the_answer(self):
+        # Small.sumTwo gets a written proof that names Small.sumZero, which has no proof, and its review accepts
+        # it: the proof is accepted and not settled, as a derivation of a statement from an open one is.
+        self.publish(self.candidate(
+            replace={'Small.sumTwo': theorem('sumTwo', ': oddSum 2 = 4', uses=['sumZero'])},
+            records={'Small/sumTwo.md': record_text('The first two odd numbers sum to four.', weight='unit',
+                                                    proof='Add the first two odd numbers to the empty sum.')}))
+        sum_two = replay(self.instance)['elements']['Small.sumTwo']
+        self.assertEqual((sum_two['standing'], sum_two['settled']), ('accepted', False))
+        self.script([{'answer': answer(hits=[{'name': 'Small.sumTwo', 'why': 'Four.'}])}])
+        code, text = self.command(self.searcher(), '--file', self.request())
+        self.assertEqual(code, 0, text)
+        line = 'Small.sumTwo · theorem · unit · accepted, not settled — The first two odd numbers sum to four.'
+        # The reader is given the line so, the whole answer gives the hit with it, and the one line of the printed
+        # answer gives the standing in the same words.
+        self.assertIn(f'\n- {line}\n', self.calls()[0]['system'])
+        self.assertIn(f'- {line}\n  filed in Small.Sums.Low\n  why: Four.\n', self.whole(text))
+        self.assertIn(f'{RELATED}\n\n- Small.sumTwo · accepted, not settled · in Small.Sums.Low — Four.\n', text)
 
     def test_hits_named_in_the_request_are_collected_in_the_printed_answer_and_marked_in_the_whole(self):
         self.script([{'answer': answer(hits=[
@@ -2561,7 +2580,7 @@ Named in your request, and so not repeated here: `Small.sumTwo` (direct), `Small
         elements = model['elements']
         self.assertIn(f"- {head(elements['Small.sumTwo'])}\n  filed in Small.Sums.Low\n  why: Four.\n", printed)
         self.assertIn('- Small.oddSum · def · in Small.Defs — The definition.\n', printed)
-        self.assertIn(f"- Small.root · {search.standing(elements['Small.root'])} · in Small.Root — The root.\n", printed)
+        self.assertIn(f"- Small.root · {search.line_standing(elements['Small.root'])} · in Small.Root — The root.\n", printed)
         self.assertIn('`Small.sumThree` (related)', printed)
         self.assertIn(f"- {head(elements['Small.sumThree'])} · named in your request\n", whole)
         self.assertIn('  the replaced texts: view Small.sumTwo --part history\n  why: Its earlier record.\n', whole)
@@ -3446,6 +3465,19 @@ END LEVEL
         code, text = self.command('descent-test', session, main=canon_tool_main)
         self.assertEqual(code, 1, text)
         self.assertIn('the reader opened instead: nothing\n', text)
+
+    def test_an_item_named_without_the_name_of_its_level_before_it_is_that_item(self):
+        # A reader often names an item by its last component alone. Every item of the level Small.Sums is that
+        # name with one more component, so `Low` is Small.Sums.Low and `Four` is Small.Sums.Four. `Small.Four` is
+        # no item of the level, as it stands or with the name of the level before it, and is left out.
+        session, output = self.peer()
+        self.script([{'system': 'BEGIN LEVEL', 'answer': self.opens(['Low', 'Small.Four', 'Four'])}])
+        code, text = self.command('descent-test', session, main=canon_tool_main)
+        self.assertEqual(code, 0, text)
+        self.assertIn('Passed (1)\n- Small.Sums.Four at the level Small.Sums — purpose: what the first four odd numbers '
+                      'add up to — the reader opened: Small.Sums.Low and Small.Sums.Four\n', text)
+        result, = read_json(output / 'descriptions' / 'tests.json')['results']
+        self.assertEqual((result['opened'], result['passed']), (['Small.Sums.Low', 'Small.Sums.Four'], True))
 
     def test_every_item_of_the_level_that_the_reader_would_open_counts(self):
         # A peer whose change adds four modules to Small.Sums, which then has six, more than the five a reader

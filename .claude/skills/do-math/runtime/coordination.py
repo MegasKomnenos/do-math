@@ -3,10 +3,12 @@
 A section is an exact part of what an element of the canon asserts, up to the whole of it, or a
 statement not yet in the canon together with the element it is aimed at; an attempt or peer works
 on it. A question is an object of understanding that one explorer at a time occupies whole. Both
-are kept in the registering session's declaration.json and last until that session's pipeline
-finishes review. Choosing is serialized per element or question: one session at a time holds the
-lease, registers and so passes the lease to the next waiting session. Leases and registrations
-are decided first-wins under one instance lock."""
+are kept in the declaration.json of the session that registered them or was assigned them by the
+runner, and last until that session's pipeline finishes review. Where a producing session's task is
+handed over, the runner copies the declaration to the session that continues it (Runner.dispatch),
+and the board reads it there. Choosing is serialized per element or question: one session at a
+time holds the lease, registers and so passes the lease to the next waiting session. Leases and
+registrations are decided first-wins under one instance lock."""
 import argparse
 from collections import namedtuple
 import json
@@ -623,8 +625,14 @@ def updates(session):
     questions = [{'id': qid, 'state': q['state'],
                   'occupied_by': availability['occupied'].get(qid, []), 'free': qid in availability['free']}
                  for qid, q in model['questions'].items() if q['canonical'] == qid]
+    # The reasons of a section, which its session gave against the sections it found on the element, are left
+    # out of the board here. Sessions ask for this answer again and again, and nothing reads the reasons from
+    # it: a session that chooses on an element is given them with the lease and with its registration (view),
+    # and declaration.json keeps them.
+    shown = [{**row, 'sections': [{key: value for key, value in item.items() if key != 'reasons'}
+                                  for item in row['sections']]} for row in rows]
     return {'revision': model['sequence'], 'root_state': model['root_state'],
-            'board': rows, 'leases': lease_table(instance, state, model),
+            'board': shown, 'leases': lease_table(instance, state, model),
             'questions': questions, 'question_leases': question_lease_table(instance, state, model),
             'availability_snapshot': snapshot,
             'concerns': model['concerns'],

@@ -940,18 +940,29 @@ class Run:
         plan = package.take(index, selected / 'lean', self.library, self.root, self.definitions, self.allowed)
         files, back = plan['files'], []
 
-        def open_proofs(found):
-            """The declarations of an index that are no element and have an open proof, in modules the take may change."""
+        def open_proofs(found, names):
+            """The open proofs that an index shows outside the terms of its elements, in modules the take may change.
+
+            One line for each declaration that is no element and has an open proof, and one for each element of
+            `names` under whose name such a declaration is declared (package.open_under). `names` are the
+            elements of that index which the library holds."""
+            changeable = set(plan['modules']) - set(self.definitions)
+            entries = found['entries']
             return sorted({f"{item['user']}, a declaration of the module {item['module']} that is no "
                            'element, has an open proof (`sorry`)' for item in found['hidden'].values()
-                           if item['sorry'] and item['module'] in plan['modules']
-                           and item['module'] not in self.definitions})
+                           if item['sorry'] and item['module'] in changeable}
+                          | {f"a declaration of the module {entries[name]['module']} that is no element and is "
+                             f'declared under the name of the element {name} has an open proof (`sorry`), or uses a '
+                             'declaration that is no element and has one'
+                             for name in package.open_under(found, names, self.allowed)
+                             if entries[name]['module'] in changeable})
 
         problems, _ = self.library_ok('take', files=files)
         # A declaration that is no element stays through the take, and one whose proof is open builds, so the build
         # does not report it. The check of the merged library would: after the sessions of the simplification, and
-        # again at every new start. The index says which declarations these are, and the session deletes them here.
-        opened = open_proofs(index)
+        # again at every new start. The index says which declarations these are, or, for one that is declared under
+        # the name of an element, which element that is, and the session deletes them here.
+        opened = open_proofs(index, plan['kept'])
         if problems or opened:
             before = {relative: package.read_text(selected / 'lean' / relative) for relative in files}
             given = {**{'lean/' + relative: text for relative, text in files.items()},
@@ -974,8 +985,8 @@ class Run:
                                                whole=False)
                 if found:
                     raise Unusable(['the library does not build with what was put back and what was deleted:'] + found)
-                if opened and open_proofs(taken):
-                    raise Unusable(open_proofs(taken))
+                if opened and open_proofs(taken, taken['entries']):
+                    raise Unusable(open_proofs(taken, taken['entries']))
                 return again, merged, deleted
 
             back, files, deleted = self.task('restore', given, read, self.sessions.writer)
@@ -1103,14 +1114,16 @@ class Run:
             write_json(target / part['id'] / 'report.json', {**result['report'], 'deleted': result['deleted']})
         write_json(target / 'parts.json', summary)
 
-    def merge_parts(self, what, label, base, parts, records, keep):
+    def merge_parts(self, what, label, base, before, parts, records, keep):
         """Put accepted parts together and check the library with the extraction; when that fails, add them one at a time.
 
         `parts` are (id, files, deleted) in the order they are added. A part that touches a file an
         earlier part touched is discarded. So is a part with which the library does not pass the check
         that the merged library has to pass. A part was accepted on its build alone, so a proof that it
-        left open, an axiom, or a name that differs from another only in case shows first in the index,
-        and each part is therefore added under that same check. Every discarded part is recorded.
+        left open, an axiom, or a name that differs from another only in case shows first in the index.
+        So does a part that changed what the main theorem states: the index is compared with `before`,
+        the index of the library that the parts were made from (main_changed). Each part is therefore
+        added under that same check. Every discarded part is recorded.
         Returns (index, the ids merged, the ids discarded)."""
         merged, discarded, replace, delete = [], [], {}, []
         for pid, files, deleted in parts:
@@ -1123,13 +1136,15 @@ class Run:
             delete += deleted
         problems, index = self.library_ok(label, base=base, replace=replace, delete=delete, extract=True,
                                           records=records, keep=keep)
+        problems = problems or self.main_changed(before, index)
         if problems and merged:
             candidates, merged, replace, delete = merged, [], {}, []
             by_id = {pid: (files, deleted) for pid, files, deleted in parts}
             for pid in candidates:
                 files, deleted = by_id[pid]
-                found, _ = self.library_ok(f'{label}-{pid}', base=base, replace={**replace, **files},
-                                           delete=delete + deleted, extract=True, records=records)
+                found, added = self.library_ok(f'{label}-{pid}', base=base, replace={**replace, **files},
+                                               delete=delete + deleted, extract=True, records=records)
+                found = found or self.main_changed(before, added)
                 if found:
                     discarded.append(pid)
                     self.decide(what, f'The part {pid} was discarded: the library does not pass its check with it '
@@ -1140,9 +1155,30 @@ class Run:
                     delete += deleted
             problems, index = self.library_ok(label, base=base, replace=replace, delete=delete, extract=True,
                                               records=records, keep=keep)
+            problems = problems or self.main_changed(before, index)
         if problems:
             raise Stop('the merged library does not pass its check: ' + '; '.join(problems))
         return index, merged, discarded
+
+    def main_changed(self, before, index, name=None):
+        """What a step changed in what the main theorem states; empty when the theorem states what it stated before.
+
+        `before` is the index of the library that the step was given and `index` the index of the library
+        it made. `name` is the theorem's name in `index` where the arrangement gave it another. The
+        selection wrote the sentence, the account and the registry's texts from the main theorem as it
+        stood, and the package carries them as they were written. A library in which the theorem states
+        something else still builds where the proofs that use it compile as they are, and its index
+        passes every other check. So the two indexes are compared as the runner compares the root with
+        the one that was posed (canon.statement_differences): the statement, every element that it
+        names, and from a definition among them what its body names, a definition also by its source
+        text, which includes its comment. Nothing is compiled."""
+        main = self.state['main']
+        name = name or main
+        entries = before['entries']
+        stood = before if name == main else {'entries': {**entries, name: entries[main]}}
+        found = canon.statement_differences(stood, index, name, 'the library before this step')
+        return [f'the main theorem {name} does not state what it stated before this step, and the package describes '
+                'it in the words that the selection wrote of it as it stood: ' + '; '.join(found)] if found else []
 
     def part_files(self, folder):
         """What an accepted part left in its folder: its files by path under lean/, and the files it deleted."""
@@ -1153,8 +1189,11 @@ class Run:
         taken, parts = self.work / 'lib' / '1-taken', self.work / 'lib' / '3-parts'
         target = self.work / 'lib' / '4-merged'
         accepted = read_json(parts / 'parts.json')['accepted']
+        # The index of the selection is that of the taken library for every element that stays: the take removes
+        # whole elements and leaves each other element as it stood.
         index, merged, discarded = self.merge_parts(
-            'Step 4: the merge', 'merge', taken / 'lean', [(pid, *self.part_files(parts / pid)) for pid in accepted],
+            'Step 4: the merge', 'merge', taken / 'lean', read_json(self.work / 'lib' / '0-selected' / 'index.json'),
+            [(pid, *self.part_files(parts / pid)) for pid in accepted],
             package.read_records(taken / 'records'), target / 'lean')
         write_json(target / 'index.json', index)
         write_json(target / 'merge.json', {'merged': merged, 'discarded': discarded})
@@ -1198,8 +1237,11 @@ class Run:
                 if lost:
                     problems.append('elements of the merged library that are neither in the arranged library, under '
                                     'their name or their new name, nor among those removed: ' + ', '.join(sorted(lost)))
-                if renames.get(self.state['main'], self.state['main']) not in now:
+                main = renames.get(self.state['main'], self.state['main'])
+                if main not in now:
                     problems.append(f"the main theorem {self.state['main']} is not in the arranged library")
+                else:
+                    problems += self.main_changed(index, arranged, main)
             if problems:
                 raise Unusable(problems)
             # The session gives in removed.json the reason for each removal. The work folder goes at the end, so the
@@ -1705,7 +1747,7 @@ class Run:
             accepted.append((part, result))
         if accepted:
             new, merged, discarded = self.merge_parts(
-                'Step 6: the fold-back', 'fold', arranged / 'lean',
+                'Step 6: the fold-back', 'fold', arranged / 'lean', index,
                 [(part, result['files'], result['deleted']) for part, result in accepted],
                 package.read_records(self.work / 'lib' / '6-sources' / 'records'), folded / 'lean')
         else:
@@ -2422,7 +2464,7 @@ class Run:
         # The registry asks a result that was known for a work that has it, and a work that gives context is none.
         # The works are read from the file the freeze wrote, which also lists the one the record of the root names.
         listed = package.provenance(registry, self.solved / 'lean' / 'formalization.yaml')['sources']
-        if registry.get('origin') != 'original' and not any(
+        if registry['origin'] != 'original' and not any(
                 work.get('relationship') in ('formalizes', 'adapts', 'independently-proves') for work in listed):
             fill.append('`sources` in `lean/formalization.yaml`: the selection recorded the result as known, and '
                         'neither the selection nor the record of the root names a work that has it. The registry '
@@ -2437,16 +2479,16 @@ class Run:
                     'reader, and it marks down a claim of novelty that has no search of the literature behind it. The '
                     'run adds no such claim of its own. '
                     'Read that part, and add what you know and the records do not, each with its source.')
-        if registry.get('origin') == 'original':
+        if registry['origin'] == 'original':
             fill.append('`sources` in `lean/formalization.yaml`: an earlier public account of the result that the '
                         "research's records do not name belongs there, your own included, such as a preprint, a note "
                         'or a deposited record of earlier work. With such an account the result may be source-based '
                         'and no longer original.')
-        if not registry.get('related_formalizations'):
+        if not registry['related_formalizations']:
             fill.append("`related_formalizations` in `lean/formalization.yaml` is empty: the research's records name no "
                         'earlier formal proof of the result, and the run did not search for one. Add each one you '
                         'know, with how this library relates to it.')
-        if facts['registry_sources'] > (registry.get('origin') == 'original'):
+        if facts['registry_sources'] > (registry['origin'] == 'original'):
             fill.append('`author_endorsement` of each source in `lean/formalization.yaml`: whether the authors of a '
                         'source took part, were contacted or answered is known to you alone, so the field is not '
                         'written. Its values are `participated`, `endorsed`, `no-response`, `not-contacted`, '
@@ -2660,7 +2702,8 @@ class Run:
                 self.step('2.2-review', [lib + '0-selected', lib + '1-taken'], [lib + '2-review'], self.review)
                 self.step('2.3-simplify', [lib + '0-selected', 'first', lib + '1-taken', lib + '2-review'],
                           [lib + '3-parts'], self.simplify)
-                self.step('2.4-merge', ['first', lib + '1-taken', lib + '3-parts'], [lib + '4-merged'], self.merge)
+                self.step('2.4-merge', ['first', lib + '0-selected', lib + '1-taken', lib + '3-parts'], [lib + '4-merged'],
+                          self.merge)
                 self.step('2.4-arrange', ['first', lib + '1-taken', lib + '2-review', lib + '3-parts', lib + '4-merged'],
                           [lib + '4-arranged'], self.arrange)
                 self.step('2.5-records', ['source', lib + '4-arranged'], [lib + '5-records'], self.records)

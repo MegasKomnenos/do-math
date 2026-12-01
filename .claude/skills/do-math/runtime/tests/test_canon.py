@@ -1422,6 +1422,9 @@ class UpdateIndexTests(TempCase):
         # own, `second` by Lean's list.
         self.assertEqual((beyond_allowed(first, ['propext']), beyond_allowed(second, ['propext'])),
                          (['sorryAx'], ['sorryAx']))
+        # `sorryAx` is allowed under no list. A command takes the list from settings.json as the file stands, also
+        # while the file holds an edit that settings.validate refuses, so a list that names it can reach here.
+        self.assertEqual(beyond_allowed(second, ['propext', 'sorryAx']), ['sorryAx'])
 
     def test_what_keeps_an_entry_from_being_proved_from_the_allowed_axioms(self):
         allowed = ['propext', 'Classical.choice', 'Quot.sound']
@@ -2432,6 +2435,21 @@ class WrittenPartTests(TempCase):
         self.assertFalse(restore_approaches(self.canon, 'Small.root'))
         self.assertFalse(restore_approaches(self.canon, 'Small.other'))
 
+    def test_restore_approaches_leaves_the_emptied_folder_of_the_history_when_it_cannot_be_removed(self):
+        # The refusal that retire_approaches meets, in the other direction: Windows removes no folder that a
+        # process holds. By then the entry is back in the folder of the statement, where the approaches of an
+        # open statement are read, so the emptied folder stays in the history and the publication goes on. A
+        # folder without entries gives nothing to bring back.
+        write(self.canon.history / 'Small/root/000015-approaches/induction.md', APPROACH)
+        with patch.object(Path, 'rmdir', side_effect=PermissionError('injected sharing violation')) as removal:
+            self.assertTrue(restore_approaches(self.canon, 'Small.root'))
+        removal.assert_called_once_with()
+        self.assertEqual(self.files(self.canon.approaches), ['Small/root/induction.md'])
+        self.assertEqual(list(read_approaches(self.canon, 'Small.root')), ['induction'])
+        self.assertTrue((self.canon.history / 'Small/root/000015-approaches').is_dir())
+        self.assertEqual(self.files(self.canon.history), [])
+        self.assertFalse(restore_approaches(self.canon, 'Small.root'))
+
     def test_read_record(self):
         write(record_file(self.canon, 'Small.root'), ROOT_RECORD)
         write(record_file(self.canon, 'Small.broken'), ROOT_RECORD.replace('weight: unit', 'weight: main'))
@@ -2578,6 +2596,28 @@ class CandidateToolTests(InstanceCase):
         outcome = build_outcome(self.instance, repeat)
         self.assertEqual((outcome['ok'], outcome['build']), (True, receipt['build']))
         self.assertEqual(outcome, build_outcome(self.instance, receipt['build']))
+
+    def test_prepare_asks_for_its_build_with_the_default_estimate_where_the_settings_name_none(self):
+        # `lean.calibration_expect_mb` is optional in settings.json: the runner and the broker give a file without
+        # it the default (settings.validate, reference/lean-broker.md). The command reads the file itself, and a
+        # command line without --expect-mb asks for its build with that default.
+        from runtime_support import LEAN_DEFAULTS
+        session = self.session('peer')
+        self.fill(session / 'output', **self.induction())
+        self.with_line(session / 'output', 'Small.Step')
+        config = read_json(self.instance / 'settings.json')
+        del config['lean']['calibration_expect_mb']
+        write_json(self.instance / 'settings.json', config)
+        asked, start_build = [], canon_tool.start_build
+
+        def started(*arguments, **options):
+            asked.append(arguments[4])
+            return start_build(*arguments, **options)
+
+        # With no time to wait, the command returns while the build runs; what it asked the build with is read here.
+        with patch('canon_tool.start_build', side_effect=started):
+            self.tool('prepare', session, '--timeout', 0)
+        self.assertEqual(asked, [LEAN_DEFAULTS['calibration_expect_mb']])
 
     def test_a_candidate_without_lean_needs_no_build(self):
         reworded = record_text('The first n odd numbers add up to the square of n.', weight='unit', short='odd sum',

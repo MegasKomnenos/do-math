@@ -862,6 +862,29 @@ class CoordinationTests(ScenarioCase):
         self.assertIn(f'  Section {sid_a} on Small.root (session sa): The identity for every even n.',
                       (self.instance / 'knowledge/board.md').read_text(encoding='utf-8'))
 
+    def test_updates_gives_the_board_without_the_reasons_of_its_sections_and_a_lease_gives_them(self):
+        runner = self.runner()
+        a, b, c = (self.session(runner, sid) for sid in ('sa', 'sb', 'sc'))
+        first = take(a, 'Small.root', 'The identity for every even n.')['section']
+        reasons = {first['id']: 'Mine concerns odd n only, where the other section does not apply.'}
+        second = take(b, 'Small.root', 'The identity for every odd n.', reasons)['section']
+        # A session that chooses on the element is given each section there with the reasons its session
+        # recorded: these are the sections its own choice has to respect.
+        leased = lease(c, 'Small.root')
+        self.assertTrue(leased['leased'], leased)
+        self.assertEqual([(s['id'], s['reasons']) for s in leased['sections']],
+                         [(first['id'], {}), (second['id'], reasons)])
+        # updates gives the same sections on its board, each without its reasons: sessions ask for that answer
+        # again and again, and nothing reads the reasons from it.
+        sections = [s for row in updates(c)['board'] for s in row['sections']]
+        self.assertEqual([(s['id'], s['element'], s['statement'], s['session']) for s in sections],
+                         [(first['id'], 'Small.root', 'The identity for every even n.', 'sa'),
+                          (second['id'], 'Small.root', 'The identity for every odd n.', 'sb')])
+        self.assertEqual([s['id'] for s in sections if 'reasons' in s], [])
+        # The declaration keeps them, and a lease asked for after that answer still gives them.
+        self.assertEqual(read_json(b / 'declaration.json')['sections'][0]['reasons'], reasons)
+        self.assertEqual([s['reasons'] for s in lease(c, 'Small.root')['sections']], [{}, reasons])
+
     def test_lease_of_an_ended_session_passes_to_the_next_waiter(self):
         runner = self.runner()
         a, b = (self.session(runner, sid) for sid in ('sa', 'sb'))
@@ -3595,6 +3618,33 @@ class RunnerTests(ScenarioCase):
         self.assertEqual((after.st_ino, after.st_size), (before.st_ino, before.st_size))
         runner.reload_settings()
         self.assertEqual(runner.settings['max_sessions'], 6)
+
+    def test_an_edit_of_the_allowed_axioms_reaches_the_research_the_runner_holds(self):
+        # Which statements are formal is computed when the research is read, from the allowed axioms that
+        # settings.json holds then (knowledge.settle), and the runner holds one model from one publication to
+        # the next. An edit of `lean.allowed_axioms` therefore has the runner read the research again
+        # (Runner.reload_settings): otherwise it would go on deciding by the earlier list whether the root is
+        # solved, while `status` and every command of a session read the research under the new one. The
+        # root here is formally proved. The stand-in compiler names no axiom for a complete proof, so the
+        # axiom that Lean would name for this one is written into the index. The operator then takes that
+        # axiom off the list.
+        self.formal()
+        index = self.instance / 'canon/index.json'
+        data = read_json(index)
+        data['entries']['Small.root']['axioms'] = ['propext']
+        write_json(index, data)
+        runner = self.runner()
+        runner.refresh()
+        self.assertTrue(root_solved(runner.model))
+        self.assertIn('State: formal_proved', frontier_view(self.instance))
+        self.configure(lean={'allowed_axioms': ['Classical.choice', 'Quot.sound']})
+        runner.reload_settings()
+        self.assertEqual(runner.settings['lean']['allowed_axioms'], ['Classical.choice', 'Quot.sound'])
+        self.assertEqual((runner.model['root_state'], root_solved(runner.model)), ('informal_proved', False))
+        # The views that hold the research are written again from that model when the runner next looks at
+        # the board, although nothing on the board has changed.
+        runner.refresh()
+        self.assertIn('State: informal_proved', frontier_view(self.instance))
 
     def test_start_does_not_replace_a_live_runner(self):
         # A live runner holds the instance lock. The runner that start launches cannot take it and exits,

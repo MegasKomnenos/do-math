@@ -578,7 +578,7 @@ class MaterialsTests(PaperCase):
         self.assertTrue({'Small.unused', 'Small.Alt'} <= set(materials['identifiers']))
         text = paper.render_materials(materials)
         self.assertIn('### Review of the change that supplied this account\n\n' + review, text)
-        self.assertIn('At this revision this proof is accepted, settled, and formal.', text)
+        self.assertIn('At this revision this proof has the standing "accepted", and it is settled and formal.', text)
         self.assertLess(text.index('`Small.sq_step`'), text.index('### 7. `Small.root`'))
         self.assertIn('@book{euclid', text)
         self.assertNotIn('Small.unused', text)
@@ -621,7 +621,7 @@ class MaterialsTests(PaperCase):
         self.assertIn('which the file of each element gives: every proof here is settled and formal except that of '
                       '`Small.sq_step`.', digest)
         # The file says how the proof stands, and then gives review's reason and the proof that settles the statement.
-        self.assertIn('At this revision this proof is correct, held back, unsettled, and formal.\n'
+        self.assertIn('At this revision this proof has the standing "correct, held back", and it is unsettled and formal.\n'
                       "Review's reason for not accepting this proof: " + HELD_REASON + '\n'
                       'The statement is settled all the same, through another proof of it, `Small.sq_step_alt`, which '
                       'is among these elements only where a proof names it too.\n'
@@ -5229,6 +5229,27 @@ class CoverageTests(PaperCase):
                          [('restated', 'lem:square', difference, 'same')])
         self.assertIn('k^2 + 2k', end['closed'][0]['before'])
         self.assertIn('k^2 + (2k + 1)', end['closed'][0]['after'])
+
+    def test_a_restatement_whose_comparison_was_not_made_is_not_said_to_differ(self):
+        self.differing()
+        script = good()
+        script['restate'] = [{'output/tools.tex': TOOLS}]
+        # A safeguard stops the session that compares the restated statement, in each of its attempts. The sign of such
+        # a stop is known for the Claude CLI, so the pass puts its sessions on a Claude model.
+        script['compare:tools'] = [{'@stopped': ''}]
+        write_json(self.scenario / 'script.json', script)
+        with patch('command_sessions.worker_command', autospec=True, side_effect=self.command), \
+                patch('builtins.print') as shown:
+            code = paper.close_open(self.read_from, self.out, TEX, {'model': 'claude/opus', 'effort': 'high'}, parallel=1)
+        self.assertEqual(code, 0)
+        self.assertEqual([(entry['kind'], entry['label'], entry['verdict']) for entry in self.events('end')[-1]['closed']],
+                         [('restated', 'lem:square', 'not compared')])
+        # The command says that the statement was restated and that its comparison was not made. No comparison found
+        # the restated statement to differ, and the command does not say that one did.
+        printed = '\n'.join(' '.join(map(str, call.args)) for call in shown.call_args_list)
+        self.assertIn('(\\label{lem:square}) with the element', printed)
+        self.assertIn('were restated as their elements say them', printed)
+        self.assertNotIn('did not find', printed)
 
     def test_a_restatement_is_recorded_when_the_pass_is_stopped_before_its_comparison(self):
         difference, _ = self.differing()

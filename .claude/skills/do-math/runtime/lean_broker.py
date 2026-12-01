@@ -51,6 +51,11 @@ ESTIMATE_BASIS = 5  # the fewest measured import sets from which the baseline of
 ACTIVE = ("queued", "running")
 FINISHED = ("finished", "failed", "cancelled")
 BROKER_SESSION = "broker"
+# The session names under which the runner and an operator build, and no session does: the runner builds each
+# publication as `runner`, and `init` builds the canon as `operator`, the name an operator builds under as well.
+# The modules of such a build keep the build's place in the queue (Broker.new_job), and `cleanup` removes its
+# folders once it has ended (cleanup.survey_compiles).
+OWNERS = ("runner", "operator")
 NICE = {"normal": 0, "below_normal": 10, "idle": 19}
 WINDOWS_PRIORITY = {"normal": 0x20, "below_normal": 0x4000, "idle": 0x40}
 P90 = 1.2816  # the standard-normal 90th percentile: an estimate is read as a probable peak
@@ -1164,15 +1169,29 @@ class Broker:
         `request` is a single file's submission or, for a module, its build, which carries the same
         fields. `source_sha256` is the hash of the source bytes, read by the client at submission
         for a single file and at build registration for a module; launch() compares the source
-        with it."""
+        with it.
+
+        `submitted_at` is the time by which the job stands in the queue (schedule). For a single file
+        it is the time of the submission. For a module of a build that a session submitted it is the
+        time at which this job is made, which is when the modules it imports are all compiled or
+        taken from the cache (advance_build), so the module stands behind the compiles that are in
+        the queue by then. Standing at the time of its build, every module of a build of a hundred
+        modules would go ahead of all that was submitted after the build, and the sessions that
+        submitted those compiles would wait, each holding its slot, until the build was through. A
+        module of a build that the runner or an operator made (OWNERS) does stand at the time of its
+        build: publications are made one at a time, and while the build of one waits, the session
+        whose work is being published holds its slot and the publications behind it wait as well."""
         session = request.get("session") or "unknown"
+        joined = request.get("submitted_at", time.time())
+        if extra.get("build") and session not in OWNERS:
+            joined = time.time()
         return {"id": job_id, "kind": "compile", "session": session, "source": source,
                 "source_sha256": source_sha256,
                 'lean_version': self.state['version'], 'environment_key': self.state['environment_key'],
                 "cwd": self.lean_cwd(session), "expect_mb": request["expect_mb"], "imports": imports,
                 "external": external, "reads": reads,
                 "closure": closure_key(self.environment_identity(), external, self.direct is not None, reads),
-                "threads": self.config["threads"], "submitted_at": request.get("submitted_at", time.time()),
+                "threads": self.config["threads"], "submitted_at": joined,
                 "status": "queued", "waiting_for": None, "passed": 0, "started_at": None, "finished_at": None,
                 "host": None, "lean": None, "pid": None, "measured": None, "reserve": None,
                 "exit_code": None, "launch_error": None, "reason": None, **extra}
@@ -1605,7 +1624,8 @@ class Broker:
         return free_mb - owed - certain >= config["min_free_memory_mb"]
 
     def schedule(self):
-        """First fit in submission order, with aging: a job passed `max_passes` times closes the queue behind it."""
+        """First fit in the order of `submitted_at`, the time by which a job stands in the queue (new_job), with aging:
+        a job passed `max_passes` times closes the queue behind it."""
         jobs = self.state["jobs"]
         def order(job):
             return job["kind"] != "calibration", job["submitted_at"]

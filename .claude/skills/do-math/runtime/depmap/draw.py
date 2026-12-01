@@ -57,7 +57,8 @@ LINES = {'direct': ('', 1.7), 'contracted': ('10 6', 1.7), 'mention': ('1.7 6', 
          'refutation': ('14 6', 3.6)}
 LEGEND = {'direct': 'named in the proof, or in the body of a definition',
           'contracted': 'through folded steps (named or counted on the line)',
-          'mention': 'mentioned in the statement', 'alternative': 'a proof drawn as its own card, to its statement',
+          'mention': 'mentioned in the statement, or in the type of a definition',
+          'alternative': 'a proof drawn as its own card, to its statement',
           'refutation': 'refutes the root: its statement is the negation of the root'}
 # The page shows the drawing without the words on its lines, so its legend says where the steps are named instead.
 PAGE_LEGEND = {'contracted': 'through folded steps (the panel names them for a selected unit)'}

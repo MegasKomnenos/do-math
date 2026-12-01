@@ -284,14 +284,25 @@ def take(index, lean_root, library, root, definitions, allowed):
     declaration names are kept as well (the index holds them under `hidden`). Every other element is
     removed as a whole: its span, and the lines above it that end with `in` (without_elements).
 
-    `allowed` are the axioms the instance allows. One kind of element is never kept for its attribute
-    or because a declaration that is no element names it: an element outside the definition modules
-    for which Lean reports an axiom beyond those. That is a theorem that is not proved from them, and
-    a definition that uses such a theorem or such an axiom. A finished research holds such theorems
+    `allowed` are the axioms the instance allows. An element outside the definition modules to which
+    the index counts an open proof or an axiom beyond those (canon.beyond_allowed) is not kept for its
+    attribute or because a declaration that is no element names it. Where Lean itself reports an axiom
+    beyond those for it, it is not kept at all, and nothing is kept for being reached through it: that
+    is a theorem that is not proved from them, and a definition that uses such a theorem or such an
+    axiom. The index can list one under an element that is proved, since it counts the use of a
+    declaration that is no element and is declared under an element's name as a use of that element
+    (canon.update_index); the term of the proved element does not use it, or Lean would report the
+    axiom for that element too. A finished research holds such theorems
     beside the proof of its root, and the frozen library has to be proved throughout, which it would
-    not be with a definition that kept its theorem in; what the root reaches is proved, since the
-    root is. When a file then no longer compiles, the build of step 1 says so, and the restore session
-    deletes the declaration that named the element (restored_files). A module stays when it holds a
+    not be with a definition that kept its theorem in; for what the term of the root uses, Lean reports
+    no such axiom, since it reports none for the root. When a file then no longer compiles, the build
+    of step 1 says so, and the restore session deletes the declaration that named the element
+    (restored_files). An element that stays can be one whose proof the index calls open although Lean
+    reports no axiom beyond the allowed ones for it: the index counts to an element the open proof of a
+    declaration that is no element and is declared under its name, whether or not the element's own
+    term uses that declaration (canon.update_index). Such a declaration stays in its file. `open_under`
+    names these elements among those kept, and the restore session deletes the declarations
+    (finalize.Run.take). A module stays when it holds a
     kept element, is a definition module or the root's module, or is imported by a module that stays;
     every other module is deleted.
 
@@ -309,6 +320,10 @@ def take(index, lean_root, library, root, definitions, allowed):
     seeds = {root}
     open_ = {name for name, entry in entries.items()
              if entry['module'] not in definitions and canon.beyond_allowed(entry, allowed)}
+    # Those of them for which Lean itself reports an axiom beyond the allowed ones. No term of a proved element
+    # uses one, so the take does not keep one that the index lists under a proved element, as it lists an
+    # element under each user of a declaration that is no element and is declared under its name.
+    unproved = {name for name in open_ if set(entries[name]['axioms']) - set(allowed)}
     for name, entry in entries.items():
         if entry['file'] not in texts:
             raise CanonError(f"the index names {entry['file']} for {name}, and the library has no such file")
@@ -325,7 +340,7 @@ def take(index, lean_root, library, root, definitions, allowed):
     while True:
         for name in seeds:
             if name not in kept:
-                kept |= rests_from(index, name)
+                kept |= rests_from(index, name, unproved)
         holders = {entries[name]['module'] for name in kept} | set(definitions) | {entries[root]['module']}
         staying = import_closure(imports, holders)
         # What a declaration that is no element names stays with it.
@@ -404,6 +419,22 @@ def restored_files(spans, held, before, returned):
         if gone:
             deleted[relative] = gone
     return sorted(back), files, deleted, problems
+
+
+def open_under(index, names, allowed):
+    """The elements of `names` whose proof the index calls open although Lean reports no axiom beyond `allowed` for them.
+
+    The index counts to an element the open proof of a declaration that is no element and is declared
+    under the element's name, such as a private lemma `X.step` beside a theorem `X`, and of a declaration
+    that is no element which such a declaration uses: `lean_proof` of the element is then `sorry`. Lean's
+    list of axioms for the element holds `sorryAx` only where the element's own term reaches the `sorry`
+    (canon.update_index, canon.beyond_allowed). So an element whose `lean_proof` is `sorry` and for which
+    Lean reports no axiom beyond `allowed` is proved by its own term, and the index calls its proof
+    complete once those declarations are gone. Until then the check of a library reports the element as
+    not proved (proof_problems), so the take has the restore session delete them (finalize.Run.take)."""
+    entries = index['entries']
+    return sorted(name for name in names if entries[name]['lean_proof'] == 'sorry'
+                  and not set(entries[name]['axioms']) - set(allowed))
 
 
 # ----------------------------------------------------------------------------- the checks of a library
@@ -794,13 +825,15 @@ def part_output(output, base_lean, owns, definitions, may_add=lambda module: Tru
 
 # ----------------------------------------------------------------------------- what a session is given, as text
 
-def rests_from(index, name):
-    """Every element reached from one through `uses` and `statement_uses`, itself included."""
+def rests_from(index, name, without=()):
+    """Every element reached from one through `uses` and `statement_uses`, itself included.
+
+    An element of `without` is not reached, and nothing is reached through it."""
     entries = index['entries']
     reached, pending = set(), [name]
     while pending:
         current = pending.pop()
-        if current in reached or current not in entries:
+        if current in reached or current not in entries or current in without:
             continue
         reached.add(current)
         pending += entries[current]['uses'] + entries[current]['statement_uses']
@@ -844,14 +877,17 @@ def selection_digest(model, index):
 
 
 def rests_on_text(index, kept):
-    """`rests-on.md`: for each element of `kept`, what its statement names and what its proof names."""
+    """`rests-on.md`: for each element of `kept`, what its statement names and what its proof names, of `kept`.
+
+    The index can list under an element one that the take did not keep (take). The library has no declaration
+    of that name, so it is not named here."""
     lines = ['# What rests on what', '']
+    named = lambda names: ', '.join(f'`{used}`' for used in names if used in kept) or 'nothing'
     for name, entry in sorted(index['entries'].items()):
         if name not in kept:
             continue
         lines.append(f"- `{name}` ({entry['kind']}, `{entry['module']}`): statement names "
-                     + (', '.join(f'`{used}`' for used in entry['statement_uses']) or 'nothing') + '; proof names '
-                     + (', '.join(f'`{used}`' for used in entry['uses']) or 'nothing'))
+                     + named(entry['statement_uses']) + '; proof names ' + named(entry['uses']))
     return '\n'.join(lines) + '\n'
 
 

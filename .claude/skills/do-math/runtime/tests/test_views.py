@@ -551,6 +551,18 @@ class CanonToolTests(ScenarioCase):
         self.assertIn(f'## Review\n\nChange {first} (revision 1): Closed what it took on.\n', approaches)
         self.assertIn('### Approach induction', self.tool('view', 'Small.monoB', '--full'))
         self.assertEqual(self.tool('view', 'Small.colA', '--part', 'approaches'), 'No approaches recorded.\n')
+        # The entries stand under the statement's own declaration, so the view of another proof of the statement
+        # lists none of them: it says how many the statement carries and which view lists them.
+        other = self.tool('view', 'Small.monoBAlt').splitlines()
+        self.assertFalse([line for line in other if line.startswith('approach ')])
+        self.assertIn('approaches    1 approach tried on Small.monoB, the statement this declaration is another proof '
+                      'of: view Small.monoB', other)
+        self.assertEqual(self.tool('view', 'Small.monoBAlt', '--part', 'approaches'),
+                         'No approaches recorded under Small.monoBAlt; 1 approach tried on Small.monoB, the statement '
+                         'this declaration is another proof of: view Small.monoB\n')
+        # Another proof of a statement on which nothing was tried says nothing of approaches.
+        self.assertFalse([line for line in self.tool('view', 'Small.rootAlt').splitlines() if line.startswith('approach')])
+        self.assertEqual(self.tool('view', 'Small.rootAlt', '--part', 'approaches'), 'No approaches recorded.\n')
         # One entry is printed by its key: the file whole, as the part prints it, and nothing of another entry. A
         # search names an approach by its statement and its key, and this is the command that shows the entry.
         folder = Canon(self.instance).approaches / 'Small/monoB'
@@ -645,7 +657,9 @@ class CanonToolTests(ScenarioCase):
         self.replace_proof('Small.colA', theorem('colA', ': oddSum 2 = 4', uses=['leafH']), 'Add three to one.',
                            description='The first two odd numbers sum to four.')
         lines = self.tool('view', 'Small.colA').splitlines()
-        self.assertEqual(lines[0], 'Small.colA · theorem · unit · accepted — The first two odd numbers sum to four.')
+        # The new proof names Small.leafH, which has no proof: review accepted it, and it is not settled.
+        self.assertEqual(lines[0], 'Small.colA · theorem · unit · accepted, not settled — The first two odd numbers sum '
+                                   'to four.')
         self.assertIn('concern       v1/gap (confirmed, raised about an earlier proof): ' + gap, lines)
         self.assertIn('concern       v1/order (pending, raised about an earlier proof): ' + order, lines)
         self.assertIn('concern       v1/gap (confirmed): ' + gap, self.tool('view', 'Small.diagD').splitlines())
@@ -829,6 +843,13 @@ class CanonToolTests(ScenarioCase):
                                  'Small.rootAlt · theorem · unit · correct, held back · another proof of Small.root '
                                  '— The root by way 2, from Col and Diag.',
                                  '2 elements.'])
+        # A proof that review accepted and that is not settled says so on its line: the root's own proof names
+        # Small.colA, whose proof is held back. The line of a settled proof, as that of Small.unitG, reads `accepted`.
+        self.assertEqual(self.tool('list', '--module', 'Small.Root').splitlines(),
+                         ['Small.root · theorem · unit · accepted, not settled — The sum of the first n odd numbers '
+                          'equals n times n.', '1 element.'])
+        self.assertIn('Small.unitG · theorem · unit · accepted — The empty sum is zero.',
+                      self.tool('list', '--module', 'Small.Ways').splitlines())
         # Containment: a module, or every module under a prefix.
         self.assertEqual(self.listed('--module', 'Small.Ways'),
                          ['colA', 'diagD', 'leafH', 'monoB', 'stepE', 'stepF', 'strayS', 'unitG'])

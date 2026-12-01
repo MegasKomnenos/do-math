@@ -547,8 +547,9 @@ def settle(model):
         element['verdict'] = model['verdicts'].get(name)
         element['standing'] = standing_of(element)
         # Formal: a statement whose proof, by Lean's own account of its axioms, depends on allowed axioms only.
-        # A `sorry` anywhere below it is the axiom `sorryAx`, which no settings that pass settings.validate
-        # allow. The list used here is the one settings.json held when this model was made (new_model).
+        # A `sorry` anywhere below it is the axiom `sorryAx`, which beyond_allowed takes as allowed under no
+        # list. The list used here is the one settings.json held when this model was made (new_model), read as
+        # the file stood and not through settings.validate.
         element['formal'] = is_statement(element) and not beyond_allowed(element, allowed)
         element['statement_of'] = statement_of(model, name) if is_statement(element) else None
         element['used_by'], element['mentioned_by'] = [], []
@@ -773,9 +774,10 @@ def formalizable(model):
 def frontier(model):
     """The view from the root downward: each statement that is not settled, with all of its proofs.
 
-    A row is a statement, a proof of it, or a repeat of a statement already shown. A step whose own
+    A row is a statement, a proof of it, or a repeat of a statement already shown. A step whose one
     proof is accepted is passed through, so that the view stays at the level of the units of the
-    proof; a step that is itself work that remains is shown. `depth` is the indentation."""
+    proof; a step that is itself work that remains is shown, and so is one that has several proofs,
+    is refuted, or has a proof that names a refuted statement. `depth` is the indentation."""
     elements = model['elements']
     rows, shown = [], set()
 
