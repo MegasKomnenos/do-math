@@ -284,14 +284,29 @@ def take(index, lean_root, library, root, definitions, allowed):
     declaration names are kept as well (the index holds them under `hidden`). Every other element is
     removed as a whole: its span, and the lines above it that end with `in` (without_elements).
 
-    `allowed` are the axioms the instance allows. One kind of element is never kept for its attribute
-    or because a declaration that is no element names it: an element outside the definition modules
-    for which Lean reports an axiom beyond those. That is a theorem that is not proved from them, and
-    a definition that uses such a theorem or such an axiom. A finished research holds such theorems
+    `allowed` are the axioms the instance allows. An element outside the definition modules to which
+    the index counts an open proof or an axiom beyond those (canon.beyond_allowed) is not kept for its
+    attribute or because a declaration that is no element names it. Where Lean itself reports an axiom
+    beyond those for it, it is not kept at all, and nothing is kept for being reached through it: that
+    is a theorem that is not proved from them, and a definition that uses such a theorem or such an
+    axiom. The index can list one under an element that is proved, since it counts the use of a
+    declaration that is no element and is declared under an element's name as a use of that element
+    (canon.update_index); the term of the proved element does not use it, or Lean would report the
+    axiom for that element too. A finished research holds such theorems
     beside the proof of its root, and the frozen library has to be proved throughout, which it would
-    not be with a definition that kept its theorem in; what the root reaches is proved, since the
-    root is. When a file then no longer compiles, the build of step 1 says so, and the restore session
-    deletes the declaration that named the element (restored_files). A module stays when it holds a
+    not be with a definition that kept its theorem in; for what the term of the root uses, Lean reports
+    no such axiom, since it reports none for the root. When a file then no longer compiles, the build
+    of step 1 says so, and the restore session deletes the declaration that named the element
+    (restored_files). An element that stays can be one whose proof the index calls open although Lean
+    reports no axiom beyond the allowed ones for it: the index counts to an element the open proof of a
+    declaration that is no element and is declared under its name, whether or not the element's own
+    term uses that declaration (canon.update_index). Such a declaration stays in its file. `open_under`
+    names these elements among those kept, and the restore session deletes the declarations
+    (finalize.Run.take). A declaration that is no element and is declared under the name of a removed
+    element stays in its file as well, since the take removes the span of the element and nothing else.
+    The index given here counts it to that element and has no line for it. The index that the build of
+    step 1 extracts from the taken library has it as a declaration of its own, and where its proof is
+    open the restore session deletes it too (finalize.Run.take). A module stays when it holds a
     kept element, is a definition module or the root's module, or is imported by a module that stays;
     every other module is deleted.
 
@@ -309,6 +324,10 @@ def take(index, lean_root, library, root, definitions, allowed):
     seeds = {root}
     open_ = {name for name, entry in entries.items()
              if entry['module'] not in definitions and canon.beyond_allowed(entry, allowed)}
+    # Those of them for which Lean itself reports an axiom beyond the allowed ones. No term of a proved element
+    # uses one, so the take does not keep one that the index lists under a proved element, as it lists an
+    # element under each user of a declaration that is no element and is declared under its name.
+    unproved = {name for name in open_ if set(entries[name]['axioms']) - set(allowed)}
     for name, entry in entries.items():
         if entry['file'] not in texts:
             raise CanonError(f"the index names {entry['file']} for {name}, and the library has no such file")
@@ -325,7 +344,7 @@ def take(index, lean_root, library, root, definitions, allowed):
     while True:
         for name in seeds:
             if name not in kept:
-                kept |= rests_from(index, name)
+                kept |= rests_from(index, name, unproved)
         holders = {entries[name]['module'] for name in kept} | set(definitions) | {entries[root]['module']}
         staying = import_closure(imports, holders)
         # What a declaration that is no element names stays with it.
@@ -406,6 +425,22 @@ def restored_files(spans, held, before, returned):
     return sorted(back), files, deleted, problems
 
 
+def open_under(index, names, allowed):
+    """The elements of `names` whose proof the index calls open although Lean reports no axiom beyond `allowed` for them.
+
+    The index counts to an element the open proof of a declaration that is no element and is declared
+    under the element's name, such as a private lemma `X.step` beside a theorem `X`, and of a declaration
+    that is no element which such a declaration uses: `lean_proof` of the element is then `sorry`. Lean's
+    list of axioms for the element holds `sorryAx` only where the element's own term reaches the `sorry`
+    (canon.update_index, canon.beyond_allowed). So an element whose `lean_proof` is `sorry` and for which
+    Lean reports no axiom beyond `allowed` is proved by its own term, and the index calls its proof
+    complete once those declarations are gone. Until then the check of a library reports the element as
+    not proved (proof_problems), so the take has the restore session delete them (finalize.Run.take)."""
+    entries = index['entries']
+    return sorted(name for name in names if entries[name]['lean_proof'] == 'sorry'
+                  and not set(entries[name]['axioms']) - set(allowed))
+
+
 # ----------------------------------------------------------------------------- the checks of a library
 
 def lean_form_problems(lean_root, lean_only=True):
@@ -452,11 +487,32 @@ def read_records(records_root):
     return found
 
 
+def proof_problems(index, allowed, modules=None):
+    """Every theorem has a complete proof from the allowed axioms, and no declaration that is no element has an
+    open proof.
+
+    With `modules`, the check is of the declarations of those modules alone. The start of a run makes it of the
+    definition modules (finalize.Run.start): no step changes them, so a proof that is open in one of them is
+    open in the library of every later step."""
+    within = lambda item: modules is None or item['module'] in modules
+    problems = []
+    for name, item in sorted(index['entries'].items()):
+        if item['kind'] == 'theorem' and within(item):
+            foreign = canon.beyond_allowed(item, allowed)
+            if foreign:
+                problems.append(f'{name} is not proved from the allowed axioms: ' + ', '.join(foreign))
+    # A declaration that is no element, such as a private lemma, stays in its file through every step. Where no
+    # element uses it, no element's list of axioms shows that its proof is open, so the index is asked for it.
+    opened = {item['user'] for item in index['hidden'].values() if item['sorry'] and within(item)}
+    return problems + [f'{name}, a declaration that is no element, has an open proof (`sorry`)'
+                       for name in sorted(opened)]
+
+
 def index_problems(index, root, statement_hash, allowed, records=None):
     """The checks of a library that read its index.
 
     The root is a theorem with the statement the instance fixed; every theorem has a complete proof
-    from the allowed axioms, and no declaration that is no element has an open proof; and
+    from the allowed axioms, and no declaration that is no element has an open proof (proof_problems); and
     `canon.check_applied` reports nothing, which includes that no two names differ only in case.
     With `records` (by name path) the records are due: every element has one, every record
     has an element, and what a record claims to prove or refute Lean confirmed. Without, the same
@@ -468,15 +524,7 @@ def index_problems(index, root, statement_hash, allowed, records=None):
         problems.append(f'the root {root} is not a theorem of the library')
     elif entry['statement_hash'] != statement_hash:
         problems.append(f'the statement of the root {root} is not the statement the instance fixed')
-    for name, item in sorted(entries.items()):
-        if item['kind'] == 'theorem':
-            foreign = canon.beyond_allowed(item, allowed)
-            if foreign:
-                problems.append(f'{name} is not proved from the allowed axioms: ' + ', '.join(foreign))
-    # A declaration that is no element, such as a private lemma, stays in its file through every step. Where no
-    # element uses it, no element's list of axioms shows that its proof is open, so the index is asked for it.
-    opened = {item['user'] for item in index['hidden'].values() if item['sorry']}
-    problems += [f'{name}, a declaration that is no element, has an open proof (`sorry`)' for name in sorted(opened)]
+    problems += proof_problems(index, allowed)
     if records is None:
         given = {name_path(name): {'meta': {}, 'sections': {}} for name in entries}
     else:
@@ -524,7 +572,7 @@ def record_todo(index, base, records_root):
     extracted, as after a rename of the declaration it names: the check requires every such claim to
     be confirmed, and only a session changes a record."""
     records_root = Path(records_root)
-    confirmed = index.get('pairs', {})
+    confirmed = index['pairs']
 
     def unconfirmed(name, text):
         try:
@@ -781,13 +829,15 @@ def part_output(output, base_lean, owns, definitions, may_add=lambda module: Tru
 
 # ----------------------------------------------------------------------------- what a session is given, as text
 
-def rests_from(index, name):
-    """Every element reached from one through `uses` and `statement_uses`, itself included."""
+def rests_from(index, name, without=()):
+    """Every element reached from one through `uses` and `statement_uses`, itself included.
+
+    An element of `without` is not reached, and nothing is reached through it."""
     entries = index['entries']
     reached, pending = set(), [name]
     while pending:
         current = pending.pop()
-        if current in reached or current not in entries:
+        if current in reached or current not in entries or current in without:
             continue
         reached.add(current)
         pending += entries[current]['uses'] + entries[current]['statement_uses']
@@ -831,14 +881,17 @@ def selection_digest(model, index):
 
 
 def rests_on_text(index, kept):
-    """`rests-on.md`: for each element of `kept`, what its statement names and what its proof names."""
+    """`rests-on.md`: for each element of `kept`, what its statement names and what its proof names, of `kept`.
+
+    The index can list under an element one that the take did not keep (take). The library has no declaration
+    of that name, so it is not named here."""
     lines = ['# What rests on what', '']
+    named = lambda names: ', '.join(f'`{used}`' for used in names if used in kept) or 'nothing'
     for name, entry in sorted(index['entries'].items()):
         if name not in kept:
             continue
         lines.append(f"- `{name}` ({entry['kind']}, `{entry['module']}`): statement names "
-                     + (', '.join(f'`{used}`' for used in entry['statement_uses']) or 'nothing') + '; proof names '
-                     + (', '.join(f'`{used}`' for used in entry['uses']) or 'nothing'))
+                     + named(entry['statement_uses']) + '; proof names ' + named(entry['uses']))
     return '\n'.join(lines) + '\n'
 
 
@@ -1098,14 +1151,14 @@ def formalization(title, decision, bibliography, config, licence, models, librar
     authors = [{'name': author['name'], **{key: author[key] for key in ('github', 'orcid') if author.get(key)}}
                if author.get('github') or author.get('orcid') else author['name'] for author in config['authors']]
     sources = []
-    if registry.get('origin') == 'original':
+    if registry['origin'] == 'original':
         sources.append({'title': decision['sentence'], 'type': 'original-proof', 'relationship': 'other',
-                        **({'note': registry['novelty']} if registry.get('novelty') else {})})
+                        'note': registry['novelty']})
     entered = bibliography_keys(bibliography)
-    sources += [source_entry(bibliography, source['key'], source['relationship'], source.get('note', ''))
-                for source in registry.get('sources', []) if source['key'] in entered]
+    sources += [source_entry(bibliography, source['key'], source['relationship'], source['note'])
+                for source in registry['sources'] if source['key'] in entered]
     key = ((root_record or {}).get('meta') or {}).get('source')
-    if registry.get('origin') != 'original' and key and key not in [s['key'] for s in registry.get('sources', [])]:
+    if registry['origin'] != 'original' and key and key not in [s['key'] for s in registry['sources']]:
         sources.append(source_entry(bibliography, key, 'independently-proves',
                                     'The record of ' + (f'`{compared[0]}`, `records/{name_path(compared[0])}.md`,'
                                                         if compared else 'the proposition')
@@ -1134,12 +1187,12 @@ def formalization(title, decision, bibliography, config, licence, models, librar
                     'responsible_maintainers': names},
         'classification': {'arxiv': list(registry['arxiv']), 'msc2020': list(registry['msc2020'])},
         'sources': sources,
-        'related_formalizations': [dict(item) for item in registry.get('related_formalizations', [])],
+        'related_formalizations': [dict(item) for item in registry['related_formalizations']],
         'status': {'scope': sections.get('Statement', ''), 'sorry_count': 0, 'sorry_in_definitions': 0,
                    'axioms': list(axioms)},
         'automation': {'methods': [{'method': 'autonomous', 'models': list(models), 'framework': 'do-math',
                                     'tool_setup': release_of(toolchain)}]},
-        'fidelity': {'divergences': registry.get('divergences', '')},
+        'fidelity': {'divergences': registry['divergences']},
         'review': status,
         'alignment': {'namespace': library,
                       'statements': [{'source': (stated or {}).get(name) or decision['sentence'], 'lean': name,
@@ -1542,7 +1595,7 @@ def ledger(members):
     """`ledger.json`: the research's reviewed record in time order, each line with the member it comes from.
 
     `members` are the archive's files under `knowledge/`, `canon/approaches/`, `canon/questions/` and
-    `canon/history/`. Of the last, the lines are the approaches of statements whose proof was accepted
+    `canon/history/`. Of the last, the lines are the approaches of statements that were settled
     later: the research moves those to `canon/history/<statement>/<number>-approaches/`.
     First the published events by their sequence numbers, each with the change's own title and
     description, the elements it added or replaced, review's reason and its judgment of what the
@@ -1730,7 +1783,7 @@ def package_facts(package, name, library, root, main, index, freeze, archive, ti
     top = package / 'lean' / (library + '.lean')
     modules += [top] if top.is_file() else []
     entries = index['entries']
-    statements = correspondence.get('statements', [])
+    statements = correspondence['statements']
     return {'name': name, 'title': plain(title), 'library': library, 'root': root, 'main': main,
             'toolchain': toolchain, 'requires': requires, 'pinned_commit': commit,
             'modules': len(modules), 'lines': sum(read_text(path).count('\n') for path in modules),
@@ -1740,14 +1793,14 @@ def package_facts(package, name, library, root, main, index, freeze, archive, ti
             'sources': len(bibliography_keys(read_text(package / 'records' / 'bibliography.bib'))),
             'registry_sources': registry_sources(package / 'lean' / 'formalization.yaml'),
             'compared': ', '.join(freeze['compared']),
-            'axioms_root': ', '.join(freeze['axioms'].get(root, [])) or 'none',
-            'axioms_main': ', '.join(freeze['axioms'].get(main, [])) or 'none',
+            'axioms_root': ', '.join(freeze['axioms'][root]) or 'none',
+            'axioms_main': ', '.join(freeze['axioms'][main]) or 'none',
             'timeline_entries': len(timeline_entries),
             'publications': sum(entry['kind'] in PUBLICATION for entry in timeline_entries),
             'archive': archive['archive'], 'archive_files': archive['files'], 'archive_bytes': archive['archive_bytes'],
             'archive_sha256': archive['sha256'],
             'statements': len(statements), 'cited_proved': len(cited),
-            'statements_differing': sum((row.get('comparison') or {}).get('verdict') == 'differs' for row in statements),
+            'statements_differing': sum(row['comparison']['verdict'] == 'differs' for row in statements),
             'models': ', '.join(models), 'sessions': sessions}
 
 
@@ -1841,7 +1894,7 @@ def readme_text(facts, root_words, root_statement, main_statement, outline, obta
               f"- The paper states {counted(facts['statements'], 'numbered statement')}. An AI session compared each "
               'with the declaration it states, and `paper/correspondence.json` has its verdict for each.'
               + (f" For {facts['statements_differing']} of them the verdict is `differs`: what the paper states is "
-                 'still not what the declaration states.' if facts.get('statements_differing') else ''),
+                 'still not what the declaration states.' if facts['statements_differing'] else ''),
               "- The library is not the library of the research as the research's own reviews judged it. AI sessions cut "
               'that library down to the proof presented here and, where it served the presentation, simplified proofs, '
               'derived the proposition from the main theorem, or added declarations that the paper states. Lean compiled '

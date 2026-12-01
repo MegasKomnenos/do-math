@@ -88,7 +88,8 @@ class PipelineTests(InstanceCase):
         canon = Canon(self.instance)
         self.assertIn('## Review', (canon.questions / 'q0.md').read_text(encoding='utf-8'))
         # The first proof was informal and named what it rests on; the formal one replaced it in place, and
-        # what it replaced is in the history. The approach recorded before acceptance went there as well.
+        # what it replaced is in the history. The approach that came with the first proof went there as well,
+        # because that proof settled the root.
         source = (canon.lean / 'Small/Root.lean').read_text(encoding='utf-8')
         self.assertIn('public import Small.Step', source)
         self.assertNotIn('sorry', source)

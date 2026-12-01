@@ -11,15 +11,16 @@ import time
 import traceback
 import uuid
 
-from canon import (EXTRACT_MODULE, EXTRACTION, Canon, CanonError, apply_lean, apply_rearrangement, apply_written,
-                   beneath_sections, build_outcome, candidate_records, check_applied, check_definition_modules,
-                   check_written_bases, copy_tree, declaration_text, definition_modules, drop_modules,
-                   empty_index, history_entry, library_modules, load_change, module_file, name_path, parse_record,
-                   read_approaches,
-                   read_record, record_file, remove_derived, required_pairs, retire_approaches, sha256_text, start_build,
+from canon import (BUILD_AGAIN, EXTRACT_MODULE, EXTRACTION, Canon, CanonError, apply_lean, apply_rearrangement,
+                   apply_written, beneath_sections, build_outcome, candidate_records, check_applied,
+                   check_definition_modules, check_text_bases, check_written_bases, copy_tree, declaration_text,
+                   definition_modules, drop_modules, empty_index, ended_early, history_entry, library_modules,
+                   load_change, module_file, name_path, parse_record, path_name, read_approaches,
+                   read_record, record_file, remove_derived, required_pairs, restore_approaches, retire_approaches,
+                   sha256_text, start_build,
                    statement_differences, sync_tree, update_index, wait_build, with_importers)
 from check import (CANDIDATE_CHANGED, IDENTIFIER, PREPARED, check_session, regular_tree, retirement_check, stays_settled,
-                   taken_question_ids, tree_hashes, unaccepted)
+                   taken_question_ids, tree_hashes, unaccepted, unsettled_after)
 import cleanup
 from cli_adapter import provider_for_model
 from launch import open_messages, receives_messages, send_message, worker_command
@@ -749,7 +750,7 @@ class Runner:
                 self.keep_reports('excluded', sid, job, assessment)
                 s.update(status='integrated', rejected=True)
                 self.close(job, 'done')
-                self.state['pipelines'][job['pipeline']].update(stage='done', rejection_session=sid)
+                self.state['pipelines'][job['pipeline']]['stage'] = 'done'
                 self.archive_due = True
                 self.save()
                 return
@@ -1112,7 +1113,9 @@ class Runner:
         """Apply a candidate to a copy of the canon, build it through the broker and check what it changed.
 
         Returns True when the publication is ready to be committed and False while it waits for the
-        build or after it failed. Each stage is saved, so a restarted runner continues the same build."""
+        build or after it failed. Each stage is saved, so a restarted runner continues the same build. A
+        build in which a compile did not run to its end is made again from the candidate, BUILD_AGAIN times
+        at the most, before its failure is charged to the candidate (canon.ended_early)."""
         event = publication['event']
         organizer = event['kind'] == 'organization'
         candidate = self.publication_candidate(publication)
@@ -1136,6 +1139,17 @@ class Runner:
         index = canon.load_index()
         if publication['stage'] == 'apply':
             job = self.state['jobs'][publication['job']]
+            if not organizer:
+                # What Python left beside a script of the candidate is no change to the candidate (canon.DERIVED).
+                # The check of the review's output removed what the review's own runs had left
+                # (check.check_session). The candidate has waited for its turn since then, and a session that
+                # checks unpublished work can have run one of its scripts where it stands. So it is removed here
+                # as well, apart from the files of that kind that the candidate was frozen with, and every file
+                # that is then there is compared. What cannot be removed is left to that comparison.
+                try:
+                    remove_derived(candidate, job['task']['candidate_hashes'])
+                except OSError:
+                    pass
             if not organizer and tree_hashes(candidate) != job['task']['candidate_hashes']:
                 self.state['publication'] = None
                 session = self.state['sessions'][publication['session']]
@@ -1155,6 +1169,12 @@ class Runner:
                 change, records = self.effective_change(publication)
                 receipt = read_json(candidate / PREPARED)
                 check_written_bases(canon, change, receipt['written_bases'])
+                # The written texts are tied to what they were written against as the proofs are. A candidate
+                # that was prepared before the receipt named these texts was frozen without the key, and it is
+                # applied as such a candidate was until then.
+                if 'text_bases' in receipt:
+                    check_text_bases(canon, change, records, receipt['text_bases'],
+                                     lambda qid: canonical_question(self.model, qid))
                 changed = apply_lean(stage / 'lean', candidate, change, index, receipt.get('bases'),
                                      self.model['library'])
                 if not organizer:
@@ -1177,13 +1197,26 @@ class Runner:
                                 'is settled since this candidate was reviewed, and its review did not both confirm '
                                 f"and accept {', '.join(withheld)}; a new proof takes the place of that proof only "
                                 'under those verdicts, so that the statement stays settled')
+                    # The new proofs taken together, under the verdicts of the review (check.unsettled_after). A
+                    # publication made meanwhile can have given a statement that the new proofs name a proof
+                    # which rests on a statement whose proof this candidate replaces.
+                    lost = unsettled_after(self.model, receipt, records, replaced, rows)
+                    if lost:
+                        raise ValueError(
+                            f"{', '.join(lost)} would no longer be settled with the new proofs of this candidate in "
+                            'place, on the research as it now is and under the verdicts of its review: no proof of '
+                            'the statement would be accepted and rest on settled statements alone, as where the '
+                            'new proofs rest on the statements of one another. A proof of a settled statement is '
+                            'replaced only so that the statement stays settled')
                 removed = []
                 if organizer:
                     # What the organizer's output was checked for (check.organization_check), asked again of the
                     # research as it now is. While the output waited for its turn here, a publication can have
                     # given the statement's own declaration a proof that stands higher than the alternative's,
-                    # or have withdrawn the confirmation of the alternative's; the retirement would then put
-                    # the lower proof in the place of the higher one.
+                    # have withdrawn the confirmation of the alternative's, or have left the statement settled
+                    # through its own proof alone; the retirement would then put the lower proof in the place
+                    # of the higher one, or a proof that is not settled in the place of the one that settles
+                    # the statement.
                     for item in change['retire']:
                         retirement_check(self.model, item)
                     written, removed = apply_rearrangement(
@@ -1222,8 +1255,26 @@ class Runner:
             if outcome is None:
                 return False
             if not outcome['ok']:
+                again = publication.get('built_again', 0)
+                if ended_early(outcome['errors']) and again < BUILD_AGAIN:
+                    # A compile that did not run to its end says nothing about the candidate: the system ended
+                    # Lean, the machine went down under it, or the broker closed the module without a compile
+                    # (canon.ended_early). The review that accepted the candidate stands. The candidate is staged
+                    # and built again, as after a change of the extraction above, and the modules that had
+                    # compiled come from the broker's cache. What the last of these builds gives is charged to
+                    # the candidate like any other failure, because a source can end its own compile each time
+                    # as well. `built_again` counts these builds in the saved publication, so that a runner
+                    # which starts in between goes on counting; a publication saved without the key has not
+                    # been built again.
+                    publication.update(stage='apply', built_again=again + 1)
+                    self.save()
+                    return False
+                # The exit code stands in the reason: it alone tells a compile that the system ended from one
+                # that Lean rejected (reference/lean.md), and the next peer or organizer reads the reason.
                 return self.publication_failed(publication, '; '.join(
-                    f"{e['module'] or 'build'}: {e['status']} {e.get('reason') or ''}\n{e['output']}"
+                    f"{e['module'] or 'build'}: {e['status']}"
+                    + (f" (exit code {e['exit_code']})" if e.get('exit_code') is not None else '')
+                    + f" {e.get('reason') or ''}\n{e['output']}"
                     for e in outcome['errors']))
             write_json(stage / 'index.json', update_index(
                 drop_modules(index, publication['removed']), outcome['rows'], outcome['pairs'],
@@ -1482,20 +1533,38 @@ class Runner:
         # entries that are gone, and the repeat moves nothing, so the summary is written again as well when
         # it still lists entries on such a statement.
         stale = set()
+        elements, settled = self.model['elements'], settled_statements(self.model)
         # The folders under canon/approaches that hold an entry, found in one walk of that tree. Only such a
         # folder has entries to move (retire_approaches), and there are few of them, while this loop passes
         # every settled statement of the canon at every publication.
         held = {path.parent for path in canon.approaches.rglob('*.md')}
-        for target in settled_statements(self.model):
+        for target in settled:
             if ((canon.approaches / name_path(target) in held
                  and retire_approaches(canon, target, event['sequence']))
-                    or self.model['elements'][target]['approaches']):
+                    or elements[target]['approaches']):
+                stale.add(target)
+        # The other way: a statement that is no longer settled is open again, as when a review's finding has
+        # withdrawn the confirmation of the proof that settled it, and a session that takes it up has to find
+        # what was tried on it. The entries that were set aside for it come back from its history to
+        # canon/approaches, where a search and the view of the statement read them (restore_approaches). The
+        # statements asked are those whose history holds such entries, found in one walk of that tree, and
+        # those whose folder under canon/approaches holds entries. Of the second kind is a statement whose
+        # entries came back before a runner ended: that runner left the summary without them, the repeat
+        # moves nothing, and the summary is written again where the model lists no entry and the folder
+        # holds one.
+        asked = ({path_name(folder.parent.relative_to(canon.history).as_posix())
+                  for folder in canon.history.rglob('[0-9]*-approaches')}
+                 | {path_name(folder.relative_to(canon.approaches).as_posix()) for folder in held})
+        for target in asked - settled:
+            if target in elements and (restore_approaches(canon, target) or (
+                    not elements[target]['approaches'] and read_approaches(canon, target))):
                 stale.add(target)
         if stale:
             # Since the summary in place was gathered, only the entries of these statements have left their
-            # folders: a publication is all that writes a record or an entry, and none has written one since.
-            # So each of them is given the entries its folder holds now, as record_summary gives them, and no
-            # record is read again. An instance without the file has its summary gathered whole.
+            # folders or come back to them: a publication is all that writes a record or an entry, and none
+            # has written one since. So each of them is given the entries its folder holds now, as
+            # record_summary gives them, and no record is read again. An instance without the file has its
+            # summary gathered whole.
             summary_file = canon.root / 'records.json'
             if summary_file.exists():
                 summary = read_json(summary_file)
@@ -1710,14 +1779,21 @@ class Runner:
                 self.enqueue('review', {'kind': 'comprehensive', 'concerns': concerns, 'conflicts': conflicts,
                                         'purpose': 'Trace the questioned proofs to their evidence and through the elements that actually use them; report precise findings.'})
         # One formalizer at a time holds a statement whole, whichever of its proofs it was given, so a formalizer
-        # still at work keeps the statement when the proof to formalize becomes another declaration of it.
-        statement = lambda name: model['elements'].get(name, {}).get('statement_of') or name
+        # still at work keeps the statement when the proof to formalize becomes another declaration of it. It keeps
+        # the statement as well when an organizer retires the declaration it was given: that name is then no element,
+        # and its proof stands under the declaration it was retired into (knowledge.organization_event).
+        moved = {alternative: into for into, alternatives in model['retired'].items() for alternative in alternatives}
+        present = lambda name: name if name in model['elements'] else moved.get(name, name)
+        statement = lambda name: model['elements'].get(present(name), {}).get('statement_of') or name
         active = {statement(p['element']) for p in self.state['pipelines'].values()
                   if p['role'] == 'formalizer' and p['stage'] != 'done'}
         for name in formalizable(model):
             if statement(name) not in active:
+                # The changes of the formalizers that were given this proof, also under the name of a declaration
+                # that an organizer has since retired into this one (knowledge.organization_event).
+                given = {name, *model['retired'].get(name, [])}
                 previous = [p['record'] for p in self.state['pipelines'].values()
-                            if p['role'] == 'formalizer' and p['record'] and p['element'] == name]
+                            if p['role'] == 'formalizer' and p['record'] and p['element'] in given]
                 self.producer('formalizer', {'element': name, 'previous_changes': previous})
         # The model keeps the organized changes as a list. They are looked up in a set here, because this
         # runs on every pass and asks it of every published change.
@@ -1744,8 +1820,16 @@ class Runner:
                 session['availability_report'] = {'status': 'invalid', 'error': str(exc)}
         if observed is not None:
             current = self.current_availability()
+            # The report judges the view that its snapshot names, and the session is collected later. The
+            # report is stale where something has happened in between that ends the wait such a report asks
+            # for: the operator asked for a reconsideration (ingest_inputs), work opened, or an attempt that
+            # held no section registered its first one and so found work where the report found none
+            # (attempt_dispatch_ready). The last is asked here against the snapshot: once the report is
+            # accepted, the wait is ended against the view of the pass before, which begins as `current`
+            # and already holds that section.
             if (observed['epoch'] != current['epoch']
-                    or opening_since(observed, current)):
+                    or opening_since(observed, current)
+                    or self.attempt_registered_since(observed, current)):
                 session['availability_report'] = {'status': 'stale'}
             else:
                 self.state['attempt_dispatch_gate'] = {
@@ -1777,6 +1861,37 @@ class Runner:
         self.archive_due = True
         self.save()
 
+    def attempt_registered_since(self, baseline, current):
+        """Whether an attempt that held no section has registered its first one on the work that remains since
+        `baseline` was taken.
+
+        A report of full occupancy is one attempt's judgment that nothing remains to be taken on. An attempt
+        that held no section when the reporting attempt looked, and that registers one afterwards, found work
+        where the report found none. Where it registers before the report is collected, the report is stale:
+        `baseline` is then the view that the report names (finish_no_research). Where it registers after the
+        report was accepted, the suppression ends as it does when the attempt of a reassessment registers:
+        `baseline` is then the view of the pass before (attempt_dispatch_ready), and since no new attempt is
+        launched while attempts are suppressed (dispatch), the task of that attempt was begun before the
+        report. The ID of a section is the name of its session and the number of the section in the
+        declaration of that session (coordination.section), and a session that continues a task is given the
+        declaration of the session before it, where that session had one (dispatch). So the ID of a section
+        that the producer of an attempt pipeline registers ends in -1 where no session of the task has
+        registered a section before: the session that was launched to look for work, or a session that
+        continues a task on which the sessions before it worked without a section. A section that is new
+        against `baseline`, on an element that view already had, was registered since that view was taken; an
+        element that is new there is the opening that opening_since reports.
+
+        A section that a pipeline adds to those it holds and a peer's section neither make a report stale nor
+        end the suppression: they extend work that was under way when the report was made, and do not show
+        that an attempt looking for work finds some. That holds as well where a session that continues the
+        task adds the section: it carries the sections of the sessions before it, and the ID of the one it
+        adds ends in a higher number."""
+        registered = {entry for name, sections in current['elements'].items()
+                      for entry in set(sections) - set(baseline['elements'].get(name, sections))}
+        return any(pipeline['role'] == 'attempt' and pipeline['producer']
+                   and pipeline['producer'] + '-1' in registered
+                   for pipeline in self.state['pipelines'].values())
+
     def attempt_dispatch_ready(self):
         gate = self.state['attempt_dispatch_gate']
         if gate is None:
@@ -1784,11 +1899,18 @@ class Runner:
         before = json.dumps(gate, sort_keys=True)
         current = self.current_availability()
         if gate['mode'] == 'suppressed':
+            if self.attempt_registered_since(gate['baseline'], current):
+                # The state in which a reassessment leaves the gate once its attempt has registered, below.
+                self.state['attempt_dispatch_gate'] = None
+                self.save()
+                return True
             reason = opening_since(gate['baseline'], current)
             if reason:
                 gate.update(mode='reassess', reason=reason, probe_session=None)
-        # Track settled elements leaving the work that remains, so a later reopening is a new opportunity.
-        # Additions and publication revisions alone do not release suppression.
+        # The baseline follows the view from pass to pass. A settled element that leaves the work that remains
+        # is then new when it is reopened, which is a new opportunity, and a section is new against the view of
+        # the pass before (attempt_registered_since). Publication revisions alone, and sections other than the
+        # first of an attempt that held none, do not release suppression.
         gate['baseline'] = current
         sid = gate['probe_session']
         if gate['mode'] == 'reassess' and sid:
@@ -1833,6 +1955,29 @@ class Runner:
                        and other['task'].get('kind') == job['task'].get('kind')
                        for other in self.state['jobs'].values())
         return False
+
+    def delayed(self, jobs=None):
+        """The number of waiting jobs that keep a slot while they wait: those that wait out the delay of a
+        failure and nothing else. They are counted among `jobs`, or among all the jobs where none are given.
+
+        A session that is cut off, or whose output fails its check, leaves its job waiting until `not_before`
+        (retry). Until then the slot of that session stays the job's against the work that would be offered a
+        slot after it: the job is counted with the active sessions where the runner asks whether a slot is
+        free for a waiting job that comes after it in the order of dispatch_pending, which gives the jobs up
+        to that one as `jobs`, and for a new attempt or exploration, which comes after every waiting job
+        (schedule). Were the job passed by, the slot would go to that work in the same pass, and the job, its
+        delay over, would wait for a running session to end. A job that comes before it in that order is not
+        held back: it would be offered the slot first when the delay is over as well, so holding it back
+        would leave the slot empty through the delay and give the waiting job nothing. A job is counted only
+        while a model of its role's list can be launched for it and no other of its kind is running
+        (selection, waits_for_its_kind): a block can last until a provider's reset and the other job as long
+        as its session, far beyond a delay, so such a job leaves its slot to other work. What holds back or
+        cancels a new attempt, exploration or formalizer is asked of a counted job once its time has come
+        (dispatch_pending), so the count keeps a slot for such a job no longer than its delay."""
+        now = time.time()
+        return sum(1 for job in (self.state['jobs'].values() if jobs is None else jobs)
+                   if job['status'] == 'pending' and job['not_before'] > now
+                   and not self.waits_for_its_kind(job) and self.selection(job['role'], job) is not None)
 
     def question_view(self, launching=False):
         """Free, occupied and choosing questions as the runner counts them.
@@ -1891,13 +2036,18 @@ class Runner:
         order in which they were created. A task keeps `continues` once a session has taken it on, so its
         job stands in the same place when that session fails and the job waits again (retry).
 
-        The order says who is offered a slot first and reserves nothing. A job that cannot launch now, for
-        want of a model, before its `not_before` or behind another of its kind, is passed by, and the slot
-        goes to the next job that can."""
+        The order says who is offered a slot first. A job that cannot launch now for want of a model or
+        behind another of its kind reserves nothing: it is passed by, and the slot goes to the next job that
+        can. A job that only waits out the delay of a failure keeps a slot until its `not_before` from the
+        jobs after it in this order: for each of them it is counted with the active sessions (delayed), so
+        none of them is launched into that slot. A job before it is not held back, since it would be offered
+        the slot first when the delay is over as well."""
         changed = False
-        for job in sorted(self.state['jobs'].values(),
-                          key=lambda j: (not j['task'].get('continues'), PRIORITY[j['role']])):
-            if job['status'] != 'pending' or len(self.active()) >= self.settings['max_sessions']:
+        ordered = sorted(self.state['jobs'].values(),
+                         key=lambda j: (not j['task'].get('continues'), PRIORITY[j['role']]))
+        for place, job in enumerate(ordered):
+            if (job['status'] != 'pending'
+                    or len(self.active()) + self.delayed(ordered[:place + 1]) >= self.settings['max_sessions']):
                 continue
             # A job whose last session handed its task over continues work that is under way (hand_over).
             # What cancels or holds back a new attempt, exploration or formalizer does not apply to it.
@@ -1939,7 +2089,7 @@ class Runner:
         self.dispatch_pending()
         if self.state['complete']:
             return
-        while len(self.active()) < self.settings['max_sessions']:
+        while len(self.active()) + self.delayed() < self.settings['max_sessions']:
             available = self.available_elements()
             self.attempt_dispatch_ready()
             suppressed = (self.state['attempt_dispatch_gate'] or {}).get('mode') == 'suppressed'
@@ -1961,8 +2111,9 @@ class Runner:
                 continue
             # dispatch_pending() above has already filled free capacity in its order, so a slot that opened
             # went to a task that was handed over, or to waiting review or peer work, before any new attempt.
-            # Work still pending waits for its retry time, a model or another of its kind, not for capacity,
-            # and holds no attempt back.
+            # Work still pending that waits for a model or for another of its kind does not wait for capacity
+            # and holds no attempt back. A job that waits out its retry delay keeps its slot, which the
+            # condition of this loop counts as in use (delayed).
             if (not available or not self.launch_due()
                     or not self.attempt_dispatch_ready() or not self.selection('attempt')):
                 break
@@ -2066,7 +2217,14 @@ class Runner:
                                                 **popen_options(detached=True))
 
     def reload_settings(self):
-        """Apply settings.json when it changes; keep the last valid settings if an edit is rejected."""
+        """Apply settings.json when it changes; keep the last valid settings if an edit is rejected.
+
+        Which statements are formal is computed when the research is read, from `lean.allowed_axioms` as the
+        file holds it then (knowledge.settle), and the runner holds one model from one publication to the
+        next. So where an accepted edit has changed that list, the research is read again here. Otherwise the
+        runner would go on deciding by the earlier list whether the root is solved and which proofs go to a
+        formalizer (tick, populate, dispatch_pending) until something is published, while `status` and every
+        command of a session read the research under the new list."""
         try:
             stamp = file_stamp(self.instance / 'settings.json')
             if stamp == self.settings_stamp and not self.state.get('settings_error'):
@@ -2083,6 +2241,13 @@ class Runner:
         if self.state.get('settings_error'):
             self.state['settings_error'] = None
             self.save()
+        if self.settings['lean']['allowed_axioms'] != self.model['allowed_axioms']:
+            # The model from before is let go first, as where the runner reads the research again (run). The
+            # views that hold the research alone are written again from the new model at the next refresh.
+            self.model = None
+            self.stamp_research()
+            self.model = replay(self.instance)
+            self.last_board = None
 
     def tick(self):
         self.collect()

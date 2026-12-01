@@ -57,7 +57,8 @@ LINES = {'direct': ('', 1.7), 'contracted': ('10 6', 1.7), 'mention': ('1.7 6', 
          'refutation': ('14 6', 3.6)}
 LEGEND = {'direct': 'named in the proof, or in the body of a definition',
           'contracted': 'through folded steps (named or counted on the line)',
-          'mention': 'mentioned in the statement', 'alternative': 'a proof drawn as its own card, to its statement',
+          'mention': 'mentioned in the statement, or in the type of a definition',
+          'alternative': 'a proof drawn as its own card, to its statement',
           'refutation': 'refutes the root: its statement is the negation of the root'}
 # The page shows the drawing without the words on its lines, so its legend says where the steps are named instead.
 PAGE_LEGEND = {'contracted': 'through folded steps (the panel names them for a selected unit)'}
@@ -906,7 +907,11 @@ def state_words(data):
 def svg_of(data, cards, geometry, bare=()):
     units = {unit['id']: unit for unit in data['units']}
     counts = data['counts']
-    library = f" · library {data['library']}, revision {data.get('revision')}" if data.get('library') else ''
+    # The number is that of the latest publication (`sequence`), which the frontier, `index` and `log` print as the
+    # revision. The `revision` of the data is that of the structural index, which a publication that changes no Lean
+    # source leaves as it was, as a comprehensive review does, although such a publication can change the standings
+    # on the cards.
+    library = f" · library {data['library']}, revision {data.get('sequence')}" if data.get('library') else ''
     subtitle = (f"{data.get('root_label') or ''} · {state_words(data)} · {number(counts['units'], 'unit')} in "
                 f"{number(counts['groups'], 'group')}, {number(counts['edges'], 'line')}, "
                 f"{number(len(data.get('folded') or {}), 'step')} folded into the lines · {scope_words(data)}{library}")

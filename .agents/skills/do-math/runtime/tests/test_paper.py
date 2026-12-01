@@ -31,7 +31,8 @@ import paper
 from cli_adapter import Command, provider_for_model
 from knowledge import replay, rests_on
 from runtime_support import read_json, write_json
-from support import InstanceCase, RefutedRootCase, kept_copy, module_text, record_text, theorem
+from support import (HELD_REASON, InstanceCase, RefutedRootCase, comprehensive, finding, kept_copy, module_text,
+                     record_text, theorem)
 
 TEX = [sys.executable, '-B', str(STAND_IN), 'tex']
 
@@ -577,7 +578,7 @@ class MaterialsTests(PaperCase):
         self.assertTrue({'Small.unused', 'Small.Alt'} <= set(materials['identifiers']))
         text = paper.render_materials(materials)
         self.assertIn('### Review of the change that supplied this account\n\n' + review, text)
-        self.assertIn('At this revision this proof is accepted, settled, and formal.', text)
+        self.assertIn('At this revision this proof has the standing "accepted", and it is settled and formal.', text)
         self.assertLess(text.index('`Small.sq_step`'), text.index('### 7. `Small.root`'))
         self.assertIn('@book{euclid', text)
         self.assertNotIn('Small.unused', text)
@@ -595,6 +596,37 @@ class MaterialsTests(PaperCase):
         self.assertIn('k(k + 1)', other['proof'])
         self.assertIn('Small.alt_helper', by_name)
         self.assertIn('another proof of the statement `Small.sq_step`', paper.render_materials(materials))
+
+    def test_the_file_of_a_declaration_whose_own_proof_review_holds_back_gives_the_reason_and_the_other_proof(self):
+        # The proof of the root names `Small.sq_step`, and `Small.sq_step_alt` is another proof of that statement. A
+        # review holds the first proof back. The statement stays settled through the second, so the root is still
+        # settled by a formal proof, and the materials still have the declaration that the proof of the root names,
+        # whose record holds the proof that review did not accept.
+        same = 'which is the same for all: everything here is settled by a formal proof.'
+        self.assertIn(same, paper.render_digest(self.settled_materials()))
+        self.event('vheld', 'review', comprehensive([finding(HELD_REASON, validates=['Small.sq_step'], accepted=False)]))
+        model = replay(self.instance)
+        self.assertEqual(model['root_state'], 'formal_proved')
+        materials = paper.extract(self.instance, model)
+        by_name = {element['name']: element for element in materials['elements']}
+        lemma = by_name['Small.sq_step']
+        self.assertEqual((lemma['standing'], lemma['settled'], lemma['review_reason'], lemma['settled_through']),
+                         ('held', False, HELD_REASON, ['Small.sq_step_alt']))
+        # The other proof is no element, and an element whose own proof is settled carries neither key.
+        self.assertNotIn('Small.sq_step_alt', by_name)
+        self.assertFalse({'review_reason', 'settled_through'} & set(by_name['Small.root']))
+        # The digest leaves the standing out where it is the same for all, and names the element where it is not.
+        digest = paper.render_digest(materials)
+        self.assertNotIn(same, digest)
+        self.assertIn('which the file of each element gives: every proof here is settled and formal except that of '
+                      '`Small.sq_step`.', digest)
+        # The file says how the proof stands, and then gives review's reason and the proof that settles the statement.
+        self.assertIn('At this revision this proof has the standing "correct, held back", and it is unsettled and formal.\n'
+                      "Review's reason for not accepting this proof: " + HELD_REASON + '\n'
+                      'The statement is settled all the same, through another proof of it, `Small.sq_step_alt`, which '
+                      'is among these elements only where a proof names it too.\n'
+                      'Its statement mentions (nothing). Its proof names `Small.expand`.',
+                      paper.record_files(materials)['elements/Small.sq_step.md'])
 
     def test_a_definition_is_not_cut_from_a_file_that_is_ahead_of_the_index(self):
         # A run of the command can begin while a runner still publishes, and the runner puts the modules of a
@@ -2430,21 +2462,6 @@ class BriefTests(PaperCase):
         self.assertEqual(paper.element_files(twins), {'A.b': 'elements/A.b.md', 'a.B': 'elements/a.B-2.md',
                                                       'A/b': 'elements/A_b.md', 'A.b-2': 'elements/A.b-2-2.md'})
 
-    def test_the_digest_names_an_element_whose_proof_is_not_settled_by_a_formal_proof(self):
-        # The digest leaves the standing out where it is the same for all. A proof can name a declaration whose own
-        # proof review held back while another declaration settles its statement, and the materials have the
-        # declaration that is named: the digest then names it, and its file gives its standing.
-        same = 'which is the same for all: everything here is settled by a formal proof.'
-        self.assertIn(same, paper.render_digest(self.found))
-        lemma = next(element for element in self.found['elements'] if element['name'] == 'Small.sq_step')
-        lemma.update(standing='held', settled=False)
-        digest = paper.render_digest(self.found)
-        self.assertNotIn(same, digest)
-        self.assertIn('which the file of each element gives: every proof here is settled and formal except that of '
-                      '`Small.sq_step`.', digest)
-        self.assertIn('At this revision this proof is correct, held back, unsettled, and formal.',
-                      paper.record_files(self.found)['elements/Small.sq_step.md'])
-
     def test_a_numbered_statement_without_a_short_name_is_listed_in_a_brief_by_its_whole_description(self):
         # A record describes its element in one or two lines, completely enough that a session recognises it.
         described = ('The square of the successor of a natural number is the square of the number plus the odd number '
@@ -2678,6 +2695,11 @@ class SideBySideTests(PaperCase):
         self.together(('write:tools', 'write:proof'))
         message = self.stop(script, parallel=2)
         self.assertIn('no write session left output the script can use, in 2 attempts: output/tools.tex was not written', message)
+        # The first session of that section left no file, and the session that followed it was told so and given none.
+        told = [c for c in self.calls('write') if c['section'] == 'tools'][1]
+        self.assertIn('It left no file in its `output/`. Do the task again', told['prompt'])
+        self.assertFalse(any(name.startswith('previous-output/') for name in told['given']))
+        self.assertNotIn('previous-output', told['prompt'])
         # The section that was being written beside it came to its end and is kept.
         self.assertEqual(sorted(path.name for path in (self.out / 'parts').iterdir()), ['abstract.tex', 'intro.tex', 'proof.tex'])
         self.assertTrue(next(c for c in self.calls('write') if c['section'] == 'proof')['met'])
@@ -2816,6 +2838,30 @@ class SideBySideTests(PaperCase):
                                         *COVERED, *PLACED], again=again)
         self.assertEqual((state['done'], state['open']), ({}, []))  # no stage after the writing had been reached
         self.assertEqual(len(self.calls('write')), 3)
+
+    def test_a_run_stopped_after_a_repair_of_a_wide_line_still_puts_the_parts_back_when_it_is_continued(self):
+        script = good()
+        wide = PROOF + '\\[ a = b \\] % wide\n'
+        script['write:proof'] = [{'output/proof.tex': wide}]
+        # The repair of the wide line writes a macro that TeX does not know, and the session that is to repair the
+        # typesetting leaves nothing, twice: the run stops with the part as the repair of the wide line left it.
+        script['repair:wide'] = [{'output/proof.tex': PROOF + '\\undefinedmacro\n'}]
+        script['repair:typeset'] = [{}]
+        self.stop(script)
+        self.assertEqual(self.part('proof'), PROOF + '\\undefinedmacro\n')
+        # The continued run repairs the typesetting up to its bound, and the macro stays. The part is then put back
+        # as it was typeset before the repair of the wide line, as in a run that was not stopped, and the run goes
+        # on to its end with that line reported.
+        again = good()
+        again['repair:typeset'] = [{'output/proof.tex': PROOF + f'\\undefinedmacro % attempt {n}\n'} for n in range(9)]
+        self.assertEqual(self.run_paper(again, resume=True), 2)
+        self.assertEqual(len(self.calls('repair')), 3 + paper.REPAIR_ROUNDS)
+        self.assertEqual([e['parts'] for e in self.events('repair undone')], [['proof']])
+        self.assertEqual(self.part('proof'), wide)
+        end = self.events('end')[-1]
+        self.assertEqual((end['status'], [item['check'] for item in end['open']]), ('open_findings', [paper.WIDE]))
+        self.assertTrue((self.out / 'paper.pdf').is_file())
+        self.assertFalse((self.out / 'typeset' / 'parts').exists())
 
     def test_a_manuscript_that_passes_when_the_run_is_continued_carries_no_failure_of_an_earlier_settling(self):
         script = good()
@@ -3471,6 +3517,7 @@ class SessionsTests(PaperCase):
         self.assertTrue({'data/blob.bin', 'note.md'} <= set(calls[0]['given']))
         self.assertIn('output/found.json holds a JSON object', calls[2]['prompt'])
         self.assertIn('previous-output/found.json', calls[2]['given'])
+        self.assertIn('What it left is in `previous-output/`. Do the task again', calls[2]['prompt'])
         self.assertIn('the output does not have the form the prompt describes (KeyError', calls[3]['prompt'])
         # Every session received the servers it was launched with, and the log is beside the sessions.
         self.assertEqual(self.servers, [servers] * 4)
@@ -4303,6 +4350,13 @@ class FromDraftTests(PaperCase):
         self.assertNotIn('further', plain)
         self.assertFalse(any('outside' in element for element in plain['elements']))
         self.assertNotIn(paper.OUTSIDE, paper.render_digest(plain) + paper.render_materials(plain))
+        # A statement among the further declarations is taken only when its own proof is settled and formal. A proof
+        # that Lean has checked and review has held back is formal and not settled, so each of the two is taken away
+        # in turn: the declaration then stays out, and the materials are those without it.
+        for lacking in ('settled', 'formal'):
+            other = copy.deepcopy(model)
+            other['elements']['Small.unused'][lacking] = False
+            self.assertEqual(paper.extract(self.read_from, other, ['Small.unused']), plain, lacking)
         # The further declarations of a paper from a draft are those that closed a gap and that the instance has.
         self.assertEqual(paper.closing(DRAFT, model), ['Small.oddSum_mono', 'Small.oddSum_succ', 'Small.unused'])
         self.assertEqual(paper.closing({**DRAFT, 'gaps': [{**DRAFT['gaps'][0], 'closed_by': 'Small.nothing'}]}, model), [])
@@ -4453,11 +4507,14 @@ class MainResultTests(PaperCase):
         model = replay(self.read_from)
         self.assertEqual([paper.chosen_main(model, name) for name in (None, 'Small.root', 'Small.sq_step')],
                          [None, None, 'Small.sq_step'])
-        informal = copy.deepcopy(model)
+        # A proof that Lean has checked and review has held back is formal and not settled; either lack refuses it.
+        informal, held = copy.deepcopy(model), copy.deepcopy(model)
         informal['elements']['Small.sq_step']['formal'] = False
+        held['elements']['Small.sq_step']['settled'] = False
         for given, name, reason in ((model, 'Small.oddSum', 'it is a definition'),
                                     (model, 'Small.nothing', 'the instance has no declaration of that name'),
-                                    (informal, 'Small.sq_step', 'its proof is not settled and formal')):
+                                    (informal, 'Small.sq_step', 'its proof is not settled and formal'),
+                                    (held, 'Small.sq_step', 'its proof is not settled and formal')):
             with self.assertRaises(paper.Stop) as refused:
                 paper.chosen_main(given, name)
             self.assertIn(reason, str(refused.exception))
@@ -4810,6 +4867,33 @@ class ResolveTests(PaperCase):
             {'check': paper.COMPARISON, 'after_repairs': 0, 'problems': [
                 {'label': 'lem:square', 'difference': late, 'open_because': paper.DIFFERS_LATE}]}]))
 
+    def test_a_part_that_a_repair_changes_after_the_resolving_session_returned_a_plan_alone_is_read_again(self):
+        script = good()
+        script['read'] = [{'output/reading.json': json.dumps({**CLEAN, 'findings': [EXPANSION]})},
+                          {'output/reading.json': json.dumps(CLEAN)}]
+        script['repair:narrow'] = [{'output/response.json': answered(EXPECTED, 'kept')}]
+        # The resolving session returns a plan in which the second lemma is a proposition, and no part.
+        renamed = {**PLAN, 'statements': PLAN['statements'][:2] + [{**PLAN['statements'][2], 'kind': 'proposition'}]}
+        script['resolve'] = [{'output/plan.json': json.dumps(renamed),
+                              'output/response.json': answered('The identity is stated as a proposition.')}]
+        # The machine checks find a lemma where that plan has a proposition, and their repair changes the part.
+        stated = TOOLS.replace('\\begin{lemma}\\label{lem:square}', '\\begin{proposition}\\label{lem:square}') \
+            .replace('(k + 1)^2$.\n\\end{lemma}', '(k + 1)^2$.\n\\end{proposition}')
+        script['repair:machine'] = [{'output/tools.tex': stated}]
+        with patch('paper.READING_ROUNDS', 1):
+            self.assertEqual(self.run_paper(script), 0)
+        # The session changed no part and the repair that followed it changed one, so the manuscript is read again.
+        self.assertEqual(self.kinds(4), [('read', None), ('repair', 'narrow-reading-tools'), ('likeness', None),
+                                         ('likeness', None), *COMPARED, ('resolve', None), ('repair', 'machine-tools'),
+                                         ('read', None), *COVERED, *PLACED])
+        resolved = self.events('resolve')[0]
+        self.assertEqual((resolved['changed'], resolved['removed'], resolved['plan']), ([], [], True))
+        reread = self.calls('read')[-1]
+        self.assertIn('\\begin{proposition}\\label{lem:square}',
+                      (self.folder(reread) / 'paper.tex').read_text(encoding='utf-8'))
+        end = self.events('end')[-1]
+        self.assertEqual((end['status'], end['open'], end['kept']), ('complete', [], []))
+
     def test_a_manuscript_that_fails_as_the_resolving_session_leaves_it_is_put_back_and_the_run_goes_on(self):
         with patch('paper.READING_ROUNDS', 1):
             self.assertEqual(self.run_paper(unsettled()), 0)
@@ -5144,7 +5228,7 @@ class CoverageTests(PaperCase):
         script['write:tools'] = [{'output/tools.tex': off}]
         script['compare:tools'] = [{'output/comparison.json': json.dumps(differs[1:])}]
         script['repair:comparison'] = [{'output/response.json': answered('The statement is that of the record.', 'kept')}]
-        # Three tests start from this run: it is made once.
+        # Four tests start from this run: it is made once.
         self.taken_up('a statement that differs', lambda: self.assertEqual(self.run_paper(script), 2))
         return difference, off
 
@@ -5172,6 +5256,27 @@ class CoverageTests(PaperCase):
                          [('restated', 'lem:square', difference, 'same')])
         self.assertIn('k^2 + 2k', end['closed'][0]['before'])
         self.assertIn('k^2 + (2k + 1)', end['closed'][0]['after'])
+
+    def test_a_restatement_whose_comparison_was_not_made_is_not_said_to_differ(self):
+        self.differing()
+        script = good()
+        script['restate'] = [{'output/tools.tex': TOOLS}]
+        # A safeguard stops the session that compares the restated statement, in each of its attempts. The sign of such
+        # a stop is known for the Claude CLI, so the pass puts its sessions on a Claude model.
+        script['compare:tools'] = [{'@stopped': ''}]
+        write_json(self.scenario / 'script.json', script)
+        with patch('command_sessions.worker_command', autospec=True, side_effect=self.command), \
+                patch('builtins.print') as shown:
+            code = paper.close_open(self.read_from, self.out, TEX, {'model': 'claude/opus', 'effort': 'high'}, parallel=1)
+        self.assertEqual(code, 0)
+        self.assertEqual([(entry['kind'], entry['label'], entry['verdict']) for entry in self.events('end')[-1]['closed']],
+                         [('restated', 'lem:square', 'not compared')])
+        # The command says that the statement was restated and that its comparison was not made. No comparison found
+        # the restated statement to differ, and the command does not say that one did.
+        printed = '\n'.join(' '.join(map(str, call.args)) for call in shown.call_args_list)
+        self.assertIn('(\\label{lem:square}) with the element', printed)
+        self.assertIn('were restated as their elements say them', printed)
+        self.assertNotIn('did not find', printed)
 
     def test_a_restatement_is_recorded_when_the_pass_is_stopped_before_its_comparison(self):
         difference, _ = self.differing()

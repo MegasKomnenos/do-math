@@ -862,6 +862,29 @@ class CoordinationTests(ScenarioCase):
         self.assertIn(f'  Section {sid_a} on Small.root (session sa): The identity for every even n.',
                       (self.instance / 'knowledge/board.md').read_text(encoding='utf-8'))
 
+    def test_updates_gives_the_board_without_the_reasons_of_its_sections_and_a_lease_gives_them(self):
+        runner = self.runner()
+        a, b, c = (self.session(runner, sid) for sid in ('sa', 'sb', 'sc'))
+        first = take(a, 'Small.root', 'The identity for every even n.')['section']
+        reasons = {first['id']: 'Mine concerns odd n only, where the other section does not apply.'}
+        second = take(b, 'Small.root', 'The identity for every odd n.', reasons)['section']
+        # A session that chooses on the element is given each section there with the reasons its session
+        # recorded: these are the sections its own choice has to respect.
+        leased = lease(c, 'Small.root')
+        self.assertTrue(leased['leased'], leased)
+        self.assertEqual([(s['id'], s['reasons']) for s in leased['sections']],
+                         [(first['id'], {}), (second['id'], reasons)])
+        # updates gives the same sections on its board, each without its reasons: sessions ask for that answer
+        # again and again, and nothing reads the reasons from it.
+        sections = [s for row in updates(c)['board'] for s in row['sections']]
+        self.assertEqual([(s['id'], s['element'], s['statement'], s['session']) for s in sections],
+                         [(first['id'], 'Small.root', 'The identity for every even n.', 'sa'),
+                          (second['id'], 'Small.root', 'The identity for every odd n.', 'sb')])
+        self.assertEqual([s['id'] for s in sections if 'reasons' in s], [])
+        # The declaration keeps them, and a lease asked for after that answer still gives them.
+        self.assertEqual(read_json(b / 'declaration.json')['sections'][0]['reasons'], reasons)
+        self.assertEqual([s['reasons'] for s in lease(c, 'Small.root')['sections']], [{}, reasons])
+
     def test_lease_of_an_ended_session_passes_to_the_next_waiter(self):
         runner = self.runner()
         a, b = (self.session(runner, sid) for sid in ('sa', 'sb'))
@@ -2038,7 +2061,7 @@ class RunnerTests(ScenarioCase):
         # a statement from a conjecture is an accepted proof of that statement and is not settled, so the
         # statement stays open and keeps the approaches tried on it; a settled proof under another declaration
         # sets aside the approaches of the statement it proves as well as its own.
-        from runner import settled_statements
+        from knowledge import settled_statements
         elements = {'Small.root': {'settled': False, 'statement_of': 'Small.root'},
                     'Small.root_of_conjecture': {'settled': False, 'statement_of': 'Small.root'},
                     'Small.conjecture': {'settled': False, 'statement_of': 'Small.conjecture'},
@@ -2047,6 +2070,27 @@ class RunnerTests(ScenarioCase):
                     'Small.step_again': {'settled': True, 'statement_of': 'Small.step'},
                     'Small.Object': {'settled': False, 'statement_of': None}}
         self.assertEqual(settled_statements({'elements': elements}), {'Small.lemma', 'Small.step', 'Small.step_again'})
+
+    def test_a_publication_leaves_the_approaches_of_an_open_statement_and_sets_aside_those_of_a_settled_one(self):
+        # The rule above as the runner applies it at the end of a publication (Runner.publish). The root's
+        # proof is accepted and names statements without a proof, so the root is not settled; Small.sumTwo is
+        # settled. One change brings an approach entry on each. The entry on the root stays where a search
+        # and the view of the root read it, and the entry on Small.sumTwo goes to its history.
+        self.split()
+        runner = self.runner()
+        entry = ('---\ntitle: Induction on the number of terms\nsessions: s-early\n---\n'
+                 '## Idea\n\nCompare the sum for n + 1 with the sum for n.\n\n'
+                 '## Where it stops\n\nThe comparison is not carried out.\n')
+        self.publish(self.candidate(approaches={'Small/root/induction.md': entry, 'Small/sumTwo/induction.md': entry}),
+                     engine=runner)
+        canon, elements = Canon(self.instance), runner.model['elements']
+        self.assertEqual((elements['Small.root']['standing'], elements['Small.root']['settled']), ('accepted', False))
+        self.assertTrue(elements['Small.sumTwo']['settled'])
+        self.assertTrue((canon.approaches / 'Small/root/induction.md').is_file())
+        self.assertEqual(elements['Small.root']['approaches'], ['induction'])
+        self.assertFalse((canon.approaches / 'Small/sumTwo').exists())
+        self.assertEqual([p.name for p in (canon.history / 'Small/sumTwo').glob('*-approaches/*.md')], ['induction.md'])
+        self.assertEqual(elements['Small.sumTwo']['approaches'], [])
 
     def test_the_models_a_safeguard_stopped_a_job_on_are_passed_over_while_another_remains(self):
         # The rule holds for every role, and it reads the sessions of the job alone: a review job here, with a
@@ -2327,11 +2371,11 @@ class RunnerTests(ScenarioCase):
     # -- a publication that the next runner completes ----------------------------------------------------
 
     def test_approaches_moved_before_a_runner_ended_are_taken_out_of_the_summary_by_the_next_runner(self):
-        # A publication moves the approaches tried on a statement whose proof is accepted to its history, and
+        # A publication moves the approaches tried on a statement that is settled to its history, and
         # then writes the summary of the records again, from which the research state takes the approaches of
         # each element. A runner that ended between the two left the summary listing an entry that is gone.
         # The runner that completes the publication finds nothing to move, and writes the summary all the same.
-        self.direct()  # the root's proof is accepted
+        self.direct()  # the root's proof is accepted and names no statement, so the root is settled
         runner = self.runner()
         folder = self.candidate(approaches={'Small/root/induction.md': (
             '---\ntitle: Induction on the number of terms\nsessions: s-early\n---\n'
@@ -2358,6 +2402,74 @@ class RunnerTests(ScenarioCase):
         self.assertEqual(read_json(canon.root / 'records.json')['Small.root']['approaches'], [])
         self.assertEqual(recovered.model['elements']['Small.root']['approaches'], [])
         self.assertEqual([p.name for p in (canon.history / 'Small/root').glob('*-approaches/*.md')], ['induction.md'])
+
+    def test_approaches_set_aside_come_back_when_their_statement_is_no_longer_settled_and_go_again_when_it_is(self):
+        # A review's finding can withdraw the confirmation of the proof through which a statement is settled.
+        # The statement is then open again, and a session that takes it up looks for the approaches tried on
+        # it where those of an open statement stand. So the publication that leaves the statement unsettled
+        # moves its entries back from the history, and the summary of the records lists them again. The
+        # entry and the review are published by the runner, as in a research.
+        self.direct()  # the root is settled
+        runner = self.runner()
+        self.publish(self.candidate(approaches={'Small/root/induction.md': (
+            '---\ntitle: Induction on the number of terms\nsessions: s-early\n---\n'
+            '## Idea\n\nCompare the sum for n + 1 with the sum for n.\n\n'
+            '## Where it stops\n\nThe comparison is not carried out.\n')}), engine=runner)
+        canon = Canon(self.instance)
+        self.assertFalse((canon.approaches / 'Small/root').exists())
+        job = runner.state['jobs'][runner.enqueue('review', {'kind': 'comprehensive', 'concerns': [], 'conflicts': []})]
+        publish_comprehensive(runner, job, comprehensive([finding('The induction step fails.',
+                                                                  invalidates=['Small.root'])]))
+        root = runner.model['elements']['Small.root']
+        self.assertEqual((root['standing'], root['settled'], root['approaches']), ('not_confirmed', False, ['induction']))
+        self.assertEqual([p.name for p in (canon.approaches / 'Small/root').glob('*.md')], ['induction.md'])
+        self.assertEqual(list((canon.history / 'Small/root').glob('*-approaches/*.md')), [])
+        self.assertEqual(read_json(canon.root / 'records.json')['Small.root']['approaches'], ['induction'])
+        # A later review restores the confirmation. The root is settled again through the same proof, and the
+        # publication of that review sets the entry aside once more, as the publication of a change that
+        # settles a statement does (Runner.publish).
+        job = runner.state['jobs'][runner.enqueue('review', {'kind': 'comprehensive', 'concerns': [], 'conflicts': []})]
+        restored = comprehensive([finding('The induction step holds after all.', status='cleared',
+                                          validates=['Small.root'])])
+        publish_comprehensive(runner, job, restored, sid='srestoring')
+        root = runner.model['elements']['Small.root']
+        self.assertEqual((root['standing'], root['settled'], root['approaches']), ('accepted', True, []))
+        self.assertFalse((canon.approaches / 'Small/root').exists())
+        self.assertEqual([p.name for p in (canon.history / 'Small/root').glob('*-approaches/*.md')], ['induction.md'])
+        self.assertEqual(read_json(canon.root / 'records.json')['Small.root']['approaches'], [])
+
+    def test_approaches_that_came_back_before_a_runner_ended_are_put_into_the_summary_by_the_next_runner(self):
+        # The same end of a runner in the other direction. A review's finding leaves the root unsettled, and its
+        # publication moves the entry back from the history and then writes the summary of the records again. A
+        # runner that ended between the two left the summary without the entry. The runner that completes the
+        # publication finds nothing in the history to move, and writes the summary all the same, because the
+        # folder of the root holds an entry that the research state does not list.
+        self.direct()  # the root is settled
+        runner = self.runner()
+        self.publish(self.candidate(approaches={'Small/root/induction.md': (
+            '---\ntitle: Induction on the number of terms\nsessions: s-early\n---\n'
+            '## Idea\n\nCompare the sum for n + 1 with the sum for n.\n\n'
+            '## Where it stops\n\nThe comparison is not carried out.\n')}), engine=runner)
+        job = runner.state['jobs'][runner.enqueue('review', {'kind': 'comprehensive', 'concerns': [], 'conflicts': []})]
+
+        def ended_at_the_summary(path, value):
+            if Path(path).name == 'records.json':  # the publication of a review writes it only after entries moved
+                raise RuntimeError('simulated end of the runner')
+            return write_json(path, value)
+
+        with patch('runner.write_json', side_effect=ended_at_the_summary), \
+                self.assertRaisesRegex(RuntimeError, 'simulated'):
+            publish_comprehensive(runner, job, comprehensive([finding('The induction step fails.',
+                                                                      invalidates=['Small.root'])]))
+        canon = Canon(self.instance)
+        self.assertEqual([p.name for p in (canon.approaches / 'Small/root').glob('*.md')], ['induction.md'])
+        self.assertEqual(read_json(canon.root / 'records.json')['Small.root']['approaches'], [])
+        recovered = self.runner()
+        self.drain(recovered)
+        self.assertIsNone(recovered.state['publication'])
+        self.assertEqual(read_json(canon.root / 'records.json')['Small.root']['approaches'], ['induction'])
+        self.assertEqual(recovered.model['elements']['Small.root']['approaches'], ['induction'])
+        self.assertEqual(list((canon.history / 'Small/root').glob('*-approaches/*.md')), [])
 
     def test_a_review_refused_at_publication_while_another_session_is_collected_is_left_alone_in_that_pass(self):
         # A pass collects the sessions that were active when it began (Runner.collect), and collecting a review
@@ -2428,6 +2540,28 @@ class RunnerTests(ScenarioCase):
         with patch.object(runner, 'save', side_effect=noting):
             self.publish(late, engine=runner, expect=False)
         self.assertEqual((saved[0], saved[-1], set(saved)), ('running', 'cancelled', {'running', 'cancelled'}))
+
+    def test_what_python_left_in_a_frozen_candidate_after_its_review_ended_is_no_change_at_its_publication(self):
+        # Python leaves the compiled form of a module that a script imports beside the script (canon.DERIVED),
+        # and that is no change to a candidate: the check of the review's output removes it before it compares
+        # the files (check.check_session). A candidate that its review accepted then waits for its turn to be
+        # published, and a session that checks unpublished work can run one of its scripts where it stands.
+        # The runner compares the files once more when the turn comes (Runner.advance_build), and it removes
+        # such a file first as well. Counted as a change, the file would set the review aside and have the
+        # work reviewed or made again. The candidate here is queued, and the file appears before its turn.
+        runner = self.runner()
+        candidate = self.candidate(understanding={'q0.md': 'The sum grows by one odd number at a time.\n'})
+        with patch.object(self, 'drain'):  # the candidate is queued and carried no further
+            self.publish(candidate, role='explore', question='q0', engine=runner, expect=False)
+        queued = runner.state['publish_queue'][-1]
+        review, job = runner.state['sessions'][queued['session']], runner.state['jobs'][queued['job']]
+        left = candidate / '__pycache__/table.cpython-312.pyc'
+        left.parent.mkdir()
+        left.write_bytes(b'compiled')
+        self.drain(runner)
+        self.assertEqual((review['status'], job['status'], runner.state['pipelines'][job['pipeline']]['stage']),
+                         ('integrated', 'done', 'done'))
+        self.assertFalse(left.parent.exists())
 
     # -- launch spacing, exploration requests and priority ----------------------------------------------
 
@@ -2662,8 +2796,8 @@ class RunnerTests(ScenarioCase):
             self.assertEqual([s['job'] for _, s in runner.active()], [review['id']])
 
     def test_a_task_that_was_handed_over_and_cannot_launch_leaves_the_slot_to_the_work_after_it(self):
-        # Being first in the order reserves nothing: a job that cannot launch when a slot is free is passed
-        # by, as a job of any role is, and the slot goes to the next job that can launch.
+        # Being first in the order reserves nothing for a job that has no model to launch on: it is passed
+        # by, as such a job of any role is, and the slot goes to the next job that can launch.
         runner = self.runner()
         task = {'kind': 'comprehensive', 'concerns': [], 'conflicts': []}
         with patch('runner.subprocess.Popen') as host:
@@ -2675,8 +2809,10 @@ class RunnerTests(ScenarioCase):
             runner.schedule()
             self.assertEqual((job['status'], review['status']), ('pending', 'running'))
             # With a model and a slot the task goes on. The session that continues it then ends without having
-            # left anything, so its job waits out a delay (retry). The task still names the session that handed
-            # it over, and the job is passed by until that delay is over, with its count of retries as it was set.
+            # left anything, so its job waits out a delay (retry), with its count of retries as it was set, and
+            # the task still names the session that handed it over. A job keeps a slot through its delay only
+            # while it has a model to launch on (Runner.delayed): with the model blocked again, the job is
+            # passed by and the slot goes to the review that waits.
             runner.state['blocks'].clear()
             self.release_slot(runner, review)
             runner.schedule()
@@ -2685,9 +2821,66 @@ class RunnerTests(ScenarioCase):
             runner.finish(second, runner.state['sessions'][second])
             self.assertEqual((job['status'], job['retries'], len(job['task']['continues'])), ('pending', 1, 1))
             self.assertGreater(job['not_before'], time.time())
+            runner.state['blocks']['provider:codex'] = {'until': 10**12}
             other = runner.state['jobs'][runner.enqueue('review', dict(task))]
             runner.schedule()
             self.assertEqual((job['status'], job['retries'], other['status']), ('pending', 1, 'running'))
+
+    def test_a_job_that_waits_out_the_delay_of_a_failure_keeps_its_slot(self):
+        # A session that is cut off leaves its job waiting out a delay (Runner.retry). The slot of that session
+        # stays the job's for that time: the job is counted with the active sessions (Runner.delayed), so the
+        # slot goes neither to waiting work that comes after the job in the order nor to a new attempt or
+        # exploration. Either would hold it for as long as its session ran, and the job, its delay over, would
+        # wait for that session to end. The attempt here continues a task that was handed over, so it comes
+        # before every other job, and ends without having left anything. The runner has the one slot, a review
+        # waits for it, and an exploration is requested and could launch.
+        runner = self.runner()
+        runner.settings['launch_interval'] = 0  # launch spacing has its own test
+        with patch('runner.subprocess.Popen') as host:
+            host.return_value.pid = runner.identity['pid']
+            job, review = self.handed_over(runner)
+            runner.schedule()
+            self.assertEqual((job['status'], review['status']), ('running', 'pending'))
+            second = job['session']
+            runner.finish(second, runner.state['sessions'][second])
+            self.assertEqual((job['status'], job['retries']), ('pending', 1))
+            self.assertGreater(job['not_before'], time.time())
+            self.assertTrue(runner.state['explore_requested'] and runner.question_slot())
+            jobs = set(runner.state['jobs'])
+            runner.schedule()
+            # The one slot is the job's: the review still waits, and nothing new was created or launched.
+            self.assertEqual((job['status'], review['status'], runner.active()), ('pending', 'pending', []))
+            self.assertEqual(set(runner.state['jobs']), jobs)
+            # When the delay is over, the task goes on in the slot it kept.
+            job['not_before'] = 0
+            runner.schedule()
+            self.assertEqual((job['status'], review['status']), ('running', 'pending'))
+            self.assertEqual([s['job'] for _, s in runner.active()], [job['id']])
+
+    def test_a_job_that_waits_out_a_delay_does_not_hold_back_the_work_before_it_in_the_order(self):
+        # The slot that a job keeps through its delay is kept from the work that would be offered a slot after
+        # it. A job that comes before it in the order would be offered the slot first when the delay is over
+        # as well: held back until then, it would leave the slot empty through the delay and take it at the
+        # end, and the waiting job would be no better off. The runner has the one slot. An organizer failed
+        # the check of its output (Runner.finish), and its job waits out the delay.
+        runner = self.runner()
+        runner.settings['max_sessions'] = 1
+        job = runner.state['jobs'][runner.enqueue('organizer', {})]
+        runner.retry(job, {'id': 'sorganizer', 'model': 'codex/gpt-6.1-sol', 'provider': 'codex'},
+                     'incomplete output', availability=False)
+        self.assertGreater(job['not_before'], time.time())
+        with patch('runner.subprocess.Popen') as host:
+            host.return_value.pid = runner.identity['pid']
+            # A new attempt comes after every waiting job, so the slot is kept from it.
+            jobs = set(runner.state['jobs'])
+            runner.schedule()
+            self.assertEqual((set(runner.state['jobs']), runner.active()), (jobs, []))
+            # A review comes before an organizer in the order, and takes the slot at once.
+            review = runner.state['jobs'][runner.enqueue('review', {'kind': 'comprehensive', 'concerns': [],
+                                                                    'conflicts': []})]
+            runner.schedule()
+            self.assertEqual((job['status'], review['status']), ('pending', 'running'))
+            self.assertEqual([s['job'] for _, s in runner.active()], [review['id']])
 
     def test_eligible_exploration_precedes_a_pending_attempt_retry(self):
         runner = self.runner()
@@ -3474,6 +3667,33 @@ class RunnerTests(ScenarioCase):
         runner.reload_settings()
         self.assertEqual(runner.settings['max_sessions'], 6)
 
+    def test_an_edit_of_the_allowed_axioms_reaches_the_research_the_runner_holds(self):
+        # Which statements are formal is computed when the research is read, from the allowed axioms that
+        # settings.json holds then (knowledge.settle), and the runner holds one model from one publication to
+        # the next. An edit of `lean.allowed_axioms` therefore has the runner read the research again
+        # (Runner.reload_settings): otherwise it would go on deciding by the earlier list whether the root is
+        # solved, while `status` and every command of a session read the research under the new one. The
+        # root here is formally proved. The stand-in compiler names no axiom for a complete proof, so the
+        # axiom that Lean would name for this one is written into the index. The operator then takes that
+        # axiom off the list.
+        self.formal()
+        index = self.instance / 'canon/index.json'
+        data = read_json(index)
+        data['entries']['Small.root']['axioms'] = ['propext']
+        write_json(index, data)
+        runner = self.runner()
+        runner.refresh()
+        self.assertTrue(root_solved(runner.model))
+        self.assertIn('State: formal_proved', frontier_view(self.instance))
+        self.configure(lean={'allowed_axioms': ['Classical.choice', 'Quot.sound']})
+        runner.reload_settings()
+        self.assertEqual(runner.settings['lean']['allowed_axioms'], ['Classical.choice', 'Quot.sound'])
+        self.assertEqual((runner.model['root_state'], root_solved(runner.model)), ('informal_proved', False))
+        # The views that hold the research are written again from that model when the runner next looks at
+        # the board, although nothing on the board has changed.
+        runner.refresh()
+        self.assertIn('State: informal_proved', frontier_view(self.instance))
+
     def test_start_does_not_replace_a_live_runner(self):
         # A live runner holds the instance lock. The runner that start launches cannot take it and exits,
         # and start reports that exit, not a readiness it never reached.
@@ -3830,11 +4050,19 @@ class SettingsTests(unittest.TestCase):
                  ('attempt needs an ordered nonempty model list', {**defaults(), 'models': []}),
                  ('model entries need exactly', {**defaults(), 'models': ['codex/gpt-6.1-sol']}),
                  ('fallback', {**defaults(), 'models': [{'model': 'claude/opus', 'effort': 'xhigh', 'fallback': True}]}),
+                 # Every role has a list of its own here, so no role reads `models`. The paper command and the
+                 # finalize pipeline still take their writing model from its first entry, so the list is checked.
+                 ('models needs an ordered nonempty model list',
+                  {**defaults(), 'roles': dict.fromkeys(('attempt', 'explore', 'formalizer', 'peer', 'review', 'organizer'),
+                                                        defaults()['models']), 'models': []}),
                  ('cli.codex must be', cli_path),
                  ('lean.cache_epoch must be nonempty text', lean(cache_epoch=' ')),
                  ('lean.version_command must be a nonempty command array', lean(version_command=[])),
                  ('lean.cwd must be', lean(cwd=5)),
                  ('lean.env must map strings to strings', lean(env={'PATH': 5})),
+                 ('lean.threads must be a positive integer$', lean(threads=2.0)),
+                 ('lean.memory_budget_mb must be a positive integer or null', lean(memory_budget_mb=0)),
+                 ('lean.confidence must be a nonnegative finite number', lean(confidence='1.3')),
                  ('allowed_axioms must be a string list', lean(allowed_axioms='propext')))
         for pattern, config in cases:
             with self.subTest(pattern), self.assertRaisesRegex(ValueError, pattern):

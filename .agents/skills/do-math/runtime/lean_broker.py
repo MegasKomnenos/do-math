@@ -51,6 +51,11 @@ ESTIMATE_BASIS = 5  # the fewest measured import sets from which the baseline of
 ACTIVE = ("queued", "running")
 FINISHED = ("finished", "failed", "cancelled")
 BROKER_SESSION = "broker"
+# The session names under which the runner and an operator build, and no session does: the runner builds each
+# publication as `runner`, and `init` builds the canon as `operator`, the name an operator builds under as well.
+# The modules of such a build keep the build's place in the queue (Broker.new_job), and `cleanup` removes its
+# folders once it has ended (cleanup.survey_compiles).
+OWNERS = ("runner", "operator")
 NICE = {"normal": 0, "below_normal": 10, "idle": 19}
 WINDOWS_PRIORITY = {"normal": 0x20, "below_normal": 0x4000, "idle": 0x40}
 P90 = 1.2816  # the standard-normal 90th percentile: an estimate is read as a probable peak
@@ -909,10 +914,12 @@ class Broker:
                     remove_request(path)
                     continue
                 request = read_json(path)
-                expect = request["expect_mb"]
+                # What every request carries (submit, build) is read under this guard, so that a request without
+                # it is refused below by the name of the key: new_job reads the same keys outside the guard.
+                expect, session, _ = (request[key] for key in ("expect_mb", "session", "submitted_at"))
                 if (folder / "CANCEL").exists():
                     write_json(folder / "result.json", {"id": job_id, "status": "cancelled",
-                               "session": request.get("session"), "reason": "cancelled on request",
+                               "session": session, "reason": "cancelled on request",
                                "finished_at": time.time()})
                     remove_request(path)
                     self.log(event="cancelled", job=job_id, reason="cancelled before registration")
@@ -939,7 +946,7 @@ class Broker:
             # Nor is a job whose cancellation has been requested: it ends cancelled, and a submission
             # made after that request asks for the compile anew.
             duplicate = next((jid for jid, j in self.state["jobs"].items()
-                              if j["status"] in ACTIVE and j["session"] == request.get("session")
+                              if j["status"] in ACTIVE and j["session"] == session
                               and j["source"] == source and j["kind"] == "compile" and not j.get("build")
                               and j["source_sha256"] == source_hash
                               and j["environment_key"] == self.state["environment_key"]
@@ -981,14 +988,14 @@ class Broker:
         modules are all cached is complete at once. Any error here fails the whole build with its reason
         (an import cycle, a shadowing name, an unreadable file), since no module compile could
         make it right."""
-        root, targets, session = request["root"], request["targets"], request.get("session") or "unknown"
+        root, targets, session = request["root"], request["targets"], request["session"]
         folder = self.paths.build(build_id)
         folder.mkdir(exist_ok=True)
         lib = folder / "lib"
         build = {"id": build_id, "session": session, "root": root, "targets": [], "lib": str(lib),
-                 "expect_mb": request["expect_mb"], "submitted_at": request.get("submitted_at", time.time()),
+                 "expect_mb": request["expect_mb"], "submitted_at": request["submitted_at"],
                  "status": "queued", "modules": {}, "finished_at": None, "reason": None,
-                 "fresh_targets": bool(request.get("fresh_targets")), "sources": {},
+                 "fresh_targets": request["fresh_targets"], "sources": {},
                  "environment_key": self.state["environment_key"]}
         try:
             resolved = Path(root).resolve()  # once for the build: module_name takes the root resolved
@@ -1164,15 +1171,29 @@ class Broker:
         `request` is a single file's submission or, for a module, its build, which carries the same
         fields. `source_sha256` is the hash of the source bytes, read by the client at submission
         for a single file and at build registration for a module; launch() compares the source
-        with it."""
-        session = request.get("session") or "unknown"
+        with it.
+
+        `submitted_at` is the time by which the job stands in the queue (schedule). For a single file
+        it is the time of the submission. For a module of a build that a session submitted it is the
+        time at which this job is made, which is when the modules it imports are all compiled or
+        taken from the cache (advance_build), so the module stands behind the compiles that are in
+        the queue by then. Standing at the time of its build, every module of a build of a hundred
+        modules would go ahead of all that was submitted after the build, and the sessions that
+        submitted those compiles would wait, each holding its slot, until the build was through. A
+        module of a build that the runner or an operator made (OWNERS) does stand at the time of its
+        build: publications are made one at a time, and while the build of one waits, the session
+        whose work is being published holds its slot and the publications behind it wait as well."""
+        session = request["session"]
+        joined = request["submitted_at"]
+        if extra.get("build") and session not in OWNERS:
+            joined = time.time()
         return {"id": job_id, "kind": "compile", "session": session, "source": source,
                 "source_sha256": source_sha256,
                 'lean_version': self.state['version'], 'environment_key': self.state['environment_key'],
                 "cwd": self.lean_cwd(session), "expect_mb": request["expect_mb"], "imports": imports,
                 "external": external, "reads": reads,
                 "closure": closure_key(self.environment_identity(), external, self.direct is not None, reads),
-                "threads": self.config["threads"], "submitted_at": request.get("submitted_at", time.time()),
+                "threads": self.config["threads"], "submitted_at": joined,
                 "status": "queued", "waiting_for": None, "passed": 0, "started_at": None, "finished_at": None,
                 "host": None, "lean": None, "pid": None, "measured": None, "reserve": None,
                 "exit_code": None, "launch_error": None, "reason": None, **extra}
@@ -1364,7 +1385,7 @@ class Broker:
             identity = {"imports": job["imports"], "version": self.state["version"],
                         "environment_key": job["environment_key"], "direct": job["direct"],
                         "reads": job["reads"]}
-            if job["exit_code"] == 0 and not job.get("unmeasured"):
+            if job["exit_code"] == 0 and not job.get("unmeasured") and measured["peak_mb"] > 0:
                 self.calibration.record_baseline(job["closure"], identity, measured["peak_mb"], measured["seconds"],
                                                  self.closure_mb(job["imports"]))
             elif job["exit_code"] is not None and 0 < job["exit_code"] < 2 ** 31 and not job.get("cancel_requested"):
@@ -1377,6 +1398,9 @@ class Broker:
                 # again. A crash is a negative code (a POSIX signal) or a Windows code of 2**31 and above
                 # (0xC0000005 and the like): an execution failure, not Lean's verdict on the imports.
                 # A success that no broker measured (adopt) records nothing either: its peak is a stale one.
+                # Nor does a success whose memory this broker never read, as one that began and ended
+                # between two polls: its peak of 0.0 is no measurement, and as a baseline it would leave
+                # every later compile of the imports without a certain part and be fitted to (estimate_baseline).
                 # The compiles that waited for this one go ahead on their own estimates rather than
                 # wait for another calibration that might fail the same way.
                 for waiting in self.state["jobs"].values():
@@ -1385,9 +1409,10 @@ class Broker:
             measured["baseline_mb"] = measured["peak_mb"]
         elif baseline is not None:
             measured["baseline_mb"] = baseline
-            measured["excess_mb"] = round(max(0.0, measured["peak_mb"] - baseline), 1)
-            if job["exit_code"] is not None and not job.get("cancel_requested"):
-                self.calibration.record_job(job["closure"], measured["excess_mb"], measured["seconds"])
+            if measured["peak_mb"] > 0:  # a peak of 0.0 means that the memory was never read: there is no excess
+                measured["excess_mb"] = round(max(0.0, measured["peak_mb"] - baseline), 1)
+                if job["exit_code"] is not None and not job.get("cancel_requested"):
+                    self.calibration.record_job(job["closure"], measured["excess_mb"], measured["seconds"])
         if job["kind"] == "compile" and job["exit_code"] is not None and measured["peak_mb"] > 0:
             # Reported so that the session sees how its estimate did; the broker does not act on it.
             measured["estimate_ratio"] = round(measured["peak_mb"] / job["expect_mb"], 2)
@@ -1601,7 +1626,8 @@ class Broker:
         return free_mb - owed - certain >= config["min_free_memory_mb"]
 
     def schedule(self):
-        """First fit in submission order, with aging: a job passed `max_passes` times closes the queue behind it."""
+        """First fit in the order of `submitted_at`, the time by which a job stands in the queue (new_job), with aging:
+        a job passed `max_passes` times closes the queue behind it."""
         jobs = self.state["jobs"]
         def order(job):
             return job["kind"] != "calibration", job["submitted_at"]

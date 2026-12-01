@@ -1294,6 +1294,10 @@ while time.monotonic() < deadline and not list(Path('messages').glob('*.json')):
             # names that folder, and it is the folder the same guide gives the notebook.
             self.assertIn('your own file under output/notebook/', message['text'])
             self.assertIn('the folder `output/notebook/`', guide.read_text(encoding='utf-8'))
+            # What it carries there from the files of the earlier sessions are passages and not whole files, as the
+            # same guide says under "Handing a task over to a new session".
+            self.assertIn('with the passages that you carry there from the files of the earlier sessions',
+                          message['text'])
             # The new session reads the hand-over of the session before it and not the files of the sessions
             # before that one, whose check the same guide gives. The message tells the session that hands over.
             self.assertIn('and not the reports and the notebook files of the sessions before you', message['text'])

@@ -27,7 +27,8 @@ from canon import (Canon, CanonError, add_imports, apply_lean, apply_rearrangeme
                    declaration_text, drop_modules, empty_index, extraction_source, header_scan, history_entry,
                    library_modules, load_change, merge_bibliography, module_file, name_parts, name_path,
                    parse_approach, parse_record, parse_rows, path_name, path_part, read_approaches,
-                   read_record, record_file, remove_derived, replace_span, required_pairs, retire_approaches, sha256_text,
+                   read_record, record_file, remove_derived, replace_span, required_pairs, restore_approaches,
+                   retire_approaches, sha256_text,
                    split_review, statement_differences, sync_tree, tree_hash, update_index, with_importers,
                    with_review)
 from check import Invalid, check_session, prepared_candidate
@@ -1421,6 +1422,9 @@ class UpdateIndexTests(TempCase):
         # own, `second` by Lean's list.
         self.assertEqual((beyond_allowed(first, ['propext']), beyond_allowed(second, ['propext'])),
                          (['sorryAx'], ['sorryAx']))
+        # `sorryAx` is allowed under no list. A command takes the list from settings.json as the file stands, also
+        # while the file holds an edit that settings.validate refuses, so a list that names it can reach here.
+        self.assertEqual(beyond_allowed(second, ['propext', 'sorryAx']), ['sorryAx'])
 
     def test_what_keeps_an_entry_from_being_proved_from_the_allowed_axioms(self):
         allowed = ['propext', 'Classical.choice', 'Quot.sound']
@@ -1996,6 +2000,20 @@ class CheckAppliedTests(unittest.TestCase):
         self.assertIn('## Proof', ROOT_RECORD)
         self.assertEqual(self.check(organizer=True)['errors'], [])
 
+    def test_a_retired_written_proof_is_carried_by_the_change_where_the_statement_has_a_written_proof_of_its_own(self):
+        # The record the canon has for the statement holds a written proof already: that of the proof the
+        # retirement displaces. Left there, it would stand under the verdict that moves with the retired proof,
+        # so the change carries the record of the statement, with the written proof of the retired declaration.
+        self.organizer_base()
+        self.old['entries']['Small.root_alt'].update(lean_proof='sorry', axioms=['sorryAx'])
+        self.new['entries']['Small.root'].update(lean_proof='sorry', axioms=['sorryAx'])
+        self.existing['Small.root'] = parse_record(ROOT_RECORD)
+        self.refused('after retiring Small.root_alt, the record of Small.root needs the written proof that stood '
+                     'in the record of the retired declaration', organizer=True)
+        self.records['Small/root'] = parse_record(record_text('The sum of the first n odd numbers equals n times n.',
+                                                              weight='unit', proof='By induction on $n$.'))
+        self.assertEqual(self.check(organizer=True)['errors'], [])
+
     def test_a_retirement_of_a_proof_that_named_the_statement(self):
         # The alternative derived the statement through the statement's own declaration and a step; under the
         # statement's name the proof names the step alone.
@@ -2057,6 +2075,22 @@ class CheckAppliedTests(unittest.TestCase):
         # Turned into a reference to anything else, the proof was changed.
         self.new['entries']['Small.user']['uses'] = ['Small.step']
         self.refused('the proof of Small.user changed in what it names or in whether it is complete', organizer=True)
+
+    def test_an_organizer_does_not_change_the_written_proof_of_a_declaration_it_names_in_replace(self):
+        # An organizer names a declaration in "replace" to turn a reference to a retired declaration. No review
+        # reads its change, so the record it carries for that declaration keeps the written proof the canon has,
+        # as the record of an element it does not name does.
+        self.organizer_base()
+        self.old['entries']['Small.user'] = entry('Small.user', uses=['Small.root_alt', 'Small.step'])
+        self.add(entry('Small.user', uses=['Small.root', 'Small.step'], source='source-with-the-reference-turned'))
+        self.existing['Small.user'] = parse_record(record_text('A user of the root.', proof='From the root and the step.'))
+        self.change['replace'] = [{'declaration': 'Small.user', 'file': 'replace/user.lean', 'imports': []}]
+        self.records = {'Small/user': parse_record(record_text('A user of the root.', proof='A proof nobody reviewed.'))}
+        self.refused('Small.user: ' + UNTOUCHED + '; an organizer', organizer=True)
+        # With the written proof the canon has, the record is carried, here with another self-description.
+        self.records = {'Small/user': parse_record(record_text('What follows from the root and the step.',
+                                                               proof='From the root and the step.'))}
+        self.assertEqual(self.check(organizer=True)['errors'], [])
 
     def test_an_organizer_change_without_a_retirement_leaves_every_proof_as_it_was(self):
         self.old, self.change = copy.deepcopy(self.new), {'replace': [], 'retire': []}
@@ -2370,7 +2404,7 @@ class WrittenPartTests(TempCase):
 
     def test_retire_approaches_leaves_the_approaches_of_an_element_whose_name_extends_the_name(self):
         # `Small.root.even` is an element of its own, and its folder lies inside the folder of `Small.root`.
-        # Accepting the root's proof sets aside the root's approaches only (design record, section 7).
+        # Settling the root sets aside the root's approaches only.
         write(self.canon.approaches / 'Small/root/induction.md', APPROACH)
         write(self.canon.approaches / 'Small/root/even/cases.md', APPROACH)
         self.assertTrue(retire_approaches(self.canon, 'Small.root', 15))
@@ -2406,6 +2440,45 @@ class WrittenPartTests(TempCase):
         self.assertTrue((self.canon.approaches / 'Small/root').is_dir())
         self.assertEqual(read_approaches(self.canon, 'Small.root'), {})
         self.assertFalse(retire_approaches(self.canon, 'Small.root', 16))
+
+    def test_restore_approaches_brings_back_the_later_entry_of_a_name_and_keeps_what_the_folder_holds(self):
+        # When a statement is no longer settled, the entries set aside for it come back (Runner.publish). The
+        # folders of the history are taken latest first: of two entries of one name that were set aside at two
+        # revisions the later one comes back and the earlier one stays in the history. An entry whose name the
+        # folder of the statement holds stays in the history as well, and what the folder holds is not replaced.
+        later = APPROACH.replace('Induction on the number of terms', 'Induction, taken up again')
+        write(self.canon.history / 'Small/root/000003-approaches/induction.md', APPROACH)
+        write(self.canon.history / 'Small/root/000007-approaches/induction.md', later)
+        write(self.canon.history / 'Small/root/000007-approaches/direct.md', APPROACH)
+        write(self.canon.history / 'Small/root/000007-proof.md', 'What a replaced proof left.\n')
+        write(self.canon.approaches / 'Small/root/direct.md', later)
+        self.assertTrue(restore_approaches(self.canon, 'Small.root'))
+        self.assertEqual(self.files(self.canon.approaches), ['Small/root/direct.md', 'Small/root/induction.md'])
+        for name in ('direct.md', 'induction.md'):
+            self.assertEqual((self.canon.approaches / 'Small/root' / name).read_text(encoding='utf-8'), later)
+        self.assertEqual(self.files(self.canon.history), ['Small/root/000003-approaches/induction.md',
+                                                          'Small/root/000007-approaches/direct.md',
+                                                          'Small/root/000007-proof.md'])
+        self.assertEqual((self.canon.history / 'Small/root/000003-approaches/induction.md').read_text(encoding='utf-8'),
+                         APPROACH)
+        # Nothing is left to bring back, and a statement without a history has nothing either.
+        self.assertFalse(restore_approaches(self.canon, 'Small.root'))
+        self.assertFalse(restore_approaches(self.canon, 'Small.other'))
+
+    def test_restore_approaches_leaves_the_emptied_folder_of_the_history_when_it_cannot_be_removed(self):
+        # The refusal that retire_approaches meets, in the other direction: Windows removes no folder that a
+        # process holds. By then the entry is back in the folder of the statement, where the approaches of an
+        # open statement are read, so the emptied folder stays in the history and the publication goes on. A
+        # folder without entries gives nothing to bring back.
+        write(self.canon.history / 'Small/root/000015-approaches/induction.md', APPROACH)
+        with patch.object(Path, 'rmdir', side_effect=PermissionError('injected sharing violation')) as removal:
+            self.assertTrue(restore_approaches(self.canon, 'Small.root'))
+        removal.assert_called_once_with()
+        self.assertEqual(self.files(self.canon.approaches), ['Small/root/induction.md'])
+        self.assertEqual(list(read_approaches(self.canon, 'Small.root')), ['induction'])
+        self.assertTrue((self.canon.history / 'Small/root/000015-approaches').is_dir())
+        self.assertEqual(self.files(self.canon.history), [])
+        self.assertFalse(restore_approaches(self.canon, 'Small.root'))
 
     def test_read_record(self):
         write(record_file(self.canon, 'Small.root'), ROOT_RECORD)
@@ -2553,6 +2626,28 @@ class CandidateToolTests(InstanceCase):
         outcome = build_outcome(self.instance, repeat)
         self.assertEqual((outcome['ok'], outcome['build']), (True, receipt['build']))
         self.assertEqual(outcome, build_outcome(self.instance, receipt['build']))
+
+    def test_prepare_asks_for_its_build_with_the_default_estimate_where_the_settings_name_none(self):
+        # `lean.calibration_expect_mb` is optional in settings.json: the runner and the broker give a file without
+        # it the default (settings.validate, reference/lean-broker.md). The command reads the file itself, and a
+        # command line without --expect-mb asks for its build with that default.
+        from runtime_support import LEAN_DEFAULTS
+        session = self.session('peer')
+        self.fill(session / 'output', **self.induction())
+        self.with_line(session / 'output', 'Small.Step')
+        config = read_json(self.instance / 'settings.json')
+        del config['lean']['calibration_expect_mb']
+        write_json(self.instance / 'settings.json', config)
+        asked, start_build = [], canon_tool.start_build
+
+        def started(*arguments, **options):
+            asked.append(arguments[4])
+            return start_build(*arguments, **options)
+
+        # With no time to wait, the command returns while the build runs; what it asked the build with is read here.
+        with patch('canon_tool.start_build', side_effect=started):
+            self.tool('prepare', session, '--timeout', 0)
+        self.assertEqual(asked, [LEAN_DEFAULTS['calibration_expect_mb']])
 
     def test_a_candidate_without_lean_needs_no_build(self):
         reworded = record_text('The first n odd numbers add up to the square of n.', weight='unit', short='odd sum',

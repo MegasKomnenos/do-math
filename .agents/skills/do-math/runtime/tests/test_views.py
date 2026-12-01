@@ -207,7 +207,10 @@ class ViewTests(ScenarioCase):
             '## Small.Defs',
             '- `Small.oddSum` · unit · def — The sum of the first n odd numbers, defined by recursion on n.',
             '## Small.Root',
-            '- `Small.root` · unit · accepted — The sum of the first n odd numbers equals n times n.',
+            # A proof that review accepted and that is not settled says so here, as on its line in `list`: the root's
+            # own proof names Small.colA, whose proof is held back, and the proof of Small.stepE names Small.monoB,
+            # which has no proof. The line of a settled proof, as that of Small.unitG, reads `accepted`.
+            '- `Small.root` · unit · accepted, not settled — The sum of the first n odd numbers equals n times n.',
             '## Small.Way2',
             '- `Small.monoBAlt` · unit · proof not confirmed — Mono from the first odd number.',
             '- `Small.rootAlt` · unit · correct, held back — The root by way 2, from Col and Diag.',
@@ -216,7 +219,7 @@ class ViewTests(ScenarioCase):
             '- `Small.diagD` · unit · proof not confirmed — The first six odd numbers sum to thirty-six.',
             '- `Small.leafH` · unit · no proof — The first odd number is one.',
             '- `Small.monoB` · unit · no proof — The first three odd numbers sum to nine.',
-            '- `Small.stepE` · step · accepted — The first four odd numbers sum to sixteen.',
+            '- `Small.stepE` · step · accepted, not settled — The first four odd numbers sum to sixteen.',
             '- `Small.stepF` · step · no proof — The first five odd numbers sum to twenty-five.',
             # Text of a record is shown as text: a sign that Markdown would read as markup is escaped.
             '- `Small.strayS` · unit · no proof — Seven odd numbers sum to forty-nine, which is &lt; 50.',
@@ -551,6 +554,18 @@ class CanonToolTests(ScenarioCase):
         self.assertIn(f'## Review\n\nChange {first} (revision 1): Closed what it took on.\n', approaches)
         self.assertIn('### Approach induction', self.tool('view', 'Small.monoB', '--full'))
         self.assertEqual(self.tool('view', 'Small.colA', '--part', 'approaches'), 'No approaches recorded.\n')
+        # The entries stand under the statement's own declaration, so the view of another proof of the statement
+        # lists none of them: it says how many the statement carries and which view lists them.
+        other = self.tool('view', 'Small.monoBAlt').splitlines()
+        self.assertFalse([line for line in other if line.startswith('approach ')])
+        self.assertIn('approaches    1 approach tried on Small.monoB, the statement this declaration is another proof '
+                      'of: view Small.monoB', other)
+        self.assertEqual(self.tool('view', 'Small.monoBAlt', '--part', 'approaches'),
+                         'No approaches recorded under Small.monoBAlt; 1 approach tried on Small.monoB, the statement '
+                         'this declaration is another proof of: view Small.monoB\n')
+        # Another proof of a statement on which nothing was tried says nothing of approaches.
+        self.assertFalse([line for line in self.tool('view', 'Small.rootAlt').splitlines() if line.startswith('approach')])
+        self.assertEqual(self.tool('view', 'Small.rootAlt', '--part', 'approaches'), 'No approaches recorded.\n')
         # One entry is printed by its key: the file whole, as the part prints it, and nothing of another entry. A
         # search names an approach by its statement and its key, and this is the command that shows the entry.
         folder = Canon(self.instance).approaches / 'Small/monoB'
@@ -589,14 +604,14 @@ class CanonToolTests(ScenarioCase):
         for other in (('--part', 'approaches'), ('--full',)):
             refused = json.loads(self.tool('view', 'Small.monoB', '--approach', 'pairing', *other, code=1))
             self.assertIn('view takes --approach <key>, which prints approach entries alone', refused['error'])
-        # An entry that was set aside when a proof of its statement was accepted is in the history of the
-        # statement, and the refusal says so for the key that is found there.
+        # An entry that was set aside when its statement was settled is in the history of the statement, and
+        # the refusal says so for the key that is found there.
         aside = Canon(self.instance).history / 'Small/colA/000001-approaches'
         aside.mkdir(parents=True)
         (aside / 'induction.md').write_text(body, encoding='utf-8', newline='\n')
         refused = json.loads(self.tool('view', 'Small.colA', '--approach', 'induction', '--approach', 'folding', code=1))
         self.assertEqual(refused['error'], 'no approach induction, folding is recorded on Small.colA. The history of the '
-                                           'statement holds induction, set aside when a proof was accepted: '
+                                           'statement holds induction, set aside when the statement was settled: '
                                            'view Small.colA --part history')
         (aside / 'induction.md').unlink()
         aside.rmdir()
@@ -645,7 +660,9 @@ class CanonToolTests(ScenarioCase):
         self.replace_proof('Small.colA', theorem('colA', ': oddSum 2 = 4', uses=['leafH']), 'Add three to one.',
                            description='The first two odd numbers sum to four.')
         lines = self.tool('view', 'Small.colA').splitlines()
-        self.assertEqual(lines[0], 'Small.colA · theorem · unit · accepted — The first two odd numbers sum to four.')
+        # The new proof names Small.leafH, which has no proof: review accepted it, and it is not settled.
+        self.assertEqual(lines[0], 'Small.colA · theorem · unit · accepted, not settled — The first two odd numbers sum '
+                                   'to four.')
         self.assertIn('concern       v1/gap (confirmed, raised about an earlier proof): ' + gap, lines)
         self.assertIn('concern       v1/order (pending, raised about an earlier proof): ' + order, lines)
         self.assertIn('concern       v1/gap (confirmed): ' + gap, self.tool('view', 'Small.diagD').splitlines())
@@ -689,8 +706,8 @@ class CanonToolTests(ScenarioCase):
 
     def test_the_history_of_an_element_leaves_out_the_elements_whose_names_extend_the_name(self):
         # `Small.root.even` is an element of its own, and its history folder lies inside that of `Small.root`.
-        # Its history gives what its replaced proof left and the approach entry that was set aside when its
-        # proof was accepted; the history of `Small.root` gives neither.
+        # Its history gives what its replaced proof left and the approach entry that was set aside when it
+        # was settled; the history of `Small.root` gives neither.
         self.ways()
         even = ': oddSum 2 = 4'
         tried = ('---\ntitle: Split by parity\n---\n## Idea\n\nAdd the two terms one after the other.\n\n'
@@ -829,6 +846,13 @@ class CanonToolTests(ScenarioCase):
                                  'Small.rootAlt · theorem · unit · correct, held back · another proof of Small.root '
                                  '— The root by way 2, from Col and Diag.',
                                  '2 elements.'])
+        # A proof that review accepted and that is not settled says so on its line: the root's own proof names
+        # Small.colA, whose proof is held back. The line of a settled proof, as that of Small.unitG, reads `accepted`.
+        self.assertEqual(self.tool('list', '--module', 'Small.Root').splitlines(),
+                         ['Small.root · theorem · unit · accepted, not settled — The sum of the first n odd numbers '
+                          'equals n times n.', '1 element.'])
+        self.assertIn('Small.unitG · theorem · unit · accepted — The empty sum is zero.',
+                      self.tool('list', '--module', 'Small.Ways').splitlines())
         # Containment: a module, or every module under a prefix.
         self.assertEqual(self.listed('--module', 'Small.Ways'),
                          ['colA', 'diagD', 'leafH', 'monoB', 'stepE', 'stepF', 'strayS', 'unitG'])

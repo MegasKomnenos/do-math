@@ -334,6 +334,16 @@ class InstanceCase(unittest.TestCase):
         return folder
 
     def prepare(self, folder, role='peer', expect_ok=True):
+        """The receipt of a candidate, written into its folder as prepared.json: the candidate is built and
+        checked as the command `prepare` builds and checks one, without the check of its descriptions.
+
+        The command has build_candidate check the descriptions as well (canon_tool.prepare, `descriptions=True`).
+        It then refuses a change that adds a module without the line of that module, and its receipt names the
+        descriptions the change carries with the revision they were prepared against, which the publication of
+        a change with descriptions reads (canon.apply_written). The receipt made here has no such part. So a
+        candidate of a test can add a module without a line, which the command refuses to a session, and a test
+        whose candidate carries descriptions, or that is about what `prepare` asks of them, prepares by the
+        command (IndexCase.prepare_command in test_index.py, DescentTests.prepared in test_search.py)."""
         result = build_candidate(self.instance, 'test', folder, self.root / ('prepare-' + uuid.uuid4().hex),
                                  self.expect_mb, self.patience, role)
         self.assertIsNotNone(result, 'the candidate build did not finish')
@@ -616,8 +626,12 @@ class ScenarioCase(InstanceCase):
         folder.mkdir()
         write_json(folder / 'input.json', {'instance': str(self.instance), 'session': sid, 'role': 'peer',
                                            'pipeline': pipeline, 'task': {}, 'user_inputs': []})
+        # The peer's job stands in the state under the key the runner gives it (Runner.finish), so that what
+        # reads the job of every session finds it (cleanup.finished_sessions).
+        key = engine.enqueue('peer', {}, pipeline, pipeline + ':peer')
+        engine.state['jobs'][key].update(status='running', session=sid)
         engine.state['pipelines'][pipeline].update(peer=sid, stage='peer')
-        engine.state['sessions'][sid] = session_record(sid, 'peer', 'peerjob')
+        engine.state['sessions'][sid] = session_record(sid, 'peer', key)
         engine.save()
         return folder
 

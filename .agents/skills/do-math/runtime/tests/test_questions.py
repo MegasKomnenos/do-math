@@ -262,6 +262,10 @@ class QuestionKnowledgeTests(QuestionCase):
         self.assertIn('## op-scale\n\nWhat op-scale asks.\n\nState: resolved\nSource: operator publication qops\n'
                       f'- Resolved by {cid}/res\n', shown)
         self.assertNotIn('## q0\n', shown)
+        # Review's reason for the resolution names what remains to be done, and the view of the question prints
+        # it for the sessions that read the question later.
+        self.assertIn(f'Review of the resolution proposed by change {cid} (accepted): The account settles the question.',
+                      question_view(self.instance, model, 'op-scale'))
         # The text that settles the question is its understanding so far, with review's assessment under it.
         body, review = split_review((Canon(self.instance).questions / 'op-scale.md').read_text(encoding='utf-8'))
         self.assertEqual(body, ACCOUNT)
@@ -294,6 +298,9 @@ class QuestionKnowledgeTests(QuestionCase):
         body, review = split_review((Canon(self.instance).questions / 'op-scale.md').read_text(encoding='utf-8'))
         self.assertEqual(body, ACCOUNT)
         self.assertIn(cid, review)
+        # What the statement still asks stands in review's reason, which the view of the question prints.
+        self.assertIn(f'Review of the resolution proposed by change {cid} (not accepted): Explains one regime only.',
+                      question_view(self.instance, model, 'op-scale'))
 
     def test_organizer_merges_duplicate_questions_and_preserves_aliases(self):
         self.questions('qops', [question('op-a'), question('op-b')])
@@ -396,7 +403,7 @@ class RefutedRootQuestionTests(QuestionCase):
         self.assertEqual((model['questions']['q0']['state'], model['questions']['q0']['root_settlement']), ('open', None))
         self.assertIn('State: open', self.part(self.frontier(model), 'q0'))
         self.assertFalse(read_json(self.instance / 'runner/state.json')['complete'])
-        # A formal proof against an accepted formal refutation leaves the root contested, not settled.
+        # A formal refutation against an accepted formal proof leaves the root contested, not settled.
         self.prove_root()
         self.assertEqual(replay(self.instance)['questions']['q0']['state'], 'resolved')
         self.refute_root()
@@ -478,6 +485,8 @@ class UnderstandingTests(QuestionCase):
         self.assertIn(LATER_ACCOUNT.strip(), shown)
         self.assertNotIn(ACCOUNT.strip(), shown)
         self.assertIn('1 earlier text of this understanding can be read with --history.', shown)
+        # The organizer's reason says what a later exploration takes from the absorbed text, and the view prints it.
+        self.assertIn(f'Question op-c was merged into this one by {oid}: Both ask about the same block.', shown)
         code, shown = self.command_line('question', str(reader), 'op-d', '--history')
         self.assertEqual(code, 0)
         self.assertIn('## Earlier texts\n\n' + texts['op-c'], shown)
@@ -908,8 +917,9 @@ class QuestionCheckTests(QuestionCase):
         check({**good, 'publish': False, 'questions': declined, 'resolutions': unsettled})
 
     def test_no_research_is_open_to_explorers_holding_no_question(self):
-        folder = self.instance / 'sessions/sx'
-        (folder / 'output').mkdir(parents=True)
+        # The outcome is read with the session's assignment, which lists the folders of a task it continues.
+        folder = self.reader('sx', role='explore')
+        (folder / 'output').mkdir()
         write_json(folder / 'output/outcome.json', {'disposition': 'no_research'})
         self.assertEqual(no_research_outcome(folder, 'explore'), {'disposition': 'no_research'})
         write_json(folder / 'declaration.json', {'question': {'id': 'q0', 'at': 1, 'by': 'runner'}, 'at': 1})

@@ -49,8 +49,11 @@ A session before this one had the same task, and what it left could not be used,
 
 {problems}
 
-What it left is in `previous-output/`. Do the task again so that these reasons no longer hold.
+{left} Do the task again so that these reasons no longer hold.
 '''
+# What AGAIN says of the files of that session: where they are, or that there are none, as after a CLI that ended
+# with an error before its session wrote anything.
+LEFT = {True: 'What it left is in `previous-output/`.', False: 'It left no file in its `output/`.'}
 
 
 class Stop(Exception):
@@ -328,7 +331,8 @@ class Sessions:
         problems, previous, stopped, died = None, {}, [], 0
         provider = provider_for_model(choice['model'])
         for _ in range(attempts):
-            text = prompt if problems is None else prompt + AGAIN.format(problems='\n'.join('- ' + p for p in problems))
+            text = prompt if problems is None else prompt + AGAIN.format(
+                problems='\n'.join('- ' + p for p in problems), left=LEFT[bool(previous)])
             folder = self.launch(kind, text, {**files, **previous}, choice, section, servers)
             if stopped_by_safeguard(folder, provider):
                 stopped.append(folder.relative_to(self.out).as_posix())

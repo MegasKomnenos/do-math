@@ -199,8 +199,8 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
                       f'{report}, as far as that session came to write it; start there, and search the canon for '
                       'what it says comes next before you take that up. Of what the sessions of the task left, you '
                       'read only the hand-over of the last of them; where `continues` lists more than one folder, '
-                      'your sub-agents check what the earlier sessions left against that hand-over before you take '
-                      'up work of your own.')
+                      'your sub-agents check against that hand-over what the first and the last two of the earlier '
+                      'sessions left, before you take up work of your own.')
         elif held == report:
             stands = (f'The last of them was cut off. Its report, {report}, holds the work as it stood when that '
                       'session last wrote it, which can be the report it took over from the session before it, '
@@ -209,21 +209,22 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
                       'Start from that report, and search the canon for what it says comes next '
                       'before you take that up. Of what the sessions of the task left, you read only the '
                       'hand-over of the last of them, which here is that report with its output/; your sub-agents '
-                      'check against it what the earlier sessions left and what the last one left in its work/ '
-                      'and in that record, before you take up work of your own.' + also)
+                      'check against it what the first and the last two of the earlier sessions left and what the '
+                      'last one left in its work/ and in that record, before you take up work of your own.' + also)
         elif held is not None:
             stands = (unreported
                       + f'The last report of the task is {held}, which an earlier session left. Start from that '
                       'report, and search the canon for what it says comes next before you take that up. Of what '
                       'the sessions of the task left, you read only that report with the output/ of its folder, '
-                      'which is the hand-over here; your sub-agents check against it what the sessions before '
-                      'that one left and what the last one left in its work/ and in that record, before you take '
-                      'up work of your own.' + also)
+                      'which is the hand-over here; your sub-agents check against it what the first and the last '
+                      'two of the earlier sessions left, other than that report, and what the last one left in its '
+                      'work/ and in that record, before you take up work of your own.' + also)
         else:
             stands = (unreported
                       + 'Of what the sessions of the task left, you read only the hand-over of the last of '
                       'them, which here is no more than what its output/ holds; your sub-agents check against it '
-                      'what the earlier sessions left and what the last one left in its work/ and in that record, '
+                      'what the first and the last two of the earlier sessions left and what the last one left in its '
+                      'work/ and in that record, '
                       'before you take up work of your own, and what they bring you shows where the task stands. '
                       'Search the canon for what it shows comes next before you take that up.' + also)
         parts += ['You continue a task on which earlier sessions of your role worked. Each of them ended while its '
@@ -231,7 +232,8 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
                   'task over. `continues` in the assignment above lists their session folders, oldest first. '
                   + stands
                   + ' "Handing a task over to a new session" in context/reference/retained-work.md describes what '
-                  'you are given and read, how that check is made, why the canon comes first here as well, and '
+                  'you are given and read, which folders that check covers and how it is made, why the canon '
+                  'comes first here as well, and '
                   'what your own report is to hold.', '']
     for name in documents:
         source = context / name

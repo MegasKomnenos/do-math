@@ -619,6 +619,32 @@ class BrokerTests(BrokerFixture):
             self.assertEqual(lean_broker.wait(self.paths, job_id, timeout=0), 3)
         self.assertIn("request rejected", err.getvalue())
 
+    def test_a_request_without_a_key_that_every_request_carries_is_refused_by_the_name_of_the_key(self):
+        # The clients write `session` and `submitted_at` into every request and `fresh_targets` into the request
+        # of a build (submit, build), and the broker reads them without a default. A request that lacks one is
+        # answered as failed with the name of the key, as one without `expect_mb` is, and nothing is registered.
+        self.start_broker()
+        root = self.instance / "sessions/s1/work/lean"
+        target = source(root / "Target.lean", imports=())
+        refused = {}
+        for key in ("session", "submitted_at", "fresh_targets"):
+            if key == "fresh_targets":
+                refused[key] = self.build(root, [target])
+            else:
+                refused[key] = self.submit(self.session_file("s1"), expect_mb=40)
+            request = self.paths.queue / (refused[key] + ".json")
+            content = runtime_support.read_json(request)
+            del content[key]
+            runtime_support.write_json(request, content)
+        self.broker.ingest()
+        self.assertEqual(list(self.paths.queue.glob("*.json")), [])
+        self.assertEqual((self.broker.state["jobs"], self.broker.state["builds"]), ({}, {}))
+        for key, identity in refused.items():
+            with self.subTest(key=key):
+                record = lean_broker.job_record(self.paths, identity)
+                self.assertEqual(record["status"], "failed")
+                self.assertIn(f"request rejected: '{key}'", record["reason"])
+
     def test_first_closure_is_calibrated_then_the_job_runs_and_is_measured(self):
         self.write_settings(calibration_expect_mb=300, threads=2)
         self.start_broker()
@@ -944,6 +970,40 @@ class BrokerTests(BrokerFixture):
         second = self.submit(self.session_file("s1", "B.lean"), expect_mb=40)
         self.until(lambda: self.finished(second))
         self.assertGreater(self.broker.calibration.baseline(job["closure"]), 10)
+
+    def test_a_compile_whose_memory_was_never_read_gives_neither_a_baseline_nor_an_excess(self):
+        # The broker reads a compile's memory at its polls, and a compile can begin and end between two of them: a
+        # short one, or any one while the broker asks lake for Lean's environment after a change of the settings.
+        # Its peak of 0.0 is then no measurement. Kept as the baseline of its imports, it would leave every later
+        # compile of them without a certain part and be fitted to for the baselines of other sets; kept as an
+        # excess, it would stand among the measured ones that the spread is made from and that sessions read.
+        self.start_broker()
+        job_id = self.submit(self.session_file("s1"), expect_mb=40)
+        self.until(lambda: self.jobs("running"))
+        calibration = self.jobs("running")[0]
+        self.assertEqual(calibration["kind"], "calibration")
+        self.wait_gone(calibration["host"], limit=30)  # no poll meanwhile: the compile ends with its memory unread
+        self.until(lambda: self.finished(job_id))
+        job = self.broker.state["jobs"][job_id]
+        self.assertEqual((calibration["exit_code"], calibration["measured"]["peak_mb"]), (0, 0.0))
+        self.assertIsNone(self.broker.calibration.entry(job["closure"]))
+        self.assertEqual((job["status"], job["exit_code"]), ("finished", 0))
+        self.assertEqual(job["reserve"]["certain_mb"], 40)  # no baseline: the whole estimate is reserved
+        # The next compile with those imports has them measured, and its own excess is recorded.
+        second = self.compiled(self.session_file("s1", "B.lean"))
+        entry = self.broker.calibration.entry(job["closure"])
+        self.assertGreater(entry["baseline_mb"], 10)
+        self.assertEqual(entry["excess_mb"], [second["measured"]["excess_mb"]])
+        # A compile of those imports whose memory is never read has no excess, and none is added to the table.
+        third = self.submit(self.session_file("s1", "C.lean"), expect_mb=40)
+        self.until(lambda: self.broker.state["jobs"].get(third, {}).get("status") == "running")
+        unread = self.broker.state["jobs"][third]
+        self.wait_gone(unread["host"], limit=30)
+        self.until(lambda: self.finished(third))
+        self.assertEqual((unread["exit_code"], unread["measured"]["peak_mb"]), (0, 0.0))
+        self.assertEqual(unread["measured"]["baseline_mb"], entry["baseline_mb"])
+        self.assertNotIn("excess_mb", unread["measured"])
+        self.assertEqual(entry["excess_mb"], [second["measured"]["excess_mb"]])
 
     def test_failed_and_cancelled_jobs_report_their_own_exit_codes(self):
         self.start_broker()
@@ -1903,6 +1963,33 @@ class BuildTests(BrokerFixture):
         self.assertNotIn("-R", runtime_support.read_json(self.paths.job(job_id) / "launch.json")["argv"])
         self.until(lambda: self.build_record(build_id)["status"] in lean_broker.FINISHED)
 
+    def test_a_module_of_a_sessions_build_joins_the_queue_when_its_compile_is_made_and_one_of_the_runners_with_its_build(self):
+        # A module's compile is made when the modules it imports have ended. In a session's build it stands in the
+        # queue from that moment, so a compile that another session submitted meanwhile starts before it: standing
+        # at the time of its build, every module of a large build would go ahead of all that was submitted after
+        # the build. In a build of the runner's it does stand at the time of the build, because publications are
+        # made one at a time. One compile runs at a time here, so the order of the starts is the order of the queue.
+        self.write_settings(cpu_threads_budget=1)
+        self.start_broker()
+        self.compiled(self.session_file("s1", "Warm.lean", imports=()))  # the files below share its imports: none
+        started = {}
+        for owner in ("s1", "runner"):
+            root = self.instance / "sessions/s1/work" / ("lean-" + owner)
+            source(root / "First.lean", imports=(), sleep=1, marker=owner)
+            target = source(root / "Second.lean", imports=("First",), marker=owner)
+            build_id = self.build(root, [target], session=owner)
+            self.until(lambda: self.build_record(build_id)["modules"]["First"]["status"] == "running")
+            # Second waits for First and has no compile yet. The file of another session is submitted now.
+            self.assertIsNone(self.build_record(build_id)["modules"]["Second"]["job"])
+            between = self.submit(self.session_file("s2", owner + ".lean", imports=(), marker=owner),
+                                  expect_mb=40, session="s2")
+            self.until(lambda: self.finished(between) and self.build_record(build_id)["status"] in lean_broker.FINISHED)
+            self.assertEqual(self.build_record(build_id)["status"], "finished", self.build_record(build_id))
+            started[owner] = {"second": self.module_job(build_id, "Second")["started_at"],
+                              "between": self.broker.state["jobs"][between]["started_at"]}
+        self.assertLess(started["s1"]["between"], started["s1"]["second"])
+        self.assertLess(started["runner"]["second"], started["runner"]["between"])
+
     def test_a_pruned_build_loses_its_lib_folder_and_keeps_its_result(self):
         # Pruning is the one place the broker deletes a folder. A finished build stays in the state for
         # KEEP_BUILD_SECONDS, the time for which `status` lists it. When a compile ends after that time, the
@@ -2208,9 +2295,12 @@ class ClientAndLifecycleTests(BrokerFixture):
         self.assertEqual((receipt["job"], receipt["session"]), (summary["job"], "s1"))
         self.assertEqual((summary["status"], summary["exit_code"], summary["expect_mb"]), ("finished", 1, 120))
         self.assertGreater(summary["measured"]["peak_mb"], 50)
-        self.assertIn("baseline_mb", summary["measured"])
         record = json.loads(self.cli("result", str(self.instance), summary["job"]).stdout)
         self.assertEqual(record["session"], "s1")
+        # The summary gives the baseline of the imports as the broker's table has it. The table has none where the
+        # broker read the memory of the calibration compile at no poll (Broker.finish), and the summary then has none.
+        table = lean_broker.Calibration(self.paths.calibration)
+        self.assertEqual(summary["measured"].get("baseline_mb"), table.baseline(record["closure"]))
         status = json.loads(self.cli("status", str(self.instance)).stdout)
         self.assertTrue(status["broker_alive"])
         self.assertEqual(status["config"]["memory_budget_mb"], self.budget)

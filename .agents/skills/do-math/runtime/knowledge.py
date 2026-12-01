@@ -13,6 +13,7 @@ from canon import Canon, beyond_allowed, name_path, read_approaches, read_record
 import canon_index
 from runtime_support import (append_lines, appended_objects, file_stamp, holds_json, read_bytes, read_json,
                              write_json, write_text)
+from settings import allowed_axioms
 
 ROOT_QUESTION = 'q0'
 ROOT_QUESTION_STATEMENT = 'The root problem itself, taken as a whole.'
@@ -70,18 +71,27 @@ def new_model(instance, index=None):
             'proves': record.get('proves'), 'refutes': record.get('refutes'), 'source': record.get('source'),
             'approaches': record.get('approaches', []), 'verdict': None, 'concerns': [], 'findings': []}
     return {'root': meta['root'], 'library': meta['library'], 'revision': index['revision'],
-            'allowed_axioms': read_json(Path(instance) / 'settings.json')['lean']['allowed_axioms'],
-            'elements': elements, 'pairs': index.get('pairs', {}),
+            'allowed_axioms': allowed_axioms(instance),
+            'elements': elements, 'pairs': index['pairs'],
             # For the index of the canon (canon_index): every module, also one that declares no element; for each
             # module the publication that added its first element (modules_brought), from which the summary of the
             # descriptions first says when each module came (canon_index.gather); and the reports that a
             # description did not lead a session to an element, from the published changes (change_event).
             'modules': sorted(index['modules']), 'module_since': {}, 'index_reports': [],
             'verdicts': {}, 'changes': {}, 'organized': [],
+            # For each statement, the other proofs of it that organizers retired into it (organization_event). Such
+            # a name is no element any more, so what the history holds under it is read with the history of the
+            # statement (canon_tool.view, search.history_units).
+            'retired': {},
             'questions': {ROOT_QUESTION: {'id': ROOT_QUESTION, 'statement': ROOT_QUESTION_STATEMENT,
                                           'grounds': ROOT_QUESTION_GROUNDS, 'source': None, 'origin': 'root',
                                           'resolutions': []}},
             'question_aliases': {}, 'question_proposals': [],
+            # What review and the organizers wrote for the sessions that read a question later, which the view of
+            # the question prints (canon_tool.question_view): review's judgment of each resolution a change
+            # proposed, with its reason (change_event), and each merge with the organizer's reason
+            # (organization_event).
+            'resolution_verdicts': [], 'question_merges': [],
             'concerns': {}, 'findings': [], 'sequence': 0}
 
 
@@ -242,9 +252,17 @@ def change_event(model, event, files):
                 'change': cid, 'id': proposal['id'], 'statement': proposal['statement'],
                 'grounds': proposal['grounds'], 'verdict': verdict['verdict'],
                 'reason': verdict['reason'], 'duplicate_of': verdict.get('duplicate_of')})
-    accepted = {x['proposal'] for x in assessment.get('resolutions', []) if x['resolved']}
+    # Review's judgment of each resolution is kept with its reason, whether or not the resolution was accepted:
+    # the reason of an accepted one names what remains to be done where the change does not carry it, and the
+    # reason of the other says what the statement still asks (roles/review.md).
+    judged = {x['proposal']: x for x in assessment.get('resolutions', [])}
     for resolution in change.get('resolutions', []):
-        if resolution['id'] in accepted:
+        verdict = judged.get(resolution['id'])
+        if verdict is None:
+            continue
+        model['resolution_verdicts'].append({'question': resolution['question'], 'change': cid,
+                                             'resolved': verdict['resolved'], 'reason': verdict['reason']})
+        if verdict['resolved']:
             question = model['questions'].get(canonical_question(model, resolution['question']))
             if question:
                 question['resolutions'].append(cid + '/' + resolution['id'])
@@ -263,6 +281,8 @@ def organization_event(model, event, files):
         if source != target:
             model['question_aliases'][source] = target
             model['questions'][target]['resolutions'] += model['questions'][source]['resolutions']
+            model['question_merges'].append({'from': source, 'into': target, 'organization': oid,
+                                             'reason': merge['reason']})
     for name in applied['added']:
         # Lean's check of a proof stands where review's judgment of it would. A definition has no proof, so it
         # takes the verdict that a definition has after a review (check.py), with the reason that no review
@@ -283,6 +303,7 @@ def organization_event(model, event, files):
         # The concerns and the findings about that proof go with it; those about the proof the statement's own
         # declaration had are about an earlier proof.
         proof_changed(model, item['into'], item['alternative'])
+        model['retired'].setdefault(item['into'], []).append(item['alternative'])
     model['organized'] = sorted(set(model['organized']) | set(data['batch']))
 
 
@@ -517,9 +538,9 @@ def settle(model):
     and do not enter the computation.
 
     The computation sets keys of the model, of each element and of each question, and appends to each
-    element's lists of concerns and findings. It writes nothing else. check.settled_apart computes on a
-    model that shares everything else with the one it was given, so where this function comes to write
-    anything else, the copy made there is extended with it."""
+    element's lists of concerns and findings. It writes nothing else. The checks of a candidate compute on a
+    model that shares everything else with the one they were given (check.trial_model), so where this
+    function comes to write anything else, the copy made there is extended with it."""
     elements = model['elements']
     allowed = set(model['allowed_axioms'])
     proofs = {}
@@ -527,8 +548,9 @@ def settle(model):
         element['verdict'] = model['verdicts'].get(name)
         element['standing'] = standing_of(element)
         # Formal: a statement whose proof, by Lean's own account of its axioms, depends on allowed axioms only.
-        # A `sorry` anywhere below it is the axiom `sorryAx`, which no settings that pass settings.validate
-        # allow. The list used here is the one settings.json held when this model was made (new_model).
+        # A `sorry` anywhere below it is the axiom `sorryAx`, which beyond_allowed takes as allowed under no
+        # list. The list used here is the one settings.json held when this model was made (new_model), read as
+        # the file stood and not through settings.validate.
         element['formal'] = is_statement(element) and not beyond_allowed(element, allowed)
         element['statement_of'] = statement_of(model, name) if is_statement(element) else None
         element['used_by'], element['mentioned_by'] = [], []
@@ -753,9 +775,10 @@ def formalizable(model):
 def frontier(model):
     """The view from the root downward: each statement that is not settled, with all of its proofs.
 
-    A row is a statement, a proof of it, or a repeat of a statement already shown. A step whose own
+    A row is a statement, a proof of it, or a repeat of a statement already shown. A step whose one
     proof is accepted is passed through, so that the view stays at the level of the units of the
-    proof; a step that is itself work that remains is shown. `depth` is the indentation."""
+    proof; a step that is itself work that remains is shown, and so is one that has several proofs,
+    is refuted, or has a proof that names a refuted statement. `depth` is the indentation."""
     elements = model['elements']
     rows, shown = [], set()
 
@@ -816,6 +839,18 @@ def frontier(model):
 
 
 # ----------------------------------------------------------------------------- views
+
+def line_standing(element):
+    """The standing of an element as a line that lists it among others gives it: the line of its declaration
+    (canon_tool.head), its line in index.md (render) and the line of a related hit of a search
+    (search.compact). It is `accepted, not settled` for a proof that review accepted and that is not settled,
+    as one that names a statement without a settled proof, and the standing itself otherwise; for a
+    definition, which has no standing, it is the kind. The value is that of the `settled` line of the view. A
+    proof that is accepted and settled and one that is accepted and rests on something open would otherwise
+    have the same line, and a session reads what the canon already holds off these lines."""
+    words = STANDINGS.get(element['standing'], element['kind'])
+    return words + ', not settled' if element['standing'] == 'accepted' and not element['settled'] else words
+
 
 def describe(row):
     text = STANDINGS.get(row['standing'], '')
@@ -1035,7 +1070,7 @@ def render(instance, model, board, leases=None, research=True, state=None):
             if module in described['modules']:
                 index += [escape(canon_index.one_line(described['modules'][module]['text'])), '']
             for element in sorted(by_module[module], key=lambda e: e['name']):
-                standing = STANDINGS.get(element['standing'], element['kind'])
+                standing = line_standing(element)
                 index.append(f"- `{element['name']}` · {element['weight']} · {standing} — {escape(element['description'])}")
             index.append('')
         write_view(base / 'index.md', '\n'.join(index) + '\n')

@@ -460,6 +460,13 @@ def extract(instance, model, further=(), main=None):
     the proof above it names, so the other proofs and what only they rest on stay out. The order is
     one of dependence: an element comes after everything it names or mentions.
 
+    A declaration that is reached in this way is an element whatever its own proof stands as. Where
+    that proof is not settled, the element carries "review_reason", review's reason where it did not
+    confirm the proof or held it back, and "settled_through", the settled proofs of its statement. Its
+    file gives both after the line on how the proof stands (element_lines), since the method has a
+    writer treat a proof that review did not accept otherwise than the other proofs of the records.
+    An element whose own proof is settled has neither key.
+
     `main` names the theorem that the paper is built around when that is not the declaration that
     settles the root (chosen_main): a stronger theorem, as a rule, from which the root follows. The
     materials are then what that theorem rests on together with the settling declaration and what
@@ -471,7 +478,8 @@ def extract(instance, model, further=(), main=None):
     `further` names declarations that the materials hold as well, with everything they rest on: in a
     paper that is written from a draft, the declarations that were added to the library to close a
     gap of the draft, which the proof of the root need not use. A statement among them is taken only
-    when its own proof is settled and formal, as everything else in the materials is. They are
+    when its own proof is settled and formal. A declaration that a proof names can be unsettled all the
+    same, when another declaration settles its statement (render_digest). They are
     reached before the settling proof, so the main result is still the last element, unless one of
     them rests on the main result and has to come after it. An element that the proof of the root
     does not rest on carries "outside", and the materials then name the further declarations under
@@ -535,6 +543,14 @@ def extract(instance, model, further=(), main=None):
                 'literature': sections.get('Literature')}
         if statement:
             item.update(standing=element['standing'], settled=element['settled'], formal=element['formal'])
+            if not element['settled']:
+                # The record of this declaration holds a proof that review did not accept, or an accepted proof that
+                # names a statement without a settled proof. Review gave a reason where it did not confirm the proof or
+                # held it back, the two standings for which the frontier shows the reason as well (knowledge.frontier).
+                judged = element['standing'] in ('not_confirmed', 'held')
+                item.update(review_reason=(element['verdict'] or {}).get('reason') if judged else None,
+                            settled_through=[proof for proof in elements[element['statement_of']]['proofs']
+                                             if elements[proof]['settled']])
         else:
             # A run can begin while a runner still publishes, and the runner puts the modules of a publication
             # into the canon before its index (Runner.install_canon). Where the file of the definition's module
@@ -679,9 +695,21 @@ def element_lines(element, users=True):
     if element['source']:
         lines += [f"A result taken from the literature; bibliography key `{element['source']}`.", '']
     if element['kind'] == 'statement':
-        lines.append(f"At this revision this proof is {STANDINGS[element['standing']]}, "
-                     + ('settled' if element['settled'] else 'unsettled') + ', and '
+        lines.append(f"At this revision this proof has the standing \"{STANDINGS[element['standing']]}\", and it is "
+                     + ('settled' if element['settled'] else 'unsettled') + ' and '
                      + ('formal.' if element['formal'] else 'not formal.'))
+        if not element['settled']:
+            # What extract adds for such a statement. The method names these lines where it says that a proof which
+            # review did not accept is not carried into the paper as it stands.
+            if element['review_reason']:
+                lines.append("Review's reason for not accepting this proof: " + collapsed(element['review_reason']))
+            if element['settled_through']:
+                one = len(element['settled_through']) == 1
+                lines.append('The statement is settled all the same, through '
+                             + ('another proof of it, ' if one else 'other proofs of it, ')
+                             + backquoted(element['settled_through'])
+                             + (', which is' if one else ', each of which is')
+                             + ' among these elements only where a proof names it too.')
         lines.append(f"Its statement mentions {backquoted(element['mentions'])}. Its proof names {backquoted(element['uses'])}.")
     else:
         lines.append(f"It is defined from {backquoted(sorted(set(element['mentions'] + element['uses'])))}.")
@@ -4105,9 +4133,14 @@ class Paper(Sessions):
         typeset once, and what fails is reported and not repaired. A repair of lines that are too wide
         is made on a manuscript that was typeset. When the repairs are used up and the manuscript
         fails after such a repair, the parts are put back as they were typeset and the lines are
-        reported: a line that is too wide stops nothing, and neither does its repair."""
-        # `typeset_parts`: the parts as they were typeset, before the last repair of lines that are too wide.
-        repairs, typeset_parts = 0, None
+        reported: a line that is too wide stops nothing, and neither does its repair. From that repair
+        until the settling ends, the parts as they were typeset are also files in <out>/typeset/parts,
+        so that a run that was stopped in between and is continued can still put them back."""
+        # `typeset_parts`: the parts as they were typeset, before the last repair of lines that are too wide. `store`
+        # holds the same texts as files for as long as they can be put back. A settling that makes no repair puts
+        # nothing back, so it reads none.
+        store = self.out / 'typeset' / 'parts'
+        repairs, typeset_parts = 0, (written_parts(store, self.parts) or None) if rounds else None
         while True:
             tex, spans, _ = self.assemble()
             remove_pdf(self.out)  # a PDF beside the manuscript is always a PDF of it
@@ -4135,6 +4168,7 @@ class Paper(Sessions):
             # what this pass finds.
             self.open = [item for item in self.open if item['check'] not in (MACHINE, TYPESETTING, WIDE)]
             if not problems:
+                shutil.rmtree(store, ignore_errors=True)
                 self.save()
                 return True
             if kind == 'wide':
@@ -4145,6 +4179,11 @@ class Paper(Sessions):
                 if not held or repairs == rounds:
                     break
                 typeset_parts = dict(self.parts)
+                # Written before the repair changes a part, so that a run that is stopped after it finds them.
+                shutil.rmtree(store, ignore_errors=True)
+                store.mkdir(parents=True, exist_ok=True)
+                for name, text in typeset_parts.items():
+                    write_text(store / (name + '.tex'), text)
                 self.repair(kind, [problem for problem, _ in held], [part for _, part in held], tex, spans)
             elif repairs < rounds:
                 self.repair(kind, problems, where, tex, spans)
@@ -4155,11 +4194,13 @@ class Paper(Sessions):
                 back = {name: text for name, text in typeset_parts.items() if text != self.parts[name]}
                 self.event('repair undone', of='wide', parts=sorted(back))
                 self.keep(back)
+                shutil.rmtree(store, ignore_errors=True)
                 typeset_parts = None
                 continue
             else:
                 break
             repairs += 1
+        shutil.rmtree(store, ignore_errors=True)  # the settling ends here, and nothing is left to put back
         if kind == 'wide':
             # The paper is typeset. A line that still stands out into the margin is reported and stops nothing.
             self.open.append({'check': WIDE, 'after_repairs': repairs, 'problems': problems})
@@ -4594,10 +4635,15 @@ class Paper(Sessions):
                    this needs, as after any repair. The findings of the readings are then closed: one
                    that the session answered with a reason goes to the list `kept`. When the
                    manuscript still fails after those repairs, the step `undo` follows in the place of
-                   this closing and of `read`.
-          read     when a part changed, the manuscript is read by itself again (read_again), which
-                   ends in a narrow repair. What that repair leaves is answered with the reason it
-                   gives, and goes to `kept` as well.
+                   this closing and of `read`. A repair of this step can change a part that the
+                   session left as it was, as when the session returned another plan and no part
+                   and the machine checks then held the manuscript to that plan. The state then
+                   records that the manuscript is to be read again, as for a part that the session
+                   changed.
+          read     when a part changed, by the session or by a repair of the step `settle`, the
+                   manuscript is read by itself again (read_again), which ends in a narrow repair.
+                   What that repair leaves is answered with the reason it gives, and goes to `kept`
+                   as well.
           undo     the plan and the parts of <out>/resolve/before take their place in <out> again, and
                    the verdicts, the open list and the record of the reading are those kept under
                    `before`. The manuscript is checked and typeset once more, without repairs. The
@@ -4666,6 +4712,12 @@ class Paper(Sessions):
                 self.event('resolve undone', check=failed['check'], problems=failed['problems'])
                 state['step'] = 'undo'
             else:
+                # A repair of the settling can change a part that the session left as it was, as when the session
+                # returned another plan and no part. The manuscript is then read again as after a part that the
+                # session changed, and that is recorded here, against the parts as the session returned them.
+                returned = self.out / 'resolve' / 'parts'
+                self.rewritten = self.rewritten or any(text != read_file(returned / (name + '.tex'))
+                                                       for name, text in self.parts.items())
                 self.kept += [{'check': entry['check'], 'finding': entry['reported'],
                                'reason': answers[entry['finding']]['note']}
                               for entry in state['findings'] if answers[entry['finding']]['action'] == 'kept']
@@ -5085,7 +5137,10 @@ class Paper(Sessions):
             depmap.say(line)
         if self.closed:
             count = lambda kind: sum(entry['kind'] == kind for entry in self.closed)
-            differing = sum(entry['kind'] == 'differs' or (entry['kind'] == 'restated' and entry['verdict'] != 'same')
+            # A restated statement with the verdict `not compared` was found to differ by no comparison. Either the
+            # comparison after the restatement was not made (session), which a line above says, or the pass was stopped
+            # before it, and the statement is then listed below as open because its present text was not compared.
+            differing = sum(entry['kind'] == 'differs' or (entry['kind'] == 'restated' and entry['verdict'] == 'differs')
                             for entry in self.closed)
             print(f"What the bounded repairs had left open was closed without a person: {count('removed')} passages that "
                   'no element covers, or that say of a cited work what the words copied from it do not show, were taken '
@@ -5777,8 +5832,8 @@ class Paper(Sessions):
                         + f'up to {self.parallel} at a time: ' + ', '.join(todo) + '.')
                 elif self.narrow is not None:
                     step = 'compare' if self.narrow['step'] == 'done' else self.narrow['step']
-                    say(f"Every section is written. The run was stopped in the last repair of {len(self.narrow['findings'])} "
-                        f'findings, at the step "{step}" of repair, settle, read, undo'
+                    say('Every section is written. The run was stopped in the last repair of '
+                        f"{counted(len(self.narrow['findings']), 'finding')}, at the step \"{step}\" of repair, settle, read, undo"
                         + (' and compare; it would be continued there, and then end.' if self.narrow.get('pass')
                            else '; it would be continued there, and the stages after it would run.'))
                 elif self.resolving is not None:
