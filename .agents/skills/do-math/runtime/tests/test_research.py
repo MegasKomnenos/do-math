@@ -2033,6 +2033,21 @@ class RunnerTests(ScenarioCase):
         # The organizer that takes its place is told what ended the session before it.
         self.assertEqual(job['task']['previous_error'], 'model_refusal')
 
+    def test_approaches_are_set_aside_for_settled_statements_and_not_for_a_derivation_from_an_open_one(self):
+        # A proof is settled when it is accepted and what it names is settled (knowledge.replay). A derivation of
+        # a statement from a conjecture is an accepted proof of that statement and is not settled, so the
+        # statement stays open and keeps the approaches tried on it; a settled proof under another declaration
+        # sets aside the approaches of the statement it proves as well as its own.
+        from runner import settled_statements
+        elements = {'Small.root': {'settled': False, 'statement_of': 'Small.root'},
+                    'Small.root_of_conjecture': {'settled': False, 'statement_of': 'Small.root'},
+                    'Small.conjecture': {'settled': False, 'statement_of': 'Small.conjecture'},
+                    'Small.lemma': {'settled': True, 'statement_of': 'Small.lemma'},
+                    'Small.step': {'settled': False, 'statement_of': 'Small.step'},
+                    'Small.step_again': {'settled': True, 'statement_of': 'Small.step'},
+                    'Small.Object': {'settled': False, 'statement_of': None}}
+        self.assertEqual(settled_statements({'elements': elements}), {'Small.lemma', 'Small.step', 'Small.step_again'})
+
     def test_the_models_a_safeguard_stopped_a_job_on_are_passed_over_while_another_remains(self):
         # The rule holds for every role, and it reads the sessions of the job alone: a review job here, with a
         # session that a safeguard stopped on the first model of the list.

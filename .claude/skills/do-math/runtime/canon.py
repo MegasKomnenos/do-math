@@ -14,7 +14,7 @@ Layout under <instance>/canon/:
     questions/<id>.md      the understanding so far of a question
     evidence/<Name>/       files a record refers to (computations, data)
     history/<Name>/        what a replacement left behind (the difference and where the current text is), the
-                           approaches set aside when a proof was accepted, and the record of a retired proof
+                           approaches set aside when the statement was settled, and the record of a retired proof
     history/questions/<id>/  what the replacement of a question's understanding left behind, and the
                            understanding of a question merged into this one
     bibliography.bib       the sources of every result taken from the literature
@@ -1589,7 +1589,7 @@ def merge_bibliography(path, addition):
 
 
 def retire_approaches(canon, name, revision):
-    """When an element's proof is accepted, the approaches tried on it go to its history.
+    """When a statement is settled, the approaches tried on it go to its history (runner.settled_statements).
 
     The folder of an element also holds the folders of the elements whose names extend its name,
     such as `A.b` under `A`. Those are other elements, and their approaches stay where they are."""
@@ -1613,7 +1613,7 @@ def retire_approaches(canon, name, revision):
 
 def history_files(canon, name):
     """The files that the history holds of an element, sorted by path: what each replacement of one of its texts
-    left behind, and the approaches set aside when a proof of it was accepted (history_entry,
+    left behind, and the approaches set aside when it was settled (history_entry,
     retire_approaches). `view --part history` prints them, and a search with `--history` reads them
     (canon_tool.view, search.history_units).
 

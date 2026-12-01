@@ -117,8 +117,8 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
                      if any((canon.history / name_path(name)).glob(f'[0-9]*-approaches/{key}.md'))]
             raise CanonError(f"no approach {', '.join(missing)} is recorded on {name}"
                              + (f": its approaches are {', '.join(entries)}" if entries else '')
-                             + (f". The history of the statement holds {', '.join(aside)}, set aside when a proof "
-                                f'was accepted: view {name} --part history' if aside else ''))
+                             + (f". The history of the statement holds {', '.join(aside)}, set aside when the statement "
+                                f'was settled: view {name} --part history' if aside else ''))
         return approach_texts(canon, name, keys)
     record = read_record(canon, name)
     sections = record['sections'] if record else {}

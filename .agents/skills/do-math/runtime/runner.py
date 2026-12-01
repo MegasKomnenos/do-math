@@ -232,6 +232,18 @@ def initialize(instance, root_file, canon_folder, root_declaration, settings_fil
     git(instance, 'commit', '-m', 'Initialize autonomous mathematical research')
 
 
+def settled_statements(model):
+    """The statements whose approaches tried go to the history: those with a settled proof.
+
+    A proof is settled when it is accepted and every statement it names has a settled proof
+    (knowledge.replay). Each settled declaration gives its own name and the statement it is a proof of. An
+    accepted proof that names a statement without a settled proof gives neither: the statement it proves is
+    still open, as where it is derived from a conjecture, and the approaches tried on it are what a session
+    that takes it up has to find."""
+    return {target for name, element in model['elements'].items() if element['settled']
+            for target in (name, element['statement_of'])}
+
+
 class Runner:
     def __init__(self, instance, skill=SKILL):
         self.instance = Path(instance).resolve()
@@ -1477,9 +1489,12 @@ class Runner:
         self.model = None
         self.stamp_research()
         self.model = replay(self.instance, current)
-        # When a statement has an accepted proof, under any of its declarations, the approaches tried on it
-        # go to its history. Any publication can bring that about: a change that adds or replaces the proof,
-        # a change that writes an entry on a statement whose proof is already accepted, the entry that
+        # When a statement is settled, by a proof under any of its declarations, the approaches tried on it
+        # go to its history (settled_statements). An accepted proof that rests on a statement without a
+        # settled proof does not do this: a derivation of a statement from an open conjecture leaves the
+        # statement open, and its approaches stay where a search reads them. Any publication can settle a
+        # statement: a change that adds or replaces the proof, a change that settles what the proof rests on,
+        # a change that writes an entry on a statement that is already settled, the entry that
         # record_declined made above for a replacement review declined, or a review's finding that restores
         # a proof's confirmation. Read from the model, so that a repeat after a crash finds them gone. The
         # model has each element's entries from the summary of the records, which is written again below once
@@ -1489,15 +1504,13 @@ class Runner:
         stale = set()
         # The folders under canon/approaches that hold an entry, found in one walk of that tree. Only such a
         # folder has entries to move (retire_approaches), and there are few of them, while this loop passes
-        # every accepted proof of the canon at every publication.
+        # every settled statement of the canon at every publication.
         held = {path.parent for path in canon.approaches.rglob('*.md')}
-        for name, element in self.model['elements'].items():
-            if element['standing'] == 'accepted':
-                for target in {name, element['statement_of']}:
-                    if ((canon.approaches / name_path(target) in held
-                         and retire_approaches(canon, target, event['sequence']))
-                            or self.model['elements'][target]['approaches']):
-                        stale.add(target)
+        for target in settled_statements(self.model):
+            if ((canon.approaches / name_path(target) in held
+                 and retire_approaches(canon, target, event['sequence']))
+                    or self.model['elements'][target]['approaches']):
+                stale.add(target)
         if stale:
             # Since the summary in place was gathered, only the entries of these statements have left their
             # folders: a publication is all that writes a record or an entry, and none has written one since.
