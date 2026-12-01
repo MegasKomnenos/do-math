@@ -78,6 +78,10 @@ def new_model(instance, index=None):
             # description did not lead a session to an element, from the published changes (change_event).
             'modules': sorted(index['modules']), 'module_since': {}, 'index_reports': [],
             'verdicts': {}, 'changes': {}, 'organized': [],
+            # For each statement, the other proofs of it that organizers retired into it (organization_event). Such
+            # a name is no element any more, so what the history holds under it is read with the history of the
+            # statement (canon_tool.view, search.history_units).
+            'retired': {},
             'questions': {ROOT_QUESTION: {'id': ROOT_QUESTION, 'statement': ROOT_QUESTION_STATEMENT,
                                           'grounds': ROOT_QUESTION_GROUNDS, 'source': None, 'origin': 'root',
                                           'resolutions': []}},
@@ -283,6 +287,7 @@ def organization_event(model, event, files):
         # The concerns and the findings about that proof go with it; those about the proof the statement's own
         # declaration had are about an earlier proof.
         proof_changed(model, item['into'], item['alternative'])
+        model['retired'].setdefault(item['into'], []).append(item['alternative'])
     model['organized'] = sorted(set(model['organized']) | set(data['batch']))
 
 

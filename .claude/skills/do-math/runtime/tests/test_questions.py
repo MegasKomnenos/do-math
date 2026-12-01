@@ -396,7 +396,7 @@ class RefutedRootQuestionTests(QuestionCase):
         self.assertEqual((model['questions']['q0']['state'], model['questions']['q0']['root_settlement']), ('open', None))
         self.assertIn('State: open', self.part(self.frontier(model), 'q0'))
         self.assertFalse(read_json(self.instance / 'runner/state.json')['complete'])
-        # A formal proof against an accepted formal refutation leaves the root contested, not settled.
+        # A formal refutation against an accepted formal proof leaves the root contested, not settled.
         self.prove_root()
         self.assertEqual(replay(self.instance)['questions']['q0']['state'], 'resolved')
         self.refute_root()

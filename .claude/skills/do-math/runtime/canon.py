@@ -10,7 +10,7 @@ It judges no mathematics. For the formats as a session uses them, see ../referen
 Layout under <instance>/canon/:
     lean/                  the module root of the library; every module is a `module` file
     records/<Name>.md      one record per declaration, at a path that follows its name
-    approaches/<Name>/     the approaches tried on an element whose proof is not accepted
+    approaches/<Name>/     the approaches tried on a statement that is not settled
     questions/<id>.md      the understanding so far of a question
     evidence/<Name>/       files a record refers to (computations, data)
     history/<Name>/        what a replacement left behind (the difference and where the current text is), the
@@ -1569,6 +1569,32 @@ def retire_approaches(canon, name, revision):
             # reads the canon. The entries are in the history, and a folder without entries holds no approach.
             pass
     return True
+
+
+def restore_approaches(canon, name):
+    """When a statement is no longer settled, the approaches set aside for it come back from its history.
+
+    retire_approaches moved them there when the statement was settled. A review's finding can withdraw the
+    confirmation of the proof that settled it, and the statement is then open again: a session that takes it
+    up looks for what was tried on it where the approaches of an open statement stand. The folders of the
+    history are taken latest first. An entry whose name canon/approaches already holds, because it was
+    written since or came back from a later folder, stays in the history."""
+    folder = canon.history / name_path(name)
+    moved = False
+    for path in sorted(folder.glob('[0-9]*-approaches/*.md'), reverse=True) if folder.is_dir() else []:
+        target = canon.approaches / name_path(name) / path.name
+        if target.exists():
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        replace_file(path, target)
+        moved = True
+        if not any(path.parent.iterdir()):
+            try:
+                path.parent.rmdir()
+            except PermissionError:
+                # As in retire_approaches: Windows removes no folder that a process holds.
+                pass
+    return moved
 
 
 def history_files(canon, name):

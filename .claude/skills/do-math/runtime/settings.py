@@ -99,7 +99,11 @@ def validate(raw):
         raise ValueError('roles must be an object')
     if not isinstance(value['mcp_servers'], dict) or not all(isinstance(k, str) and isinstance(v, dict) for k, v in value['mcp_servers'].items()):
         raise ValueError('mcp_servers must map explicit server names to configurations')
-    for role in ROLES:
+    # The common list is checked as a pool of its own after the roles, also where every role has a list: the
+    # paper command and the finalize pipeline take their writing model from its first entry
+    # (command_sessions.Sessions). `roles` has no key `models`, which is refused above as an unknown setting,
+    # so the last turn of the loop takes `models` itself.
+    for role in (*ROLES, 'models'):
         pool = value['roles'].get(role, value['models'])
         if not isinstance(pool, list) or not pool:
             raise ValueError(f'{role} needs an ordered nonempty model list')

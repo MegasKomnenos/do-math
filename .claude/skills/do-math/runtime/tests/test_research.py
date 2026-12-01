@@ -2038,7 +2038,7 @@ class RunnerTests(ScenarioCase):
         # a statement from a conjecture is an accepted proof of that statement and is not settled, so the
         # statement stays open and keeps the approaches tried on it; a settled proof under another declaration
         # sets aside the approaches of the statement it proves as well as its own.
-        from runner import settled_statements
+        from knowledge import settled_statements
         elements = {'Small.root': {'settled': False, 'statement_of': 'Small.root'},
                     'Small.root_of_conjecture': {'settled': False, 'statement_of': 'Small.root'},
                     'Small.conjecture': {'settled': False, 'statement_of': 'Small.conjecture'},
@@ -2047,6 +2047,27 @@ class RunnerTests(ScenarioCase):
                     'Small.step_again': {'settled': True, 'statement_of': 'Small.step'},
                     'Small.Object': {'settled': False, 'statement_of': None}}
         self.assertEqual(settled_statements({'elements': elements}), {'Small.lemma', 'Small.step', 'Small.step_again'})
+
+    def test_a_publication_leaves_the_approaches_of_an_open_statement_and_sets_aside_those_of_a_settled_one(self):
+        # The rule above as the runner applies it at the end of a publication (Runner.publish). The root's
+        # proof is accepted and names statements without a proof, so the root is not settled; Small.sumTwo is
+        # settled. One change brings an approach entry on each. The entry on the root stays where a search
+        # and the view of the root read it, and the entry on Small.sumTwo goes to its history.
+        self.split()
+        runner = self.runner()
+        entry = ('---\ntitle: Induction on the number of terms\nsessions: s-early\n---\n'
+                 '## Idea\n\nCompare the sum for n + 1 with the sum for n.\n\n'
+                 '## Where it stops\n\nThe comparison is not carried out.\n')
+        self.publish(self.candidate(approaches={'Small/root/induction.md': entry, 'Small/sumTwo/induction.md': entry}),
+                     engine=runner)
+        canon, elements = Canon(self.instance), runner.model['elements']
+        self.assertEqual((elements['Small.root']['standing'], elements['Small.root']['settled']), ('accepted', False))
+        self.assertTrue(elements['Small.sumTwo']['settled'])
+        self.assertTrue((canon.approaches / 'Small/root/induction.md').is_file())
+        self.assertEqual(elements['Small.root']['approaches'], ['induction'])
+        self.assertFalse((canon.approaches / 'Small/sumTwo').exists())
+        self.assertEqual([p.name for p in (canon.history / 'Small/sumTwo').glob('*-approaches/*.md')], ['induction.md'])
+        self.assertEqual(elements['Small.sumTwo']['approaches'], [])
 
     def test_the_models_a_safeguard_stopped_a_job_on_are_passed_over_while_another_remains(self):
         # The rule holds for every role, and it reads the sessions of the job alone: a review job here, with a
@@ -2327,11 +2348,11 @@ class RunnerTests(ScenarioCase):
     # -- a publication that the next runner completes ----------------------------------------------------
 
     def test_approaches_moved_before_a_runner_ended_are_taken_out_of_the_summary_by_the_next_runner(self):
-        # A publication moves the approaches tried on a statement whose proof is accepted to its history, and
+        # A publication moves the approaches tried on a statement that is settled to its history, and
         # then writes the summary of the records again, from which the research state takes the approaches of
         # each element. A runner that ended between the two left the summary listing an entry that is gone.
         # The runner that completes the publication finds nothing to move, and writes the summary all the same.
-        self.direct()  # the root's proof is accepted
+        self.direct()  # the root's proof is accepted and names no statement, so the root is settled
         runner = self.runner()
         folder = self.candidate(approaches={'Small/root/induction.md': (
             '---\ntitle: Induction on the number of terms\nsessions: s-early\n---\n'
@@ -2358,6 +2379,29 @@ class RunnerTests(ScenarioCase):
         self.assertEqual(read_json(canon.root / 'records.json')['Small.root']['approaches'], [])
         self.assertEqual(recovered.model['elements']['Small.root']['approaches'], [])
         self.assertEqual([p.name for p in (canon.history / 'Small/root').glob('*-approaches/*.md')], ['induction.md'])
+
+    def test_approaches_set_aside_come_back_when_their_statement_is_no_longer_settled(self):
+        # A review's finding can withdraw the confirmation of the proof through which a statement is settled.
+        # The statement is then open again, and a session that takes it up looks for the approaches tried on
+        # it where those of an open statement stand. So the publication that leaves the statement unsettled
+        # moves its entries back from the history, and the summary of the records lists them again. The
+        # entry and the review are published by the runner, as in a research.
+        self.direct()  # the root is settled
+        runner = self.runner()
+        self.publish(self.candidate(approaches={'Small/root/induction.md': (
+            '---\ntitle: Induction on the number of terms\nsessions: s-early\n---\n'
+            '## Idea\n\nCompare the sum for n + 1 with the sum for n.\n\n'
+            '## Where it stops\n\nThe comparison is not carried out.\n')}), engine=runner)
+        canon = Canon(self.instance)
+        self.assertFalse((canon.approaches / 'Small/root').exists())
+        job = runner.state['jobs'][runner.enqueue('review', {'kind': 'comprehensive', 'concerns': [], 'conflicts': []})]
+        publish_comprehensive(runner, job, comprehensive([finding('The induction step fails.',
+                                                                  invalidates=['Small.root'])]))
+        root = runner.model['elements']['Small.root']
+        self.assertEqual((root['standing'], root['settled'], root['approaches']), ('not_confirmed', False, ['induction']))
+        self.assertEqual([p.name for p in (canon.approaches / 'Small/root').glob('*.md')], ['induction.md'])
+        self.assertEqual(list((canon.history / 'Small/root').glob('*-approaches/*.md')), [])
+        self.assertEqual(read_json(canon.root / 'records.json')['Small.root']['approaches'], ['induction'])
 
     def test_a_review_refused_at_publication_while_another_session_is_collected_is_left_alone_in_that_pass(self):
         # A pass collects the sessions that were active when it began (Runner.collect), and collecting a review
@@ -3830,6 +3874,11 @@ class SettingsTests(unittest.TestCase):
                  ('attempt needs an ordered nonempty model list', {**defaults(), 'models': []}),
                  ('model entries need exactly', {**defaults(), 'models': ['codex/gpt-6.1-sol']}),
                  ('fallback', {**defaults(), 'models': [{'model': 'claude/opus', 'effort': 'xhigh', 'fallback': True}]}),
+                 # Every role has a list of its own here, so no role reads `models`. The paper command and the
+                 # finalize pipeline still take their writing model from its first entry, so the list is checked.
+                 ('models needs an ordered nonempty model list',
+                  {**defaults(), 'roles': dict.fromkeys(('attempt', 'explore', 'formalizer', 'peer', 'review', 'organizer'),
+                                                        defaults()['models']), 'models': []}),
                  ('cli.codex must be', cli_path),
                  ('lean.cache_epoch must be nonempty text', lean(cache_epoch=' ')),
                  ('lean.version_command must be a nonempty command array', lean(version_command=[])),

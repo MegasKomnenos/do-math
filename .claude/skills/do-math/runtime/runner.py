@@ -15,8 +15,9 @@ from canon import (EXTRACT_MODULE, EXTRACTION, Canon, CanonError, apply_lean, ap
                    beneath_sections, build_outcome, candidate_records, check_applied, check_definition_modules,
                    check_written_bases, copy_tree, declaration_text, definition_modules, drop_modules,
                    empty_index, history_entry, library_modules, load_change, module_file, name_path, parse_record,
-                   read_approaches,
-                   read_record, record_file, remove_derived, required_pairs, retire_approaches, sha256_text, start_build,
+                   path_name, read_approaches,
+                   read_record, record_file, remove_derived, required_pairs, restore_approaches, retire_approaches,
+                   sha256_text, start_build,
                    statement_differences, sync_tree, update_index, wait_build, with_importers)
 from check import (CANDIDATE_CHANGED, IDENTIFIER, PREPARED, check_session, regular_tree, retirement_check, stays_settled,
                    taken_question_ids, tree_hashes, unaccepted)
@@ -1182,8 +1183,10 @@ class Runner:
                     # What the organizer's output was checked for (check.organization_check), asked again of the
                     # research as it now is. While the output waited for its turn here, a publication can have
                     # given the statement's own declaration a proof that stands higher than the alternative's,
-                    # or have withdrawn the confirmation of the alternative's; the retirement would then put
-                    # the lower proof in the place of the higher one.
+                    # have withdrawn the confirmation of the alternative's, or have left the statement settled
+                    # through its own proof alone; the retirement would then put the lower proof in the place
+                    # of the higher one, or a proof that is not settled in the place of the one that settles
+                    # the statement.
                     for item in change['retire']:
                         retirement_check(self.model, item)
                     written, removed = apply_rearrangement(
@@ -1482,20 +1485,38 @@ class Runner:
         # entries that are gone, and the repeat moves nothing, so the summary is written again as well when
         # it still lists entries on such a statement.
         stale = set()
+        elements, settled = self.model['elements'], settled_statements(self.model)
         # The folders under canon/approaches that hold an entry, found in one walk of that tree. Only such a
         # folder has entries to move (retire_approaches), and there are few of them, while this loop passes
         # every settled statement of the canon at every publication.
         held = {path.parent for path in canon.approaches.rglob('*.md')}
-        for target in settled_statements(self.model):
+        for target in settled:
             if ((canon.approaches / name_path(target) in held
                  and retire_approaches(canon, target, event['sequence']))
-                    or self.model['elements'][target]['approaches']):
+                    or elements[target]['approaches']):
+                stale.add(target)
+        # The other way: a statement that is no longer settled is open again, as when a review's finding has
+        # withdrawn the confirmation of the proof that settled it, and a session that takes it up has to find
+        # what was tried on it. The entries that were set aside for it come back from its history to
+        # canon/approaches, where a search and the view of the statement read them (restore_approaches). The
+        # statements asked are those whose history holds such entries, found in one walk of that tree, and
+        # those whose folder under canon/approaches holds entries. Of the second kind is a statement whose
+        # entries came back before a runner ended: that runner left the summary without them, the repeat
+        # moves nothing, and the summary is written again where the model lists no entry and the folder
+        # holds one.
+        asked = ({path_name(folder.parent.relative_to(canon.history).as_posix())
+                  for folder in canon.history.rglob('[0-9]*-approaches')}
+                 | {path_name(folder.relative_to(canon.approaches).as_posix()) for folder in held})
+        for target in asked - settled:
+            if target in elements and (restore_approaches(canon, target) or (
+                    not elements[target]['approaches'] and read_approaches(canon, target))):
                 stale.add(target)
         if stale:
             # Since the summary in place was gathered, only the entries of these statements have left their
-            # folders: a publication is all that writes a record or an entry, and none has written one since.
-            # So each of them is given the entries its folder holds now, as record_summary gives them, and no
-            # record is read again. An instance without the file has its summary gathered whole.
+            # folders or come back to them: a publication is all that writes a record or an entry, and none
+            # has written one since. So each of them is given the entries its folder holds now, as
+            # record_summary gives them, and no record is read again. An instance without the file has its
+            # summary gathered whole.
             summary_file = canon.root / 'records.json'
             if summary_file.exists():
                 summary = read_json(summary_file)

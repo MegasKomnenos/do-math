@@ -22,7 +22,7 @@ Your work may also develop beyond the section you first chose. You can register 
 
 While you hold the lease of an element, no other section can appear on the element, so the sections you read are the sections you have to respect. Registering your section ends your lease and lets the next waiting session choose, and a further section is chosen through the lease again.
 
-The registration tool refuses what it can decide by itself, namely an identical statement, any conflict with a section that covers the whole element, and missing reasons. Two sections overlap when both ask for the same requirement in the same case. Sections covering the same cases but different required conditions do not overlap, and neither do sections asking for the same condition in different cases. Whether two differently stated sections overlap is a mathematical judgment, and it is yours. A registration therefore records, for every section other sessions hold on that element, your reason that the two sections are disjoint.
+The registration tool refuses what it can decide by itself, and "The commands" below lists those refusals. Two sections overlap when both ask for the same requirement in the same case. Sections covering the same cases but different required conditions do not overlap, and neither do sections asking for the same condition in different cases. Whether two differently stated sections overlap is a mathematical judgment, and it is yours. A registration therefore records, for every section other sessions hold on that element, your reason that the two sections are disjoint.
 
 ## The commands
 

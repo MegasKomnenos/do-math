@@ -289,9 +289,11 @@ class FinalizeCase(InstanceCase):
         (out / 'paper.tex').write_text('\\documentclass{amsart}\n', encoding='utf-8', newline='\n')
         (out / 'references.bib').write_text(BIBLIOGRAPHY, encoding='utf-8', newline='\n')
         instances = (read_json(Path(from_draft) / 'draft.json').get('instances') or []) if from_draft else []
+        # Each numbered statement carries the verdict of its comparison, as the paper command writes it.
+        same = {'verdict': 'same', 'difference': '', 'record_disagreement': ''}
         write_json(out / 'correspondence.json', {'root': 'Small.root', 'statements': [
-            {'label': 'thm:main', 'element': 'Small.root', 'cited': None},
-            {'label': 'lem:step', 'element': 'Small.sq_step', 'cited': 'gauss1801'}],
+            {'label': 'thm:main', 'element': 'Small.root', 'cited': None, 'comparison': same},
+            {'label': 'lem:step', 'element': 'Small.sq_step', 'cited': 'gauss1801', 'comparison': same}],
             'instances': [{key: entry[key] for key in ('element', 'key', 'where')} for entry in instances]})
         if self.failing == 'closing':
             # The log of a folder in which the run came to its end with a finding left open and the closing pass
@@ -1147,7 +1149,7 @@ class ArchiveTests(FinalizeCase):
         self.assertTrue(all(name.startswith(rows[0]['record'].rsplit('/', 1)[0] + '/') for name in beside))
         self.assertEqual(rows[0]['by'], 'attempt')  # the kind of session whose work the publication carries
         self.assertEqual(rows[1]['by'], '')
-        # What was tried on a statement that was proved later stands in the canon's history, and is a line too,
+        # What was tried on a statement that was settled later stands in the canon's history, and is a line too,
         # after the line of the publication.
         published = {'knowledge/events/1.json': json.dumps({'sequence': 1, 'kind': 'questions',
                                                             'folder': 'questions/e1'}).encode('utf-8')}
@@ -1157,8 +1159,8 @@ class ArchiveTests(FinalizeCase):
         self.assertEqual([(row['kind'], row['title'], row['elements'], row['record']) for row in tried],
                          [('approach', 'Induction on n', ['Small.root'],
                            'canon/history/Small/root/000001-approaches/by-induction.md')])
-        # While the proof of a statement is not accepted, what was tried on it stands under the canon's approaches, in
-        # the folder that follows the statement's name. Such an entry is a line with its title and that statement.
+        # While a statement is not settled, what was tried on it stands under the canon's approaches, in the folder
+        # that follows the statement's name. Such an entry is a line with its title and that statement.
         _, *open_ = package.ledger({**published, 'canon/approaches/Small/sq_step/by-cases.md':
                                     b'---\ntitle: Cases on n\n---\n## Idea\n\nSplit.\n'})
         self.assertEqual([(row['kind'], row['title'], row['elements'], row['record']) for row in open_],

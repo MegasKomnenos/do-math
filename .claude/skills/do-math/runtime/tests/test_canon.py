@@ -2370,7 +2370,7 @@ class WrittenPartTests(TempCase):
 
     def test_retire_approaches_leaves_the_approaches_of_an_element_whose_name_extends_the_name(self):
         # `Small.root.even` is an element of its own, and its folder lies inside the folder of `Small.root`.
-        # Accepting the root's proof sets aside the root's approaches only (design record, section 7).
+        # Settling the root sets aside the root's approaches only.
         write(self.canon.approaches / 'Small/root/induction.md', APPROACH)
         write(self.canon.approaches / 'Small/root/even/cases.md', APPROACH)
         self.assertTrue(retire_approaches(self.canon, 'Small.root', 15))

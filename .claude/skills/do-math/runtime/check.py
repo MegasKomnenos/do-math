@@ -514,13 +514,18 @@ def comprehensive_check(data, root, model):
 
 def retirement_check(model, item):
     """One entry of `retire` in an organizer's change: the alternative is another proof of the statement it goes
-    into, and its proof does not stand lower than the proof it displaces.
+    into, its proof does not stand lower than the proof it displaces, and the statement keeps what it has
+    through the displaced proof alone.
 
-    The proof under the statement's own name leaves the source, and no review has compared the two. The check is
-    made of the organizer's output (organization_check). A publication that is made while that output waits for
-    its turn can give the statement's own declaration a proof that stands higher, or withdraw the confirmation
-    of the alternative's, so the runner makes it again of the research as it is when it applies the change, and
-    a change that no longer passes goes to a replacement organizer with the reason (Runner.advance_build)."""
+    The proof under the statement's own name leaves the source, and no review has compared the two. Two accepted
+    proofs stand equally and can still differ in what they settle. Where the statement is settled, or formal,
+    through the proof under its own name alone (carried_by), the alternative's proof is not settled, or not both
+    settled and formal, and under it the statement would lose that, and with it every statement whose proof
+    rests on it. The check is made of the organizer's output (organization_check). A publication that is made
+    while that output waits for its turn can give the statement's own declaration a proof that stands higher,
+    withdraw the confirmation of the alternative's, or leave the statement settled through its own proof alone,
+    so the runner makes it again of the research as it is when it applies the change, and a change that no
+    longer passes goes to a replacement organizer with the reason (Runner.advance_build)."""
     need(model['elements'].get(item['alternative'], {}).get('statement_of') == item['into'],
          f"{item['alternative']} is not another proof of {item['into']}")
     moving, leaving = model['elements'][item['alternative']], model['elements'][item['into']]
@@ -530,6 +535,16 @@ def retirement_check(model, item):
          f"{item['alternative']} would take the place of a proof of {item['into']} that stands higher; "
          'a retirement keeps the proof with the higher standing, and of two proofs with the same standing '
          'the one that is complete in Lean')
+    # What the statement has through the proof under its own name alone, the alternative's proof does not give it.
+    carried = carried_by(model, item['into'])
+    need('settled' not in carried,
+         f"{item['into']} is settled through the proof under its own name alone, and the proof of "
+         f"{item['alternative']} is not settled; under that proof the statement would no longer be settled. "
+         'Leave the two declarations as they are until the proof of the alternative is settled')
+    need('formal' not in carried,
+         f"{item['into']} is formal through the proof under its own name alone, and the proof of "
+         f"{item['alternative']} is not both settled and formal; under that proof the statement would no longer "
+         'be formal. Leave the two declarations as they are until the proof of the alternative is settled and formal')
 
 
 def organization_check(data, root, model, batch):

@@ -471,7 +471,8 @@ def extract(instance, model, further=(), main=None):
     `further` names declarations that the materials hold as well, with everything they rest on: in a
     paper that is written from a draft, the declarations that were added to the library to close a
     gap of the draft, which the proof of the root need not use. A statement among them is taken only
-    when its own proof is settled and formal, as everything else in the materials is. They are
+    when its own proof is settled and formal. A declaration that a proof names can be unsettled all the
+    same, when another declaration settles its statement (render_digest). They are
     reached before the settling proof, so the main result is still the last element, unless one of
     them rests on the main result and has to come after it. An element that the proof of the root
     does not rest on carries "outside", and the materials then name the further declarations under
@@ -4105,9 +4106,14 @@ class Paper(Sessions):
         typeset once, and what fails is reported and not repaired. A repair of lines that are too wide
         is made on a manuscript that was typeset. When the repairs are used up and the manuscript
         fails after such a repair, the parts are put back as they were typeset and the lines are
-        reported: a line that is too wide stops nothing, and neither does its repair."""
-        # `typeset_parts`: the parts as they were typeset, before the last repair of lines that are too wide.
-        repairs, typeset_parts = 0, None
+        reported: a line that is too wide stops nothing, and neither does its repair. From that repair
+        until the settling ends, the parts as they were typeset are also files in <out>/typeset/parts,
+        so that a run that was stopped in between and is continued can still put them back."""
+        # `typeset_parts`: the parts as they were typeset, before the last repair of lines that are too wide. `store`
+        # holds the same texts as files for as long as they can be put back. A settling that makes no repair puts
+        # nothing back, so it reads none.
+        store = self.out / 'typeset' / 'parts'
+        repairs, typeset_parts = 0, (written_parts(store, self.parts) or None) if rounds else None
         while True:
             tex, spans, _ = self.assemble()
             remove_pdf(self.out)  # a PDF beside the manuscript is always a PDF of it
@@ -4135,6 +4141,7 @@ class Paper(Sessions):
             # what this pass finds.
             self.open = [item for item in self.open if item['check'] not in (MACHINE, TYPESETTING, WIDE)]
             if not problems:
+                shutil.rmtree(store, ignore_errors=True)
                 self.save()
                 return True
             if kind == 'wide':
@@ -4145,6 +4152,11 @@ class Paper(Sessions):
                 if not held or repairs == rounds:
                     break
                 typeset_parts = dict(self.parts)
+                # Written before the repair changes a part, so that a run that is stopped after it finds them.
+                shutil.rmtree(store, ignore_errors=True)
+                store.mkdir(parents=True, exist_ok=True)
+                for name, text in typeset_parts.items():
+                    write_text(store / (name + '.tex'), text)
                 self.repair(kind, [problem for problem, _ in held], [part for _, part in held], tex, spans)
             elif repairs < rounds:
                 self.repair(kind, problems, where, tex, spans)
@@ -4155,11 +4167,13 @@ class Paper(Sessions):
                 back = {name: text for name, text in typeset_parts.items() if text != self.parts[name]}
                 self.event('repair undone', of='wide', parts=sorted(back))
                 self.keep(back)
+                shutil.rmtree(store, ignore_errors=True)
                 typeset_parts = None
                 continue
             else:
                 break
             repairs += 1
+        shutil.rmtree(store, ignore_errors=True)  # the settling ends here, and nothing is left to put back
         if kind == 'wide':
             # The paper is typeset. A line that still stands out into the margin is reported and stops nothing.
             self.open.append({'check': WIDE, 'after_repairs': repairs, 'problems': problems})

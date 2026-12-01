@@ -1542,7 +1542,7 @@ def ledger(members):
     """`ledger.json`: the research's reviewed record in time order, each line with the member it comes from.
 
     `members` are the archive's files under `knowledge/`, `canon/approaches/`, `canon/questions/` and
-    `canon/history/`. Of the last, the lines are the approaches of statements whose proof was accepted
+    `canon/history/`. Of the last, the lines are the approaches of statements that were settled
     later: the research moves those to `canon/history/<statement>/<number>-approaches/`.
     First the published events by their sequence numbers, each with the change's own title and
     description, the elements it added or replaced, review's reason and its judgment of what the
@@ -1730,7 +1730,7 @@ def package_facts(package, name, library, root, main, index, freeze, archive, ti
     top = package / 'lean' / (library + '.lean')
     modules += [top] if top.is_file() else []
     entries = index['entries']
-    statements = correspondence.get('statements', [])
+    statements = correspondence['statements']
     return {'name': name, 'title': plain(title), 'library': library, 'root': root, 'main': main,
             'toolchain': toolchain, 'requires': requires, 'pinned_commit': commit,
             'modules': len(modules), 'lines': sum(read_text(path).count('\n') for path in modules),
@@ -1747,7 +1747,7 @@ def package_facts(package, name, library, root, main, index, freeze, archive, ti
             'archive': archive['archive'], 'archive_files': archive['files'], 'archive_bytes': archive['archive_bytes'],
             'archive_sha256': archive['sha256'],
             'statements': len(statements), 'cited_proved': len(cited),
-            'statements_differing': sum((row.get('comparison') or {}).get('verdict') == 'differs' for row in statements),
+            'statements_differing': sum(row['comparison']['verdict'] == 'differs' for row in statements),
             'models': ', '.join(models), 'sessions': sessions}
 
 

@@ -95,7 +95,7 @@ def parse_description(text, kind, what):
             raise CanonError(f'{what}: "{BOUNDARY}" begins the last paragraph of a folder description and no other. '
                              'The paragraphs before it say what the folder holds, and the text after the label '
                              'says in what the folder departs from a natural boundary')
-    return '\n\n'.join(parts) + '\n'
+    return normalise(text)
 
 
 def boundary_of(text):

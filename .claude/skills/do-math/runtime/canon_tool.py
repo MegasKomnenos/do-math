@@ -112,7 +112,7 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
         missing = [key for key in keys if key not in entries]
         if missing:
             # An entry that a search named can have been set aside since: the approaches tried on a statement go
-            # to its history when a proof of it is accepted (Runner.publish).
+            # to its history when the statement is settled (Runner.publish).
             aside = [key for key in missing
                      if any((canon.history / name_path(name)).glob(f'[0-9]*-approaches/{key}.md'))]
             raise CanonError(f"no approach {', '.join(missing)} is recorded on {name}"
@@ -128,7 +128,16 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
     if part == 'source':
         return lean_text(canon, index)
     if part == 'history':
-        return '\n\n'.join(p.read_text(encoding='utf-8') for p in history_files(canon, name)) or 'No history.'
+        texts = [p.read_text(encoding='utf-8') for p in history_files(canon, name)]
+        # A proof that an organizer retired into this statement stood under a name that is no element any more,
+        # so no view of its own prints what the history holds under that name: the record of the declaration,
+        # which went there when the declaration was removed (Runner.publish), and what its replaced texts left.
+        for alternative in model['retired'].get(name, []):
+            held = [p.read_text(encoding='utf-8') for p in history_files(canon, alternative)]
+            if held:
+                texts += [f'# {alternative}: a proof of this statement that an organizer retired into it. Its '
+                          'record and the earlier texts of that declaration follow.', *held]
+        return '\n\n'.join(texts) or 'No history.'
     if part == 'approaches':
         entries = read_approaches(canon, name)
         if not entries:

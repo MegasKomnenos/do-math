@@ -2678,6 +2678,11 @@ class SideBySideTests(PaperCase):
         self.together(('write:tools', 'write:proof'))
         message = self.stop(script, parallel=2)
         self.assertIn('no write session left output the script can use, in 2 attempts: output/tools.tex was not written', message)
+        # The first session of that section left no file, and the session that followed it was told so and given none.
+        told = [c for c in self.calls('write') if c['section'] == 'tools'][1]
+        self.assertIn('It left no file in its `output/`. Do the task again', told['prompt'])
+        self.assertFalse(any(name.startswith('previous-output/') for name in told['given']))
+        self.assertNotIn('previous-output', told['prompt'])
         # The section that was being written beside it came to its end and is kept.
         self.assertEqual(sorted(path.name for path in (self.out / 'parts').iterdir()), ['abstract.tex', 'intro.tex', 'proof.tex'])
         self.assertTrue(next(c for c in self.calls('write') if c['section'] == 'proof')['met'])
@@ -2816,6 +2821,30 @@ class SideBySideTests(PaperCase):
                                         *COVERED, *PLACED], again=again)
         self.assertEqual((state['done'], state['open']), ({}, []))  # no stage after the writing had been reached
         self.assertEqual(len(self.calls('write')), 3)
+
+    def test_a_run_stopped_after_a_repair_of_a_wide_line_still_puts_the_parts_back_when_it_is_continued(self):
+        script = good()
+        wide = PROOF + '\\[ a = b \\] % wide\n'
+        script['write:proof'] = [{'output/proof.tex': wide}]
+        # The repair of the wide line writes a macro that TeX does not know, and the session that is to repair the
+        # typesetting leaves nothing, twice: the run stops with the part as the repair of the wide line left it.
+        script['repair:wide'] = [{'output/proof.tex': PROOF + '\\undefinedmacro\n'}]
+        script['repair:typeset'] = [{}]
+        self.stop(script)
+        self.assertEqual(self.part('proof'), PROOF + '\\undefinedmacro\n')
+        # The continued run repairs the typesetting up to its bound, and the macro stays. The part is then put back
+        # as it was typeset before the repair of the wide line, as in a run that was not stopped, and the run goes
+        # on to its end with that line reported.
+        again = good()
+        again['repair:typeset'] = [{'output/proof.tex': PROOF + f'\\undefinedmacro % attempt {n}\n'} for n in range(9)]
+        self.assertEqual(self.run_paper(again, resume=True), 2)
+        self.assertEqual(len(self.calls('repair')), 3 + paper.REPAIR_ROUNDS)
+        self.assertEqual([e['parts'] for e in self.events('repair undone')], [['proof']])
+        self.assertEqual(self.part('proof'), wide)
+        end = self.events('end')[-1]
+        self.assertEqual((end['status'], [item['check'] for item in end['open']]), ('open_findings', [paper.WIDE]))
+        self.assertTrue((self.out / 'paper.pdf').is_file())
+        self.assertFalse((self.out / 'typeset' / 'parts').exists())
 
     def test_a_manuscript_that_passes_when_the_run_is_continued_carries_no_failure_of_an_earlier_settling(self):
         script = good()
@@ -3471,6 +3500,7 @@ class SessionsTests(PaperCase):
         self.assertTrue({'data/blob.bin', 'note.md'} <= set(calls[0]['given']))
         self.assertIn('output/found.json holds a JSON object', calls[2]['prompt'])
         self.assertIn('previous-output/found.json', calls[2]['given'])
+        self.assertIn('What it left is in `previous-output/`. Do the task again', calls[2]['prompt'])
         self.assertIn('the output does not have the form the prompt describes (KeyError', calls[3]['prompt'])
         # Every session received the servers it was launched with, and the log is beside the sessions.
         self.assertEqual(self.servers, [servers] * 4)

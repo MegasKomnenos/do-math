@@ -22,6 +22,7 @@ from canon_tool import build_candidate, verify
 from check import carried_by, change_check, check_report, check_session
 from knowledge import replay
 from runtime_support import git, read_json, write_json
+from search import history_units
 from support import (InstanceCase, ROOT, SUM_ZERO, comprehensive, finding, module_text, record_text, session_record,
                      theorem)
 
@@ -388,7 +389,7 @@ class PublicationTests(PublicationCase):
             self.assertEqual((canon.records / 'Small/root.md').read_text(encoding='utf-8'), ROOT_RECORD)
             self.assertEqual(read_json(self.instance / 'knowledge/changes' / cid / 'applied.json'),
                              {'added': [], 'replaced': ['Small.root'], 'records': [], 'retired': []})
-        with self.subTest('the approaches tried on an element whose proof is accepted move to its history'):
+        with self.subTest('the approaches tried on a statement that is settled move to its history'):
             self.assertFalse((canon.approaches / 'Small/root').exists())
             self.assertEqual((canon.history / 'Small/root/000002-approaches/induction.md').read_text(encoding='utf-8'), tried)
             self.assertEqual(read_json(canon.root / 'records.json')['Small.root']['approaches'], [])
@@ -579,13 +580,15 @@ class PublicationTests(PublicationCase):
                          {'added': [], 'replaced': [], 'records': [], 'retired': []})
         self.assertIn('· 1 approach tried', (self.instance / 'knowledge/frontier.md').read_text(encoding='utf-8'))
 
-    def test_approaches_brought_to_a_statement_with_an_accepted_proof_go_to_its_history(self):
-        # The canon keeps the approaches tried only on a statement whose proof is not accepted (design record,
-        # section 7). A publication can bring one to a statement whose proof is already accepted without adding
-        # or replacing that proof: an entry of its own, or the entry made for a replacement review declined.
+    def test_approaches_brought_to_a_settled_statement_go_to_its_history(self):
+        # The canon keeps the approaches tried only on a statement that is not settled
+        # (knowledge.settled_statements). A publication can bring one to a statement that is already settled
+        # without adding or replacing its proof: an entry of its own, or the entry made for a replacement review
+        # declined. The proof here names no statement, so the root is settled as soon as the proof is accepted.
         first = self.candidate(replace={'Small.root': SKETCH}, records={'Small/root.md': ROOT_RECORD})
         _, engine = self.publish(first)
-        self.assertEqual(replay(self.instance)['elements']['Small.root']['standing'], 'accepted')
+        root = replay(self.instance)['elements']['Small.root']
+        self.assertEqual((root['standing'], root['settled']), ('accepted', True))
         self.publish(self.candidate(approaches={'Small/root/induction.md': APPROACH}), engine=engine)
         folder = self.candidate(replace={'Small.root': PAIRING}, records={'Small/root.md': ROOT_RECORD})
         declined = {'Small.root': {'correct': 'not_confirmed', 'accepted': False, 'replaces': False,
@@ -599,6 +602,68 @@ class PublicationTests(PublicationCase):
         self.assertEqual(replay(self.instance)['elements']['Small.root']['approaches'], [])
         self.assertEqual(read_json(canon.root / 'records.json')['Small.root']['approaches'], [])
         self.assertEqual(git(self.instance, 'status', '--porcelain', '--', 'knowledge', 'canon'), '')
+
+    def test_approaches_stay_with_a_statement_derived_from_an_open_one_until_it_is_settled(self):
+        # The root is derived from a statement that has no proof. Review accepts the derivation, which is a proof
+        # of the root and is not settled, so the root stays open and keeps the approaches tried on it: the one
+        # the change brought and one that a later change brings (knowledge.settled_statements). The publication
+        # that proves the open statement settles the root without touching it, and the entries go to the
+        # root's history then.
+        step = ('/-- Adding the next odd number. -/\n'
+                'theorem oddSum_succ (n : Nat) : oddSum (n + 1) = oddSum n + (2 * n + 1) := by\n  ')
+        first = self.candidate(modules={'Small/Step.lean': module_text(step + 'sorry')},
+                               replace={'Small.root': INFORMAL}, imports={'Small.root': ['Small.Step']},
+                               records={'Small/root.md': ROOT_RECORD, 'Small/oddSum_succ.md': STEP_RECORD},
+                               approaches={'Small/root/induction.md': APPROACH})
+        _, engine = self.publish(first)
+        canon = self.canon()
+
+        def tried():
+            """The standing of the root's proof and whether it is settled, and the approach entries of the root:
+            the files of its folder in the canon, the summary of the records, the research state, and the
+            entries set aside in the history."""
+            root = replay(self.instance)['elements']['Small.root']
+            folder = canon.approaches / 'Small/root'
+            return ((root['standing'], root['settled']),
+                    sorted(p.name for p in folder.iterdir()) if folder.exists() else [],
+                    read_json(canon.root / 'records.json')['Small.root']['approaches'], root['approaches'],
+                    sorted(p.relative_to(canon.history).as_posix() for p in canon.history.rglob('*.md')
+                           if p.parent.name.endswith('-approaches')))
+
+        self.assertEqual(replay(self.instance)['elements']['Small.oddSum_succ']['standing'], 'no_proof')
+        self.assertEqual(tried(), (('accepted', False), ['induction.md'], ['induction'], ['induction'], []))
+        pairing = APPROACH.replace('Induction on the number of terms', 'Pairing each odd number with a gnomon')
+        self.publish(self.candidate(approaches={'Small/root/pairing.md': pairing}), engine=engine)
+        self.assertEqual(tried(), (('accepted', False), ['induction.md', 'pairing.md'], ['induction', 'pairing'],
+                                   ['induction', 'pairing'], []))
+        self.publish(self.candidate(replace={'Small.oddSum_succ': step + 'rfl'}), engine=engine)
+        self.assertEqual(tried(), (('accepted', True), [], [], [],
+                                   ['Small/root/000003-approaches/induction.md',
+                                    'Small/root/000003-approaches/pairing.md']))
+
+    def test_the_approaches_of_a_statement_stay_while_its_accepted_proof_names_a_statement_that_is_not_settled(self):
+        # The root receives a proof that review accepts and that names a statement without a proof. The proof is
+        # accepted and not settled, so the root stays open, as a statement derived from a conjecture does, and
+        # the approach entry of the same change stays where a view and a search read it. A later change proves
+        # the named statement: the root is settled, and that publication moves the entry to the root's history.
+        step = ('/-- Adding the next odd number. -/\n'
+                'theorem oddSum_succ (n : Nat) : oddSum (n + 1) = oddSum n + (2 * n + 1) := by\n  ')
+        first = self.candidate(modules={'Small/Step.lean': module_text(step + 'sorry')},
+                               replace={'Small.root': INFORMAL}, imports={'Small.root': ['Small.Step']},
+                               records={'Small/root.md': ROOT_RECORD, 'Small/oddSum_succ.md': STEP_RECORD},
+                               approaches={'Small/root/induction.md': APPROACH})
+        _, engine = self.publish(first)
+        canon = self.canon()
+        root = replay(self.instance)['elements']['Small.root']
+        self.assertEqual((root['standing'], root['settled'], root['approaches']), ('accepted', False, ['induction']))
+        tried = (canon.approaches / 'Small/root/induction.md').read_text(encoding='utf-8')
+        self.assertEqual(read_json(canon.root / 'records.json')['Small.root']['approaches'], ['induction'])
+        self.assertFalse([p for p in canon.history.rglob('*') if p.parent.name.endswith('-approaches')])
+        self.publish(self.candidate(replace={'Small.oddSum_succ': step + 'rfl'}), engine=engine)
+        root = replay(self.instance)['elements']['Small.root']
+        self.assertEqual((root['standing'], root['settled'], root['approaches']), ('accepted', True, []))
+        self.assertFalse((canon.approaches / 'Small/root').exists())
+        self.assertEqual((canon.history / 'Small/root/000002-approaches/induction.md').read_text(encoding='utf-8'), tried)
 
     def test_a_new_module_whose_path_now_exists_goes_to_a_replacement_peer(self):
         # Both candidates were written against the same canon and chose the same module path.
@@ -1852,6 +1917,13 @@ theorem twice (n : Nat) : oddSum n + oddSum n = 2 * (n * n) := by
         with self.subTest("the alternative's record goes to the history and the statement's own record stays"):
             self.assertFalse((canon.records / 'Small/root_alt.md').exists())
             self.assertEqual((canon.history / 'Small/root_alt/000002-retired.md').read_text(encoding='utf-8'), alt_record)
+            # `Small.root_alt` is no element any more, so no view of its own prints that record: the history of
+            # the root gives it, in the view and to a search that reads the history.
+            history = self.command_line('view', self.reader(), 'Small.root', '--part', 'history')[1]
+            self.assertIn('# Small.root_alt: a proof of this statement that an organizer retired into it.', history)
+            self.assertIn(alt_record, history)
+            self.assertIn(alt_record.splitlines(),
+                          [unit['lines'] for unit in history_units(self.instance, replay(self.instance), ['Small.Root'])])
             self.assertIn(self.GNOMON, (canon.records / 'Small/root.md').read_text(encoding='utf-8'))
             self.assertEqual(sorted(read_json(canon.root / 'records.json')), ['Small.oddSum', 'Small.root'])
         with self.subTest('the verdict of the proof moves with it'):
@@ -2873,6 +2945,46 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
         self.publish(formal, engine=self.engine)
         self.assertEqual(standings(), [('accepted', 'sorry'), ('accepted', 'complete')])
         self.assert_refused(self.organizer_errors(organization, change, receipt=passed), lower)
+
+    def test_a_retirement_leaves_the_statement_settled_and_formal(self):
+        # Two accepted proofs stand equally and can differ in what they settle. Where the statement is settled, or
+        # formal, through the proof under its own name alone, the alternative's proof is not settled, or not
+        # formal, and under it the statement and everything that rests on it would lose that.
+        self.settled_canon()
+        organization = {'batch': ['c1', 'c2'], 'merge_questions': []}
+        passed = {'ok': True, 'errors': []}  # the check of the retirement itself is what answers
+
+        def retiring(alternative, into):
+            return {'title': 'The alternative under the statement',
+                    'description': 'The alternative proof stands under the statement.',
+                    'retire': [{'alternative': alternative, 'into': into,
+                                'reason': 'The module of the statement can hold the proof now.'}]}
+
+        def proofs(*names):
+            elements = replay(self.instance)['elements']
+            return [(elements[n]['standing'], elements[n]['lean_proof'], elements[n]['settled'], elements[n]['formal'])
+                    for n in names]
+
+        # Small.twin is settled through its own proof and through that of Small.twinAlt, so either proof can go.
+        self.assertEqual(self.organizer_errors(organization, retiring('Small.twinAlt', 'Small.twin'), receipt=passed), [])
+        # Small.twinAlt takes a proof that names a statement without a proof: accepted as before, and not settled.
+        self.publish(self.candidate(replace={
+            'Small.twinAlt': theorem('twinAlt', SETTLED['twin'][0], ['open3'], doc=TWIN_ALT)}), engine=self.engine)
+        self.assertEqual(proofs('Small.twinAlt', 'Small.twin'),
+                         [('accepted', 'sorry', False, False), ('accepted', 'sorry', True, False)])
+        self.assert_refused(self.organizer_errors(organization, retiring('Small.twinAlt', 'Small.twin'), receipt=passed),
+                            'Small.twin is settled through the proof under its own name alone')
+        # Small.base is formal through its own proof. A second proof of it that is complete in Lean and names
+        # Small.low, whose Lean proof ends in sorry, is accepted and settled, and Lean reports sorryAx for it.
+        again = 'The empty sum is zero, by another argument.'
+        self.publish(self.candidate(
+            modules={'Small/BaseAlt.lean': module_text(theorem('baseAlt', SETTLED['base'][0], ['low'], 'rfl', doc=again),
+                                                       imports=('Small.Settled',))},
+            records={'Small/baseAlt.md': record_text(again, weight='unit', proves='Small.base')}), engine=self.engine)
+        self.assertEqual(proofs('Small.baseAlt', 'Small.base'),
+                         [('accepted', 'complete', True, False), ('accepted', 'complete', True, True)])
+        self.assert_refused(self.organizer_errors(organization, retiring('Small.baseAlt', 'Small.base'), receipt=passed),
+                            'Small.base is formal through the proof under its own name alone')
 
 
 if __name__ == '__main__':

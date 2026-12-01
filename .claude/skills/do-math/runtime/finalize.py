@@ -1138,7 +1138,7 @@ class Run:
     def part_files(self, folder):
         """What an accepted part left in its folder: its files by path under lean/, and the files it deleted."""
         files = {relative: package.read_text(path) for relative, path in package.files_under(folder / 'lean').items()}
-        return files, read_json(folder / 'report.json').get('deleted', [])
+        return files, read_json(folder / 'report.json')['deleted']
 
     def merge(self):
         taken, parts = self.work / 'lib' / '1-taken', self.work / 'lib' / '3-parts'
@@ -2272,7 +2272,7 @@ class Run:
                     and event['kind'] not in ('readme-write', 'package-read')]
         models = list(dict.fromkeys(event['model'] for event in launched))
         # The numbered statements that the paper cites and does not prove; the library proves each of them.
-        cited = [row['element'] for row in correspondence.get('statements', []) if row.get('cited')]
+        cited = [row['element'] for row in correspondence['statements'] if row['cited']]
         facts = package.package_facts(
             self.package, self.name, self.library, self.root, main, index, freeze, archive, timeline, correspondence,
             cited, plan['title'], freeze['toolchain'], freeze['requires'], models, len(launched),
@@ -2285,7 +2285,7 @@ class Run:
         fails = freeze['fails']
         introduction = self.work / 'paper' / 'parts' / (plan['sections'][0]['id'] + '.tex')
         given = {'facts.json': as_json(facts), 'account.md': self.proof_account(index),
-                 'introduction.tex': introduction.read_bytes() if introduction.is_file() else '',
+                 'introduction.tex': introduction.read_bytes(),
                  'timeline.md': (self.package / 'history' / 'timeline.md').read_bytes()}
 
         def prose(output):
@@ -2437,7 +2437,7 @@ class Run:
             fill.append("`related_formalizations` in `lean/formalization.yaml` is empty: the research's records name no "
                         'earlier formal proof of the result, and the run did not search for one. Add each one you '
                         'know, with how this library relates to it.')
-        if facts.get('registry_sources', 0) > (registry.get('origin') == 'original'):
+        if facts['registry_sources'] > (registry.get('origin') == 'original'):
             fill.append('`author_endorsement` of each source in `lean/formalization.yaml`: whether the authors of a '
                         'source took part, were contacted or answered is known to you alone, so the field is not '
                         'written. Its values are `participated`, `endorsed`, `no-response`, `not-contacted`, '
@@ -2450,14 +2450,14 @@ class Run:
         fill.append('A submission is the package published as a repository of its own, with `lean` as the project '
                     'directory; the pipeline prepares and does not submit.')
         log = self.work / 'paper' / 'log.json'
-        closed = next((event.get('closed') or [] for event in reversed(read_json(log) if log.is_file() else [])
+        closed = next((event.get('closed') or [] for event in reversed(read_json(log))
                        if event.get('event') == 'end'), [])
         count = lambda kind: sum(entry['kind'] == kind for entry in closed)
         differing = [entry for entry in closed if entry['kind'] == 'differs'
                      or (entry['kind'] == 'restated' and entry['verdict'] != 'same')]
         unmade = self.not_done()
         found = self.work / 'findings.json'
-        uncorrected = [f for f in (read_json(found) if found.is_file() else []) if not f['in_prose']]
+        uncorrected = [f for f in read_json(found) if not f['in_prose']]
         words, names = self.state['account_words'], self.account_names
         which = 'either name' if names[1:] else 'that name'
         partly, theorems = self.state['partly_opened'], self.state['partly_opened_theorems']

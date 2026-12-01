@@ -589,14 +589,14 @@ class CanonToolTests(ScenarioCase):
         for other in (('--part', 'approaches'), ('--full',)):
             refused = json.loads(self.tool('view', 'Small.monoB', '--approach', 'pairing', *other, code=1))
             self.assertIn('view takes --approach <key>, which prints approach entries alone', refused['error'])
-        # An entry that was set aside when a proof of its statement was accepted is in the history of the
-        # statement, and the refusal says so for the key that is found there.
+        # An entry that was set aside when its statement was settled is in the history of the statement, and
+        # the refusal says so for the key that is found there.
         aside = Canon(self.instance).history / 'Small/colA/000001-approaches'
         aside.mkdir(parents=True)
         (aside / 'induction.md').write_text(body, encoding='utf-8', newline='\n')
         refused = json.loads(self.tool('view', 'Small.colA', '--approach', 'induction', '--approach', 'folding', code=1))
         self.assertEqual(refused['error'], 'no approach induction, folding is recorded on Small.colA. The history of the '
-                                           'statement holds induction, set aside when a proof was accepted: '
+                                           'statement holds induction, set aside when the statement was settled: '
                                            'view Small.colA --part history')
         (aside / 'induction.md').unlink()
         aside.rmdir()
@@ -689,8 +689,8 @@ class CanonToolTests(ScenarioCase):
 
     def test_the_history_of_an_element_leaves_out_the_elements_whose_names_extend_the_name(self):
         # `Small.root.even` is an element of its own, and its history folder lies inside that of `Small.root`.
-        # Its history gives what its replaced proof left and the approach entry that was set aside when its
-        # proof was accepted; the history of `Small.root` gives neither.
+        # Its history gives what its replaced proof left and the approach entry that was set aside when it
+        # was settled; the history of `Small.root` gives neither.
         self.ways()
         even = ': oddSum 2 = 4'
         tried = ('---\ntitle: Split by parity\n---\n## Idea\n\nAdd the two terms one after the other.\n\n'
