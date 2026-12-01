@@ -2055,6 +2055,20 @@ class AnswerTests(SearchCase):
         self.assertIn('stage="producing" source="report">\n# Report of searlier\n', given[0])
         corpus = read_json(self.folders()[0] / 'parts.json')
         self.assertEqual(corpus['unpublished']['scontinuing']['report'], str(report))
+        # Once the session has written its own report, a search reads that one and the earlier one no longer.
+        (folder / 'output' / 'report.md').write_text(
+            '# Report of scontinuing\n\n## Part 4\n\nThe halved families, carried further.\n', encoding='utf-8')
+        asked = len(self.calls())
+        code, text = self.command(self.searcher(), '--file', self.request('Another request.', 'other.md'))
+        self.assertEqual(code, 0, text)
+        given = [call['system'] for call in self.calls()[asked:]
+                 if '<unpublished session="scontinuing"' in call['system']]
+        self.assertEqual(len(given), 1)
+        self.assertIn('stage="producing" source="report">\n# Report of scontinuing\n', given[0])
+        self.assertNotIn('Report of searlier', given[0])
+        later, = (path for path in self.folders() if read_json(path / 'request.json')['text'] == 'Another request.')
+        self.assertEqual(read_json(later / 'parts.json')['unpublished']['scontinuing']['report'],
+                         str(self.instance / 'sessions' / 'scontinuing' / 'output' / 'report.md'))
 
     def test_a_task_whose_last_session_left_no_report_is_read_in_the_latest_report_of_the_task(self):
         # A session that was cut off before it carried the report over stands last in `continues` and has none

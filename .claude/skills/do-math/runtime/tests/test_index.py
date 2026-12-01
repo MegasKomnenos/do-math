@@ -367,7 +367,8 @@ class PeerDescriptionTests(IndexCase):
         self.assertEqual(read_json(output / 'prepared.json')['descriptions'],
                          {'modules': ['Small.Step'], 'folders': [], 'revision': 0})
         self.assertNotIn('open_reports', read_json(output / 'prepared.json'))
-        self.assertEqual(sorted(printed), ['added', 'axioms', 'build', 'errors', 'ok', 'records', 'replaced'])
+        self.assertEqual(sorted(printed), ['added', 'axioms', 'build', 'errors', 'ok', 'records', 'replaced',
+                                           'replaced_texts'])
         self.assertEqual(check_session(peer), [])
 
         # Published, the line is in the canon and in its summary. Its revision is that of the canon it was

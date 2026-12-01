@@ -2541,6 +2541,28 @@ class RunnerTests(ScenarioCase):
             self.publish(late, engine=runner, expect=False)
         self.assertEqual((saved[0], saved[-1], set(saved)), ('running', 'cancelled', {'running', 'cancelled'}))
 
+    def test_what_python_left_in_a_frozen_candidate_after_its_review_ended_is_no_change_at_its_publication(self):
+        # Python leaves the compiled form of a module that a script imports beside the script (canon.DERIVED),
+        # and that is no change to a candidate: the check of the review's output removes it before it compares
+        # the files (check.check_session). A candidate that its review accepted then waits for its turn to be
+        # published, and a session that checks unpublished work can run one of its scripts where it stands.
+        # The runner compares the files once more when the turn comes (Runner.advance_build), and it removes
+        # such a file first as well. Counted as a change, the file would set the review aside and have the
+        # work reviewed or made again. The candidate here is queued, and the file appears before its turn.
+        runner = self.runner()
+        candidate = self.candidate(understanding={'q0.md': 'The sum grows by one odd number at a time.\n'})
+        with patch.object(self, 'drain'):  # the candidate is queued and carried no further
+            self.publish(candidate, role='explore', question='q0', engine=runner, expect=False)
+        queued = runner.state['publish_queue'][-1]
+        review, job = runner.state['sessions'][queued['session']], runner.state['jobs'][queued['job']]
+        left = candidate / '__pycache__/table.cpython-312.pyc'
+        left.parent.mkdir()
+        left.write_bytes(b'compiled')
+        self.drain(runner)
+        self.assertEqual((review['status'], job['status'], runner.state['pipelines'][job['pipeline']]['stage']),
+                         ('integrated', 'done', 'done'))
+        self.assertFalse(left.parent.exists())
+
     # -- launch spacing, exploration requests and priority ----------------------------------------------
 
     def test_attempts_and_explorations_share_one_spacing_and_a_queued_element_launches_none(self):
@@ -2807,10 +2829,11 @@ class RunnerTests(ScenarioCase):
     def test_a_job_that_waits_out_the_delay_of_a_failure_keeps_its_slot(self):
         # A session that is cut off leaves its job waiting out a delay (Runner.retry). The slot of that session
         # stays the job's for that time: the job is counted with the active sessions (Runner.delayed), so the
-        # slot goes neither to waiting work of another role nor to a new attempt or exploration. Either would
-        # hold it for as long as its session ran, and the job, its delay over, would wait for that session to
-        # end. The attempt here continues a task that was handed over and ends without having left anything.
-        # The runner has the one slot, a review waits for it, and an exploration is requested and could launch.
+        # slot goes neither to waiting work that comes after the job in the order nor to a new attempt or
+        # exploration. Either would hold it for as long as its session ran, and the job, its delay over, would
+        # wait for that session to end. The attempt here continues a task that was handed over, so it comes
+        # before every other job, and ends without having left anything. The runner has the one slot, a review
+        # waits for it, and an exploration is requested and could launch.
         runner = self.runner()
         runner.settings['launch_interval'] = 0  # launch spacing has its own test
         with patch('runner.subprocess.Popen') as host:
@@ -2833,6 +2856,31 @@ class RunnerTests(ScenarioCase):
             runner.schedule()
             self.assertEqual((job['status'], review['status']), ('running', 'pending'))
             self.assertEqual([s['job'] for _, s in runner.active()], [job['id']])
+
+    def test_a_job_that_waits_out_a_delay_does_not_hold_back_the_work_before_it_in_the_order(self):
+        # The slot that a job keeps through its delay is kept from the work that would be offered a slot after
+        # it. A job that comes before it in the order would be offered the slot first when the delay is over
+        # as well: held back until then, it would leave the slot empty through the delay and take it at the
+        # end, and the waiting job would be no better off. The runner has the one slot. An organizer failed
+        # the check of its output (Runner.finish), and its job waits out the delay.
+        runner = self.runner()
+        runner.settings['max_sessions'] = 1
+        job = runner.state['jobs'][runner.enqueue('organizer', {})]
+        runner.retry(job, {'id': 'sorganizer', 'model': 'codex/gpt-6.1-sol', 'provider': 'codex'},
+                     'incomplete output', availability=False)
+        self.assertGreater(job['not_before'], time.time())
+        with patch('runner.subprocess.Popen') as host:
+            host.return_value.pid = runner.identity['pid']
+            # A new attempt comes after every waiting job, so the slot is kept from it.
+            jobs = set(runner.state['jobs'])
+            runner.schedule()
+            self.assertEqual((set(runner.state['jobs']), runner.active()), (jobs, []))
+            # A review comes before an organizer in the order, and takes the slot at once.
+            review = runner.state['jobs'][runner.enqueue('review', {'kind': 'comprehensive', 'concerns': [],
+                                                                    'conflicts': []})]
+            runner.schedule()
+            self.assertEqual((job['status'], review['status']), ('pending', 'running'))
+            self.assertEqual([s['job'] for _, s in runner.active()], [review['id']])
 
     def test_eligible_exploration_precedes_a_pending_attempt_retry(self):
         runner = self.runner()
@@ -4012,6 +4060,9 @@ class SettingsTests(unittest.TestCase):
                  ('lean.version_command must be a nonempty command array', lean(version_command=[])),
                  ('lean.cwd must be', lean(cwd=5)),
                  ('lean.env must map strings to strings', lean(env={'PATH': 5})),
+                 ('lean.threads must be a positive integer$', lean(threads=2.0)),
+                 ('lean.memory_budget_mb must be a positive integer or null', lean(memory_budget_mb=0)),
+                 ('lean.confidence must be a nonnegative finite number', lean(confidence='1.3')),
                  ('allowed_axioms must be a string list', lean(allowed_axioms='propext')))
         for pattern, config in cases:
             with self.subTest(pattern), self.assertRaisesRegex(ValueError, pattern):

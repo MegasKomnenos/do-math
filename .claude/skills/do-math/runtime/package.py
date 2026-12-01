@@ -302,7 +302,11 @@ def take(index, lean_root, library, root, definitions, allowed):
     declaration that is no element and is declared under its name, whether or not the element's own
     term uses that declaration (canon.update_index). Such a declaration stays in its file. `open_under`
     names these elements among those kept, and the restore session deletes the declarations
-    (finalize.Run.take). A module stays when it holds a
+    (finalize.Run.take). A declaration that is no element and is declared under the name of a removed
+    element stays in its file as well, since the take removes the span of the element and nothing else.
+    The index given here counts it to that element and has no line for it. The index that the build of
+    step 1 extracts from the taken library has it as a declaration of its own, and where its proof is
+    open the restore session deletes it too (finalize.Run.take). A module stays when it holds a
     kept element, is a definition module or the root's module, or is imported by a module that stays;
     every other module is deleted.
 

@@ -2000,6 +2000,20 @@ class CheckAppliedTests(unittest.TestCase):
         self.assertIn('## Proof', ROOT_RECORD)
         self.assertEqual(self.check(organizer=True)['errors'], [])
 
+    def test_a_retired_written_proof_is_carried_by_the_change_where_the_statement_has_a_written_proof_of_its_own(self):
+        # The record the canon has for the statement holds a written proof already: that of the proof the
+        # retirement displaces. Left there, it would stand under the verdict that moves with the retired proof,
+        # so the change carries the record of the statement, with the written proof of the retired declaration.
+        self.organizer_base()
+        self.old['entries']['Small.root_alt'].update(lean_proof='sorry', axioms=['sorryAx'])
+        self.new['entries']['Small.root'].update(lean_proof='sorry', axioms=['sorryAx'])
+        self.existing['Small.root'] = parse_record(ROOT_RECORD)
+        self.refused('after retiring Small.root_alt, the record of Small.root needs the written proof that stood '
+                     'in the record of the retired declaration', organizer=True)
+        self.records['Small/root'] = parse_record(record_text('The sum of the first n odd numbers equals n times n.',
+                                                              weight='unit', proof='By induction on $n$.'))
+        self.assertEqual(self.check(organizer=True)['errors'], [])
+
     def test_a_retirement_of_a_proof_that_named_the_statement(self):
         # The alternative derived the statement through the statement's own declaration and a step; under the
         # statement's name the proof names the step alone.
@@ -2061,6 +2075,22 @@ class CheckAppliedTests(unittest.TestCase):
         # Turned into a reference to anything else, the proof was changed.
         self.new['entries']['Small.user']['uses'] = ['Small.step']
         self.refused('the proof of Small.user changed in what it names or in whether it is complete', organizer=True)
+
+    def test_an_organizer_does_not_change_the_written_proof_of_a_declaration_it_names_in_replace(self):
+        # An organizer names a declaration in "replace" to turn a reference to a retired declaration. No review
+        # reads its change, so the record it carries for that declaration keeps the written proof the canon has,
+        # as the record of an element it does not name does.
+        self.organizer_base()
+        self.old['entries']['Small.user'] = entry('Small.user', uses=['Small.root_alt', 'Small.step'])
+        self.add(entry('Small.user', uses=['Small.root', 'Small.step'], source='source-with-the-reference-turned'))
+        self.existing['Small.user'] = parse_record(record_text('A user of the root.', proof='From the root and the step.'))
+        self.change['replace'] = [{'declaration': 'Small.user', 'file': 'replace/user.lean', 'imports': []}]
+        self.records = {'Small/user': parse_record(record_text('A user of the root.', proof='A proof nobody reviewed.'))}
+        self.refused('Small.user: ' + UNTOUCHED + '; an organizer', organizer=True)
+        # With the written proof the canon has, the record is carried, here with another self-description.
+        self.records = {'Small/user': parse_record(record_text('What follows from the root and the step.',
+                                                               proof='From the root and the step.'))}
+        self.assertEqual(self.check(organizer=True)['errors'], [])
 
     def test_an_organizer_change_without_a_retirement_leaves_every_proof_as_it_was(self):
         self.old, self.change = copy.deepcopy(self.new), {'replace': [], 'retire': []}

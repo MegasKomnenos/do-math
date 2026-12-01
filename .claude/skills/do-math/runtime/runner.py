@@ -11,11 +11,11 @@ import time
 import traceback
 import uuid
 
-from canon import (EXTRACT_MODULE, EXTRACTION, Canon, CanonError, apply_lean, apply_rearrangement, apply_written,
-                   beneath_sections, build_outcome, candidate_records, check_applied, check_definition_modules,
-                   check_text_bases, check_written_bases, copy_tree, declaration_text, definition_modules, drop_modules,
-                   empty_index, history_entry, library_modules, load_change, module_file, name_path, parse_record,
-                   path_name, read_approaches,
+from canon import (BUILD_AGAIN, EXTRACT_MODULE, EXTRACTION, Canon, CanonError, apply_lean, apply_rearrangement,
+                   apply_written, beneath_sections, build_outcome, candidate_records, check_applied,
+                   check_definition_modules, check_text_bases, check_written_bases, copy_tree, declaration_text,
+                   definition_modules, drop_modules, empty_index, ended_early, history_entry, library_modules,
+                   load_change, module_file, name_path, parse_record, path_name, read_approaches,
                    read_record, record_file, remove_derived, required_pairs, restore_approaches, retire_approaches,
                    sha256_text, start_build,
                    statement_differences, sync_tree, update_index, wait_build, with_importers)
@@ -1113,7 +1113,9 @@ class Runner:
         """Apply a candidate to a copy of the canon, build it through the broker and check what it changed.
 
         Returns True when the publication is ready to be committed and False while it waits for the
-        build or after it failed. Each stage is saved, so a restarted runner continues the same build."""
+        build or after it failed. Each stage is saved, so a restarted runner continues the same build. A
+        build in which a compile did not run to its end is made again from the candidate, BUILD_AGAIN times
+        at the most, before its failure is charged to the candidate (canon.ended_early)."""
         event = publication['event']
         organizer = event['kind'] == 'organization'
         candidate = self.publication_candidate(publication)
@@ -1137,6 +1139,17 @@ class Runner:
         index = canon.load_index()
         if publication['stage'] == 'apply':
             job = self.state['jobs'][publication['job']]
+            if not organizer:
+                # What Python left beside a script of the candidate is no change to the candidate (canon.DERIVED).
+                # The check of the review's output removed what the review's own runs had left
+                # (check.check_session). The candidate has waited for its turn since then, and a session that
+                # checks unpublished work can have run one of its scripts where it stands. So it is removed here
+                # as well, apart from the files of that kind that the candidate was frozen with, and every file
+                # that is then there is compared. What cannot be removed is left to that comparison.
+                try:
+                    remove_derived(candidate, job['task']['candidate_hashes'])
+                except OSError:
+                    pass
             if not organizer and tree_hashes(candidate) != job['task']['candidate_hashes']:
                 self.state['publication'] = None
                 session = self.state['sessions'][publication['session']]
@@ -1242,8 +1255,26 @@ class Runner:
             if outcome is None:
                 return False
             if not outcome['ok']:
+                again = publication.get('built_again', 0)
+                if ended_early(outcome['errors']) and again < BUILD_AGAIN:
+                    # A compile that did not run to its end says nothing about the candidate: the system ended
+                    # Lean, the machine went down under it, or the broker closed the module without a compile
+                    # (canon.ended_early). The review that accepted the candidate stands. The candidate is staged
+                    # and built again, as after a change of the extraction above, and the modules that had
+                    # compiled come from the broker's cache. What the last of these builds gives is charged to
+                    # the candidate like any other failure, because a source can end its own compile each time
+                    # as well. `built_again` counts these builds in the saved publication, so that a runner
+                    # which starts in between goes on counting; a publication saved without the key has not
+                    # been built again.
+                    publication.update(stage='apply', built_again=again + 1)
+                    self.save()
+                    return False
+                # The exit code stands in the reason: it alone tells a compile that the system ended from one
+                # that Lean rejected (reference/lean.md), and the next peer or organizer reads the reason.
                 return self.publication_failed(publication, '; '.join(
-                    f"{e['module'] or 'build'}: {e['status']} {e.get('reason') or ''}\n{e['output']}"
+                    f"{e['module'] or 'build'}: {e['status']}"
+                    + (f" (exit code {e['exit_code']})" if e.get('exit_code') is not None else '')
+                    + f" {e.get('reason') or ''}\n{e['output']}"
                     for e in outcome['errors']))
             write_json(stage / 'index.json', update_index(
                 drop_modules(index, publication['removed']), outcome['rows'], outcome['pairs'],
@@ -1840,22 +1871,26 @@ class Runner:
         `baseline` is then the view that the report names (finish_no_research). Where it registers after the
         report was accepted, the suppression ends as it does when the attempt of a reassessment registers:
         `baseline` is then the view of the pass before (attempt_dispatch_ready), and since no new attempt is
-        launched while attempts are suppressed (dispatch), that attempt was launched before the report. The
-        first section a session registers has the ID that ends in -1 (coordination.section), and the producer
-        of an attempt pipeline whose task was not handed over is a session launched to look for work. A
-        section that is new against `baseline`, on an element that view already had, was registered since
-        that view was taken; an element that is new there is the opening that opening_since reports.
+        launched while attempts are suppressed (dispatch), the task of that attempt was begun before the
+        report. The ID of a section is the name of its session and the number of the section in the
+        declaration of that session (coordination.section), and a session that continues a task is given the
+        declaration of the session before it, where that session had one (dispatch). So the ID of a section
+        that the producer of an attempt pipeline registers ends in -1 where no session of the task has
+        registered a section before: the session that was launched to look for work, or a session that
+        continues a task on which the sessions before it worked without a section. A section that is new
+        against `baseline`, on an element that view already had, was registered since that view was taken; an
+        element that is new there is the opening that opening_since reports.
 
-        A section that a pipeline adds to those it holds, a peer's section and a section of a session that
-        continues a task (hand_over) neither make a report stale nor end the suppression: they extend work
-        that was under way when the report was made, and do not show that an attempt looking for work finds
-        some."""
+        A section that a pipeline adds to those it holds and a peer's section neither make a report stale nor
+        end the suppression: they extend work that was under way when the report was made, and do not show
+        that an attempt looking for work finds some. That holds as well where a session that continues the
+        task adds the section: it carries the sections of the sessions before it, and the ID of the one it
+        adds ends in a higher number."""
         registered = {entry for name, sections in current['elements'].items()
                       for entry in set(sections) - set(baseline['elements'].get(name, sections))}
         return any(pipeline['role'] == 'attempt' and pipeline['producer']
                    and pipeline['producer'] + '-1' in registered
-                   and not self.state['jobs'][pid + ':producer']['task'].get('continues')
-                   for pid, pipeline in self.state['pipelines'].items())
+                   for pipeline in self.state['pipelines'].values())
 
     def attempt_dispatch_ready(self):
         gate = self.state['attempt_dispatch_gate']
@@ -1921,22 +1956,26 @@ class Runner:
                        for other in self.state['jobs'].values())
         return False
 
-    def delayed(self):
+    def delayed(self, jobs=None):
         """The number of waiting jobs that keep a slot while they wait: those that wait out the delay of a
-        failure and nothing else.
+        failure and nothing else. They are counted among `jobs`, or among all the jobs where none are given.
 
         A session that is cut off, or whose output fails its check, leaves its job waiting until `not_before`
-        (retry). Until then the slot of that session stays the job's: the job is counted with the active
-        sessions wherever the runner asks whether a slot is free (dispatch_pending, schedule). Were the job
-        passed by, the slot would go to other waiting work or to a new attempt or exploration in the same
-        pass, and the job, its delay over, would wait for a running session to end. A job is counted only
+        (retry). Until then the slot of that session stays the job's against the work that would be offered a
+        slot after it: the job is counted with the active sessions where the runner asks whether a slot is
+        free for a waiting job that comes after it in the order of dispatch_pending, which gives the jobs up
+        to that one as `jobs`, and for a new attempt or exploration, which comes after every waiting job
+        (schedule). Were the job passed by, the slot would go to that work in the same pass, and the job, its
+        delay over, would wait for a running session to end. A job that comes before it in that order is not
+        held back: it would be offered the slot first when the delay is over as well, so holding it back
+        would leave the slot empty through the delay and give the waiting job nothing. A job is counted only
         while a model of its role's list can be launched for it and no other of its kind is running
         (selection, waits_for_its_kind): a block can last until a provider's reset and the other job as long
         as its session, far beyond a delay, so such a job leaves its slot to other work. What holds back or
         cancels a new attempt, exploration or formalizer is asked of a counted job once its time has come
         (dispatch_pending), so the count keeps a slot for such a job no longer than its delay."""
         now = time.time()
-        return sum(1 for job in self.state['jobs'].values()
+        return sum(1 for job in (self.state['jobs'].values() if jobs is None else jobs)
                    if job['status'] == 'pending' and job['not_before'] > now
                    and not self.waits_for_its_kind(job) and self.selection(job['role'], job) is not None)
 
@@ -1999,12 +2038,16 @@ class Runner:
 
         The order says who is offered a slot first. A job that cannot launch now for want of a model or
         behind another of its kind reserves nothing: it is passed by, and the slot goes to the next job that
-        can. A job that only waits out the delay of a failure keeps a slot until its `not_before`: it is
-        counted with the active sessions (delayed), so no other job is launched into that slot."""
+        can. A job that only waits out the delay of a failure keeps a slot until its `not_before` from the
+        jobs after it in this order: for each of them it is counted with the active sessions (delayed), so
+        none of them is launched into that slot. A job before it is not held back, since it would be offered
+        the slot first when the delay is over as well."""
         changed = False
-        for job in sorted(self.state['jobs'].values(),
-                          key=lambda j: (not j['task'].get('continues'), PRIORITY[j['role']])):
-            if job['status'] != 'pending' or len(self.active()) + self.delayed() >= self.settings['max_sessions']:
+        ordered = sorted(self.state['jobs'].values(),
+                         key=lambda j: (not j['task'].get('continues'), PRIORITY[j['role']]))
+        for place, job in enumerate(ordered):
+            if (job['status'] != 'pending'
+                    or len(self.active()) + self.delayed(ordered[:place + 1]) >= self.settings['max_sessions']):
                 continue
             # A job whose last session handed its task over continues work that is under way (hand_over).
             # What cancels or holds back a new attempt, exploration or formalizer does not apply to it.

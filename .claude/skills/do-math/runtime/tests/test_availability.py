@@ -107,20 +107,26 @@ class AvailabilityTests(ScenarioCase):
         with patch('runner.time.time', return_value=time.time() + 10**6):
             self.assertFalse(self.runner.attempt_dispatch_ready())
 
-    def test_the_first_section_of_an_attempt_that_held_none_ends_the_suppression(self):
-        pipeline, left, right = self.occupied()
-        first = self.runner.state['pipelines'][pipeline]['producer']
-        # Two more attempts run without a section when the report is accepted. One of them continues a task:
-        # the session before it handed the task over, and the runner collected it and launched this one.
-        idle, _, _ = self.attempt()
-        handed, ended, job = self.attempt()
-        write_json(self.runner.session_dir(handed) / 'end-check.json',
+    def continued(self, sid):
+        """The session that continues the task of the attempt `sid`: that attempt handed its task over, and the
+        runner collected it and launched this one."""
+        ended = self.runner.state['sessions'][sid]
+        write_json(self.runner.session_dir(sid) / 'end-check.json',
                    {'resumptions': 0, 'authorization': {'basis': 'handed_over'}})
-        self.runner.finish(handed, ended)
+        self.runner.finish(sid, ended)
+        job = self.runner.state['jobs'][ended['job']]
         with patch('runner.subprocess.Popen') as host:
             host.return_value.pid = self.runner.identity['pid']
             self.assertTrue(self.runner.dispatch(job['id']))
-        continuing = job['session']
+        return job['session']
+
+    def test_the_first_section_of_an_attempt_that_held_none_ends_the_suppression(self):
+        pipeline, left, right = self.occupied()
+        first = self.runner.state['pipelines'][pipeline]['producer']
+        # Two more attempts run when the report is accepted. One holds no section. The other continues the task
+        # of the attempt that holds the right cases, which handed it over, and carries that section.
+        idle, _, _ = self.attempt()
+        carrying = self.continued(right.rsplit('-', 1)[0])
         sid, session, _ = self.report()
         self.runner.finish(sid, session)
         self.assertEqual(self.runner.state['attempt_dispatch_gate']['mode'], 'suppressed')
@@ -130,19 +136,37 @@ class AvailabilityTests(ScenarioCase):
             taken = take(self.runner.session_dir(holder), 'Small.root', statement, dict(reasons))
             self.assertTrue(taken['registered'], taken)
             reasons[taken['section']['id']] = 'Different cases'
+            return taken['section']['id']
 
         # These sections extend work that was under way when the report was made, and the wait goes on: a
-        # further section of a pipeline that holds one, a peer's section, and the first section of the session
-        # that continues a task.
+        # further section of a pipeline that holds one, also where a session that continues its task adds it
+        # to the sections it carries, and a peer's section.
         register(first, 'Further left cases')
+        self.assertFalse(self.runner.attempt_dispatch_ready())
+        self.assertEqual(register(carrying, 'Further right cases'), carrying + '-2')
         self.assertFalse(self.runner.attempt_dispatch_ready())
         self.peer_session(self.runner, first, 'speer')
         register('speer', 'Cases the peer adds')
         self.assertFalse(self.runner.attempt_dispatch_ready())
-        register(continuing, 'Cases of the task that was handed over')
-        self.assertFalse(self.runner.attempt_dispatch_ready())
         # The attempt that held no section found work to take on, so the judgment of the report no longer stands.
         register(idle, 'Cases that nobody held')
+        self.assertTrue(self.runner.attempt_dispatch_ready())
+        self.assertIsNone(self.runner.state['attempt_dispatch_gate'])
+
+    def test_the_first_section_of_a_task_that_was_handed_over_without_one_ends_the_suppression(self):
+        _, left, right = self.occupied()
+        # An attempt works without a section and hands its task over. The session that continues the task is
+        # given no declaration, so the first section it registers is the first of the task: the attempt found
+        # work to take on where the report found none.
+        handed, _, _ = self.attempt()
+        continuing = self.continued(handed)
+        sid, session, _ = self.report()
+        self.runner.finish(sid, session)
+        self.assertFalse(self.runner.attempt_dispatch_ready())
+        taken = take(self.runner.session_dir(continuing), 'Small.root', 'Cases of the task that was handed over',
+                     {left: 'Different cases', right: 'Different cases'})
+        self.assertTrue(taken['registered'], taken)
+        self.assertEqual(taken['section']['id'], continuing + '-1')
         self.assertTrue(self.runner.attempt_dispatch_ready())
         self.assertIsNone(self.runner.state['attempt_dispatch_gate'])
 
@@ -274,6 +298,59 @@ class AvailabilityTests(ScenarioCase):
                 self.assertNotIn('disposition', session)
                 self.assertEqual(self.runner.state['pipelines'][job['pipeline']]['stage'], 'producing' if cut else 'peer')
                 self.assertEqual(job['task'].get('continues'), [str(folder)] if cut else None)
+
+    def continuing_attempt(self):
+        """An attempt that continues a task and says that it undertook no research. The session before it
+        registered no section and handed the task over, and the runner collected it and launched this one, whose
+        assignment lists that folder under `continues` (Runner.hand_over, Runner.dispatch): the folder of the
+        earlier session, and the new session with its entry in the state and its job."""
+        handed, ended, job = self.attempt()
+        earlier = self.runner.session_dir(handed)
+        write_json(earlier / 'end-check.json', {'resumptions': 0, 'authorization': {'basis': 'handed_over'}})
+        self.runner.finish(handed, ended)
+        with patch('runner.subprocess.Popen') as host:
+            host.return_value.pid = self.runner.identity['pid']
+            self.assertTrue(self.runner.dispatch(job['id']))
+        sid = job['session']
+        session, folder = self.runner.state['sessions'][sid], self.runner.session_dir(sid)
+        self.assertEqual(read_json(folder / 'input.json')['task']['continues'], [str(earlier)])
+        # What the CLI that ended left, as in attempt, and the outcome of the session.
+        session.update(exit_code=0, retained=True, retention={'cli_activity': True})
+        write_json(folder / 'output/outcome.json', {'disposition': 'no_research'})
+        return earlier, sid, session, job
+
+    def test_a_session_that_continues_a_task_cannot_opt_out_once_an_earlier_session_left_a_report(self):
+        # No folder under `continues` holds a report, so nothing of the task would stay behind: the outcome is
+        # open as it is to a session that starts a task. The host ends the session on it (ending.supervise),
+        # and the runner closes the pipeline.
+        _, sid, session, job = self.continuing_attempt()
+        folder = self.runner.session_dir(sid)
+        self.assertEqual(check_session(folder), [])
+        authorize(folder, {'maximum': 3, 'resumptions': 0, 'request': None}, 'runner', 'no_research',
+                  'Valid availability-only outcome.')
+        self.runner.finish(sid, session)
+        self.assertEqual(session['disposition'], 'no_research')
+        self.assertEqual(self.runner.state['pipelines'][job['pipeline']]['stage'], 'done')
+        # The earlier session researched without a section and left its report. Accepted, the outcome would
+        # close the pipeline with that report in a session folder alone, so the check refuses it and says what
+        # the session is to do in its place.
+        earlier, sid, session, job = self.continuing_attempt()
+        folder = self.runner.session_dir(sid)
+        (earlier / 'output/report.md').write_text('# Current work\n\nThe argument in hand.\n', encoding='utf-8')
+        refusal = ('no_research is not open to a session that continues a task on which an earlier session left a '
+                   'report; write the report of the task as a whole in output/report.md and omit the disposition '
+                   'from the outcome, as a session that undertook research does')
+        self.assertEqual(check_session(folder), [refusal])
+        # The session ends with the outcome as it was, at the limit of its resumptions. The runner does not
+        # take the opt-out either, and what the task holds goes to a peer.
+        authorize(folder, {'maximum': 0, 'resumptions': 0, 'request': None}, 'runner', 'resumption_limit',
+                  'The configured maximum of end-reconsideration resumptions has been reached.')
+        self.runner.finish(sid, session)
+        self.assertEqual(session['no_research_error'], refusal)
+        self.assertNotIn('disposition', session)
+        pipeline = self.runner.state['pipelines'][job['pipeline']]
+        self.assertEqual(pipeline['stage'], 'peer')
+        self.assertEqual(self.runner.state['jobs'][pipeline['id'] + ':peer']['task']['source'], str(folder))
 
     def test_new_work_and_reopening_trigger_but_an_accepted_proof_does_not(self):
         self.occupied()

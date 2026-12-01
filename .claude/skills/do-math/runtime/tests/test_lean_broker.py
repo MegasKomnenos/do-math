@@ -619,6 +619,32 @@ class BrokerTests(BrokerFixture):
             self.assertEqual(lean_broker.wait(self.paths, job_id, timeout=0), 3)
         self.assertIn("request rejected", err.getvalue())
 
+    def test_a_request_without_a_key_that_every_request_carries_is_refused_by_the_name_of_the_key(self):
+        # The clients write `session` and `submitted_at` into every request and `fresh_targets` into the request
+        # of a build (submit, build), and the broker reads them without a default. A request that lacks one is
+        # answered as failed with the name of the key, as one without `expect_mb` is, and nothing is registered.
+        self.start_broker()
+        root = self.instance / "sessions/s1/work/lean"
+        target = source(root / "Target.lean", imports=())
+        refused = {}
+        for key in ("session", "submitted_at", "fresh_targets"):
+            if key == "fresh_targets":
+                refused[key] = self.build(root, [target])
+            else:
+                refused[key] = self.submit(self.session_file("s1"), expect_mb=40)
+            request = self.paths.queue / (refused[key] + ".json")
+            content = runtime_support.read_json(request)
+            del content[key]
+            runtime_support.write_json(request, content)
+        self.broker.ingest()
+        self.assertEqual(list(self.paths.queue.glob("*.json")), [])
+        self.assertEqual((self.broker.state["jobs"], self.broker.state["builds"]), ({}, {}))
+        for key, identity in refused.items():
+            with self.subTest(key=key):
+                record = lean_broker.job_record(self.paths, identity)
+                self.assertEqual(record["status"], "failed")
+                self.assertIn(f"request rejected: '{key}'", record["reason"])
+
     def test_first_closure_is_calibrated_then_the_job_runs_and_is_measured(self):
         self.write_settings(calibration_expect_mb=300, threads=2)
         self.start_broker()

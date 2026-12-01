@@ -914,10 +914,12 @@ class Broker:
                     remove_request(path)
                     continue
                 request = read_json(path)
-                expect = request["expect_mb"]
+                # What every request carries (submit, build) is read under this guard, so that a request without
+                # it is refused below by the name of the key: new_job reads the same keys outside the guard.
+                expect, session, _ = (request[key] for key in ("expect_mb", "session", "submitted_at"))
                 if (folder / "CANCEL").exists():
                     write_json(folder / "result.json", {"id": job_id, "status": "cancelled",
-                               "session": request.get("session"), "reason": "cancelled on request",
+                               "session": session, "reason": "cancelled on request",
                                "finished_at": time.time()})
                     remove_request(path)
                     self.log(event="cancelled", job=job_id, reason="cancelled before registration")
@@ -944,7 +946,7 @@ class Broker:
             # Nor is a job whose cancellation has been requested: it ends cancelled, and a submission
             # made after that request asks for the compile anew.
             duplicate = next((jid for jid, j in self.state["jobs"].items()
-                              if j["status"] in ACTIVE and j["session"] == request.get("session")
+                              if j["status"] in ACTIVE and j["session"] == session
                               and j["source"] == source and j["kind"] == "compile" and not j.get("build")
                               and j["source_sha256"] == source_hash
                               and j["environment_key"] == self.state["environment_key"]
@@ -986,14 +988,14 @@ class Broker:
         modules are all cached is complete at once. Any error here fails the whole build with its reason
         (an import cycle, a shadowing name, an unreadable file), since no module compile could
         make it right."""
-        root, targets, session = request["root"], request["targets"], request.get("session") or "unknown"
+        root, targets, session = request["root"], request["targets"], request["session"]
         folder = self.paths.build(build_id)
         folder.mkdir(exist_ok=True)
         lib = folder / "lib"
         build = {"id": build_id, "session": session, "root": root, "targets": [], "lib": str(lib),
-                 "expect_mb": request["expect_mb"], "submitted_at": request.get("submitted_at", time.time()),
+                 "expect_mb": request["expect_mb"], "submitted_at": request["submitted_at"],
                  "status": "queued", "modules": {}, "finished_at": None, "reason": None,
-                 "fresh_targets": bool(request.get("fresh_targets")), "sources": {},
+                 "fresh_targets": request["fresh_targets"], "sources": {},
                  "environment_key": self.state["environment_key"]}
         try:
             resolved = Path(root).resolve()  # once for the build: module_name takes the root resolved
@@ -1181,8 +1183,8 @@ class Broker:
         module of a build that the runner or an operator made (OWNERS) does stand at the time of its
         build: publications are made one at a time, and while the build of one waits, the session
         whose work is being published holds its slot and the publications behind it wait as well."""
-        session = request.get("session") or "unknown"
-        joined = request.get("submitted_at", time.time())
+        session = request["session"]
+        joined = request["submitted_at"]
         if extra.get("build") and session not in OWNERS:
             joined = time.time()
         return {"id": job_id, "kind": "compile", "session": session, "source": source,

@@ -4867,6 +4867,33 @@ class ResolveTests(PaperCase):
             {'check': paper.COMPARISON, 'after_repairs': 0, 'problems': [
                 {'label': 'lem:square', 'difference': late, 'open_because': paper.DIFFERS_LATE}]}]))
 
+    def test_a_part_that_a_repair_changes_after_the_resolving_session_returned_a_plan_alone_is_read_again(self):
+        script = good()
+        script['read'] = [{'output/reading.json': json.dumps({**CLEAN, 'findings': [EXPANSION]})},
+                          {'output/reading.json': json.dumps(CLEAN)}]
+        script['repair:narrow'] = [{'output/response.json': answered(EXPECTED, 'kept')}]
+        # The resolving session returns a plan in which the second lemma is a proposition, and no part.
+        renamed = {**PLAN, 'statements': PLAN['statements'][:2] + [{**PLAN['statements'][2], 'kind': 'proposition'}]}
+        script['resolve'] = [{'output/plan.json': json.dumps(renamed),
+                              'output/response.json': answered('The identity is stated as a proposition.')}]
+        # The machine checks find a lemma where that plan has a proposition, and their repair changes the part.
+        stated = TOOLS.replace('\\begin{lemma}\\label{lem:square}', '\\begin{proposition}\\label{lem:square}') \
+            .replace('(k + 1)^2$.\n\\end{lemma}', '(k + 1)^2$.\n\\end{proposition}')
+        script['repair:machine'] = [{'output/tools.tex': stated}]
+        with patch('paper.READING_ROUNDS', 1):
+            self.assertEqual(self.run_paper(script), 0)
+        # The session changed no part and the repair that followed it changed one, so the manuscript is read again.
+        self.assertEqual(self.kinds(4), [('read', None), ('repair', 'narrow-reading-tools'), ('likeness', None),
+                                         ('likeness', None), *COMPARED, ('resolve', None), ('repair', 'machine-tools'),
+                                         ('read', None), *COVERED, *PLACED])
+        resolved = self.events('resolve')[0]
+        self.assertEqual((resolved['changed'], resolved['removed'], resolved['plan']), ([], [], True))
+        reread = self.calls('read')[-1]
+        self.assertIn('\\begin{proposition}\\label{lem:square}',
+                      (self.folder(reread) / 'paper.tex').read_text(encoding='utf-8'))
+        end = self.events('end')[-1]
+        self.assertEqual((end['status'], end['open'], end['kept']), ('complete', [], []))
+
     def test_a_manuscript_that_fails_as_the_resolving_session_leaves_it_is_put_back_and_the_run_goes_on(self):
         with patch('paper.READING_ROUNDS', 1):
             self.assertEqual(self.run_paper(unsettled()), 0)
@@ -5201,7 +5228,7 @@ class CoverageTests(PaperCase):
         script['write:tools'] = [{'output/tools.tex': off}]
         script['compare:tools'] = [{'output/comparison.json': json.dumps(differs[1:])}]
         script['repair:comparison'] = [{'output/response.json': answered('The statement is that of the record.', 'kept')}]
-        # Three tests start from this run: it is made once.
+        # Four tests start from this run: it is made once.
         self.taken_up('a statement that differs', lambda: self.assertEqual(self.run_paper(script), 2))
         return difference, off
 

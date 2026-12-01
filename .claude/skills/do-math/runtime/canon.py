@@ -146,8 +146,10 @@ def tree_hash(root, skip=()):
 # that was run where it stands leaves one, and Python makes it again from the source when it is missing, so it
 # is no part of a candidate. `prepare` removes it before it takes the identity of the candidate's files
 # (canon_tool.prepare), the transport check removes what a run has left since (check.prepared_candidate,
-# check.check_session), a publication leaves it out of the canon (apply_written), and the runner removes it from
-# canon/ and knowledge/ before it commits the two folders (Runner.publish). The folder is removed,
+# check.check_session), the runner removes what a run has left in a frozen candidate after its review before it
+# compares the candidate's files at its publication (Runner.advance_build), a publication leaves it out of the
+# canon (apply_written), and the runner removes it from canon/ and knowledge/ before it commits the two folders
+# (Runner.publish). The folder is removed,
 # and the identities (tree_hash, check.tree_hashes) go on counting every file that is there.
 DERIVED = '__pycache__'
 
@@ -1301,6 +1303,31 @@ def wait_build(instance, build_id, timeout=None):
     return build_outcome(instance, build_id) if ended else None
 
 
+BUILD_AGAIN = 2  # how often a library is built again after a compile of its build did not run to its end
+
+
+def ended_early(errors):
+    """Whether a build failed only because compiles did not run to their end, which says nothing about its sources.
+
+    `errors` are those of build_outcome. Lean's verdict on a module is an exit code from 1 up to 2**31 - 1.
+    A compile that the operating system ended has a negative code, a POSIX signal, or a Windows code of 2**31
+    and above, and a job that left no exit code is `failed` with the code None, as the broker tells them
+    (lean_broker.Broker.finish). A module that waited for such a module is `failed` without a code as well. An
+    error that carries no exit code of a compile is another matter: the broker refused the build for its sources
+    before any compile (an import cycle, a file that cannot be read, an import under the library's name whose
+    file is missing), or the output of the extraction could not be read.
+
+    Such a build is made again, BUILD_AGAIN times at the most, before its failure is taken for one of the
+    sources: by the runner for the candidate of a publication (Runner.advance_build), and by the finalize
+    pipeline for a library of its run (finalize.Run.build)."""
+    def early(error):
+        code = error.get('exit_code', 0)
+        return (error['status'] == 'failed' and code is None) or (
+            error['status'] == 'finished' and code is not None and not 0 < code < 2 ** 31)
+
+    return all(early(error) for error in errors)
+
+
 # ----------------------------------------------------------------------------- validating a candidate against its index
 
 def required_pairs(records_by_path):
@@ -1422,10 +1449,15 @@ def check_applied(old, new, change, records_by_path, existing_record, allowed_ax
     for item in change['retire'] if organizer else []:
         after = new['entries'].get(item['into'])
         if after is not None and after['lean_proof'] != 'complete':
-            record = records.get(item['into']) or existing_record(item['into'])
+            # The change carries the record itself. A written proof that the canon's record of the statement
+            # holds is the one of the proof this retirement displaces, and it would stand under the verdict that
+            # moves with the retired proof (knowledge.organization_event).
+            record = records.get(item['into'])
             if not (record and record['sections'].get('Proof')):
                 errors.append(f"after retiring {item['alternative']}, the record of {item['into']} needs the written "
-                              'proof that stood in the record of the retired declaration, as its "## Proof"')
+                              'proof that stood in the record of the retired declaration, as its "## Proof"; carry '
+                              f"records/{name_path(item['into'])}.md with it in this change, also where the record "
+                              'the canon has holds a written proof, which is that of the proof the retirement displaces')
     for name in added:
         entry = new['entries'][name]
         if name not in records:
@@ -1462,17 +1494,22 @@ def check_applied(old, new, change, records_by_path, existing_record, allowed_ax
                 errors.append(f'{name}: Lean did not confirm that its statement is '
                               + ('the statement of ' if kind == 'same' else 'the negation of the statement of ') + target)
         # The record of a clashing name belongs to the candidate's own declaration, which is refused above.
-        current = (existing_record(name) if name in old['entries'] and name not in replaced and name not in clashing
-                   else None)
-        if current and name not in moved.values():
-            # Whether an element has a written proof, and what it proves or refutes, decide its standing.
-            # Review judges the elements a candidate adds and the proofs it replaces, so a record may
-            # change these only for a declaration the candidate lists in "replace".
+        # Whether an element has a written proof, and what it proves or refutes, decide its standing. Review
+        # judges the elements a peer's candidate adds and the proofs it replaces, so its record may change these
+        # only for a declaration the candidate lists in "replace". No review reads an organizer's change, and
+        # its "replace" turns a reference to a retired declaration and replaces no proof, so its record may
+        # change these only for the statement a proof is retired into, which takes the retired written proof.
+        open_to_change = name in clashing or (name in moved.values() if organizer else name in replaced)
+        current = existing_record(name) if name in old['entries'] and not open_to_change else None
+        if current:
             same = ((current['sections'].get('Proof') or '').strip() == (record['sections'].get('Proof') or '').strip()
                     and all(current['meta'].get(key) == meta.get(key) for key in ('proves', 'refutes')))
             if not same:
                 errors.append(f'{name}: the record changes the written proof, "proves" or "refutes" of an element '
-                              'whose proof the candidate does not replace; list the declaration in "replace"')
+                              'whose proof the candidate does not replace; '
+                              + ('an organizer\'s "replace" turns a reference and replaces no proof, and no review '
+                                 'reads the change, so leave these parts of the record as the canon has them'
+                                 if organizer else 'list the declaration in "replace"'))
         if organizer and name in added and entry['kind'] in STATEMENT_KINDS:
             foreign = beyond_allowed(entry, allowed_axioms)
             if foreign:

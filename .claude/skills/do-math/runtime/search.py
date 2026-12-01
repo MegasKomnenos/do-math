@@ -66,9 +66,9 @@ import traceback
 
 import canon_index
 from canon import REVIEW_SECTION, Canon, CanonError, history_files, name_path, parse_record, path_name, read_approaches
-from canon_tool import context, head, line_standing, modules_after
+from canon_tool import context, head, modules_after
 from cli_adapter import build_command, provider_for_model
-from knowledge import event_names, is_statement, replay, settled_statements
+from knowledge import event_names, is_statement, line_standing, replay, settled_statements
 from launch import receives_messages, send_message
 import light
 from runtime_support import (InstanceLock, alive, append_lines, popen_options, process_identity, read_json, remove_file,
@@ -1599,7 +1599,7 @@ def current_research(instance, published, history=False):
 
 def compact(model):
     """What the answer needs of the elements of a research (render): for each element its line, its module, and
-    its standing in the words of that line (canon_tool.line_standing) or, for a definition, its kind; a few
+    its standing in the words of that line (knowledge.line_standing) or, for a definition, its kind; a few
     megabytes, where the research read into memory is a hundred."""
     return {'elements': {name: {'head': head(element), 'module': element['module'],
                                 'brief': line_standing(element) if is_statement(element) else element['kind']}

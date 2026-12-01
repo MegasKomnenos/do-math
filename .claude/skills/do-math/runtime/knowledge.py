@@ -13,6 +13,7 @@ from canon import Canon, beyond_allowed, name_path, read_approaches, read_record
 import canon_index
 from runtime_support import (append_lines, appended_objects, file_stamp, holds_json, read_bytes, read_json,
                              write_json, write_text)
+from settings import allowed_axioms
 
 ROOT_QUESTION = 'q0'
 ROOT_QUESTION_STATEMENT = 'The root problem itself, taken as a whole.'
@@ -70,7 +71,7 @@ def new_model(instance, index=None):
             'proves': record.get('proves'), 'refutes': record.get('refutes'), 'source': record.get('source'),
             'approaches': record.get('approaches', []), 'verdict': None, 'concerns': [], 'findings': []}
     return {'root': meta['root'], 'library': meta['library'], 'revision': index['revision'],
-            'allowed_axioms': read_json(Path(instance) / 'settings.json')['lean']['allowed_axioms'],
+            'allowed_axioms': allowed_axioms(instance),
             'elements': elements, 'pairs': index['pairs'],
             # For the index of the canon (canon_index): every module, also one that declares no element; for each
             # module the publication that added its first element (modules_brought), from which the summary of the
@@ -839,6 +840,18 @@ def frontier(model):
 
 # ----------------------------------------------------------------------------- views
 
+def line_standing(element):
+    """The standing of an element as a line that lists it among others gives it: the line of its declaration
+    (canon_tool.head), its line in index.md (render) and the line of a related hit of a search
+    (search.compact). It is `accepted, not settled` for a proof that review accepted and that is not settled,
+    as one that names a statement without a settled proof, and the standing itself otherwise; for a
+    definition, which has no standing, it is the kind. The value is that of the `settled` line of the view. A
+    proof that is accepted and settled and one that is accepted and rests on something open would otherwise
+    have the same line, and a session reads what the canon already holds off these lines."""
+    words = STANDINGS.get(element['standing'], element['kind'])
+    return words + ', not settled' if element['standing'] == 'accepted' and not element['settled'] else words
+
+
 def describe(row):
     text = STANDINGS.get(row['standing'], '')
     if row['kind'] == 'repeat':
@@ -1057,7 +1070,7 @@ def render(instance, model, board, leases=None, research=True, state=None):
             if module in described['modules']:
                 index += [escape(canon_index.one_line(described['modules'][module]['text'])), '']
             for element in sorted(by_module[module], key=lambda e: e['name']):
-                standing = STANDINGS.get(element['standing'], element['kind'])
+                standing = line_standing(element)
                 index.append(f"- `{element['name']}` · {element['weight']} · {standing} — {escape(element['description'])}")
             index.append('')
         write_view(base / 'index.md', '\n'.join(index) + '\n')

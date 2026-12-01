@@ -51,7 +51,13 @@ def no_research_outcome(session, role):
     """An attempt that found no section, or an explorer that took no question, ends here.
 
     Either session registered nothing and did nothing beyond assessing availability. Only an
-    attempt judges whether all the work that remains is occupied, so only its outcome may report it."""
+    attempt judges whether all the work that remains is occupied, so only its outcome may report it.
+
+    A session that continues a task (`continues` in the task of its input.json) holds no section and no
+    question where the sessions before it registered none, and those sessions can have undertaken research
+    all the same. Where the folder of one of them holds a report, output/report.md, the outcome is refused:
+    accepted, it would close the pipeline (Runner.finish_no_research), and what those sessions left would
+    go to no peer and be read by no later search of the canon (search.unpublished_work)."""
     path = Path(session) / 'output/outcome.json'
     if not path.exists():
         return None
@@ -70,6 +76,11 @@ def no_research_outcome(session, role):
         raise ValueError('no_research is incompatible with an occupied question')
     if role == 'explore' and 'availability' in value:
         raise ValueError('only attempts report the availability of unresolved work')
+    earlier = read_json(Path(session) / 'input.json')['task'].get('continues', [])
+    if any((Path(folder) / 'output/report.md').is_file() for folder in earlier):
+        raise ValueError('no_research is not open to a session that continues a task on which an earlier session '
+                         'left a report; write the report of the task as a whole in output/report.md and omit the '
+                         'disposition from the outcome, as a session that undertook research does')
     return value
 
 

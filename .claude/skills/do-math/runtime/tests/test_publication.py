@@ -826,6 +826,35 @@ class PublicationTests(PublicationCase):
             engine, second, 'questions/op-b.md is no longer the text this candidate was written against',
             before, events)
 
+    def test_the_summary_of_prepare_names_the_written_texts_that_take_the_place_of_a_text_of_the_canon(self):
+        # A peer reads the entries of a statement, writes one under a key that none of them has, and prepares.
+        # Where another publication has put an entry under that key in between, the receipt names that entry as
+        # the text the candidate was written against (canon.text_bases), and the publication puts the candidate's
+        # entry over a text its peer never read; the first text of a question goes the same way. So the summary
+        # that `prepare` prints for a candidate in order names every approach entry and understanding text of
+        # the candidate whose place the canon fills, for the peer to hold against what it meant to replace. An
+        # entry under a key that the canon does not have is not named, and neither is a record, whose place
+        # follows from the name of its declaration.
+        explored = {'role': 'explore', 'question': 'q0'}
+        self.publish(self.candidate(approaches={'Small/root/induction.md': APPROACH},
+                                    understanding={'q0.md': UNDERSTANDING}), **explored)
+        session = self.reader('speer', role='peer')
+        pairing = APPROACH.replace('Induction on the number of terms', 'Pairing each odd number with a gnomon')
+        reworded = record_text('The first n odd numbers add up to the square of n.', weight='unit')
+        folder = self.candidate(records={'Small/root.md': reworded}, understanding={'q0.md': UNDERSTOOD},
+                                approaches={'Small/root/induction.md': FURTHER, 'Small/root/pairing.md': pairing},
+                                prepare=False)
+        folder.rename(session / 'output')
+        code, text = self.command_line('prepare', session, '--timeout', self.patience)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(json.loads(text)['replaced_texts'], ['approaches/Small/root/induction.md', 'questions/q0.md'])
+        # The receipt holds what the list is made from: the identity of each text the canon held, and that the
+        # place of the new entry was empty.
+        bases = read_json(session / 'output/prepared.json')['text_bases']
+        self.assertEqual(sorted(bases), ['approaches/Small/root/induction.md', 'approaches/Small/root/pairing.md',
+                                         'questions/q0.md', 'records/Small/root.md'])
+        self.assertIsNone(bases['approaches/Small/root/pairing.md'])
+
     def test_a_candidate_that_does_not_build_on_the_current_canon_goes_to_a_replacement_peer(self):
         # The receipt says what was true when the peer prepared the candidate; the canon may have moved since,
         # so the runner builds the candidate itself before anything is put in place.
@@ -845,6 +874,49 @@ class PublicationTests(PublicationCase):
         self.assertIsNone(record)
         self.assert_sent_to_a_replacement_peer(engine, folder, 'unknown constant Small.gone', before, [])
         self.assertFalse((self.canon().lean / 'Small/Step.lean').exists())
+
+    def test_a_build_whose_compile_did_not_run_to_its_end_is_made_again_before_it_is_charged_to_the_candidate(self):
+        # A compile that the operating system ended says nothing about the candidate (canon.ended_early). The
+        # runner stages the candidate and builds it again: the review stands, and no peer is asked for another
+        # candidate. A build that ends so each time is charged to the candidate once it has been made again
+        # BUILD_AGAIN times, because a source can end its own compile. Every build here is real and succeeds. In
+        # place of the record of a build that has ended, the stand-in gives one in which the system ended a compile.
+        first = self.candidate(modules={'Small/Step.lean': STEP}, records={'Small/oddSum_succ.md': STEP_RECORD})
+        second = self.candidate(modules={'Small/Zero.lean': ZERO}, records={'Small/oddSum_zero.md': ZERO_RECORD})
+        engine = runtime.Runner(self.instance, self.skill)
+        # Each proof is complete in Lean, and its verdict is left undetermined, so that neither review owes a
+        # compile of its own (InstanceCase.publish).
+        unconfirmed = {'correct': 'undetermined', 'accepted': False}
+        recorded = runtime.build_outcome
+
+        def ended_by_the_system(module, times):
+            left = [times]
+
+            def outcome(instance, build):
+                found = recorded(instance, build)
+                if found is None or not left[0]:
+                    return found
+                left[0] -= 1
+                return {**found, 'ok': False, 'rows': [], 'pairs': {}, 'errors': [
+                    {'module': module, 'status': 'finished', 'exit_code': 3221225477, 'reason': None, 'output': ''}]}
+            return outcome
+
+        with patch('runner.build_outcome', side_effect=ended_by_the_system('Small.Step', 1)), \
+                patch('runner.start_build', wraps=runtime.start_build) as started:
+            record, _ = self.publish(first, self.verdicts(first, **{'Small.oddSum_succ': unconfirmed}),
+                                     engine=engine)
+        self.assertEqual(started.call_count, 2)
+        self.assertEqual([event['id'] for event in self.events()], [record])
+        self.assertFalse([job for job in engine.state['jobs'].values() if job['role'] == 'peer'])
+        before, events = self.canon_bytes(), [event['id'] for event in self.events()]
+        with patch('runner.build_outcome', side_effect=ended_by_the_system('Small.Zero', 1 + runtime.BUILD_AGAIN)), \
+                patch('runner.start_build', wraps=runtime.start_build) as started:
+            record, _ = self.publish(second, self.verdicts(second, **{'Small.oddSum_zero': unconfirmed}),
+                                     engine=engine, expect=False)
+        self.assertIsNone(record)
+        self.assertEqual(started.call_count, 1 + runtime.BUILD_AGAIN)
+        self.assert_sent_to_a_replacement_peer(engine, second, 'Small.Zero: finished (exit code 3221225477)',
+                                               before, events)
 
     def test_a_defect_of_the_runner_met_while_a_candidate_is_applied_is_not_charged_to_the_candidate(self):
         # A candidate fails to apply on its own account when its files conflict with the canon or cannot be read.
@@ -963,6 +1035,27 @@ class PublicationTests(PublicationCase):
         self.assertEqual(git(self.instance, 'ls-files', '--', 'canon/evidence').splitlines(),
                          ['canon/evidence/Small/root/.gitignore', 'canon/evidence/Small/root/search.log'])
         self.assertFalse(cache.parent.exists())
+
+    def test_a_settings_file_that_leaves_out_the_allowed_axioms_is_read_with_their_default(self):
+        # `lean.allowed_axioms` is optional in settings.json, and so is the whole of `lean`: the runner gives a
+        # file without them the defaults (settings.validate). A replay and `prepare` read the file themselves, as
+        # it stands, and give it the same default (settings.allowed_axioms). Without that default every command
+        # that reads the research ended with an error that held the name of the missing key and nothing else,
+        # and so did the runner at its next reading of the research.
+        default = ['propext', 'Classical.choice', 'Quot.sound']
+        config = read_json(self.instance / 'settings.json')
+        without_key = {**config, 'lean': {key: value for key, value in config['lean'].items()
+                                          if key != 'allowed_axioms'}}
+        without_lean = {key: value for key, value in config.items() if key != 'lean'}
+        for number, reduced in enumerate((without_key, without_lean)):
+            with self.subTest(omitted=('lean.allowed_axioms', 'lean')[number]):
+                write_json(self.instance / 'settings.json', reduced)
+                self.assertEqual(replay(self.instance)['allowed_axioms'], default)
+                session = self.reader(f'speer{number}', role='peer')
+                folder = self.candidate(approaches={'Small/root/induction.md': APPROACH}, prepare=False)
+                folder.rename(session / 'output')
+                code, text = self.command_line('prepare', session, '--timeout', self.patience)
+                self.assertEqual((code, json.loads(text).get('ok')), (0, True), text)
         self.assertEqual(git(self.instance, 'status', '--porcelain', '--', 'knowledge', 'canon'), '')
 
 
@@ -2034,6 +2127,13 @@ theorem twice (n : Nat) : oddSum n + oddSum n = 2 * (n * n) := by
             self.assertIn(alt_record, history)
             self.assertIn(alt_record.splitlines(),
                           [unit['lines'] for unit in history_units(self.instance, replay(self.instance), ['Small.Root'])])
+            # The name itself is refused, and the refusal says into which statement the declaration was retired
+            # and where its record is read.
+            code, refusal = self.command_line('view', self.reader(), 'Small.root_alt')
+            self.assertEqual(code, 1)
+            self.assertIn('An organizer retired that declaration into Small.root, the statement it was another '
+                          'proof of', json.loads(refusal)['error'])
+            self.assertIn('(view Small.root --part history)', json.loads(refusal)['error'])
             self.assertIn(self.GNOMON, (canon.records / 'Small/root.md').read_text(encoding='utf-8'))
             self.assertEqual(sorted(read_json(canon.root / 'records.json')), ['Small.oddSum', 'Small.root'])
         with self.subTest('the verdict of the proof moves with it'):

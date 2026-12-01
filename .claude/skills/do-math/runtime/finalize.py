@@ -72,7 +72,6 @@ DISAGREES = 'its statement in words says something that its Lean statement does 
 UNSOURCED = 'the source that its header named was taken out'
 BUILD_SECONDS = 10      # one wait for a build before the broker is looked at again
 BROKER_SECONDS = 5      # how often the run looks whether its broker is alive
-BUILD_AGAIN = 2         # how often a library is built again after a compile of its build did not run to its end
 
 
 class Refusal(Exception):
@@ -156,24 +155,6 @@ def given_digest(prompt, files):
         digest.update(name.encode('utf-8') + b'\0'
                       + hashlib.sha256(content if isinstance(content, bytes) else content.encode('utf-8')).digest())
     return digest.hexdigest()
-
-
-def ended_early(errors):
-    """Whether a build failed only because compiles did not run to their end, which says nothing about its sources.
-
-    `errors` are those of canon.build_outcome. Lean's verdict on a module is an exit code from 1 up to 2**31 - 1.
-    A compile that the operating system ended has a negative code, a POSIX signal, or a Windows code of 2**31
-    and above, and a job that left no exit code is `failed` with the code None, as the broker tells them
-    (lean_broker.Broker.finish). A module that waited for such a module is `failed` without a code as well. An
-    error that carries no exit code of a compile is another matter: the broker refused the build for its sources
-    before any compile (an import cycle, a file that cannot be read, an import under the library's name whose
-    file is missing), or the output of the extraction could not be read."""
-    def early(error):
-        code = error.get('exit_code', 0)
-        return (error['status'] == 'failed' and code is None) or (
-            error['status'] == 'finished' and code is not None and not 0 < code < 2 ** 31)
-
-    return all(early(error) for error in errors)
 
 
 class Run:
@@ -519,8 +500,8 @@ class Run:
     def build(self, stage, extract, records, modules, onto):
         """One build of a staged library through the run's broker; returns (errors, index or None).
 
-        A build in which a compile did not run to its end (ended_early) is asked for again, BUILD_AGAIN times at
-        the most."""
+        A build in which a compile did not run to its end (canon.ended_early) is asked for again, canon.BUILD_AGAIN
+        times at the most."""
         names = [module for module, _ in canon.library_modules(stage, self.library)]
         given = {path: record for path, record in (records or {}).items() if not isinstance(record, CanonError)}
         pairs = canon.required_pairs(given) if extract else []
@@ -540,7 +521,7 @@ class Run:
                 # A compile that did not run to its end says nothing about the library, so the library is built
                 # again. What the last of these builds gives is returned like any other fault, because a source
                 # can end its own compile each time as well, as a proof whose elaboration overflows the stack does.
-                if outcome['ok'] or again == BUILD_AGAIN or not ended_early(outcome['errors']):
+                if outcome['ok'] or again == canon.BUILD_AGAIN or not canon.ended_early(outcome['errors']):
                     break
                 again, build = again + 1, None
             except RuntimeError as error:  # no broker became ready; it is started again and asked again
@@ -907,6 +888,8 @@ class Run:
                     root = derived['entries'].get(self.root)
                     if root is None or root['kind'] != 'theorem' or root['statement_hash'] != self.statement_hash:
                         found = ['the root does not have the statement the instance fixed']
+                    elif self.root_changed(index, derived):
+                        found = self.root_changed(index, derived)
                     elif canon.beyond_allowed(root, self.allowed):
                         found = ['the root is not proved from the allowed axioms: '
                                  + ', '.join(canon.beyond_allowed(root, self.allowed))]
@@ -957,12 +940,18 @@ class Run:
                              for name in package.open_under(found, names, self.allowed)
                              if entries[name]['module'] in changeable})
 
-        problems, _ = self.library_ok('take', files=files)
         # A declaration that is no element stays through the take, and one whose proof is open builds, so the build
         # does not report it. The check of the merged library would: after the sessions of the simplification, and
-        # again at every new start. The index says which declarations these are, or, for one that is declared under
-        # the name of an element, which element that is, and the session deletes them here.
-        opened = open_proofs(index, plan['kept'])
+        # again at every new start. An index says which declarations these are, or, for one that is declared under
+        # the name of an element, which element that is, and the session deletes them here. The index that says it
+        # of the taken library is the one extracted from that library, so the build of the take includes the
+        # extraction. The index of the selection does not say it of every such declaration: it counts a declaration
+        # that is declared under the name of an element to that element (canon.update_index), and where the take
+        # removed the element, the declaration stays in its file and belongs to no element. A library that does not
+        # build has no index of its own. The index of the selection then names what it can, and the build of what
+        # the session returns, which includes the extraction as well, names the rest.
+        problems, built = self.library_ok('take', files=files, extract=True, whole=False)
+        opened = open_proofs(index, plan['kept']) if problems else open_proofs(built, built['entries'])
         if problems or opened:
             before = {relative: package.read_text(selected / 'lean' / relative) for relative in files}
             given = {**{'lean/' + relative: text for relative, text in files.items()},
@@ -980,13 +969,13 @@ class Run:
                 if bad:
                     raise Unusable(bad)
                 merged = {**files, **texts}
-                # With an open proof to delete, the build includes the extraction, whose index says whether one is left.
-                found, taken = self.library_ok('take-' + output.parent.name, files=merged, extract=bool(opened),
-                                               whole=False)
+                # The build includes the extraction, whose index says whether an open proof is left.
+                found, taken = self.library_ok('take-' + output.parent.name, files=merged, extract=True, whole=False)
                 if found:
                     raise Unusable(['the library does not build with what was put back and what was deleted:'] + found)
-                if opened and open_proofs(taken, taken['entries']):
-                    raise Unusable(open_proofs(taken, taken['entries']))
+                left = open_proofs(taken, taken['entries'])
+                if left:
+                    raise Unusable(left)
                 return again, merged, deleted
 
             back, files, deleted = self.task('restore', given, read, self.sessions.writer)
@@ -1000,9 +989,8 @@ class Run:
                    'back, and no declaration of the package keeps an open proof. The session deleted these lines '
                    'instead, as declarations that are no element and that rest on such a theorem or have an open proof '
                    'of their own. The program checked that no line was added or altered, that every element which '
-                   'stays stands as it stood, and that the library builds'
-                   + (', and it read from the index of that build that no such open proof is left' if opened else '')
-                   + '. It cannot tell whether the lines are exactly such declarations.',
+                   'stays stands as it stood, and that the library builds, and it read from the index of that build '
+                   'that no such open proof is left. It cannot tell whether the lines are exactly such declarations.',
                    *[line for relative in sorted(deleted)
                      for line in ('', f'`{relative}`:', '', *('    ' + gone for gone in deleted[relative]))]]
                   if deleted else [])]))
@@ -1121,8 +1109,9 @@ class Run:
         earlier part touched is discarded. So is a part with which the library does not pass the check
         that the merged library has to pass. A part was accepted on its build alone, so a proof that it
         left open, an axiom, or a name that differs from another only in case shows first in the index.
-        So does a part that changed what the main theorem states: the index is compared with `before`,
-        the index of the library that the parts were made from (main_changed). Each part is therefore
+        So does a part that changed what the main theorem states, or after which the proof of the root no
+        longer rests on that theorem: the index is compared with `before`, the index of the library that
+        the parts were made from, and followed from the root (main_changed). Each part is therefore
         added under that same check. Every discarded part is recorded.
         Returns (index, the ids merged, the ids discarded)."""
         merged, discarded, replace, delete = [], [], {}, []
@@ -1136,7 +1125,7 @@ class Run:
             delete += deleted
         problems, index = self.library_ok(label, base=base, replace=replace, delete=delete, extract=True,
                                           records=records, keep=keep)
-        problems = problems or self.main_changed(before, index)
+        problems = problems or self.main_changed(before, index) + self.root_changed(before, index)
         if problems and merged:
             candidates, merged, replace, delete = merged, [], {}, []
             by_id = {pid: (files, deleted) for pid, files, deleted in parts}
@@ -1144,7 +1133,7 @@ class Run:
                 files, deleted = by_id[pid]
                 found, added = self.library_ok(f'{label}-{pid}', base=base, replace={**replace, **files},
                                                delete=delete + deleted, extract=True, records=records)
-                found = found or self.main_changed(before, added)
+                found = found or self.main_changed(before, added) + self.root_changed(before, added)
                 if found:
                     discarded.append(pid)
                     self.decide(what, f'The part {pid} was discarded: the library does not pass its check with it '
@@ -1155,13 +1144,13 @@ class Run:
                     delete += deleted
             problems, index = self.library_ok(label, base=base, replace=replace, delete=delete, extract=True,
                                               records=records, keep=keep)
-            problems = problems or self.main_changed(before, index)
+            problems = problems or self.main_changed(before, index) + self.root_changed(before, index)
         if problems:
             raise Stop('the merged library does not pass its check: ' + '; '.join(problems))
         return index, merged, discarded
 
     def main_changed(self, before, index, name=None):
-        """What a step changed in what the main theorem states; empty when the theorem states what it stated before.
+        """What a step changed in what the main theorem states, or that the root no longer rests on it; empty otherwise.
 
         `before` is the index of the library that the step was given and `index` the index of the library
         it made. `name` is the theorem's name in `index` where the arrangement gave it another. The
@@ -1171,14 +1160,45 @@ class Run:
         passes every other check. So the two indexes are compared as the runner compares the root with
         the one that was posed (canon.statement_differences): the statement, every element that it
         names, and from a definition among them what its body names, a definition also by its source
-        text, which includes its comment. Nothing is compiled."""
+        text, which includes its comment.
+
+        The selection also chose a proof of the root that rests on the main theorem (read_decision), and
+        the account and the README present the root as proved from that theorem. A step that leaves the
+        root and the theorem their statements can still give a proof on the way from one to the other a
+        route that does without the theorem. The theorem then stays in the library, every other check
+        passes, and those texts describe a proof that the library does not have. So the theorem has to be
+        among what `index` reaches from the root through what each proof names and each statement
+        mentions (package.rests_from), as it is in every library where it is the root itself. Nothing is
+        compiled."""
         main = self.state['main']
         name = name or main
         entries = before['entries']
         stood = before if name == main else {'entries': {**entries, name: entries[main]}}
         found = canon.statement_differences(stood, index, name, 'the library before this step')
-        return [f'the main theorem {name} does not state what it stated before this step, and the package describes '
-                'it in the words that the selection wrote of it as it stood: ' + '; '.join(found)] if found else []
+        problems = [f'the main theorem {name} does not state what it stated before this step, and the package describes '
+                    'it in the words that the selection wrote of it as it stood: ' + '; '.join(found)] if found else []
+        if name not in package.rests_from(index, self.root):
+            problems.append(f'the proof of the root {self.root} does not rest on the main theorem {name} after this '
+                            'step, and the package presents the root as proved from that theorem')
+        return problems
+
+    def root_changed(self, before, index):
+        """What a step changed in what the root states, where the main theorem is another theorem; empty when nothing.
+
+        `before` is the index of the library that the step was given and `index` the index of the library
+        it made. Every check of a library holds the root to the statement the instance fixed by the
+        identity of Lean's term (package.index_problems), and that term names the definitions under the
+        statement without their bodies. The bodies are held where they stand in a definition module,
+        whose bytes stay (package.definition_problems). A definition that the root's statement rests on
+        can also stand in the root's own module, which is no definition module, and a step can then give
+        it another body under a root whose term is the same. So the root is compared between the two
+        indexes as the main theorem is (main_changed), whose comparison is this one where the root is the
+        main theorem. Nothing is compiled."""
+        if self.root == self.state['main']:
+            return []
+        found = canon.statement_differences(before, index, self.root, 'the library before this step')
+        return [f'the root {self.root} does not state what it stated before this step: '
+                + '; '.join(found)] if found else []
 
     def part_files(self, folder):
         """What an accepted part left in its folder: its files by path under lean/, and the files it deleted."""
@@ -1242,6 +1262,7 @@ class Run:
                     problems.append(f"the main theorem {self.state['main']} is not in the arranged library")
                 else:
                     problems += self.main_changed(index, arranged, main)
+                problems += self.root_changed(index, arranged)
             if problems:
                 raise Unusable(problems)
             # The session gives in removed.json the reason for each removal. The work folder goes at the end, so the

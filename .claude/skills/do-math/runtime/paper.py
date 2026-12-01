@@ -4635,10 +4635,15 @@ class Paper(Sessions):
                    this needs, as after any repair. The findings of the readings are then closed: one
                    that the session answered with a reason goes to the list `kept`. When the
                    manuscript still fails after those repairs, the step `undo` follows in the place of
-                   this closing and of `read`.
-          read     when a part changed, the manuscript is read by itself again (read_again), which
-                   ends in a narrow repair. What that repair leaves is answered with the reason it
-                   gives, and goes to `kept` as well.
+                   this closing and of `read`. A repair of this step can change a part that the
+                   session left as it was, as when the session returned another plan and no part
+                   and the machine checks then held the manuscript to that plan. The state then
+                   records that the manuscript is to be read again, as for a part that the session
+                   changed.
+          read     when a part changed, by the session or by a repair of the step `settle`, the
+                   manuscript is read by itself again (read_again), which ends in a narrow repair.
+                   What that repair leaves is answered with the reason it gives, and goes to `kept`
+                   as well.
           undo     the plan and the parts of <out>/resolve/before take their place in <out> again, and
                    the verdicts, the open list and the record of the reading are those kept under
                    `before`. The manuscript is checked and typeset once more, without repairs. The
@@ -4707,6 +4712,12 @@ class Paper(Sessions):
                 self.event('resolve undone', check=failed['check'], problems=failed['problems'])
                 state['step'] = 'undo'
             else:
+                # A repair of the settling can change a part that the session left as it was, as when the session
+                # returned another plan and no part. The manuscript is then read again as after a part that the
+                # session changed, and that is recorded here, against the parts as the session returned them.
+                returned = self.out / 'resolve' / 'parts'
+                self.rewritten = self.rewritten or any(text != read_file(returned / (name + '.tex'))
+                                                       for name, text in self.parts.items())
                 self.kept += [{'check': entry['check'], 'finding': entry['reported'],
                                'reason': answers[entry['finding']]['note']}
                               for entry in state['findings'] if answers[entry['finding']]['action'] == 'kept']

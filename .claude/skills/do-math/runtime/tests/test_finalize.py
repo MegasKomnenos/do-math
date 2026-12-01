@@ -683,6 +683,31 @@ class LibraryCheckTests(FinalizeCase):
         claim['Small/helper_zero']['meta']['proves'] = 'Small.simp_one'
         self.assertTrue(any('Lean did not confirm' in problem for problem in check(index, claim)))
 
+    def test_a_definition_under_the_statement_of_the_root_is_compared_where_the_main_theorem_is_another_theorem(self):
+        # A library is held to the root's statement by the identity of Lean's term, which names the definitions under
+        # the statement and does not hold their bodies, and to the bytes of the definition modules. A definition under
+        # the root's statement that stands in the root's own module is held by neither, and the comparison of the main
+        # theorem reaches it only where that theorem names it as well. The index is the research's with such a
+        # definition entered by hand: `Small.goal`, which the statement of the root names and that of
+        # `Small.helper_zero`, taken here for the main theorem, does not.
+        run = finalize.Run(self.instance, 'odd', finalize.default_config())
+        run.root, run.state = 'Small.root', {'main': 'Small.helper_zero'}
+        before = canon.read_index(self.instance / 'canon' / 'index.json')
+        entries = before['entries']
+        entries['Small.goal'] = {**entries['Small.twice'], 'name': 'Small.goal', 'module': 'Small.Root'}
+        entries['Small.root'] = {**entries['Small.root'], 'statement_uses': ['Small.goal', 'Small.oddSum']}
+        after = json.loads(json.dumps(before))
+        self.assertEqual(run.root_changed(before, after), [])
+        after['entries']['Small.goal']['source_sha'] = 'another body'
+        self.assertEqual(run.main_changed(before, after), [])
+        self.assertEqual(run.root_changed(before, after), [
+            'the root Small.root does not state what it stated before this step: the text of the definition Small.goal '
+            'is not the text the library before this step has'])
+        # Where the root is the main theorem, the comparison of the main theorem is the one of the root.
+        run.state = {'main': 'Small.root'}
+        self.assertEqual(run.root_changed(before, after), [])
+        self.assertEqual(len(run.main_changed(before, after)), 1)
+
     def test_what_a_part_returns_is_held_to_the_modules_it_may_change(self):
         # A part returns files under lean/ and names in its report the files it deleted. Each is a module that the
         # part owns or, for a new file, one that it may add. A definition module is neither.
@@ -1668,6 +1693,21 @@ class DocumentTests(FinalizeCase):
         found, = package.finding_lines([{'file': 'README.md', 'quote': passage, 'problem': passage}])
         self.assertEqual(found, f'- README.md, at "{whole}": {whole}')
 
+    def test_a_restated_statement_is_recorded_with_what_the_comparison_after_the_restatement_found(self):
+        # The paper command compares a restated statement once more. The line of the decisions ends with what that
+        # comparison found, and where the comparison was not made it says so.
+        restated = {'kind': 'restated', 'label': 'lem:step', 'number': 'Lemma 1.1', 'element': 'Small.sq_step',
+                    'before': 'For $n \\ge 1$ the step holds.', 'difference': 'The element has every n.',
+                    'after': 'For every $n$ the step holds.', 'difference_after': 'The range of n.'}
+        same, differs, unmade = package.closed_lines([{**restated, 'verdict': verdict}
+                                                      for verdict in ('same', 'differs', 'not compared')])
+        start = ('- Lemma 1.1 (`lem:step`) was restated as its declaration `Small.sq_step` says it. Before: "For $n \\ge 1$ '
+                 'the step holds." The comparison had found: The element has every n. After: "For every $n$ the step '
+                 'holds." The comparison after the restatement ')
+        self.assertEqual(same, start + 'found the two the same.')
+        self.assertEqual(differs, start + 'still found a difference: The range of n.')
+        self.assertEqual(unmade, start + 'was not made.')
+
     def test_the_readme_gives_each_count_with_its_noun_in_the_number_of_the_count(self):
         # A package can have one of a kind: one numbered statement in its paper, one entry in its timeline.
         facts = {'title': 'Odd numbers sum to squares', 'library': 'Small', 'root': 'Small.root', 'main': 'Small.root',
@@ -1696,6 +1736,12 @@ class DocumentTests(FinalizeCase):
         # registry is described: the registry will not take the package as it is, and its reader is told so.
         rule = 'Challenge.lean has 1004 lines; the registry accepts at most 1000'
         self.assertTrue(readme(2, [rule]).endswith('the registry requires both.\n' + rule + '.\n'))
+        # A library that requires another names it with the Lean release, where the README says what Lean compiled
+        # and where it says with what the library is built.
+        facts['requires'] = 'mathlib v4.99.0'
+        text = readme(2)
+        self.assertIn('- Lean compiled the library with `lake build` on Lean 4.99.0 with mathlib v4.99.0: 2 modules, ', text)
+        self.assertIn('The library is built with Lean 4.99.0 and mathlib v4.99.0. Lean is installed through elan', text)
 
     def test_the_entry_goes_under_solved_problems_once(self):
         readme = self.root / 'README.md'
@@ -2345,6 +2391,12 @@ class RunTests(FinalizeCase):
         self.assertIn('The proof is by induction, in 4 modules.', readme)
         self.assertIn('The research made 1 publication.', readme)
         self.assertIn("'Small.root' depends on axioms: [propext, Quot.sound]", readme)
+        # The main theorem is another theorem than the root here: the README states it after the root, and gives the
+        # axioms that Lean reports for it after those of the root.
+        self.assertIn('The library proves it from its main theorem, `Small.sq_step`:\n\n```lean\n'
+                      'Small.sq_step (n : Nat) : oddSum (n + 1) = oddSum n + (2 * n + 1)\n```\n', readme)
+        self.assertIn('- Lean reports for `Small.root` the axioms: propext, Quot.sound. For `Small.sq_step`: propext, '
+                      'Quot.sound.\n', readme)
         # The result is the selection's sentence and the statement of the root's record. root.md is not printed.
         self.assertIn('## The result\n\nThe first n odd numbers sum to n squared.\n\nThe proposition that was posed, as the '
                       'record of `Small.root` states it:\n\n', readme)
@@ -2699,6 +2751,35 @@ class RunTests(FinalizeCase):
         self.assertTrue(changed not in first['prompt'] and changed in second['prompt'], second['prompt'])
         for folder in ('4-merged', '4-arranged'):
             self.assertEqual((self.work / 'lib' / folder / 'lean' / 'Small' / 'Step.lean').read_text(encoding='utf-8'), STEP)
+
+    def test_a_part_and_an_arrangement_that_prove_the_root_without_the_main_theorem_are_not_accepted(self):
+        # The package presents the root as proved from the main theorem. A part that gives the root a proof without
+        # that theorem is accepted on its build, and such an arrangement builds as well: the theorem stays in the
+        # library and states what it stated. The merge and the arrangement follow what the proofs name from the root.
+        apart = module_text(theorem('root', ROOT_STATEMENT, uses=['helper_zero', 'twice_zero'], proof='rfl',
+                                    doc='The sum of the first `n` odd numbers is the square of `n`.'),
+                            imports=('Small.Defs', 'Small.Helper'))
+        plan = script()
+        plan['simplify:core'] = [{'output/lean/Small/Root.lean': apart,
+                                  'output/report.json': json.dumps({'deleted': [], 'notes': '',
+                                                                    'cross': [{'id': 'x1', 'done': False, 'note': ''}]})}]
+        plan['arrange'] = [{**plan['arrange'][0], 'output/lean/Small/Root.lean': apart}] + plan['arrange']
+        with patch('finalize.Run.records', side_effect=paper.Stop('halted for the test')):
+            self.assertEqual(self.run_command(plan, config=self.config()), 2, self.said)
+        self.assertIn('The run stopped at the step `2.5-records`', (self.work / 'report.md').read_text(encoding='utf-8'))
+        # The part was accepted on its build. With it the merged library does not pass, and it is discarded.
+        self.assertEqual(read_json(self.work / 'lib' / '3-parts' / 'parts.json'), {'accepted': ['core'], 'discarded': ['aux']})
+        self.assertEqual(read_json(self.work / 'lib' / '4-merged' / 'merge.json'), {'merged': [], 'discarded': ['core']})
+        without = ('the proof of the root Small.root does not rest on the main theorem Small.sq_step after this step, and '
+                   'the package presents the root as proved from that theorem')
+        self.assertIn('The part core was discarded: the library does not pass its check with it added. ' + without,
+                      self.decisions())
+        # The first arrangement went back to a second session, which was told what the program found.
+        first, second = self.calls('arrange')
+        self.assertTrue(without not in first['prompt'] and without in second['prompt'], second['prompt'])
+        for folder in ('4-merged', '4-arranged'):
+            self.assertIn('have h1 := sq_step',
+                          (self.work / 'lib' / folder / 'lean' / 'Small' / 'Root.lean').read_text(encoding='utf-8'))
 
     def test_a_last_change_that_changes_what_the_main_theorem_states_is_discarded_when_the_fold_back_is_merged(self):
         self.from_the_records()
@@ -3916,6 +3997,52 @@ class TakeStepTests(FinalizeCase):
         self.assertIn('The library built after the take and held declarations that are no element with an open proof',
                       decisions)
         self.assertIn('    private theorem hidden_three : oddSum 3 = 9 := by', decisions)
+
+    def test_an_open_proof_under_the_name_of_an_element_that_the_take_removes_is_deleted_at_the_take(self):
+        # The research left a theorem without a proof that the root does not rest on, and beside it a private lemma
+        # whose name extends the name of that theorem and whose proof is open as well. The index of the research
+        # counts the lemma to the theorem and holds no line for it (canon.update_index). The take removes the theorem
+        # by its span, so the lemma stays in the module, and the module builds. In the library that the take left the
+        # lemma belongs to no element: the check of the merged library would stop the run for its open proof, at the
+        # merge and at every new start. The research is published through the real path, as the one of the other
+        # tests is (setUp).
+        nine = theorem('open_nine', ': oddSum 9 = 81')
+        under = 'private theorem open_nine.first : oddSum 0 = 0 := by\n  sorry'
+        helper = module_text('\n\n'.join(HELPER_PARTS + [nine, under]))
+        self.instance = self.root / 'removed'
+        shutil.copytree(template(), self.instance)
+        self.addCleanup(stop_broker, self.instance)
+        folder = self.candidate(
+            modules={'Small/Step.lean': STEP, 'Small/Helper.lean': helper, 'Small/Extra.lean': EXTRA},
+            replace={'Small.root': ROOT_PROOF}, imports={'Small.root': ['Small.Step', 'Small.Helper']},
+            records={**RECORDS, 'Small/open_nine.md': record_text('The first nine odd numbers sum to eighty-one.',
+                                                                  weight='unit')},
+            understanding={'q0.md': 'The step from n to n + 1 is the whole proof.\n'}, prepare=False)
+        (folder / 'bibliography.bib').write_text(BIBLIOGRAPHY, encoding='utf-8')
+        self.prepare(folder)
+        self.publish(folder)
+        self.configure(lean={'version_command': [sys.executable, '-B', str(CLI), 'version']})
+        index = read_json(self.instance / 'canon' / 'index.json')
+        self.assertEqual(index['entries']['Small.open_nine']['lean_proof'], 'sorry')
+        self.assertEqual([item for item in index['hidden'].values() if item['user'] == 'Small.open_nine.first'], [])
+        self.assertEqual(replay(self.instance)['root_state'], 'formal_proved')
+        # The session of the take is told of the lemma by its name: the first returns the module as the take left it
+        # and is refused, the second deletes the lemma.
+        taken = helper.replace(UNUSED + '\n\n', '').replace(nine + '\n\n', '')
+        without = taken.replace(under + '\n\n', '')
+        plan = script(restore=[{'output/lean/Small/Helper.lean': taken}, {'output/lean/Small/Helper.lean': without}])
+        with patch('finalize.Run.review', side_effect=paper.Stop('halted for the test')):
+            self.assertEqual(self.run_command(plan, config=self.config()), 2, self.said)
+        self.assertIn('The run stopped at the step `2.2-review`', (self.work / 'report.md').read_text(encoding='utf-8'))
+        self.assertEqual(len(self.calls('restore')), 2)
+        first, second = self.calls('restore')
+        told = 'Small.open_nine.first, a declaration of the module Small.Helper that is no element, has an open proof'
+        errors = (self.work / 'sessions' / first['folder'] / 'errors.txt').read_text(encoding='utf-8')
+        self.assertEqual(errors.count(told), 1)
+        self.assertIn(told, second['prompt'])
+        self.assertEqual((self.work / 'lib' / '1-taken' / 'lean' / 'Small' / 'Helper.lean').read_text(encoding='utf-8'), without)
+        self.assertIn('Small.open_nine', read_json(self.work / 'lib' / '1-taken' / 'taken.json')['removed'])
+        self.assertIn('    private theorem open_nine.first : oddSum 0 = 0 := by', self.decisions())
 
     def test_an_open_proof_under_the_name_of_an_element_that_stays_is_deleted_at_the_take(self):
         # The research left the proof of a private lemma open whose name extends the name of `helper_zero`, in that

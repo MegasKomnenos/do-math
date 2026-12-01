@@ -917,8 +917,9 @@ class QuestionCheckTests(QuestionCase):
         check({**good, 'publish': False, 'questions': declined, 'resolutions': unsettled})
 
     def test_no_research_is_open_to_explorers_holding_no_question(self):
-        folder = self.instance / 'sessions/sx'
-        (folder / 'output').mkdir(parents=True)
+        # The outcome is read with the session's assignment, which lists the folders of a task it continues.
+        folder = self.reader('sx', role='explore')
+        (folder / 'output').mkdir()
         write_json(folder / 'output/outcome.json', {'disposition': 'no_research'})
         self.assertEqual(no_research_outcome(folder, 'explore'), {'disposition': 'no_research'})
         write_json(folder / 'declaration.json', {'question': {'id': 'q0', 'at': 1, 'by': 'runner'}, 'at': 1})

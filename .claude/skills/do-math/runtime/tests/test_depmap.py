@@ -850,6 +850,15 @@ class Drawing(MapCase):
             page = draw.render(data)[1]
         self.assertIn('<title>Dependency map of Lib.root</title>', page)
 
+    def test_the_drawing_names_the_revision_that_the_views_of_the_research_print(self):
+        # The data holds two numbers: `sequence`, the number of the latest publication, which the frontier, `index`
+        # and `log` print as the revision, and `revision`, that of the structural index, which stays as it was when a
+        # publication changes no Lean source. Such a publication, as a comprehensive review, can change the standings
+        # on the cards, so the drawing names the state it shows by the first number.
+        data = {**self.map([statement('Lib.root', 'unit')]), 'revision': 3, 'sequence': 5}
+        texts = [''.join(element.itertext()) for element in ElementTree.fromstring(draw.render(data)[0]).iter(f'{SVG}text')]
+        self.assertTrue(any(line.endswith(' · library Lib, revision 5') for line in texts), texts)
+
     def test_an_instance_of_another_schema_is_refused(self):
         # The folder has an instance.json of another schema than the one `init` writes. The command names the
         # reason and ends with the code of an input it cannot read, as the commands of the runner refuse it.

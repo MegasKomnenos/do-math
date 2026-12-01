@@ -207,7 +207,10 @@ class ViewTests(ScenarioCase):
             '## Small.Defs',
             '- `Small.oddSum` · unit · def — The sum of the first n odd numbers, defined by recursion on n.',
             '## Small.Root',
-            '- `Small.root` · unit · accepted — The sum of the first n odd numbers equals n times n.',
+            # A proof that review accepted and that is not settled says so here, as on its line in `list`: the root's
+            # own proof names Small.colA, whose proof is held back, and the proof of Small.stepE names Small.monoB,
+            # which has no proof. The line of a settled proof, as that of Small.unitG, reads `accepted`.
+            '- `Small.root` · unit · accepted, not settled — The sum of the first n odd numbers equals n times n.',
             '## Small.Way2',
             '- `Small.monoBAlt` · unit · proof not confirmed — Mono from the first odd number.',
             '- `Small.rootAlt` · unit · correct, held back — The root by way 2, from Col and Diag.',
@@ -216,7 +219,7 @@ class ViewTests(ScenarioCase):
             '- `Small.diagD` · unit · proof not confirmed — The first six odd numbers sum to thirty-six.',
             '- `Small.leafH` · unit · no proof — The first odd number is one.',
             '- `Small.monoB` · unit · no proof — The first three odd numbers sum to nine.',
-            '- `Small.stepE` · step · accepted — The first four odd numbers sum to sixteen.',
+            '- `Small.stepE` · step · accepted, not settled — The first four odd numbers sum to sixteen.',
             '- `Small.stepF` · step · no proof — The first five odd numbers sum to twenty-five.',
             # Text of a record is shown as text: a sign that Markdown would read as markup is escaped.
             '- `Small.strayS` · unit · no proof — Seven odd numbers sum to forty-nine, which is &lt; 50.',

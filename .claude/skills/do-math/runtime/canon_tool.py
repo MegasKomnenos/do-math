@@ -18,8 +18,10 @@ from canon import (BESIDE_CANDIDATE, EXTRACTION, PREPARED, Canon, CanonError, ap
                    wait_build, with_importers, with_review, written_base)
 from coordination import board
 from knowledge import (REMAINING, STANDINGS, canonical_question, frontier_lines, frontier_notes, has_proof,
-                       is_statement, question_lines, question_proposal_lines, replay, resolved_question_lines)
+                       is_statement, line_standing, question_lines, question_proposal_lines, replay,
+                       resolved_question_lines)
 from runtime_support import LEAN_DEFAULTS, read_json, write_json
+from settings import allowed_axioms
 
 
 def context(session):
@@ -37,17 +39,6 @@ def context(session):
 
 def standing(element):
     return STANDINGS.get(element['standing'], element['kind'])
-
-
-def line_standing(element):
-    """The standing of a statement as the line of its declaration gives it (head) and as a search gives it with
-    a related hit (search.compact): `accepted, not settled` for a proof that review accepted and that is not
-    settled, as one that names a statement without a settled proof, and the standing itself otherwise. The
-    value is that of the `settled` line of the view. A proof that is accepted and settled and one that is
-    accepted and rests on something open would otherwise have the same line, and a session reads what the
-    canon already holds off these lines."""
-    words = standing(element)
-    return words + ', not settled' if element['standing'] == 'accepted' and not element['settled'] else words
 
 
 def head(element):
@@ -125,6 +116,21 @@ def tried_on_statement(canon, element):
             f'another proof of: view {statement}') if tried else None
 
 
+def no_such_element(model, name):
+    """The refusal of a name that is no element of the canon, as `view` and `list` give it.
+
+    A declaration that an organizer retired is no element any more, and the research knows into which statement
+    it was retired (knowledge.organization_event). Its name still stands in the log of changes, in approach
+    entries and in assignments written before the retirement, and a session that comes with it would read the
+    bare refusal as "the canon holds nothing of that name". So the refusal names the statement, under whose own
+    name the proof was put, and the history of that statement, which holds the record the declaration had."""
+    into = next((statement for statement, names in model['retired'].items() if name in names), None)
+    return CanonError(f'no such element: {name}' + (
+        f'. An organizer retired that declaration into {into}, the statement it was another proof of: its proof '
+        f'was put under the name {into} (view {into}), and the record it had is in the history of that statement '
+        f'(view {into} --part history)' if into else ''))
+
+
 def view(instance, model, name, part=None, full=False, loaded_index=None, approach=None):
     """One element as one view: the structure Lean gave, joined by name with what its record says.
 
@@ -133,7 +139,7 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
     canon = Canon(instance)
     element = model['elements'].get(name)
     if element is None:
-        raise CanonError('no such element: ' + name)
+        raise no_such_element(model, name)
     if approach:
         keys = list(dict.fromkeys(approach))
         entries = read_approaches(canon, name)
@@ -488,7 +494,6 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
     itself (Runner.advance_build) and asks for no line either."""
     canon = Canon(instance)
     meta = read_json(Path(instance) / 'instance.json')
-    settings = read_json(Path(instance) / 'settings.json')
     candidate, folder = Path(candidate), Path(folder)
     tree = tree_hash(candidate, skip=BESIDE_CANDIDATE)
     index = canon.load_index()
@@ -615,7 +620,7 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
         new_index = update_index(drop_modules(index, state['removed']), outcome['rows'], outcome['pairs'],
                                  lean_root, index['revision'], state['extracted'])
     checked = check_applied(index, new_index, change, records, lambda name: read_record(canon, name),
-                            settings['lean']['allowed_axioms'], organizer=organizer)
+                            allowed_axioms(instance), organizer=organizer)
     paths = {name_path(name): name for name in new_index['entries']}
     by_name = {paths[path]: record for path, record in records.items() if path in paths}
 
@@ -635,14 +640,30 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
 
 
 def report(result):
+    """Print the summary of a result of build_candidate for the session and give the exit code: 124 while the
+    build runs, 0 for a candidate in order, 1 otherwise.
+
+    The summary holds `ok`, `build`, `added`, `replaced`, `records` and `errors` as the result has them and,
+    under `axioms`, the axioms of each theorem the candidate adds or whose proof it replaces. For a candidate
+    in order it holds `replaced_texts`: the approach entries and understanding texts of the candidate, by their
+    paths in it, at whose places the canon held a text when the result was made (canon.text_bases). The
+    receipt ties the candidate to those texts, and the publication puts the candidate's texts over them
+    (canon.check_text_bases, canon.apply_written). A peer that wrote such a text as a new entry, or as the first
+    text of a question, sees in this list that another publication filled the place after the peer read it,
+    which no other line of the summary shows. A record is left out, since its place follows from the name of
+    its declaration. A result that ended before its check holds no such places, and an empty list would then
+    read as a candidate that replaces no text, so the key is there only with `ok`."""
     if result is None:
         print(json.dumps({'waiting': True, 'hint': 'the build continues; run the same command again'}))
         return 124
     summary = {key: result[key] for key in ('ok', 'build', 'added', 'replaced', 'records', 'errors')}
     summary['axioms'] = {name: info['axioms'] for name, info in result['entries'].items() if info['kind'] == 'theorem'}
+    if result['ok']:
+        summary['replaced_texts'] = sorted(path for path, held in result['text_bases'].items()
+                                           if held is not None and not path.startswith('records/'))
     if 'open_reports' in result:
         # Only for a change that carries a description of a module or folder the canon already has
-        # (build_candidate): what `prepare` prints for every other change is what it always printed.
+        # (build_candidate).
         summary['open_reports'] = result['open_reports']
     print(json.dumps(summary, ensure_ascii=True, indent=2))
     return 0 if result['ok'] else 1
@@ -759,9 +780,9 @@ def main(argv=None):
             return search.descent_test_command(args.session)
         if args.command in ('prepare', 'verify'):
             _, _, instance = context(args.session)
-            # A key that settings.json leaves out has its default, as it has for the runner and the broker
-            # (settings.validate).
-            lean = {**LEAN_DEFAULTS, **read_json(instance / 'settings.json')['lean']}
+            # A key that settings.json leaves out has its default, and so has the whole of `lean`, as they have
+            # for the runner and the broker (settings.validate).
+            lean = {**LEAN_DEFAULTS, **read_json(instance / 'settings.json').get('lean', {})}
             expect = args.expect_mb or lean['calibration_expect_mb']
             return (prepare if args.command == 'prepare' else verify)(args.session, expect, args.timeout)
         if args.command == 'checkout':
@@ -786,7 +807,7 @@ def main(argv=None):
         elif args.command == 'list':
             for name in (args.uses, args.used_by, args.about):
                 if name and name not in model['elements']:
-                    raise CanonError('no such element: ' + name)
+                    raise no_such_element(model, name)
             text = listing(model, select(model, args), args.units)
         elif args.command == 'index':
             if args.due and args.name:

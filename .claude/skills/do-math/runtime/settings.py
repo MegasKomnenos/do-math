@@ -125,16 +125,17 @@ def validate(raw):
     if not isinstance(lean['env'], dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in lean['env'].items()):
         raise ValueError('lean.env must map strings to strings')
     for key in ('memory_budget_mb', 'cpu_threads_budget', 'threads', 'calibration_expect_mb'):
-        if lean[key] is None and key in ('memory_budget_mb', 'cpu_threads_budget'):
+        derived = key in ('memory_budget_mb', 'cpu_threads_budget')  # null: the broker derives the budget from the machine
+        if lean[key] is None and derived:
             continue
         if type(lean[key]) is not int or lean[key] < 1:
-            raise ValueError(f'lean.{key} must be positive')
+            raise ValueError(f'lean.{key} must be a positive integer' + (' or null' if derived else ''))
     for key in ('min_free_memory_mb', 'max_passes'):
         if type(lean[key]) is not int or lean[key] < 0:
             raise ValueError(f'lean.{key} must be a nonnegative integer')
     for key in ('confidence', 'default_spread'):
         if type(lean[key]) not in (int, float) or not math.isfinite(lean[key]) or lean[key] < 0:
-            raise ValueError(f'lean.{key} must be nonnegative and finite')
+            raise ValueError(f'lean.{key} must be a nonnegative finite number')
     if lean['priority'] not in ('normal', 'below_normal', 'idle'):
         raise ValueError('unknown Lean priority')
     if not isinstance(lean['allowed_axioms'], list) or not all(isinstance(x, str) and x for x in lean['allowed_axioms']):
@@ -146,3 +147,14 @@ def validate(raw):
 
 def load_settings(instance):
     return validate(read_json(Path(instance) / 'settings.json'))
+
+
+def allowed_axioms(instance):
+    """`lean.allowed_axioms` as settings.json of an instance holds it, and the default where the file leaves the
+    key, or the whole of `lean`, out.
+
+    The commands that read the research, `prepare` and `verify` take the list from the file as it stands
+    (knowledge.new_model, canon_tool.build_candidate), also while it holds an edit that validate refuses, so
+    they do not read it through load_settings. An omitted setting has its default for them as it has for the
+    runner (validate, reference/operations.md)."""
+    return read_json(Path(instance) / 'settings.json').get('lean', {}).get('allowed_axioms', list(AXIOMS))
