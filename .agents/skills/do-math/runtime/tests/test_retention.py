@@ -489,11 +489,10 @@ class RetentionTests(unittest.TestCase):
 
     def test_the_pack_that_a_first_prompt_carries_is_left_out_of_the_readable_conversation(self):
         # A message that carries the whole text of the pack.md beside the conversation shows one line in its place,
-        # and what the message holds besides stays. A session launched by an earlier version of this code was
-        # given its pack below a few opening lines that its pack.md does not hold; the pack of a session launched
-        # now is its first prompt whole (context.assemble). The first form is the one in which the Claude CLI
-        # records a prompt, a string with every character it was given. The second is a list of text blocks, from
-        # a CLI that drops the newline at the end of a prompt.
+        # and what the message holds besides stays, as the lines before the pack here. The pack of a session is its
+        # first prompt whole (context.assemble). The first form is the one in which the Claude CLI records a
+        # prompt, a string with every character it was given. The second is a list of text blocks, from a CLI
+        # that drops the newline at the end of a prompt.
         pack = '# Your do-math session\n\nTHE GUIDES OF THE PACK\n\n# Executable commands\n'
         opening = 'You are a do-math attempt session.\n\n'
         prompts = {'string': {'type': 'user', 'message': {'role': 'user', 'content': opening + pack}},

@@ -101,8 +101,7 @@ class IndexCase(InstanceCase):
     def filed(self):
         """A canon with a folder: `Small.Sums` holds the modules `Small.Sums.Zero` and `Small.Sums.Two`.
 
-        Published once per test process, by a change that carries no description, as the change of a
-        session does that was launched before the index had descriptions."""
+        Published once per test process, by a change that carries no description."""
         def build():
             folder = self.candidate(
                 modules={'Small/Sums/Zero.lean': module_text(theorem('sumZero', ': oddSum 0 = 0')),
@@ -112,16 +111,12 @@ class IndexCase(InstanceCase):
             self.publish(folder)
         self.scenario('filed', build)
 
-    def session_folder(self, sid, role, marker=True, task=None):
-        """The folder of a session with its input.json; with `marker`, as a session has it that was launched
-        with the guides that ask for descriptions (context.assemble)."""
+    def session_folder(self, sid, role, task=None):
+        """The folder of a session with its input.json."""
         folder = self.instance / 'sessions' / sid
         (folder / 'output').mkdir(parents=True)
-        inp = {'instance': str(self.instance), 'session': sid, 'role': role, 'pipeline': None, 'task': task or {},
-               'user_inputs': []}
-        if marker:
-            inp['descriptions'] = True
-        write_json(folder / 'input.json', inp)
+        write_json(folder / 'input.json', {'instance': str(self.instance), 'session': sid, 'role': role,
+                                           'pipeline': None, 'task': task or {}, 'user_inputs': []})
         return folder
 
     def fill(self, folder, files, **manifest):
@@ -134,29 +129,6 @@ class IndexCase(InstanceCase):
             write_json(Path(folder) / 'change.json', {'title': 'A contribution', 'description': 'What it adds.',
                                                       'replace': [], 'questions': [], 'resolutions': [], **manifest})
         return Path(folder)
-
-    def receipt(self, output, *results):
-        """descriptions/tests.json as the command descent-test writes it, with the folder of the test it names
-        as that command's work leaves it (search.submit, search.descent_work). A result is (kind, name,
-        purpose, outcome): True for a test that passed, False for one that failed, 'unavailable' for a reader
-        that was refused. The tests of the command itself, with a stand-in for the reader, are in test_search.py."""
-        output = Path(output)
-        rows = []
-        for kind, name, purpose, outcome in results:
-            text = canon_index.description_file(output, kind, name).read_text(encoding='utf-8')
-            row = {'target': name, 'kind': kind, 'text_sha': canon_index.text_sha(text),
-                   'level': canon_index.parent(name, 'Small'), 'purpose': purpose}
-            row.update({'unavailable': 'usage_limit'} if outcome == 'unavailable' else
-                       {'opened': [name] if outcome else ['Small.Root'], 'passed': bool(outcome)})
-            rows.append(row)
-        tests = {'reader': {'model': 'claude/sonnet', 'effort': 'low'}, 'revision': 0, 'results': rows}
-        work = 't-' + uid('w')
-        folder = self.instance / 'runner/search' / work
-        folder.mkdir(parents=True, exist_ok=True)
-        write_json(folder / 'request.json', {'kind': 'descent-test', 'key': work, 'caller': output.parent.name})
-        write_json(folder / 'result.json', {'complete': True, 'text': '', 'failed': 0, 'tests': tests})
-        write_json(output / 'descriptions/tests.json', {**tests, 'work': work})
-        return work
 
     def prepare_command(self, session):
         """The exit code and the printed summary of `prepare`, by the command a session gives."""
@@ -334,42 +306,23 @@ PURPOSE = 'how the sum changes when one more odd number is added'
 
 
 class PeerDescriptionTests(IndexCase):
-    """What `prepare` asks of a peer for the modules it adds, and only of a session launched with the guides
-    that ask for it."""
+    """What `prepare` asks of a peer for the modules it adds."""
 
-    def test_a_candidate_without_a_line_passes_for_a_session_without_the_marker_and_is_refused_with_it(self):
-        # A session launched before the index had descriptions: its input.json has no `descriptions`, and its
-        # candidate is prepared, checked and published as it always was.
-        earlier = self.session_folder('searlier', 'peer', marker=False)
-        self.fill(earlier / 'output', STEP, replace=[])
-        code, printed = self.prepare_command(earlier)
-        self.assertEqual((code, printed['ok'], printed['added'], printed['errors']), (0, True, ['Small.sumSucc'], []))
-        self.assertEqual(sorted(printed), ['added', 'axioms', 'build', 'errors', 'ok', 'records', 'replaced'])
-        receipt = read_json(earlier / 'output/prepared.json')
-        self.assertNotIn('descriptions', receipt)
-        self.assertEqual(check_session(earlier), [])
-        # Its review compiles it and its publication applies it without asking for a line, also where the
-        # review itself was launched with the guides that ask for descriptions.
-        review = self.session_folder('sreview', 'review', task={'kind': 'candidate', 'candidate': str(earlier / 'output')})
-        code, text = self.command_line('verify', review, '--timeout', self.patience)
-        self.assertEqual((code, json.loads(text)['ok'], json.loads(text)['errors']), (0, True, []))
-        self.publish(earlier / 'output')
-        self.assertIn('Small.sumSucc', knowledge.replay(self.instance)['elements'])
-        self.assertFalse((self.instance / 'canon/descriptions.json').exists())
-
-        # The same candidate from a session launched with those guides.
-        later = self.session_folder('slater', 'peer')
-        self.fill(later / 'output', {name.replace('Step', 'Next'): text.replace('sumSucc', 'sumNext')
-                                     for name, text in STEP.items()}, replace=[])
-        (later / 'output/records/Small/sumSucc.md').rename(later / 'output/records/Small/sumNext.md')
-        code, printed = self.prepare_command(later)
+    def test_a_candidate_without_a_line_is_refused_by_prepare_and_compiled_by_verify(self):
+        peer = self.session_folder('speer', 'peer')
+        self.fill(peer / 'output', STEP, replace=[])
+        code, printed = self.prepare_command(peer)
         self.assertEqual((code, printed['ok'], printed['build']), (1, False, None))
         self.assertEqual(printed['errors'], [
-            'the module Small.Next has no line; write descriptions/modules/Small/Next.md, one paragraph that says '
+            'the module Small.Step has no line; write descriptions/modules/Small/Step.md, one paragraph that says '
             'what the module holds, and take the blind descent test on it'])
-        refused = check_session(later)
+        refused = check_session(peer)
         self.assertEqual(len(refused), 1)
-        self.assertIn('prepare reported errors: the module Small.Next has no line', refused[0])
+        self.assertIn('prepare reported errors: the module Small.Step has no line', refused[0])
+        # Review's `verify` compiles a candidate and asks nothing of its descriptions (canon_tool.build_candidate).
+        review = self.session_folder('sreview', 'review', task={'kind': 'candidate', 'candidate': str(peer / 'output')})
+        code, text = self.command_line('verify', review, '--timeout', self.patience)
+        self.assertEqual((code, json.loads(text)['ok'], json.loads(text)['errors']), (0, True, []))
 
     def test_a_line_needs_a_blind_descent_test_on_its_present_text_that_did_not_fail(self):
         peer = self.session_folder('speer', 'peer')
@@ -513,7 +466,7 @@ class PeerDescriptionTests(IndexCase):
             'descriptions/reports.json names no element of the canon: Small.nothing'])
 
     def test_a_malformed_description_or_report_is_refused_when_the_candidate_is_read(self):
-        peer = self.session_folder('speer', 'peer', marker=False)
+        peer = self.session_folder('speer', 'peer')
         output = self.fill(peer / 'output', {**STEP, 'descriptions/modules/Small/Step.md': 'One.\n\nTwo.\n'}, replace=[])
         self.assertIn('descriptions/modules/Small/Step.md: a module line is one paragraph',
                       self.prepare_command(peer)[1]['errors'][0])
@@ -534,8 +487,8 @@ class PeerDescriptionTests(IndexCase):
         # The file in its form is read, and its reports are given with the change.
         self.fill(output, {'descriptions/reports.json': json.dumps([report])})
         self.assertEqual(load_change(output)['index_reports'], [report])
-        # change.json has the keys it had before the index had descriptions. A report written there is refused
-        # as every key is that the manifest does not have, and the refusal names the file.
+        # change.json has no key for the reports. A report written there is refused as every key is that the
+        # manifest does not have, and the refusal names the file.
         self.fill(output, {}, replace=[], index_reports=[report])
         with self.assertRaises(CanonError) as refused:
             load_change(output)
@@ -1683,18 +1636,12 @@ class ReportTests(IndexCase):
 
 
 class SettingsUsageAndCommandTests(IndexCase):
-    def test_the_search_settings_are_a_default_in_code_and_no_key_is_written_into_an_instance(self):
+    def test_the_search_settings_have_defaults_in_code_and_a_part_given_is_merged_over_them(self):
         self.assertEqual(settings.defaults()['search'], {'model': 'claude/sonnet', 'effort': 'medium', 'parallel': 8})
-        # An instance from before the search: its settings.json has no such key.
+        # Settings that leave the setting out have the defaults.
         raw = read_json(self.instance / 'settings.json')
         del raw['search']
-        write_json(self.instance / 'settings.json', raw)
-        held = (self.instance / 'settings.json').read_bytes()
-        self.assertEqual(settings.load_settings(self.instance)['search'], settings.defaults()['search'])
-        engine = Runner(self.instance, self.skill)
-        engine.refresh()
-        self.assertEqual(engine.settings['search']['parallel'], 8)
-        self.assertEqual((self.instance / 'settings.json').read_bytes(), held)
+        self.assertEqual(settings.validate(raw)['search'], settings.defaults()['search'])
         # A key given is merged over the default, and what cannot be run is refused.
         self.assertEqual(settings.validate({**raw, 'search': {'parallel': 3}})['search'],
                          {'model': 'claude/sonnet', 'effort': 'medium', 'parallel': 3})
@@ -1741,23 +1688,21 @@ class SettingsUsageAndCommandTests(IndexCase):
         calls = []
         program = types.ModuleType('search')
 
-        def stand_in(session, timeout):
-            calls.append((session, timeout))
+        def stand_in(session):
+            calls.append(session)
             if len(calls) > 1:
                 raise CanonError('the test is for the session that writes descriptions')
             return 7
 
         program.descent_test_command = stand_in
         with patch.dict(sys.modules, {'search': program}):
-            # The command gives the folder and the timeout on, and its exit code is what the program returns. The
-            # timeout is accepted from the command lines of earlier installations; given none, the command gives
-            # none, and the program waits for its result (search.descent_test_command).
-            code, text = self.command_line('descent-test', peer, '--timeout', '9')
-            self.assertEqual((code, calls), (7, [(peer, 9.0)]))
+            # The command gives the folder on, and its exit code is what the program returns.
+            code, text = self.command_line('descent-test', peer)
+            self.assertEqual((code, calls), (7, [peer]))
             # What the program refuses is reported as every error of the canon tool is.
             code, text = self.command_line('descent-test', peer)
             self.assertEqual((code, json.loads(text), calls[1]),
-                             (1, {'error': 'the test is for the session that writes descriptions'}, (peer, None)))
+                             (1, {'error': 'the test is for the session that writes descriptions'}, peer))
         # Without the program the command says so, and the reading commands do not depend on it.
         with patch.dict(sys.modules, {'search': None}):
             code, text = self.command_line('descent-test', peer)

@@ -394,7 +394,7 @@ def supervise(session, launch):
         # Only the output-token cap is resumable: the conversation and files survive it.
         failed = not cancelled and not signal and result['exit_code'] not in (0, None)
         limit = output_limit(folder, policy['provider']) if failed else None
-        if failed and limit is None and receives_messages(session) and context_limit(folder, policy['provider']):
+        if failed and limit is None and context_limit(folder, policy['provider']):
             # The conversation is full. With compaction off the CLI shortens nothing, so no further turn of
             # this conversation can do anything. The session may have written its decision before the request
             # that was refused, and the decision is then its answer all the same, read as at the end of a turn
@@ -403,8 +403,7 @@ def supervise(session, launch):
             # one, but the pack of that session tells a hand-over from a cut-off by the basis written here
             # (context.assemble), and has the work/ and the conversation of a session that was cut off checked.
             # Without a valid decision the files are as the session left them, and the runner starts a new
-            # session of the role from them. A session that is sent no message has its compaction and does not
-            # end in this way; for it the turn failed as any other.
+            # session of the role from them.
             decision = own_ending(submitted, state, policy['role'])[0]
             if decision is not None:
                 authorize(session, state, 'worker', decision['basis'], decision['explanation'])

@@ -689,46 +689,6 @@ class BrokerTests(BrokerFixture):
         self.assertEqual([self.broker.reserve({**job, "status": "queued"})[0] for job in later], [23.0, 11.0])
         self.assertEqual(len(self.calibrations()), 2)
 
-    def test_what_a_broker_that_kept_one_baseline_left_is_read_as_measured_with_plain_files(self):
-        # A broker that kept one baseline for both ways of reading measured it with a plain file. What it left
-        # names no way: the entries of its table, a compile it had registered, a calibration it had queued. The
-        # broker that follows it reads each of them as `full`. So no set that was measured is measured again, and
-        # what was queued runs under the key it was registered with. A `module` file is then the first compile
-        # of the other way, and its imports are measured with a file of its kind.
-        self.start_broker()
-        measured = self.compiled(self.session_file("s1", "Measured.lean"))
-        with patch.object(lean_broker, "available_memory", return_value=0):  # the machine gate holds every start
-            waiting = self.submit(self.session_file("s1", "Waiting.lean", imports=("Mathlib.Order.Basic",)), expect_mb=40)
-            self.broker.tick()
-        queued = self.broker.state["jobs"][waiting]
-        self.assertEqual((queued["status"], self.broker.state["jobs"][queued["waiting_for"]]["status"]), ("queued", "queued"))
-        self.broker.dirty = True
-        self.broker.save(now=True)
-        # The two files as that broker wrote them: no job and no entry says how the imports are read.
-        state, table = self.on_disk(), runtime_support.read_json(self.paths.calibration)
-        for record in [*state["jobs"].values(), *table["entries"].values()]:
-            del record["reads"]
-        runtime_support.write_json(self.paths.state, state)
-        runtime_support.write_json(self.paths.calibration, table)
-        self.start_broker()
-        self.until(lambda: self.finished(waiting))
-        job = self.broker.state["jobs"][waiting]
-        self.assertEqual((job["exit_code"], job["closure"]), (0, queued["closure"]))
-        self.assertEqual(job["closure"], lean_broker.closure_key(self.broker.environment_identity(), ["Mathlib.Order.Basic"]))
-        self.assertEqual([Path(c["source"]).read_text(encoding="utf-8") for c in self.calibrations()],
-                         ["import Mathlib.Data.Nat.Basic\n", "import Mathlib.Order.Basic\n"])
-        table = runtime_support.read_json(self.paths.calibration)["entries"]
-        self.assertEqual({key: entry["reads"] for key, entry in table.items()},
-                         {measured["closure"]: "full", job["closure"]: "full"})
-        again = self.compiled(self.session_file("s1", "Again.lean"))
-        self.assertEqual((again["closure"], again["measured"]["baseline_mb"]),
-                         (measured["closure"], measured["measured"]["baseline_mb"]))
-        self.assertEqual(len(self.calibrations()), 2)
-        module = self.compiled(self.session_file("s1", "Module.lean", module=True))
-        self.assertEqual(self.broker.calibration.entry(module["closure"])["reads"], "public")
-        self.assertEqual([c["reads"] for c in self.calibrations() if c["closure"] == module["closure"]], ["public"])
-        self.assertEqual(len(self.calibrations()), 3)
-
     def test_memory_budget_pools_spreads_and_queues_the_rest(self):
         self.start_broker()
         estimate = 360  # two summed estimates exceed the budget; two pooled reservations do not

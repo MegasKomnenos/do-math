@@ -498,12 +498,6 @@ class Calibration:
         self.path = Path(path)
         self.data = read_json(self.path) if self.path.exists() else {"entries": {}}
         self.dirty = False
-        # Every entry names how the compiles it stands for read their imports (closure_key). An entry
-        # without that name was measured with a plain file, when one baseline served both ways.
-        for entry in self.data["entries"].values():
-            if "reads" not in entry:
-                entry["reads"] = "full"
-                self.dirty = True
 
     def entry(self, key):
         return self.data["entries"].get(key)
@@ -692,8 +686,7 @@ def build_result(build):
     It holds what is read after the build (report_build, canon.build_outcome, check.audit_formal, and
     broker_status from the state file): the record without `sources`, and of each module's row its key, job,
     status, exit code, reason and measurements. The rest of a row is read only while the build runs, from the
-    state the broker holds, and a build of a canon has a row for every module of the canon. A result.json or a
-    state file that an earlier broker wrote holds the whole record; what is read of either is the same."""
+    state the broker holds, and a build of a canon has a row for every module of the canon."""
     rows = {name: {key: row[key] for key in ("key", "job", "status", "exit_code", "reason", "measured") if key in row}
             for name, row in build["modules"].items()}
     return {**{key: value for key, value in build.items() if key != "sources"}, "modules": rows}
@@ -948,7 +941,7 @@ class Broker:
             duplicate = next((jid for jid, j in self.state["jobs"].items()
                               if j["status"] in ACTIVE and j["session"] == request.get("session")
                               and j["source"] == source and j["kind"] == "compile" and not j.get("build")
-                              and j.get("source_sha256") == source_hash
+                              and j["source_sha256"] == source_hash
                               and j["environment_key"] == self.state["environment_key"]
                               and not (self.paths.job(jid) / "CANCEL").exists()), None)
             if duplicate:
@@ -1007,9 +1000,9 @@ class Broker:
             # cancelled; a request after it is new work.
             duplicate = next((b for b in self.state["builds"].values() if b["status"] in ACTIVE
                               and b["session"] == session and b["root"] == root
-                              and b["targets"] == build["targets"] and b.get("sources") == build["sources"]
+                              and b["targets"] == build["targets"] and b["sources"] == build["sources"]
                               and b["fresh_targets"] == build["fresh_targets"]
-                              and b.get("environment_key") == build["environment_key"]
+                              and b["environment_key"] == build["environment_key"]
                               and not (self.paths.build(b["id"]) / "CANCEL").exists()), None)
             if duplicate:
                 write_json(folder / "result.json", {"id": build_id, "status": "duplicate", "duplicate_of": duplicate["id"]})
@@ -1232,20 +1225,16 @@ class Broker:
         size = self.closure_mb(job["external"])
         if size is None:
             return False
-        direct, reads = self.direct is not None, job.get("reads", "full")
+        direct, reads = self.direct is not None, job["reads"]
         basis = []
         for entry in self.calibration.data["entries"].values():
             if (entry.get("baseline_mb") is None or entry.get("estimated") or entry.get("direct") != direct
-                    or entry.get("reads", "full") != reads
+                    or entry.get("reads") != reads
                     or entry.get("environment_key") != self.state["environment_key"]
                     or entry.get("version") != self.state["version"]):
                 continue
-            if entry.get("closure_mb") is None:
-                measured_size = self.closure_mb(entry["imports"])  # measured before the sizes were kept
-                if measured_size is None:
-                    continue
-                entry["closure_mb"] = measured_size
-                self.calibration.dirty = True
+            if entry["closure_mb"] is None:  # the size of the set could not be read when it was measured
+                continue
             basis.append((entry["closure_mb"], entry["baseline_mb"]))
         sizes, baselines = [x for x, _ in basis], [y for _, y in basis]
         if len(basis) < ESTIMATE_BASIS or not min(sizes) <= size <= max(sizes):
@@ -1374,7 +1363,7 @@ class Broker:
             # hash it cannot recompute.
             identity = {"imports": job["imports"], "version": self.state["version"],
                         "environment_key": job["environment_key"], "direct": job["direct"],
-                        "reads": job.get("reads", "full")}
+                        "reads": job["reads"]}
             if job["exit_code"] == 0 and not job.get("unmeasured"):
                 self.calibration.record_baseline(job["closure"], identity, measured["peak_mb"], measured["seconds"],
                                                  self.closure_mb(job["imports"]))
@@ -1632,10 +1621,8 @@ class Broker:
             # asks lake again (capture_environment) and can switch between lake and direct launch without
             # changing environment_key; a baseline or an excess measured in one mode must not be recorded
             # under the other mode's key. A queued calibration follows the compiles waiting for it.
-            # A job without `reads` was registered by a broker that kept one baseline for both ways of
-            # reading, under the key that is the one of `full`.
             imports = job["external"] if job["kind"] == "compile" else job["imports"]
-            closure = closure_key(self.environment_identity(), imports, direct, job.get("reads", "full"))
+            closure = closure_key(self.environment_identity(), imports, direct, job["reads"])
             if job["closure"] != closure:
                 job["closure"] = closure
                 if job["kind"] == "calibration":
@@ -1658,7 +1645,7 @@ class Broker:
                 # Only the external imports written in the file are calibrated: a local module's .olean exists in no
                 # calibration. What loading the local modules costs is measured as excess, and that takes in the
                 # library that they import in turn (reference/lean-broker.md).
-                calibration = self.calibration_job(job["closure"], job["external"], job.get("reads", "full"))
+                calibration = self.calibration_job(job["closure"], job["external"], job["reads"])
                 pending_calibration[job["closure"]] = calibration["id"]
                 created.append(calibration)
             job["waiting_for"] = pending_calibration[job["closure"]]

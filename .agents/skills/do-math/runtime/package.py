@@ -320,7 +320,7 @@ def take(index, lean_root, library, root, definitions, allowed):
                 or any(name.endswith('.' + word) for word in named)):
             seeds.add(name)
     imports = local_imports(lean_root, library)
-    hidden = index.get('hidden', {})
+    hidden = index['hidden']
     kept, staying = set(), set()
     while True:
         for name in seeds:
@@ -475,7 +475,7 @@ def index_problems(index, root, statement_hash, allowed, records=None):
                 problems.append(f'{name} is not proved from the allowed axioms: ' + ', '.join(foreign))
     # A declaration that is no element, such as a private lemma, stays in its file through every step. Where no
     # element uses it, no element's list of axioms shows that its proof is open, so the index is asked for it.
-    opened = {item.get('user') or name for name, item in index.get('hidden', {}).items() if item.get('sorry')}
+    opened = {item['user'] for item in index['hidden'].values() if item['sorry']}
     problems += [f'{name}, a declaration that is no element, has an open proof (`sorry`)' for name in sorted(opened)]
     if records is None:
         given = {name_path(name): {'meta': {}, 'sections': {}} for name in entries}
@@ -1584,8 +1584,8 @@ def ledger(members):
                        record=folder + '/assessment.json')
         elif event['kind'] == 'organization' and event.get('source') == 'operator':
             # Descriptions of modules and folders that the operator published (the runner's describe command).
-            # Its event has the kind of an organization, because the code of a session host that was started
-            # before the index had descriptions knows no other; its own record is descriptions.json.
+            # Its event has the kind of an organization and `source: operator`; its own record is
+            # descriptions.json.
             data = load(folder + '/descriptions.json')
             row.update(kind='descriptions', by='operator', title='Descriptions of modules and folders published '
                        'by the operator', description=data.get('reason', ''), record=folder + '/descriptions.json')
@@ -1600,7 +1600,7 @@ def ledger(members):
                        questions=[f"{q['id']}: {q.get('statement', '')}" for q in data.get('questions', [])],
                        record=folder + '/questions.json')
         rows.append(row)
-    number = max((row['event'] for row in rows), default=0)
+    number = max(row['event'] for row in rows)
     retired = re.compile(r'canon/history/(.+)/\d+-approaches/[^/]+\.md')
     # The lines after the events, in their order: what stands under the canon's approaches, the questions, and the
     # approaches that went to the history. Each with its kind and, for an approach, the folder of its statement.

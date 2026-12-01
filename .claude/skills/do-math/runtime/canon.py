@@ -75,43 +75,9 @@ def empty_index():
 
 
 def read_index(path):
-    """An index file in the form this code writes, whichever version of the code wrote the file.
-
-    An entry carries under `axioms` what `Lean.collectAxioms` gave for its declaration when its module
-    was last extracted. An index written before the extraction asked Lean for the axioms carries
-    instead, under `direct_axioms`, the axioms each entry reaches without passing through another
-    entry, and the axioms of an entry were then those of everything it uses, added up from these lists.
-    Such an index is read with that sum made once, here, so that an instance created by the earlier code
-    stands as it stood. Nothing is written back. The index file takes the present form at the next
-    publication that changes a Lean source, and an entry's list is Lean's own from the time its module
-    is next extracted. The earlier index also kept, under `judged`, which proofs a separate program had
-    checked; that is no longer kept."""
-    index = read_json(path)
-    entries = index['entries']
-    if not any('direct_axioms' in entry for entry in entries.values()):
-        return index
-    axioms = {name: set(entry['direct_axioms']) | ({name} if entry['kind'] == 'axiom' else set())
-              for name, entry in entries.items()}
-    users = {}
-    for name, entry in entries.items():
-        for used in entry['uses'] + entry['statement_uses']:
-            if used in entries:
-                users.setdefault(used, []).append(name)
-    pending = list(entries)
-    while pending:
-        name = pending.pop()
-        for user in users.get(name, ()):
-            if not axioms[name] <= axioms[user]:
-                axioms[user] |= axioms[name]
-                pending.append(user)
-    return {'revision': index['revision'], 'modules': index['modules'],
-            'entries': {name: {**{key: value for key, value in entry.items() if key != 'direct_axioms'},
-                               'axioms': sorted(axioms[name])} for name, entry in entries.items()},
-            'aux': index['aux'],
-            'hidden': {name: {**{key: value for key, value in item.items() if key != 'axioms'},
-                              'sorry': 'sorryAx' in item['axioms']}
-                       for name, item in index.get('hidden', {}).items()},
-            'pairs': index.get('pairs', {})}
+    """An index file. An entry carries under `axioms` what `Lean.collectAxioms` gave for its declaration
+    when its module was last extracted."""
+    return read_json(path)
 
 
 # ----------------------------------------------------------------------------- names and paths
@@ -182,9 +148,7 @@ def tree_hash(root, skip=()):
 # (canon_tool.prepare), the transport check removes what a run has left since (check.prepared_candidate,
 # check.check_session), a publication leaves it out of the canon (apply_written), and the runner removes it from
 # canon/ and knowledge/ before it commits the two folders (Runner.publish). The folder is removed,
-# and the identities (tree_hash, check.tree_hashes) go on counting every file that is there. The runner takes
-# them again on the same folder, and a runner that loaded an earlier version of this code would refuse a
-# folder that a command or a host of this version had passed with such files in it.
+# and the identities (tree_hash, check.tree_hashes) go on counting every file that is there.
 DERIVED = '__pycache__'
 
 
@@ -462,8 +426,7 @@ def load_change(candidate):
     descriptions/ holds the lines of modules and the descriptions of folders (canon_index). Their names are
     returned under `module_lines` and `folder_descriptions`. Its file reports.json says which description
     did not lead a session to which element, and those reports are returned under `index_reports`. A
-    candidate without that folder, as every candidate was before the index had descriptions, gives two
-    empty lists and no report.
+    candidate without that folder gives two empty lists and no report.
 
     change.json has no key for what stands under descriptions/, and a key it does not have is refused."""
     # Loaded here and not with this module: canon_index imports this module.
@@ -986,7 +949,7 @@ def update_index(index, rows, pairs, lean_root, revision, modules=()):
     modules = sorted(set(modules) | {row['module'] for row in rows})
     entries = {name: entry for name, entry in index['entries'].items() if entry['module'] not in modules}
     aux = {name: parent for name, parent in index['aux'].items() if parent is None or parent in entries}
-    hidden = {name: item for name, item in index.get('hidden', {}).items() if item['module'] not in modules}
+    hidden = {name: item for name, item in index['hidden'].items() if item['module'] not in modules}
     raw = {row['name']: row for row in rows}
     candidates = [row for row in rows if row['span'] and not row['private'] and not row['internal']
                   and row['kind'] in ENTRY_KINDS]
@@ -1104,7 +1067,7 @@ def drop_modules(index, modules):
     return {**index, 'entries': entries,
             'modules': {m: v for m, v in index['modules'].items() if m not in modules},
             'aux': {n: p for n, p in index['aux'].items() if p is None or p in entries},
-            'hidden': {n: item for n, item in index.get('hidden', {}).items() if item['module'] not in modules}}
+            'hidden': {n: item for n, item in index['hidden'].items() if item['module'] not in modules}}
 
 
 def beyond_allowed(entry, allowed):
@@ -1396,10 +1359,10 @@ def check_applied(old, new, change, records_by_path, existing_record, allowed_ax
             errors.append(f'{name} is declared as an axiom; state it as a theorem and leave its proof open instead')
         if entry['kind'] in ('def', 'opaque') and entry['lean_proof'] == 'sorry':
             errors.append(f'the definition {name} contains sorry; a definition has to be complete')
-    for name, item in sorted(new.get('hidden', {}).items()):
+    for name, item in sorted(new['hidden'].items()):
         # An axiom the author wrote without making it an element. One that Lean generated has an internal
         # name; it is not refused, and what rests on it is simply not proved from the allowed axioms.
-        if item['axiom'] and not item['generated'] and name not in old.get('hidden', {}):
+        if item['axiom'] and not item['generated'] and name not in old['hidden']:
             errors.append(f"{item['user']} is declared as an axiom in {item['module']}; state it as a theorem "
                           'and leave its proof open instead')
     for name in replaced:
@@ -1533,7 +1496,7 @@ def apply_written(canon, candidate, change, applied, revision, change_id, contri
         folders.update({name_path(item['declaration']) + '/': True for item in change['replace']
                         if item['declaration'] not in applied['replaced']})
         # Without what Python left beside a script (DERIVED). A candidate holds such a folder when it was frozen
-        # with one, as a candidate is whose receipt an earlier version of `prepare` wrote with the folder in place.
+        # with one.
         for path in sorted(p for p in (candidate / 'evidence').rglob('*')
                            if p.is_file() and DERIVED not in p.relative_to(candidate).parts):
             relative = path.relative_to(candidate / 'evidence').as_posix()
@@ -1560,11 +1523,8 @@ def apply_written(canon, candidate, change, applied, revision, change_id, contri
     if not (described['modules'] or described['folders']):
         return {'modules': {}, 'folders': {}}
     # The revision of the canon the descriptions were prepared against, the sequence of the latest publication
-    # then, which `prepare` records with the descriptions of a session that was asked for them
-    # (canon_tool.build_candidate). A receipt without it gives the revision of the Lean library at the
-    # preparation, which is no later.
-    receipt = read_json(candidate / PREPARED)
-    against = (receipt.get('descriptions') or {}).get('revision', receipt['revision'])
+    # then, which `prepare` records with the descriptions (canon_tool.build_candidate).
+    against = read_json(candidate / PREPARED)['descriptions']['revision']
     return canon_index.apply_descriptions(canon, described, canon_index.test_results(candidate),
                                           index if index is not None else canon.load_index(), revision, change_id,
                                           against)
@@ -1589,7 +1549,7 @@ def merge_bibliography(path, addition):
 
 
 def retire_approaches(canon, name, revision):
-    """When a statement is settled, the approaches tried on it go to its history (runner.settled_statements).
+    """When a statement is settled, the approaches tried on it go to its history (knowledge.settled_statements).
 
     The folder of an element also holds the folders of the elements whose names extend its name,
     such as `A.b` under `A`. Those are other elements, and their approaches stay where they are."""

@@ -320,8 +320,6 @@ class ContextTests(InstanceCase):
             'lean': [python, str(runtime / 'lean_broker.py'), '<command>', str(self.instance)],
             'search': [python, str(runtime / 'search.py'), session],
         })
-        # The mark of a session launched with the guides that ask for descriptions (canon_tool.build_candidate).
-        self.assertIs(inp['descriptions'], True)
         for name, argv in inp['commands'].items():
             with self.subTest(command=name):
                 self.assertTrue(Path(argv[1]).is_file())

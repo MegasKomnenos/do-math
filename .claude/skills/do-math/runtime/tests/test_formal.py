@@ -10,8 +10,8 @@ would change one of those files is refused when it is prepared and again at publ
 (canon.check_definition_modules).
 
 The first classes run with the stand-in compiler of tests/canon_lean.py and show what the runtime does
-with the rows: which modules it extracts, what it stores, what it does with files and state that an
-earlier version of this code left. The last class runs the same paths with Lean itself, because the
+with the rows: which modules it extracts, what it stores, what it does with a publication and a build
+that another extraction staged. The last class runs the same paths with Lean itself, because the
 point of the design is that Lean gives the answer: a `sorry`, an axiom of the author and
 `native_decide` are reported by Lean, a theorem in a module that did not change is compiled again
 and reported anew when what it rests on changed, and the statement identities compared for the root
@@ -39,8 +39,7 @@ from canon_tool import view
 from knowledge import frontier_lines, replay
 from lean_broker import Paths, job_record
 from runtime_support import read_json, write_json
-from settings import load_settings, validate
-from support import (ROOT, ROOT_STATEMENTS, SUM_ZERO, InstanceCase, ScenarioCase, earlier_form, fixture_settings,
+from support import (ROOT, ROOT_STATEMENTS, SUM_ZERO, InstanceCase, ScenarioCase, fixture_settings,
                      module_text, record_text, theorem)
 
 ALLOWED = ['propext', 'Classical.choice', 'Quot.sound']
@@ -189,45 +188,11 @@ class FormalStatusTests(BothCompilers, InstanceCase):
         self.assertEqual((above['axioms'], above['formal'], above['settled']), ([], True, True))
 
 
-class EarlierFilesTests(ScenarioCase):
-    """Settings, an index and a runner state that an earlier version of this code wrote."""
+class AnotherExtractionTests(ScenarioCase):
+    """A publication and a candidate build that were staged with another extraction than this code's
+    (canon.EXTRACTION)."""
 
-    def test_a_settings_file_that_names_a_judge_is_accepted_and_the_key_has_no_effect(self):
-        # The key is taken out by its name before the settings are checked (settings.RETIRED), whatever value it has.
-        self.configure(lean={'judge': {'export': ['leanexport'], 'compare': ['lake', 'comparator']}})
-        self.assertIn('judge', read_json(self.instance / 'settings.json')['lean'])
-        self.assertNotIn('judge', load_settings(self.instance)['lean'])
-        runtime.Runner(self.instance, self.skill)
-        self.assertEqual(runtime.status(self.instance)['root_state'], 'unresolved')
-        # Another unknown key is still a mistake.
-        with self.assertRaisesRegex(ValueError, 'unknown setting: lean.jugde'):
-            validate({**fixture_settings(), 'lean': {**fixture_settings()['lean'], 'jugde': None}})
-
-    def test_an_index_of_the_earlier_code_is_read_as_it_stood_and_rewritten_by_the_next_publication(self):
-        self.formal()
-        canon = Canon(self.instance)
-        present = canon.load_index()
-        model = replay(self.instance)
-        write_json(canon.index, earlier_form(present))
-        self.assertIn('direct_axioms', read_json(canon.index)['entries']['Small.root'])
-        self.assertEqual(canon.load_index(), present)
-        again = replay(self.instance)
-        self.assertEqual(again['root_state'], 'formal_proved')
-        self.assertEqual({name: (e['formal'], e['axioms']) for name, e in again['elements'].items()},
-                         {name: (e['formal'], e['axioms']) for name, e in model['elements'].items()})
-        self.assertEqual(runtime.status(self.instance)['root_state'], 'formal_proved')
-        # Reading wrote nothing. A publication that changes a Lean source leaves the file in the present form.
-        self.assertIn('direct_axioms', read_json(canon.index)['entries']['Small.root'])
-        folder = self.candidate(modules={'Small/Zero.lean': module_text(ZERO)}, records={'Small/sumZero.md': ZERO_RECORD})
-        # What is read below is the form of the index, not the verdict on the new proof. That proof is complete
-        # in Lean and is left undetermined, so that no compile of the review is due.
-        self.publish(folder, self.verdicts(folder, **{'Small.sumZero': {'correct': 'undetermined', 'accepted': False}}))
-        written = read_json(canon.index)
-        self.assertEqual(sorted(written), ['aux', 'entries', 'hidden', 'modules', 'pairs', 'revision'])
-        self.assertTrue(all('axioms' in entry and 'direct_axioms' not in entry for entry in written['entries'].values()))
-        self.assertEqual(replay(self.instance)['root_state'], 'formal_proved')
-
-    def test_a_publication_that_the_earlier_code_left_waiting_for_its_judge_is_staged_again_and_published(self):
+    def test_a_publication_that_another_extraction_staged_is_staged_again_and_published(self):
         engine = runtime.Runner(self.instance, self.skill)
         folder = self.candidate(modules={'Small/Zero.lean': module_text(ZERO)}, records={'Small/sumZero.md': ZERO_RECORD})
         # Review leaves the proof undetermined: its verdict is not what this test is about, and a confirmed proof
@@ -239,19 +204,17 @@ class EarlierFilesTests(ScenarioCase):
             engine.publish()
         publication = engine.state['publication']
         self.assertEqual(publication['stage'], 'build')
-        # As the earlier code saved it: no mark of the extraction, the stage after the check, the judge's
-        # bookkeeping, and a staged index in the earlier form.
+        # As a runner with another extraction saved it: the mark of that extraction, the stage after the build,
+        # and a staged index whose rows this code does not read.
         stage = self.instance / 'runner' / ('stage-' + publication['event']['id'])
-        del publication['extraction']
-        publication.update(stage='judge', built=publication['build'],
-                           judge={'names': ['Small.sumZero'], 'job': 'j' + '0' * 32, 'attempts': 1})
-        write_json(stage / 'index.json', earlier_form(Canon(self.instance).load_index()))
+        publication.update(extraction='another extraction', stage='check')
+        write_json(stage / 'index.json', {'rows': 'of another form'})
         engine.save()
         engine = runtime.Runner(self.instance, self.skill)
         self.drain(engine)
         self.assertIsNone(engine.state['publication'])
         self.assertTrue(replay(self.instance)['elements']['Small.sumZero']['formal'])
-        self.assertNotIn('direct_axioms', read_json(Canon(self.instance).index)['entries']['Small.sumZero'])
+        self.assertNotIn('rows', read_json(Canon(self.instance).index))
 
     def test_a_candidate_build_made_with_another_extraction_is_made_again(self):
         folder = self.candidate(modules={'Small/Zero.lean': module_text(ZERO)}, records={'Small/sumZero.md': ZERO_RECORD},
@@ -336,12 +299,11 @@ class RootCheckTests(ScenarioCase):
         self.assertEqual((record['status'], record['differences']), ('changed', [FILE_CHANGED]))
         self.assertEqual([(r['kind'], r['elements']) for r in self.requests()], [('review', ['Small.root'])])
 
-    def test_an_instance_created_by_the_earlier_code_is_compared_through_its_first_index(self):
-        # The first commit of such an instance holds an index in the earlier form; what is compared is in both forms.
+    def test_a_definition_whose_text_the_index_gives_otherwise_than_the_first_commit_is_found(self):
         self.formal()
         first = runtime.git(self.instance, 'rev-list', '--max-parents=0', 'HEAD').split()[0]
         index = read_json(Canon(self.instance).index)
-        posed = earlier_form(json.loads(runtime.git(self.instance, 'show', first + ':canon/index.json')))
+        posed = json.loads(runtime.git(self.instance, 'show', first + ':canon/index.json'))
         self.assertEqual(statement_differences(posed, index, 'Small.root'), [])
         index['entries']['Small.oddSum']['source_sha'] = 'rewritten'
         self.assertEqual(statement_differences(posed, index, 'Small.root'), [DEFINITION_CHANGED])

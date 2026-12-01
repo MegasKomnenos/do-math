@@ -453,7 +453,6 @@ def section(session, element, request_file):
             return refuse('State why your section does not overlap each of these sections: ' + ', '.join(missing))
         path = Path(session).resolve() / 'declaration.json'
         data = read_json(path) if path.exists() else {'sections': [], 'at': time.time()}
-        data.setdefault('sections', [])
         entry = {'id': f'{sid}-{len(data["sections"]) + 1}', 'element': element, 'whole': whole, 'statement': statement,
                  'new': new, 'reasons': {s['id']: reasons[s['id']] for s in others}, 'at': time.time()}
         data['sections'].append(entry)

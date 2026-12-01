@@ -26,14 +26,14 @@ from canon import (Canon, CanonError, add_imports, apply_lean, apply_rearrangeme
                    beyond_allowed, build_outcome, candidate_records, check_applied, copy_canon, copy_tree,
                    declaration_text, drop_modules, empty_index, extraction_source, header_scan, history_entry,
                    library_modules, load_change, merge_bibliography, module_file, name_parts, name_path,
-                   parse_approach, parse_record, parse_rows, path_name, path_part, read_approaches, read_index,
+                   parse_approach, parse_record, parse_rows, path_name, path_part, read_approaches,
                    read_record, record_file, remove_derived, replace_span, required_pairs, retire_approaches, sha256_text,
                    split_review, statement_differences, sync_tree, tree_hash, update_index, with_importers,
                    with_review)
 from check import Invalid, check_session, prepared_candidate
 from lean_broker import Paths, job_record
 from runtime_support import process_identity, read_json, remove_file, remove_tree, write_json
-from support import InstanceCase, earlier_form, module_text, record_text
+from support import InstanceCase, module_text, record_text
 
 
 def write(path, text):
@@ -773,7 +773,7 @@ def source_index(text, declarations):
     entries = {name: {'name': name, 'kind': 'theorem', 'module': 'Small.Lib', 'file': 'Small/Lib.lean',
                       'span': span_of(text, snippet), 'source_sha': sha256_text(snippet)}
                for name, snippet in declarations.items()}
-    return {'revision': 1, 'modules': {}, 'entries': entries, 'aux': {}, 'pairs': {}}
+    return {'revision': 1, 'modules': {}, 'entries': entries, 'aux': {}, 'hidden': {}, 'pairs': {}}
 
 
 class ApplyLeanTests(TempCase):
@@ -1576,80 +1576,8 @@ def entry(name, kind='theorem', uses=(), statement_uses=(), axioms=(), proof='co
 
 
 def index_of(*entries):
-    return {'revision': 1, 'modules': {}, 'entries': {e['name']: e for e in entries}, 'aux': {}, 'pairs': {}}
-
-
-def earlier(*entries, hidden=None, judged=None):
-    """An index as the code wrote it before the extraction asked Lean for the axioms: each entry carries
-    `direct_axioms`, the axioms it reaches without passing through another entry."""
-    index = index_of(*({**{key: value for key, value in e.items() if key != 'axioms'}, 'direct_axioms': e['axioms']}
-                       for e in entries))
-    return {**index, 'hidden': hidden or {}, 'judged': judged or {}}
-
-
-class EarlierIndexTests(TempCase):
-    """An index file written by the earlier code is read in the present form (canon.read_index)."""
-
-    def read(self, index):
-        write(self.root / 'index.json', json.dumps(index))
-        return read_index(self.root / 'index.json')
-
-    def axioms(self, index):
-        return {name: entry['axioms'] for name, entry in self.read(index)['entries'].items()}
-
-    def test_the_axioms_of_an_entry_are_those_of_everything_it_uses(self):
-        index = earlier(
-            entry('S.object', 'def', axioms=['Quot.sound']),
-            entry('S.plain', 'def'),
-            entry('S.first', axioms=['propext'], statement_uses=['S.plain']),
-            entry('S.second', uses=['S.first'], axioms=['sorryAx'], proof='sorry'),
-            entry('S.third', uses=['S.second'], statement_uses=['S.plain'], axioms=['Classical.choice']),
-            entry('S.about', statement_uses=['S.object']))
-        self.assertEqual(self.axioms(index), {
-            'S.object': ['Quot.sound'], 'S.plain': [], 'S.first': ['propext'], 'S.second': ['propext', 'sorryAx'],
-            'S.third': ['Classical.choice', 'propext', 'sorryAx'],
-            'S.about': ['Quot.sound']})  # through what its statement uses
-
-    def test_an_axiom_of_the_canon_counts_as_itself(self):
-        index = earlier(entry('S.assumed', 'axiom'), entry('S.from_it', uses=['S.assumed'], axioms=['propext']),
-                        entry('S.further', uses=['S.from_it']))
-        self.assertEqual(self.axioms(index), {'S.assumed': ['S.assumed'], 'S.from_it': ['S.assumed', 'propext'],
-                                              'S.further': ['S.assumed', 'propext']})
-
-    def test_a_name_that_is_no_entry_adds_nothing(self):
-        self.assertEqual(self.axioms(earlier(entry('S.a', uses=['Nat.add_comm'], axioms=['propext']))), {'S.a': ['propext']})
-
-    def test_entries_that_use_one_another_have_the_axioms_of_all_they_use(self):
-        index = earlier(entry('S.a', uses=['S.b']), entry('S.b', uses=['S.c']), entry('S.c', uses=['S.a', 'S.c']))
-        self.assertEqual(self.axioms(index), {'S.a': [], 'S.b': [], 'S.c': []})
-        index = earlier(entry('S.a', uses=['S.b'], axioms=['propext']), entry('S.b', uses=['S.a'], axioms=['sorryAx']),
-                        entry('S.c', uses=['S.b']))
-        self.assertEqual(self.axioms(index), {name: ['propext', 'sorryAx'] for name in ('S.a', 'S.b', 'S.c')})
-
-    def test_the_rest_of_the_index_takes_the_present_form(self):
-        aid = {'module': 'S.M', 'user': 'S._aid', 'axiom': False, 'generated': True, 'uses': ['S.a'],
-               'axioms': ['sorryAx'], 'library': ['Nat.add_comm']}
-        index = earlier(entry('S.a', axioms=['propext']), hidden={'S._aid': aid, 'S._other': {**aid, 'axioms': []}},
-                        judged={'S.a': 3})
-        read = self.read(index)
-        self.assertEqual(sorted(read), ['aux', 'entries', 'hidden', 'modules', 'pairs', 'revision'])
-        self.assertEqual(read['entries']['S.a'], entry('S.a', axioms=['propext']))
-        self.assertEqual(read['hidden']['S._aid'], {'module': 'S.M', 'user': 'S._aid', 'axiom': False, 'generated': True,
-                                                    'uses': ['S.a'], 'library': ['Nat.add_comm'], 'sorry': True})
-        self.assertFalse(read['hidden']['S._other']['sorry'])
-
-    def test_an_index_in_the_present_form_is_read_as_it_is(self):
-        index = {**index_of(entry('S.a', axioms=['propext']), entry('S.b', uses=['S.a'])), 'hidden': {}}
-        self.assertEqual(self.read(index), index)  # the axioms of S.b are Lean's and nothing is added to them
-
-    def test_an_extraction_carries_an_earlier_index_on_in_the_present_form(self):
-        lean = self.root / 'lean'
-        write(lean / 'Small/A.lean', A_SOURCE)
-        write(lean / 'Small/B.lean', B_SOURCE)
-        first = update_index(empty_index(), rows_a(), {}, lean, 1)
-        old = earlier_form(first)
-        both = update_index(self.read(old), rows_b(), {}, lean, 2)
-        self.assertEqual(both, update_index(first, rows_b(), {}, lean, 2))
+    return {'revision': 1, 'modules': {}, 'entries': {e['name']: e for e in entries}, 'aux': {}, 'hidden': {},
+            'pairs': {}}
 
 
 class StatementDifferenceTests(unittest.TestCase):
@@ -1705,14 +1633,6 @@ class StatementDifferenceTests(unittest.TestCase):
     def test_a_changed_kind(self):
         self.now['entries']['S.base']['kind'] = 'opaque'
         self.assertEqual(self.differences(), ['S.base was declared as def and is now declared as opaque'])
-
-    def test_an_index_of_the_earlier_code_is_compared_as_it_is(self):
-        first = earlier(*self.first['entries'].values())
-        self.assertEqual(statement_differences(first, self.now, 'S.root'), [])
-        self.now['entries']['S.base']['source_sha'] = 'rewritten'
-        self.assertEqual(statement_differences(first, self.now, 'S.root'),
-                         ['the text of the definition S.base is not the text the first commit has'])
-
 
 # --------------------------------------------------------------------------------------- the machine checks
 
@@ -2524,6 +2444,13 @@ class CandidateToolTests(InstanceCase):
         """Put the files of a candidate, not yet prepared, into a session's output folder."""
         shutil.copytree(self.candidate(prepare=False, **parts), target, dirs_exist_ok=True)
 
+    def with_line(self, output, module):
+        """Give the candidate in `output` the line of a module it adds, with the receipt of a blind descent test
+        that its session took on the line and passed (InstanceCase.receipt). `prepare` asks for both before it
+        compiles anything (canon_tool.description_errors)."""
+        write(output / 'descriptions/modules' / (module.replace('.', '/') + '.md'), f'What the module {module} holds.\n')
+        self.receipt(output, ('module', module, 'what the module holds', True))
+
     def tool(self, *arguments):
         """The exit code of a canon_tool command that answers in JSON, and its answer."""
         code, text = self.command_line(*arguments)
@@ -2539,6 +2466,7 @@ class CandidateToolTests(InstanceCase):
         session = self.session('peer')
         output = session / 'output'
         self.fill(output, **self.induction())
+        self.with_line(output, 'Small.Step')
         # A script under evidence/ was run where it stands, and Python left the compiled form of a module beside it.
         write(output / 'evidence/Small/root/sums.py', 'print(sum(range(1, 8, 2)))\n')
         cache = write(output / 'evidence/Small/root/__pycache__/sums.cpython-312.pyc', 'The compiled form of a module.')
@@ -2771,6 +2699,7 @@ class CandidateToolTests(InstanceCase):
     def test_a_candidate_with_a_check_error(self):
         session = self.session('peer')
         self.fill(session / 'output', modules={'Small/Step.lean': module_text(STEP)})
+        self.with_line(session / 'output', 'Small.Step')
         code, summary = self.tool('prepare', session, '--timeout', 120)
         self.assertEqual(code, 1, summary)
         receipt = read_json(session / 'output/prepared.json')
@@ -2877,6 +2806,7 @@ class CandidateToolTests(InstanceCase):
         self.fill(output, modules={'Small/Agree.lean': agree},
                   records={'Small/agree.md': record_text('The sum agrees with itself.')})
         write_json(output / 'organization.json', {'batch': [], 'merge_questions': [], 'delete': ['Small.Root']})
+        self.with_line(output, 'Small.Agree')
         code, summary = self.tool('prepare', session, '--timeout', 120)
         self.assertEqual(code, 1, summary)
         receipt = read_json(output / 'prepared.json')

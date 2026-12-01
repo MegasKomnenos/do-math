@@ -778,12 +778,9 @@ class PublicationTests(PublicationCase):
         # in the Git configuration of whoever runs the instance. The repository and every Git call are real.
         folder = self.canon().evidence / 'Small/root'
         # What Python left beside a script that was run where it stands is the one thing under the two folders
-        # that the commit does not take in: the runner removes it first. An instance whose earlier commits were
-        # made before it did has such a file committed, as here, and the next commit takes the file out.
+        # that the commit does not take in: the runner removes it first.
         cache = folder / '__pycache__/sums.cpython-312.pyc'
         write(cache, 'The compiled form of a module.')
-        git(self.instance, 'add', '-f', '--', 'canon/evidence')
-        git(self.instance, 'commit', '-m', 'A commit that holds the compiled form', '--', 'canon/evidence')
         write(folder / '.gitignore', '*.log\n')
         write(folder / 'search.log', 'n = 1: 1\n')
         self.questions('qlog', [{'id': 'op-a', 'statement': 'What does op-a ask?', 'grounds': 'Unexplained.'}])
@@ -1198,9 +1195,8 @@ class CarriedEventsTests(PublicationCase):
                                  'files': {name: read_json(folder / name)
                                            for name in ('applied.json', 'assessment.json', 'change.json')},
                                  'absent': ['index_reports.json']})
-        # An event without a line: a runner started from a version of this code that did not write the file
-        # published it, or a runner ended between writing the event and appending it. The event is written
-        # here by hand, as a replay reads one.
+        # An event without a line: a runner ended between writing the event and appending it. The event is
+        # written here by hand, as a replay reads one.
         self.event('vhand', 'review', comprehensive(concerns=[
             {'id': 'c1', 'targets': ['Small.root'], 'reason': 'A boundary case needs checking.', 'evidence': 'The case n = 0.'}]))
         self.assertEqual(self.names(), [cid + '.json'])
@@ -2110,12 +2106,6 @@ class TransportCheckTests(PublicationCase):
         write(cache, 'The compiled form of a module.')
         self.assertEqual(check_session(session), [])
         self.assertFalse(cache.parent.exists())
-        # A receipt that was written with such a file in place counts it, as the receipts of an earlier version
-        # of `prepare` do. The candidate is then the one of its receipt only with that file, and the check leaves it.
-        write(cache, 'The compiled form of a module.')
-        self.prepare(session / 'output')
-        self.assertEqual(check_session(session), [])
-        self.assertTrue(cache.is_file())
         # The end decision a peer writes beside its candidate is no part of it. Writing it after the preparation
         # asks for no new one, and its removal by the session's host leaves a later receipt valid.
         decision = session / 'output/end-decision.json'

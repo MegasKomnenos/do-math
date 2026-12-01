@@ -1047,9 +1047,6 @@ class EndingTests(InstanceCase):
                               if role == 'attempt' else
                               'The last of them was cut off before its folder held a report, so no file stands at '
                               f'{directory / "work/report.md"},', pack)
-        # A session that is sent no message keeps its compaction, and such an end of its turn is a failed turn.
-        _, _, directory = self.prepare_claude(role='explore', config={'context_limit_at': [0]})
-        self.assertEqual(self.run_host(directory)['authorization']['basis'], 'interrupted')
 
     def test_a_decision_written_before_the_turn_met_the_limit_of_the_window_ends_the_session(self):
         # The session answered the message with an ending, and the request after its answer no longer fitted.

@@ -43,23 +43,15 @@ def defaults():
                            'decline_uncomprehended_computation': True},
             # The light sessions that read the index of the canon for a search or a blind descent test
             # (search.py): their model, which is a Claude model, their effort, and how many of them run at one
-            # time in the instance. A default in code: an instance whose settings.json has no `search` runs on
-            # these values, and nothing writes the key into the file of an instance that exists. `parallel` bounds
-            # the light sessions that run at one time and the searches that read the research into memory at one
-            # time. Eight is the least the user who runs these researches set. A light session is a call that waits
-            # on the provider, about 10 seconds for a part; measured on one machine, it took at most 337 MB of
-            # committed memory and about 170 MB of physical memory, so eight take under 3 GB, and the slots of one
-            # research at four were in use three quarters of an hour.
+            # time in the instance. `parallel` bounds the light sessions that run at one time and the searches
+            # that read the research into memory at one time. Eight is the least the user who runs these researches
+            # set. A light session is a call that waits on the provider, about 10 seconds for a part; measured on
+            # one machine, it took at most 337 MB of committed memory and about 170 MB of physical memory, so eight
+            # take under 3 GB, and the slots of one research at four were in use three quarters of an hour.
             'search': {'model': 'claude/sonnet', 'effort': 'medium', 'parallel': 8},
             'lean': {**LEAN_DEFAULTS, 'command': ['lean'],
                      'version_command': ['lean', '--version'], 'cwd': None,
                      'env': {}, 'cache_epoch': 'initial', 'allowed_axioms': list(AXIOMS)}}
-
-
-# Settings that an earlier version of this code had and this one does not. A settings file written then
-# is still read: the key is accepted and has no effect. `lean.judge` configured a program that checked
-# formal proofs a second time; whether a proof is formal is now Lean's own account of its axioms.
-RETIRED = ('lean.judge',)
 
 
 def validate(raw):
@@ -69,8 +61,6 @@ def validate(raw):
     for section in sections:
         if not isinstance(raw.get(section, {}), dict):
             raise ValueError(section + ' must be an object')
-    raw = {key: ({k: v for k, v in value.items() if key + '.' + k not in RETIRED} if key in sections else value)
-           for key, value in raw.items()}
     known = defaults()
     value = {**known, **raw}
     unknown = [key for key in raw if key not in known]
@@ -81,7 +71,7 @@ def validate(raw):
         # Role lists are keyed by role name, so a misspelled role is an unknown setting as well.
         unknown += ['roles.' + key for key in raw['roles'] if key not in ROLES]
     if unknown:
-        # A misspelled or earlier-runtime key would otherwise leave its default silently in force.
+        # A misspelled key would otherwise leave its default silently in force.
         raise ValueError('unknown setting: ' + ', '.join(unknown))
     for key in ('max_sessions', 'explore_every', 'organizer_every_records',
                 'retry_seconds', 'retry_max_seconds'):

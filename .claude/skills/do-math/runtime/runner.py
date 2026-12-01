@@ -15,7 +15,7 @@ from canon import (EXTRACT_MODULE, EXTRACTION, Canon, CanonError, apply_lean, ap
                    beneath_sections, build_outcome, candidate_records, check_applied, check_definition_modules,
                    check_written_bases, copy_tree, declaration_text, definition_modules, drop_modules,
                    empty_index, history_entry, library_modules, load_change, module_file, name_path, parse_record,
-                   read_approaches, read_index,
+                   read_approaches,
                    read_record, record_file, remove_derived, required_pairs, retire_approaches, sha256_text, start_build,
                    statement_differences, sync_tree, update_index, wait_build, with_importers)
 from check import (CANDIDATE_CHANGED, IDENTIFIER, PREPARED, check_session, regular_tree, retirement_check, stays_settled,
@@ -29,7 +29,8 @@ from coordination import (ACTIVE_STATUSES, board, claims_lock, lease_table, ques
 from availability import (availability_view, no_research_outcome, opening_since,
                           reported_availability)
 from knowledge import (ROOT_QUESTION, canonical_question, carry_events, formalizable, instance_metadata,
-                       record_summary, refuting_proofs, render, replay, replay_stamp, root_settlement, root_solved)
+                       record_summary, refuting_proofs, render, replay, replay_stamp, root_settlement, root_solved,
+                       settled_statements)
 from retention import capture, model_blocked, refusal, usage
 from ending import CONTEXT_LIMIT, HANDED_OVER, authorize, turn_directory
 from runtime_support import (EmergencyMemory, InstanceLock, alive, append_lines, appended_objects, archive_raw,
@@ -230,18 +231,6 @@ def initialize(instance, root_file, canon_folder, root_declaration, settings_fil
     # root read the index and the files of the modules from (canon.definition_modules, Runner.check_root).
     git(instance, 'add', '-f', '--', 'root.md', 'settings.json', 'instance.json', '.gitignore', 'knowledge', 'canon')
     git(instance, 'commit', '-m', 'Initialize autonomous mathematical research')
-
-
-def settled_statements(model):
-    """The statements whose approaches tried go to the history: those with a settled proof.
-
-    A proof is settled when it is accepted and every statement it names has a settled proof
-    (knowledge.replay). Each settled declaration gives its own name and the statement it is a proof of. An
-    accepted proof that names a statement without a settled proof gives neither: the statement it proves is
-    still open, as where it is derived from a conjecture, and the approaches tried on it are what a session
-    that takes it up has to find."""
-    return {target for name, element in model['elements'].items() if element['settled']
-            for target in (name, element['statement_of'])}
 
 
 class Runner:
@@ -981,12 +970,7 @@ class Runner:
 
         The event is an organization of the canon that answers for no change and adds no element, with
         `source: operator` and its folder under knowledge/descriptions/. A replay applies it as it applies
-        an organizer's output without a change: nothing in the research changes but the sequence. Its kind
-        is `organization` and no kind of its own because a session host keeps the code it loaded at its
-        start and checks the output of its review or organizer in its own process when the session ends
-        (ending.supervise). A host that was started before this code was installed has a replay that
-        refuses an event of a kind it does not know, and it would then find its session's output
-        unacceptable at every turn for as long as it lives."""
+        an organizer's output without a change: nothing in the research changes but the sequence."""
         try:
             operator_descriptions(item['folder'])
         except ValueError as exc:
@@ -1140,8 +1124,7 @@ class Runner:
             return True
         if publication['stage'] != 'apply' and publication.get('extraction') != EXTRACTION:
             # A runner with another extraction staged this publication, and the index it staged holds rows of
-            # another form. An earlier version of this code, which also had a stage `judge` after `check`, is
-            # such a runner. The candidate is staged again; the modules come from the broker's cache.
+            # another form. The candidate is staged again; the modules come from the broker's cache.
             publication['stage'] = 'apply'
         if publication['stage'] == 'build' and self.build_seen == publication['build']:
             # Asked on every pass while the build runs. The broker writes a build's result file when the build
@@ -1171,8 +1154,7 @@ class Runner:
             try:
                 change, records = self.effective_change(publication)
                 receipt = read_json(candidate / PREPARED)
-                # A receipt of an earlier version of `prepare` has no `written_bases`, and nothing is compared for it.
-                check_written_bases(canon, change, receipt.get('written_bases', {}))
+                check_written_bases(canon, change, receipt['written_bases'])
                 changed = apply_lean(stage / 'lean', candidate, change, index, receipt.get('bases'),
                                      self.model['library'])
                 if not organizer:
@@ -1424,9 +1406,7 @@ class Runner:
                 candidate = self.publication_candidate(publication)
                 change = load_change(candidate)
                 staged_index = self.instance / 'runner' / ('stage-' + event['id']) / 'index.json'
-                # Read as an index of any version: a publication that an earlier version of this code carried
-                # past its checks is installed by this one in the present form.
-                index = read_index(staged_index) if staged_index.exists() else None
+                index = read_json(staged_index) if staged_index.exists() else None
                 self.keep_replaced_proofs(publication, index)
                 assessment = (read_json(self.session_dir(sid) / 'output/assessment.json') if kind == 'change' else None)
                 # The index this publication leaves: the staged one, or the canon's own when no Lean source changed.
@@ -1537,8 +1517,7 @@ class Runner:
             # Nor is what Python left beside a script (canon.DERIVED): a script of the canon's evidence or of a
             # published review's output that was run where it stands leaves it there, and so does the output of
             # a review that comes into knowledge/ whole. A package takes its knowledge archive from the commit
-            # (package.knowledge_archive), and that file names the path of its source on this machine. Where an
-            # earlier commit holds such a file, this commit takes it out.
+            # (package.knowledge_archive), and that file names the path of its source on this machine.
             for tree in ('knowledge', 'canon'):
                 remove_unfinished_writes(self.instance / tree)
                 remove_derived(self.instance / tree)
@@ -2149,8 +2128,7 @@ class Runner:
             self.state = read_json(self.state_path)
             self.model = None
             # The file from which the commands read the published events is brought up with them first
-            # (knowledge.carried_events): it lacks every event where the runner before this one was started
-            # from a version of this code that did not write it, and the last one where that runner ended
+            # (knowledge.carried_events): it lacks the last event where the runner before this one ended
             # between writing an event and appending it (publish). The reading below then takes the events
             # from the file.
             # The time of the start record is taken before the file of the events is written. An error of
@@ -2238,7 +2216,7 @@ def run_usage(sessions):
 
     The cost is the sum over the sessions whose CLI reported one. The token counts are added up for each
     provider apart, because the kinds a provider counts are its own. A session without a record is still
-    running, or a runner that kept no such record collected it. A session one of whose turns left no report is
+    running. A session one of whose turns left no report is
     counted as well, because what that turn used is in none of the sums (retention.usage)."""
     total = {'cost_usd': 0, 'sessions': 0, 'sessions_without_cost': 0, 'sessions_with_unreported_turns': 0,
              'sessions_without_record': 0, 'tokens': {}}
@@ -2390,7 +2368,7 @@ def main(argv=None):
         if args.command == '_archive':
             return archive_finished(instance)
         if args.command != 'init':
-            instance_metadata(instance)  # refuses an instance that the earlier runtime created
+            instance_metadata(instance)  # refuses a folder whose instance.json has another schema
         if args.command == 'init':
             initialize(instance, args.root, args.canon, args.root_declaration, args.settings)
         elif args.command == 'run':

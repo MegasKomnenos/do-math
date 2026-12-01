@@ -780,7 +780,7 @@ class Run:
         # sessions that plan the paper and write the README, and no later step rewrites any of them. The reading marks
         # a corrected claim in one of them "printed", and it is acted on by a decision made once more, as a changed
         # ground is.
-        if any(claim['changes_comparison'] or claim.get('printed') for claim in wrong):
+        if any(claim['changes_comparison'] or claim['printed'] for claim in wrong):
             again = {**files, 'reading.json': as_json(reading), 'previous/decision.json': as_json(chosen['decision']),
                      **{f'previous/derivations/{oid}.lean': text for oid, text in chosen['derivations'].items()}}
             chosen = self.task('selection', again, check, self.sessions.writer, label='again')
@@ -810,10 +810,10 @@ class Run:
                      if c['changes_comparison'] else
                      ' The claim stood in a text that later steps take as the decision has it, and the selection '
                      'decided once more.'
-                     if c.get('printed') else '') for c in wrong]
+                     if c['printed'] else '') for c in wrong]
         registry = decision['registry']
         lines += ['', f"For the registry the result is recorded as {registry['origin']}. "
-                  + registry.get('novelty', '').strip()]
+                  + registry['novelty'].strip()]
         self.decide('Stage 1: selection', '\n'.join(lines))
         return {'main': option['main']}
 
@@ -933,9 +933,9 @@ class Run:
 
         def open_proofs(found):
             """The declarations of an index that are no element and have an open proof, in modules the take may change."""
-            return sorted({f"{item.get('user') or name}, a declaration of the module {item['module']} that is no "
-                           'element, has an open proof (`sorry`)' for name, item in found.get('hidden', {}).items()
-                           if item.get('sorry') and item['module'] in plan['modules']
+            return sorted({f"{item['user']}, a declaration of the module {item['module']} that is no "
+                           'element, has an open proof (`sorry`)' for item in found['hidden'].values()
+                           if item['sorry'] and item['module'] in plan['modules']
                            and item['module'] not in self.definitions})
 
         problems, _ = self.library_ok('take', files=files)
@@ -1908,7 +1908,7 @@ class Run:
         sources = [row for row in read_json(folded / 'sources.json') if row.get('status') == 'verified']
         verified = {row['key'] for row in sources}
         given_form = {gap['element'] for gap in gaps.values() if gap.get('source') and gap.get('closed_by')}
-        draft['instances'] = [entry for entry in draft.get('instances') or []
+        draft['instances'] = [entry for entry in draft['instances']
                               if entry['element'] in entries and entry['element'] not in given_form
                               and entry['key'] in verified]
         draft['attributions'] = [{'key': row['key'], **{field: entry[field] for field in ATTRIBUTION}}
@@ -1995,7 +1995,7 @@ class Run:
                          {name: entries[name]['module'] for name in compared}, toolchain,
                          {name: ((records.get(name_path(name)) or {}).get('sections') or {}).get('Statement')
                           for name in compared},
-                         sorted({axiom for name in (self.root, main) for axiom in entries[name].get('axioms') or []})))
+                         sorted({axiom for name in (self.root, main) for axiom in entries[name]['axioms']})))
                      + '\n'}
             for name, text in texts.items():
                 write_text(lean / name, text)
@@ -2325,7 +2325,7 @@ class Run:
                 entries[main]['statement'], texts['outline.md'], texts['obtained.md'], freeze['check_output'],
                 self.config, self.config['licence'], fails, cited,
                 package.provenance(decision['registry'], self.package / 'lean' / 'formalization.yaml'),
-                instances=correspondence.get('instances') or [], not_done=self.not_done()))
+                instances=correspondence['instances'], not_done=self.not_done()))
 
         texts = self.task('readme-write', given, prose, self.sessions.writer)
         compose(texts)
@@ -2457,10 +2457,10 @@ class Run:
                      or (entry['kind'] == 'restated' and entry['verdict'] != 'same')]
         unmade = self.not_done()
         found = self.work / 'findings.json'
-        uncorrected = [f for f in (read_json(found) if found.is_file() else []) if not f.get('in_prose')]
-        words, names = self.state.get('account_words', []), self.account_names
+        uncorrected = [f for f in (read_json(found) if found.is_file() else []) if not f['in_prose']]
+        words, names = self.state['account_words'], self.account_names
         which = 'either name' if names[1:] else 'that name'
-        partly, theorems = self.state.get('partly_opened', []), self.state.get('partly_opened_theorems', [])
+        partly, theorems = self.state['partly_opened'], self.state['partly_opened_theorems']
         self.stop_broker()
         write_text(self.work / 'report.md', '\n'.join([
             f'# Report of the run: {self.name}', '',

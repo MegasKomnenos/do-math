@@ -21,7 +21,7 @@ import uuid
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from canon import beyond_allowed
+import canon_index
 from canon_tool import build_candidate, main as canon_tool_main, verify
 from check import check_session, tree_hashes
 from lean_broker import Paths, broker_alive, terminate_tree
@@ -124,21 +124,6 @@ LAYERED = {
     'records/Small/factZero.md': record_text('The empty sum is zero.', weight='unit'),
     'records/Small/sideOne.md': record_text('The first odd number is one.'),
 }
-
-
-def earlier_form(index):
-    """An index as the code wrote it before the extraction asked Lean for the axioms.
-
-    An entry carries `direct_axioms` where it now carries `axioms`, a hidden declaration carries `axioms`
-    where it now carries `sorry`, and `judged` names the theorems proved from the default allowed axioms."""
-    allowed = defaults()['lean']['allowed_axioms']
-    return {**index,
-            'entries': {name: {**{key: value for key, value in entry.items() if key != 'axioms'},
-                               'direct_axioms': entry['axioms']} for name, entry in index['entries'].items()},
-            'hidden': {name: {**{key: value for key, value in item.items() if key != 'sorry'},
-                              'axioms': ['sorryAx'] if item['sorry'] else []} for name, item in index['hidden'].items()},
-            'judged': {name: index['revision'] for name, entry in index['entries'].items()
-                       if entry['kind'] == 'theorem' and not beyond_allowed(entry, allowed)}}
 
 
 def fixture_settings():
@@ -356,6 +341,29 @@ class InstanceCase(unittest.TestCase):
         if expect_ok:
             self.assertTrue(result['ok'], result['errors'])
         return result
+
+    def receipt(self, output, *results):
+        """descriptions/tests.json as the command descent-test writes it, with the folder of the test it names
+        as that command's work leaves it (search.submit, search.descent_work). A result is (kind, name,
+        purpose, outcome): True for a test that passed, False for one that failed, 'unavailable' for a reader
+        that was refused. The tests of the command itself, with a stand-in for the reader, are in test_search.py."""
+        output = Path(output)
+        rows = []
+        for kind, name, purpose, outcome in results:
+            text = canon_index.description_file(output, kind, name).read_text(encoding='utf-8')
+            row = {'target': name, 'kind': kind, 'text_sha': canon_index.text_sha(text),
+                   'level': canon_index.parent(name, 'Small'), 'purpose': purpose}
+            row.update({'unavailable': 'usage_limit'} if outcome == 'unavailable' else
+                       {'opened': [name] if outcome else ['Small.Root'], 'passed': bool(outcome)})
+            rows.append(row)
+        tests = {'reader': {'model': 'claude/sonnet', 'effort': 'low'}, 'revision': 0, 'results': rows}
+        work = 't-' + uid('w')
+        folder = self.instance / 'runner/search' / work
+        folder.mkdir(parents=True, exist_ok=True)
+        write_json(folder / 'request.json', {'kind': 'descent-test', 'key': work, 'caller': output.parent.name})
+        write_json(folder / 'result.json', {'complete': True, 'text': '', 'failed': 0, 'tests': tests})
+        write_json(output / 'descriptions/tests.json', {**tests, 'work': work})
+        return work
 
     def verdicts(self, folder, **overrides):
         """An assessment that confirms and accepts every proof of a prepared candidate, unless overridden."""

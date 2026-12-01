@@ -68,7 +68,7 @@ import canon_index
 from canon import REVIEW_SECTION, Canon, CanonError, history_files, name_path, parse_record, path_name, read_approaches
 from canon_tool import context, head, modules_after, standing
 from cli_adapter import build_command, provider_for_model
-from knowledge import event_names, is_statement, replay
+from knowledge import event_names, is_statement, replay, settled_statements
 from launch import receives_messages, send_message
 import light
 from runtime_support import (InstanceLock, alive, append_lines, popen_options, process_identity, read_json, remove_file,
@@ -350,8 +350,7 @@ GROUPS = (('direct', 'Direct: these state or decide what the request asks for, i
 
 def configuration(instance, model=None, effort=None):
     """The model, the effort and the number of slots a search or a blind test of the instance runs with, and the
-    CLI it calls: `search` of the settings, which an instance whose settings.json does not name it has from the
-    defaults in code (settings.defaults). `model` and `effort` are the operator's choice for one command and
+    CLI it calls: `search` of the settings. `model` and `effort` are the operator's choice for one command and
     replace the settings."""
     try:
         settings = load_settings(instance)
@@ -655,12 +654,13 @@ def approach_units(instance, model, modules):
     the related ones (two such cases in one afternoon of one research)."""
     canon = Canon(instance)
     elements = model['elements']
-    # The approaches tried on a statement that has an accepted proof, under any of its declarations, go to its
-    # history at the end of the publication that brought it (Runner.publish), and a search that does not read
-    # the history is given the canon before that end (current_research). Such entries are left out here, so
-    # that what a search reads is what the canon holds once the publication has ended.
-    retired = {target for name, element in elements.items() if element['standing'] == 'accepted'
-               for target in (name, element['statement_of'])}
+    # The approaches tried on a statement that is settled, by a proof under any of its declarations, go to its
+    # history at the end of the publication that settled it (Runner.publish), and a search that does not read
+    # the history is given the canon before that end (current_research). Such entries are left out here, by
+    # the rule the runner moves them by, so that what a search reads is what the canon holds once the
+    # publication has ended. A statement that has an accepted proof and is not settled, as one derived from an
+    # open conjecture, keeps its entries, and they are read.
+    retired = settled_statements(model)
     names = set()
     if canon.approaches.is_dir():
         for path in canon.approaches.rglob('*.md'):
@@ -728,12 +728,12 @@ def build_parts(instance, request, model, state):
         parts.append({'kind': 'approaches', 'elements': sorted({tag for tag, _ in part['held']})})
         texts.append(part['text'])
     owner = None
-    sessions, units = unpublished_work(instance, state, request.get('own'))
+    sessions, units = unpublished_work(instance, state, request['own'])
     for part in pack_whole(units, PART_CHARS, 0, lambda session: session):
         parts.append({'kind': 'unpublished', 'sessions': sorted({tag for tag, _ in part['held']})})
         texts.append(part['text'])
     # The producer whose work was left out as the asker's own, for the answer to name under "Not read".
-    own = state['pipelines'].get(request.get('own')) or {}
+    own = state['pipelines'].get(request['own']) or {}
     if own.get('producer') and own.get('stage') in ('producing', 'peer', 'review'):
         owner = 'session ' + own['producer']
     if request['history']:
@@ -825,7 +825,7 @@ def until_text(moment):
 
 def questions_of(request):
     """The questions of a search, in the order of its request files: `text` of a request of one file, which
-    is the text itself, as the program of an earlier installation wrote it, or the list of the texts."""
+    is the text itself, or the list of the texts."""
     return [request['text']] if isinstance(request['text'], str) else list(request['text'])
 
 
@@ -1235,7 +1235,7 @@ def render(request, corpus, outcomes, model, whole):
     parts = corpus['parts']
     canon = Canon(request['instance'])
     questions = questions_of(request)
-    files = request.get('files') or [request.get('file')] * len(questions)
+    files = request['files']
     canon_hits, old_hits, work_hits, tried_hits, seen = [], [], [], [], set()
     read_elements, read_modules, read_sessions, missed_sessions = 0, set(), set(), set()
     # The replaced texts of one element can stand in several parts, as the work of one session can, and the
@@ -1272,8 +1272,7 @@ def render(request, corpus, outcomes, model, whole):
             read_history |= set(part['elements'])
         ranks = {}
         for hit in outcome['answer']:
-            # An outcome written by the program of an earlier installation has no question: it answered one.
-            asked = hit.get('question') or 1
+            asked = hit['question']
             rank = ranks[asked] = ranks.get(asked, -1) + 1
             hit = {**hit, 'question': asked, 'rank': rank, 'part': index}
             if kind == 'unpublished':
@@ -1411,7 +1410,7 @@ def render(request, corpus, outcomes, model, whole):
     later += ['- ' + item for item in not_read]
     if empty:
         later.append(f'- the unpublished work of {listed(empty)}: no report.md and no candidate records were found')
-    if corpus.get('own'):
+    if corpus['own']:
         later.append(f"- the work of {corpus['own']}, which belongs to the pipeline of the session that asked: it is "
                      'left out, since that session has it before it')
     if request['folders']:
@@ -1689,7 +1688,7 @@ def birth_of(identity):
         return None
 
 
-def search_command(session, files, folders=(), history=False, timeout=None, model=None, effort=None, out=None):
+def search_command(session, files, folders=(), history=False, model=None, effort=None, out=None):
     """The command of a search: wait for the answer, print it and return 0.
 
     `files` are the request files, each holding one question; the answer answers each question
@@ -1699,10 +1698,9 @@ def search_command(session, files, folders=(), history=False, timeout=None, mode
     while nothing has been published since it began or no command has printed its answer yet (search_folder);
     an answer given after publications says so (reused).
 
-    The command waits until the answer is there, however long the search takes. `timeout` is accepted so that
-    the command lines of sessions launched with an earlier installation, which give --timeout, still run; it
-    no longer ends the wait. The command ends without an answer in two cases: when the process that does the
-    search has ended without one (submit), which it says, and when nobody reads what it prints any more
+    The command waits until the answer is there, however long the search takes. The command ends without an
+    answer in two cases: when the process that does the search has ended without one (submit), which it
+    says, and when nobody reads what it prints any more
     (listener), on which it prints that the search continues and returns 124. A command that is ended while it
     waits, as by an interruption,
     leaves the search at work: a session that receives messages asks for a message before its command waits
@@ -1722,8 +1720,6 @@ def search_command(session, files, folders=(), history=False, timeout=None, mode
     published = len(event_names(instance))
     caller = inp['session']
     own = None if inp['role'] == 'operator' else own_pipeline(read_json(instance / 'runner' / 'state.json'), caller)
-    # A request of one file keeps the key the program of an earlier installation gave the same request, so that a
-    # search it began is found and its answer printed.
     asked = {'text': texts[0] if len(texts) == 1 else texts, 'folders': folders, 'history': bool(history),
              'model': config['model'], 'effort': config['effort'], 'own': own}
     home = home_of(instance, out)
@@ -1904,11 +1900,11 @@ def taken(folder):
     return None
 
 
-def notice(result, entry, answer, asked=None):
+def notice(result, entry, answer, asked):
     """The text of the message that tells a session that its search has ended. `asked` is the search's
-    request.json: the request files it names may hold other questions by now. For each question of the search
+    request.json, or an empty object where that file cannot be read (tell): the request files it names may
+    hold other questions by now. For each question of the search
     the hits of every section are counted, and every direct hit in the canon and in unpublished work is named."""
-    asked = asked or {}
     files = asked.get('files') or [entry['file']]
     lines = ['A search of the canon that was given from your session folder has ended. This message only tells you '
              'where its answer is; it asks nothing else of you.',
@@ -1925,7 +1921,7 @@ def notice(result, entry, answer, asked=None):
 
     lines.append(f"Revision {read['revision']}.")
     for number, file in enumerate(files, 1):
-        mine = {kind: [row for row in hits.get(kind, []) if (row.get('question') or 1) == number]
+        mine = {kind: [row for row in hits[kind] if row['question'] == number]
                 for kind in ('canon', 'approaches', 'unpublished', 'history')}
         lines.append((f'Question {number}, {file}: ' if len(files) > 1 else '')
                      + f"In the canon: {counted(mine['canon'])}. Among the approaches tried: "
@@ -2181,11 +2177,10 @@ def descent_work(folder, request):
                       'revision': request['revision'], 'results': results}}
 
 
-def descent_test_command(session, timeout=None, folder=None, model=None, effort=None, out=None):
+def descent_test_command(session, folder=None, model=None, effort=None, out=None):
     """The command of the blind descent test: wait for the test, write descriptions/tests.json beside the
     descriptions, print what passed and what failed, and return 1 when a purpose failed and 0 when none did. A
-    level whose reader could not be had leaves results that say so and is no failure (descent_work). `timeout`
-    is accepted from earlier command lines and no longer ends the wait.
+    level whose reader could not be had leaves results that say so and is no failure (descent_work).
 
     A peer or an organizer gives its session folder, and the test is taken on its output folder. The operator
     gives the instance folder and, as `folder`, a folder that holds descriptions/ as a candidate does.
@@ -2207,7 +2202,7 @@ def descent_test_command(session, timeout=None, folder=None, model=None, effort=
         candidate = session / 'output'
     else:
         raise CanonError('descent-test is for the session that writes descriptions, a peer or an organizer, and it '
-                         'takes the session folder and --timeout only')
+                         'takes the session folder only')
     config = configuration(instance, model, effort)
     replayed = replay(instance, Canon(instance).load_index())
     levels = levels_of(instance, candidate, replayed)
@@ -2220,7 +2215,7 @@ def descent_test_command(session, timeout=None, folder=None, model=None, effort=
     # The research is let go before the wait, as a search lets it go before its parts are read (search_work):
     # the levels and the revision were taken from it above, and the wait below takes minutes.
     del replayed
-    # The command waits for the result, as a search's does; `timeout` no longer ends the wait (search_command).
+    # The command waits for the result, as a search's does (search_command).
     result = submit(home_of(instance, out) / request['key'], request)
     if result.get('error'):
         raise CanonError(f"the test ended with an error: {result['error']}. Run the same command again")
@@ -2406,8 +2401,6 @@ def main(argv=None):
     parser.add_argument('--folder', action='append', default=[], metavar='NAME',
                         help='narrow the search to a folder or a module of the canon; may be given several times')
     parser.add_argument('--history', action='store_true', help='also read the texts that later texts replaced')
-    parser.add_argument('--timeout', type=float, default=None,
-                        help='accepted from earlier command lines; the command waits for its answer whatever it says')
     parser.add_argument('--model', help='operator: another model for this command, as claude/<model>')
     parser.add_argument('--effort', help='operator: another effort for this command')
     parser.add_argument('--out', type=Path, help='operator: keep the files of this command in this folder and '
@@ -2419,12 +2412,11 @@ def main(argv=None):
     try:
         if args.descent_test is not None:
             if args.file or args.folder or args.history:
-                raise CanonError('--descent-test takes --timeout, --model, --effort and --out only')
-            return descent_test_command(args.session, args.timeout, args.descent_test, args.model, args.effort, args.out)
+                raise CanonError('--descent-test takes --model, --effort and --out only')
+            return descent_test_command(args.session, args.descent_test, args.model, args.effort, args.out)
         if not args.file:
             raise CanonError('give the request with --file <request file>; give --file once for each question')
-        return search_command(args.session, args.file, args.folder, args.history, args.timeout, args.model,
-                              args.effort, args.out)
+        return search_command(args.session, args.file, args.folder, args.history, args.model, args.effort, args.out)
     except (CanonError, OSError, ValueError, KeyError, RuntimeError) as exc:
         print(json.dumps({'error': str(exc)}, ensure_ascii=True))
         return 1

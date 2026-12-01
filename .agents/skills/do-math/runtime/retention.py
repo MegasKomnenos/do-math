@@ -491,7 +491,5 @@ def model_blocked(blocks, provider, model, now):
     processes cannot come to differ.
 
     A stop by a safeguard (the reason `model_refusal`) concerns the one session it stopped, and the runner
-    sets no block for it (Runner.finish). A state written by an earlier program can still hold such a block,
-    and it keeps no session from the model."""
-    return any(blocks.get(key, {}).get('until', 0) > now and blocks[key].get('reason') != 'model_refusal'
-               for key in ('provider:' + provider, 'model:' + model))
+    sets no block for it (Runner.finish)."""
+    return any(blocks.get(key, {}).get('until', 0) > now for key in ('provider:' + provider, 'model:' + model))

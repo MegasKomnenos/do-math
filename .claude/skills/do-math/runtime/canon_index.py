@@ -142,8 +142,8 @@ def candidate_descriptions(candidate):
     """The descriptions a candidate folder carries: {'modules': {name: text}, 'folders': {name: text}}.
 
     Each text is checked and normalised (parse_description). A folder without `descriptions/` gives two
-    empty maps, which is how every candidate made before the index had descriptions looks. The folder of an
-    operator's `describe` command has the same layout and is read with this as well."""
+    empty maps. The folder of an operator's `describe` command has the same layout and is read with this as
+    well."""
     found = {}
     for kind, key in KINDS.items():
         found[key] = {name: parse_description(path.read_text(encoding='utf-8-sig'), kind, description_path(kind, name))

@@ -1,6 +1,6 @@
 # The written texts of the canon: records, approach entries, understanding texts and descriptions
 
-Beside its Lean library the canon keeps what Lean cannot hold: a record for each declaration, the approaches tried on a statement whose proof is not accepted, the understanding so far of each question, and a description of each module and each folder. The common introduction says what each of these is for.
+Beside its Lean library the canon keeps what Lean cannot hold: a record for each declaration, the approaches tried on a statement that is not settled, the understanding so far of each question, and a description of each module and each folder. The common introduction says what each of these is for.
 
 ## The record
 

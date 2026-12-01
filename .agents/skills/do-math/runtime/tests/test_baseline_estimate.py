@@ -249,19 +249,6 @@ class EstimatedBaselines(BrokerFixture):
             self.assertEqual(entry["measured_sets"], 5)
         self.assertEqual(self.calibrations(), [])
 
-    def test_a_set_measured_before_sizes_were_kept_is_given_its_size_and_used(self):
-        for n in range(1, 6):
-            key = self.measured(f"Mathlib.M{n}", None, 100.0 + 200.0 * n)
-            del self.broker.calibration.entry(key)["closure_mb"]
-            del self.broker.calibration.entry(key)["estimated"]
-            SIZES[(f"Mathlib.M{n}",)] = 100.0 * n
-        _, entry = self.run_job("Mathlib.New", 350.0)
-        self.assertTrue(entry["estimated"])
-        self.assertAlmostEqual(entry["baseline_mb"], 800.0, places=1)
-        sizes = sorted(e["closure_mb"] for e in runtime_support.read_json(self.paths.calibration)["entries"].values()
-                       if not e.get("estimated"))
-        self.assertEqual(sizes, [100.0, 200.0, 300.0, 400.0, 500.0])
-
     def test_an_estimate_stays_within_the_measured_baselines(self):
         # Five sets of one size whose measured baselines differ: the line has no slope to go by.
         for n, baseline in enumerate((300.0, 310.0, 305.0, 295.0, 290.0)):

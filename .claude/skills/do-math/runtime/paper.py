@@ -618,16 +618,15 @@ def head_lines(materials):
              'Axioms that formal proof depends on: ' + (', '.join(materials['axioms']) or 'none')
              + '. Axioms the instance allows: ' + ', '.join(materials['allowed_axioms']) + '.', '']
     if settling(materials) != root['name']:
-        # materials.json of a run that an earlier version of the command began has no "root_literature".
         for title, text in (("The statement in the root's record", root['statement']),
                             ("The explanation in the root's record", root['explanation']),
-                            ("The literature part of the root's record", materials.get('root_literature'))):
+                            ("The literature part of the root's record", materials['root_literature'])):
             if text:
                 lines += [f'**{title}.**', '', text, '']
     lines += main_lines(materials)
     lines += ['## The understanding so far of the problem as a whole', '',
               materials['understanding'] or 'No account of the problem as a whole has been written.', '']
-    if materials.get('understanding_review'):
+    if materials['understanding_review']:
         lines += ['### Review of the change that supplied this account', '', materials['understanding_review'], '']
     return lines
 
@@ -680,10 +679,9 @@ def element_lines(element, users=True):
     if element['source']:
         lines += [f"A result taken from the literature; bibliography key `{element['source']}`.", '']
     if element['kind'] == 'statement':
-        if 'standing' in element:
-            lines.append(f"At this revision this proof is {STANDINGS[element['standing']]}, "
-                         + ('settled' if element['settled'] else 'unsettled') + ', and '
-                         + ('formal.' if element['formal'] else 'not formal.'))
+        lines.append(f"At this revision this proof is {STANDINGS[element['standing']]}, "
+                     + ('settled' if element['settled'] else 'unsettled') + ', and '
+                     + ('formal.' if element['formal'] else 'not formal.'))
         lines.append(f"Its statement mentions {backquoted(element['mentions'])}. Its proof names {backquoted(element['uses'])}.")
     else:
         lines.append(f"It is defined from {backquoted(sorted(set(element['mentions'] + element['uses'])))}.")
@@ -2528,10 +2526,9 @@ NARROW_AGAIN = '''
 
 A finding that carries "open_because" was left open before this repair, and the text under that key says why. In one \
 case an earlier repair took the finding up: it kept the text; or its change was found unsound and undone, so that the \
-text is again as it was; or its change stayed in the text and was found not to answer the finding; or the finding was \
-repaired and too few readings followed to confirm the repair. In the other case no repair has taken the finding up: a \
-comparison reported it, and no repair followed that comparison. Decide about such a finding anew, on the text as it \
-stands, with that reason in view.'''
+text is again as it was; or its change stayed in the text and was found not to answer the finding. In the other case \
+no repair has taken the finding up: a comparison reported it, and no repair followed that comparison. Decide about \
+such a finding anew, on the text as it stands, with that reason in view.'''
 NARROW_READ = ''' In every other case revise the passage that the finding names, so that a reader of the paper does not \
 meet the same difficulty there.'''
 NARROW_LIKE = '''At each of these places change the passage that the finding quotes, or add what the finding misses at the \
@@ -3945,7 +3942,7 @@ class Paper(Sessions):
             for kind, entries in (('statement', sketch['statements']), ('formula', sketch['formulas'])):
                 for entry in entries:
                     verdict, text, said = judged.get(entry['label']), entry['text'], entry['gap']
-                    if verdict and verdict['verdict'] == 'differs' and said is None and verdict.get('partial'):
+                    if verdict and verdict['verdict'] == 'differs' and said is None and verdict['partial']:
                         # The text states some of the parts of its element and nothing else. It stays, as a gap
                         # that a declaration of those parts alone closes.
                         said = {'element': entry.get('element'), 'wanted': text, 'has': verdict['difference'],
@@ -5395,9 +5392,7 @@ class Paper(Sessions):
     def listing(self, lines):
         """The open findings for the user: numbered, each with the check it comes from and the place it points to."""
         say = lines.append
-        does = {READING: 'a repair session changes the passage that the finding names, and a session reads what was changed',
-                LIKENESS: 'a repair session changes the passage that the finding names, and a session reads what was changed',
-                COMPARISON: 'a repair session corrects the statement, a session reads what was changed, and the statement '
+        does = {COMPARISON: 'a repair session corrects the statement, a session reads what was changed, and the statement '
                             'is compared with its element again',
                 UNCOMPARED: 'the statement is compared with its element',
                 COVERAGE: 'a repair session cuts the passage, rewords it so that it says no more than the element '
@@ -5432,10 +5427,9 @@ class Paper(Sessions):
     def act(self):
         """Act on the findings that a finished run left open and that the user chose; then the run ends anew.
 
-        The statements that differ, the sentences that no element covers and, in a run made before the
-        stage `resolve` existed, the findings of the readings go to a narrow repair, with the settling
-        and the reading of its changes (narrow_run). Then the numbered statements whose text this
-        changed, and the chosen ones that were never compared, are compared with their elements, once:
+        The statements that differ and the sentences that no element covers go to a narrow repair, with
+        the settling and the reading of its changes (narrow_run). Then the numbered statements whose
+        text this changed, and the chosen ones that were never compared, are compared with their elements, once:
         a statement that differs then is reported as open and is not repaired in the same pass. Last,
         the running text of every section that the pass changed is compared with the elements once
         more (cover_again), whatever the pass changed it for, so that a pass which ends with nothing
@@ -5506,8 +5500,7 @@ class Paper(Sessions):
         too wide as the typesetting reports it, and each passage that the comparison of the running
         text reported with what that comparison says of it. A statement is restated once in a run.
         The open list is then empty, unless the manuscript is left failing its machine checks or its
-        typesetting, or holds findings of the readings, which only a run made before the stage
-        `resolve` existed leaves open."""
+        typesetting."""
         tex, spans, rows = self.assemble()
         fresh = [row for row in rows if row['comparison']['verdict'] == 'not compared']
         if fresh:
@@ -5738,8 +5731,8 @@ class Paper(Sessions):
             # nothing that was read or compared holds for the manuscript that will come of it.
             if all(self.written(section) for section in sections):
                 self.done, self.open, self.rewritten, self.compared = (state[key] for key in ('done', 'open', 'rewritten', 'compared'))
-                self.narrow, self.kept, self.resolving = state.get('narrow'), state.get('kept', []), state.get('resolve')
-                self.closed, self.placed = state.get('closed', []), state.get('placed')
+                self.narrow, self.kept, self.resolving = state['narrow'], state['kept'], state['resolve']
+                self.closed, self.placed = state['closed'], state['placed']
 
     def preview(self, lines, draft=False):
         """What the run would do next and what its sessions would be given, without launching one or writing a file.
@@ -6054,10 +6047,8 @@ def act_on_open(instance, out, tex=None, choice=None, parallel=PARALLEL, numbers
         return 0
     chosen = set(chosen_numbers(numbers, len(listed)))
     run.event('open findings', chosen=sorted(chosen), listed=len(listed), parallel=run.parallel)
-    understanding = next((event['understanding'] for event in reversed(run.log) if event['event'] == 'reading'), None)
     run.narrow_begin(chosen=[(number, check, position) for number, check, position, _ in listed
-                             if number in chosen and check in NARROW_KINDS],
-                     understanding=understanding,
+                             if number in chosen and check in (COMPARISON, COVERAGE)],
                      **{'pass': True, 'typeset': any(number in chosen and check == WIDE for number, check, _, _ in listed),
                         'uncompared': [problem['label'] for number, check, _, problem in listed
                                        if number in chosen and check == UNCOMPARED]})
@@ -6126,8 +6117,7 @@ def close_open(instance, out, tex=None, choice=None, parallel=PARALLEL, gate=Non
     differs from its element is restated as the element says it, and a passage of running text that
     no element covers is taken out of the manuscript. The run then ends anew, and its `end` event
     carries what was done under `closed`. The exit code is 2 only when the open list is not empty
-    after that (Paper.close): the manuscript is left failing its machine checks or its typesetting,
-    or the run was made before the stage `resolve` existed and left findings of the readings open.
+    after that (Paper.close): the manuscript is left failing its machine checks or its typesetting.
     A caller that conducts a run with nobody to ask uses this where a person would use
     --open-findings. A pass that was stopped is taken up by --resume, which ends the run with what
     is still open, and then by this function again."""
@@ -6179,7 +6169,7 @@ def typeset_only(instance, out, tex=None, choice=None, parallel=PARALLEL, title_
         raise Stop(f'a pass over what the run in {out} left open was stopped before the run ended anew; continue it '
                    'with --resume before the manuscript is typeset')
     run.open = [item for item in latest.get('open', []) if item['check'] not in (MACHINE, TYPESETTING)]
-    run.kept = list(latest.get('kept', []))
+    run.kept = list(latest['kept'])
     run.closed = list(latest.get('closed', []))
     run.materials = read_json(out / 'materials.json')
     run.take_plan(read_json(out / 'plan.json'), None)  # no session of this pass receives the account of the papers
@@ -6192,10 +6182,9 @@ def typeset_only(instance, out, tex=None, choice=None, parallel=PARALLEL, title_
         run.compared = {row['label']: {**row['comparison'], 'sha256': row['paper_statement_sha256']}
                         for row in read_json(out / 'correspondence.json')['statements']
                         if row['comparison']['verdict'] != 'not compared'}
-    if (out / 'state.json').is_file():
-        state = read_json(out / 'state.json')
-        run.done, run.readings, run.rewritten = state['done'], state['readings'], state['rewritten']
-        run.placed = state.get('placed')
+    state = read_json(out / 'state.json')
+    run.done, run.readings, run.rewritten = state['done'], state['readings'], state['rewritten']
+    run.placed = state['placed']
     run.event('typeset only', tex=run.recipe[0])
     with stops_recorded(run):
         if run.settle():

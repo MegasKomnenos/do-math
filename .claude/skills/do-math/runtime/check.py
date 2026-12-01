@@ -114,15 +114,12 @@ def prepared_candidate(root):
     replaces. The receipt names the files it saw, so a candidate edited afterwards has to be
     prepared again before review can rely on the lists of elements in it.
 
-    What Python left in the folder after the receipt was written is no edit (canon.DERIVED). Where the files
-    are not those of the receipt, it is removed and the files are compared again."""
+    What Python left in the folder after the receipt was written is no edit (canon.DERIVED). It is removed
+    before the files are compared."""
     path = Path(root) / PREPARED
     need(path.is_file(), 'the candidate has not been prepared; run commands.prepare and correct what it reports')
     receipt = read_json(path)
-    if receipt.get('tree') != tree_hash(root, skip=BESIDE_CANDIDATE):
-        # Only then: a receipt that an earlier version of `prepare` wrote with such a folder in place counts
-        # its files, and the candidate is the one of that receipt for as long as they stay.
-        remove_derived(root)
+    remove_derived(root)
     need(receipt.get('tree') == tree_hash(root, skip=BESIDE_CANDIDATE),
          'the candidate changed after it was prepared; run commands.prepare again')
     # This message stays in the runner's state as the reason of a retry and is given to the next session of the
@@ -493,9 +490,8 @@ def assessment_check(data, root, candidate, model, instance, sid):
 
 def index_reports_check(data, modules, known, where):
     """What a review itself found of the index, under `index_reports` of its assessment: a description that did
-    not lead it to an element. The key is optional, and an assessment written before the index had descriptions
-    has none. A report names one of `modules` or a folder above one of them, and an element of `known`; `where`
-    says, in the refusal, where such a module or folder was looked for."""
+    not lead it to an element. The key is optional. A report names one of `modules` or a folder above one of
+    them, and an element of `known`; `where` says, in the refusal, where such a module or folder was looked for."""
     try:
         reports = check_reports(data.get('index_reports', []), '"index_reports" in assessment.json')
     except CanonError as exc:

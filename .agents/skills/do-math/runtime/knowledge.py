@@ -38,11 +38,12 @@ def canonical_question(model, question):
 
 
 def instance_metadata(instance):
-    """instance.json of an instance of this runtime; an instance that the earlier runtime created is refused.
+    """instance.json of an instance of this runtime; a file with another schema than the one `init` writes
+    is refused.
 
-    Such an instance has another schema and no canon. The commands of the runner come here directly, and
-    the commands that read the research, such as the canon commands, the map and the paper, come here
-    through replay, so each of them refuses it with the same sentence."""
+    The commands of the runner come here directly, and the commands that read the research, such as the
+    canon commands, the map and the paper, come here through replay, so each of them refuses it with the
+    same sentence."""
     meta = read_json(Path(instance) / 'instance.json')
     if meta.get('schema') != 2:
         raise ValueError('this runtime operates instances whose canon is a Lean library (instance schema 2)')
@@ -293,16 +294,11 @@ def assessment_event(model, event, files):
     # What the review reported of the index, kept as the reports of a change are (change_event) and listed
     # until the description is written or confirmed against a revision that held this review
     # (canon_index.open_reports). The check of the review's output reads the form of the entries
-    # (check.comprehensive_check). The runner and a session host keep the check they loaded at their start,
-    # so a review collected by a runner that was started before that check read the key was published
-    # without it: an entry of another form is left out.
-    reports = assessment.get('index_reports', [])
-    for report in reports if isinstance(reports, list) else []:
-        if isinstance(report, dict) and all(isinstance(report.get(key), str)
-                                            for key in ('description', 'element', 'purpose')):
-            model['index_reports'].append({'review': event['id'], 'by': 'review', 'sequence': event['sequence'],
-                                           'description': report['description'], 'element': report['element'],
-                                           'purpose': report['purpose']})
+    # (check.comprehensive_check).
+    for report in assessment.get('index_reports', []):
+        model['index_reports'].append({'review': event['id'], 'by': 'review', 'sequence': event['sequence'],
+                                       'description': report['description'], 'element': report['element'],
+                                       'purpose': report['purpose']})
 
 
 def questions_event(model, event, files):
@@ -400,9 +396,8 @@ def carried_events(instance):
     event and its event file are written once, and nothing changes them afterwards (Runner.publish), so a
     whole line holds what a reading of the folder gives. A replay therefore returns the same model with this
     file as without it: where the file is missing or short, where it ends in a line that was cut, where it
-    holds an event twice, and where it holds a line for an event that knowledge/events does not list. An
-    instance whose runner was started from an earlier version of this code, and a copy of an instance without
-    its runner/ folder, are read from the folders."""
+    holds an event twice, and where it holds a line for an event that knowledge/events does not list. A
+    copy of an instance without its runner/ folder is read from the folders."""
     return {entry['name']: entry for entry in carried_entries(instance)}
 
 
@@ -630,6 +625,20 @@ def settle(model):
                                  if row['kind'] != 'repeat' and not row['refuted_by'] and not row['settled']
                                  and (row['standing'] in REMAINING or row['names_refuted'])})
     settle_questions(model)
+
+
+def settled_statements(model):
+    """The statements whose approaches tried go to the history: those with a settled proof.
+
+    A proof is settled when it is accepted and every statement it names has a settled proof (settle). Each
+    settled declaration gives its own name and the statement it is a proof of. An accepted proof that names a
+    statement without a settled proof gives neither: the statement it proves is still open, as where it is
+    derived from a conjecture, and the approaches tried on it are what a session that takes it up has to
+    find. The runner moves the entries of these statements into the history at the end of a publication
+    (Runner.publish), and a search leaves the entries of the same statements out (search.approach_units), so
+    one rule decides both."""
+    return {target for name, element in model['elements'].items() if element['settled']
+            for target in (name, element['statement_of'])}
 
 
 def refuting_proofs(model, statement, formal=False):
@@ -1061,10 +1070,6 @@ def render(instance, model, board, leases=None, research=True, state=None):
         write_json(base / 'state.json', model)
 
 
-# The keys of an element's entry in the summary of the records, as record_summary writes it.
-SUMMARY_KEYS = frozenset(('weight', 'short', 'proves', 'refutes', 'source', 'description', 'proof', 'approaches'))
-
-
 def record_summary(instance, index, earlier=None, written=()):
     """What the records declare about their elements, gathered by machine at each publication that applies a candidate.
 
@@ -1075,24 +1080,22 @@ def record_summary(instance, index, earlier=None, written=()):
     (canon.apply_written), so the file of every other record is the one from which its entry in `earlier`
     was gathered. That entry is taken, and only the records of `written` are read. A canon holds a record
     for every element: in a research of 7,474 records a publication wrote 23 of them on average, and
-    reading them all took between 5 and 19 seconds at each publication. An entry is taken from `earlier`
-    only where it has exactly the keys that this function writes, so a summary that another version of this
-    code wrote is gathered from the records once more. Without `earlier` every record is read: when an
-    instance is created, for the view that a package is made from, and in an instance that has no summary
-    yet (runner.initialize, package.make_view, Runner.publish). The approaches of each element are listed
-    from the folders at every call, because a publication also writes approach entries on statements whose
-    records it leaves as they are (canon.apply_written, Runner.record_declined)."""
+    reading them all took between 5 and 19 seconds at each publication. Without `earlier` every record is
+    read: when an instance is created, for the view that a package is made from, and in an instance that has
+    no summary yet (runner.initialize, package.make_view, Runner.publish). The approaches of each element are
+    listed from the folders at every call, because a publication also writes approach entries on statements
+    whose records it leaves as they are (canon.apply_written, Runner.record_declined)."""
     canon = Canon(instance)
     written = set(written)
     # The folders under canon/approaches that hold an entry, found in one walk of that tree. A statement keeps
-    # its approach entries only until one of its proofs is accepted (retire_approaches), so few folders are
+    # its approach entries only until it is settled (retire_approaches), so few folders are
     # there. Asked of each element in turn, the file system would answer once for every element of the canon
     # at every publication, nearly always that the element has no such folder (read_approaches).
     held = {path.parent for path in canon.approaches.rglob('*.md')}
     summary = {}
     for name in index['entries']:
         entry = None if earlier is None or name in written else earlier.get(name)
-        if entry is None or set(entry) != SUMMARY_KEYS:
+        if entry is None:
             record = read_record(canon, name)
             if record is None:
                 continue

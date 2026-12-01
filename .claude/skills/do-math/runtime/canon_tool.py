@@ -352,7 +352,7 @@ def modules_after(candidate, modules, deleted):
 def description_errors(candidate, change, index, role, organization, instance, session):
     """What `prepare` finds wrong with the descriptions of a change; empty when they are in order.
 
-    Asked only of a session that was launched with the guides that ask for descriptions (build_candidate).
+    Asked where `prepare` builds the candidate (build_candidate).
     Every module the change creates has its line. A peer carries the lines of the modules it adds and
     nothing else; an organizer may carry the line of any module and the description of any folder that
     exist after its change. A report of descriptions/reports.json names a folder or module and an element
@@ -433,11 +433,9 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
     With `descriptions`, the descriptions of the change are checked as well (description_errors) and the
     result names them, with the revision of the canon they are prepared against, and, for a change that
     carries a description of a module or folder the canon already has, with the reports now listed against
-    the descriptions it carries (`open_reports`). `prepare` asks for that of a session whose input.json says it
-    was launched with the guides that ask for descriptions. For every other caller nothing is asked of them and the
-    result has the keys it always had: a session launched before those guides and review's `verify` take a candidate
-    without a line as they did. The publication applies a candidate itself (Runner.advance_build) and asks for no line
-    either."""
+    the descriptions it carries (`open_reports`). `prepare` asks for that. Review's `verify` does not: nothing
+    is asked of the descriptions there, and the result has no such keys. The publication applies a candidate
+    itself (Runner.advance_build) and asks for no line either."""
     canon = Canon(instance)
     meta = read_json(Path(instance) / 'instance.json')
     settings = read_json(Path(instance) / 'settings.json')
@@ -603,10 +601,8 @@ def prepare(session, expect_mb, timeout):
         raise CanonError('prepare is for the session that writes a change: a peer or an organizer; '
                          'a producing session builds its working Lean files through commands.lean')
     remove_derived(session / 'output')
-    # context.assemble writes `descriptions: true` into the input of every session it launches with the guides
-    # that ask for the lines of modules and the descriptions of folders.
     result = build_candidate(instance, inp['session'], session / 'output', session / 'work/prepare',
-                             expect_mb, timeout, inp['role'], descriptions=inp.get('descriptions') is True)
+                             expect_mb, timeout, inp['role'], descriptions=True)
     if result is not None:
         write_json(session / 'output' / PREPARED, result)
     return report(result)
@@ -652,9 +648,6 @@ def main(argv=None):
             p.add_argument('name', nargs='?', help='a folder or a module; without it, the folder level')
             p.add_argument('--due', action='store_true',
                            help='what the index lacks and what has been reported about it')
-        if name == 'descent-test':
-            # Accepted from earlier command lines; the test's command waits for its result (search.descent_test_command).
-            p.add_argument('--timeout', type=float, default=None)
         if name == 'view':
             p.add_argument('element')
             p.add_argument('--part', choices=('statement', 'explanation', 'proof', 'literature', 'approaches',
@@ -706,7 +699,7 @@ def main(argv=None):
                 import search
             except ImportError as exc:
                 raise CanonError(f'the blind descent test cannot be run: runtime/search.py could not be loaded ({exc})') from None
-            return search.descent_test_command(args.session, args.timeout)
+            return search.descent_test_command(args.session)
         if args.command in ('prepare', 'verify'):
             _, _, instance = context(args.session)
             expect = args.expect_mb or read_json(instance / 'settings.json')['lean']['calibration_expect_mb']

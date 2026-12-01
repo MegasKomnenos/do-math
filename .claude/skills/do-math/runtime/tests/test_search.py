@@ -103,7 +103,7 @@ class Working:
 
 class Leaping:
     """The time module as search.py sees it, with a monotonic clock that moves on an hour at every look. A wait
-    that ended at a deadline, as the command's wait once did at --timeout, ends at its first look on it."""
+    that ends at a deadline ends at its first look on it."""
 
     def __init__(self):
         self.looks = 0
@@ -381,7 +381,7 @@ class CorpusTests(SearchCase):
 
     def parts(self, model=None, **request):
         model = model or replay(self.instance)
-        corpus, texts = search.build_parts(self.instance, {'folders': [], 'history': False, **request}, model,
+        corpus, texts = search.build_parts(self.instance, {'folders': [], 'history': False, 'own': None, **request}, model,
                                            read_json(self.instance / 'runner' / 'state.json'))
         return model, corpus, texts
 
@@ -563,6 +563,31 @@ class CorpusTests(SearchCase):
         _, corpus, narrowed = self.parts(folders=['Small.Steps'], history=True)
         self.assertEqual([part['kind'] for part in corpus['parts']], ['canon', 'unpublished'])
         self.assertEqual((corpus['parts'][1]['sessions'], narrowed[1]), (['swithreview'], texts[2]))
+
+    def test_the_approaches_tried_on_a_statement_are_read_until_the_statement_is_settled(self):
+        # The runner moves the approaches tried on a statement into the history when the statement is settled, and
+        # a search leaves out the entries of the same statements (knowledge.settled_statements). An accepted proof
+        # that is not settled, as a derivation of the statement from an open conjecture, leaves the statement
+        # open: the approaches tried on it are what a session that takes it up has to find.
+        self.approach('Small.sumTwo', 'pairing', 'Pairing the odd numbers', 'Pair the first odd number with the last.',
+                      'The pairing is not carried out.')
+
+        def read(**changes):
+            model = copy.deepcopy(replay(self.instance))
+            for name, change in changes.items():
+                model['elements']['Small.' + name].update(change)
+            corpus = self.parts(model)[1]
+            return [part['elements'] for part in corpus['parts'] if part['kind'] == 'approaches']
+
+        self.assertEqual(read(), [['Small.sumTwo']])
+        # Its own proof is accepted and rests on a statement that is not settled.
+        self.assertEqual(read(sumTwo={'standing': 'accepted', 'settled': False}), [['Small.sumTwo']])
+        # Another declaration proves it from such a statement.
+        self.assertEqual(read(sumThree={'statement_of': 'Small.sumTwo', 'standing': 'accepted', 'settled': False}),
+                         [['Small.sumTwo']])
+        # Settled, by its own proof or by a proof under another declaration, its entries are left out.
+        self.assertEqual(read(sumTwo={'standing': 'accepted', 'settled': True}), [])
+        self.assertEqual(read(sumThree={'statement_of': 'Small.sumTwo', 'standing': 'accepted', 'settled': True}), [])
 
 
 class LightTests(SearchCase):
@@ -1146,8 +1171,8 @@ Read:
         self.assertEqual(plain_code, 0, plain_text)
         self.assertTrue(plain_text.startswith('Search of the canon · revision 3 · '), plain_text)
         self.assertIn("- the replaced texts in the canon's history: not asked for; --history adds them\n", plain_text)
-        # It did not read the approach that the publication was about to set aside: the statement has an accepted
-        # proof, and the approaches tried on such a statement are read with the history (search.approach_units).
+        # It did not read the approach that the publication was about to set aside: the statement is settled, and
+        # the approaches tried on such a statement are read with the history (search.approach_units).
         self.assertIn('- the approaches tried on 0 elements of that scope\n', plain_text)
         # The same command after the publication has ended reads the history with the approach in it.
         self.assertIsNone(read_json(self.instance / 'runner' / 'state.json')['publication'])
@@ -1589,28 +1614,25 @@ Read:
 
     def test_the_command_waits_for_its_answer_however_long_the_search_takes(self):
         # The clock of search.py moves on an hour at every look (Leaping), so a wait that ends at a deadline, as
-        # the command's once did at --timeout and otherwise after 50 seconds, would end at once. The work runs while
-        # the command waits, and its light session is held until the test lets it go.
-        for number, given in enumerate(((), ('--timeout', '0')), 1):
-            with self.subTest(given=given):
-                go = self.scenario_folder / f'go-{number}'
-                self.addCleanup(go.touch)
-                self.script([{'hold': go.name, 'answer': answer(hits=[
-                    {'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Four.'}])}])
-                started = []
-                with patch.object(search, 'start', side_effect=lambda folder: started.append(Working(folder)) or started[-1]), \
-                        patch.object(search, 'time', Leaping()):
-                    finished = self.background(self.searcher(), '--file',
-                                               self.request(f'Request {number}.', f'request-{number}.md'), *given)
-                    self.until(lambda: len(self.calls()) == number)
-                    time.sleep(1)  # the command looks for its answer every WAIT_POLL_SECONDS meanwhile
-                    self.assertTrue(finished.thread.is_alive(), 'the command stopped waiting')
-                    go.touch()
-                    code, text = finished()
-                    started[0].thread.join(WORK_SECONDS)
-                self.assertEqual(code, 0, text)
-                self.assertTrue(text.startswith('Search of the canon · revision 1 · '), text)
-                self.assertIn('Hits in the canon (1): 1 direct, 0 related', text)
+        # the command's once did after 50 seconds, would end at once. The work runs while the command waits, and
+        # its light session is held until the test lets it go.
+        go = self.scenario_folder / 'go-1'
+        self.addCleanup(go.touch)
+        self.script([{'hold': go.name, 'answer': answer(hits=[
+            {'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Four.'}])}])
+        started = []
+        with patch.object(search, 'start', side_effect=lambda folder: started.append(Working(folder)) or started[-1]), \
+                patch.object(search, 'time', Leaping()):
+            finished = self.background(self.searcher(), '--file', self.request('Request 1.', 'request-1.md'))
+            self.until(lambda: len(self.calls()) == 1)
+            time.sleep(1)  # the command looks for its answer every WAIT_POLL_SECONDS meanwhile
+            self.assertTrue(finished.thread.is_alive(), 'the command stopped waiting')
+            go.touch()
+            code, text = finished()
+            started[0].thread.join(WORK_SECONDS)
+        self.assertEqual(code, 0, text)
+        self.assertTrue(text.startswith('Search of the canon · revision 1 · '), text)
+        self.assertIn('Hits in the canon (1): 1 direct, 0 related', text)
 
     def test_a_command_whose_work_has_no_process_says_so_and_waits_no_longer(self):
         # A process holds the lock of the work and ends without a result: the command waits while that process
@@ -1701,8 +1723,8 @@ Read:
                          [(1, 'Small.sumTwo', 'direct'), (2, 'Small.sumThree', 'direct'), (2, 'Small.sumTwo', 'related')])
         self.assertEqual(result['read']['questions'], 2)
 
-        # A request of one file keeps the key that the same request had before several files could be given, so
-        # that a search an earlier installation began is found; two files are another search.
+        # The `text` of a request of one file is the text itself, and the key is made of it; two files are
+        # another search.
         def key(text):
             return search.key_of('s', {'text': text, 'folders': [], 'history': False, 'model': 'claude/sonnet',
                                        'effort': 'low', 'own': None})
@@ -2895,10 +2917,10 @@ class PiecesTests(unittest.TestCase):
                       'Direct in work not yet published, which no review has judged unless its answer says so: '
                       + '; '.join(f'session s{number} at Part {number}' for number in range(8)) + '.\n', text)
         self.assertNotIn('more', text)
-        # A search of one question has no heading for it, and a hit without a number, as the program of an earlier
-        # installation wrote it, is a hit of that question.
-        single = search.notice({**result, 'hits': {'canon': [{'name': 'Small.a', 'match': 'direct'}], 'unpublished': [],
-                                                   'history': []}}, {'file': '/only.md'}, Path('/answer.txt'))
+        # A search of one question has no heading for it.
+        single = search.notice({**result, 'hits': {'canon': [{'question': 1, 'name': 'Small.a', 'match': 'direct'}],
+                                                   'approaches': [], 'unpublished': [], 'history': []}},
+                               {'file': '/only.md'}, Path('/answer.txt'), {'files': ['/only.md']})
         self.assertIn('Request: /only.md\nRevision 4.\nIn the canon: 1 direct and 0 related.', single)
         self.assertIn('\nDirect in the canon: `Small.a`.\n', single)
         self.assertNotIn('Question', single)
@@ -2988,8 +3010,7 @@ class WaitingTests(SearchCase):
     def test_a_command_waits_for_its_search_and_the_same_request_from_another_session_waits_for_the_same(self):
         self.script([{'hold': 'go', 'answer': answer(hits=[{'name': 'Small.sumTwo', 'why': 'Four.'}])}])
         arguments = (self.searcher(), '--file', self.request())
-        # --timeout, which the command lines of sessions of an earlier installation give, ends no wait.
-        first = self.background(*arguments, '--timeout', '0.5')
+        first = self.background(*arguments)
         self.until(lambda: len(self.calls()) == 1)
         # Another session with the same request, scope and options waits for the same search.
         other = self.background(self.reader('sother'), '--file', self.request())
@@ -3286,15 +3307,15 @@ END LEVEL
         self.assertNotIn('at most', call['system'])
 
     def test_the_command_waits_for_the_test_however_long_it_takes(self):
-        # The clock of search.py moves on an hour at every look (Leaping): a wait that ended at --timeout, or by
-        # default after 50 seconds, would end at once.
+        # The clock of search.py moves on an hour at every look (Leaping): a wait that ends at a deadline would
+        # end at once.
         session, output = self.peer()
         self.script([{'system': 'BEGIN LEVEL', 'hold': 'go', 'answer': self.opens(['Small.Sums.Four'])}])
         self.addCleanup((self.scenario_folder / 'go').touch)
         started = []
         with patch.object(search, 'start', side_effect=lambda folder: started.append(Working(folder)) or started[-1]), \
                 patch.object(search, 'time', Leaping()):
-            finished = self.background('descent-test', session, '--timeout', '0', main=canon_tool_main)
+            finished = self.background('descent-test', session, main=canon_tool_main)
             self.until(lambda: len(self.calls()) == 1)
             time.sleep(1)
             self.assertTrue(finished.thread.is_alive(), 'the command stopped waiting')
@@ -3437,10 +3458,9 @@ END LEVEL
                          [{**row, 'opened': ['Small.Sums.Four'], 'passed': True}])
 
     def candidate_peer(self, sid='swriter'):
-        """A peer that was launched with the guides that ask for descriptions, whose change adds the module
-        Small.Sums.Four with its record and its line: (its session folder, its output folder)."""
+        """A peer whose change adds the module Small.Sums.Four with its record and its line: (its session
+        folder, its output folder)."""
         session, output = self.writer(sid=sid)
-        write_json(session / 'input.json', {**read_json(session / 'input.json'), 'descriptions': True})
         for name, content in (('lean/Small/Sums/Four.lean', module_text(theorem('sumFour', ': oddSum 4 = 16'))),
                               ('records/Small/sumFour.md', record_text('The first four odd numbers sum to sixteen.'))):
             (output / name).parent.mkdir(parents=True, exist_ok=True)
@@ -3506,7 +3526,7 @@ END LEVEL
 
     def test_one_purpose_given_three_times_is_one_test_of_a_folder_description(self):
         session, output = self.writer('organizer', 'sorganizer')
-        write_json(session / 'input.json', {**read_json(session / 'input.json'), 'descriptions': True,
+        write_json(session / 'input.json', {**read_json(session / 'input.json'),
                                             'task': {'batch': [], 'batch_frozen': True}})
         write_json(output / 'organization.json', {'batch': []})
         write_json(output / 'change.json', {'title': 'The small cases described', 'description': 'What the folder holds.'})

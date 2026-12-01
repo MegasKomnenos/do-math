@@ -79,7 +79,8 @@ def write_canon(folder, rows):
         (folder / part).mkdir(parents=True, exist_ok=True)
     write_json(folder / 'instance.json', {'schema': 2, 'root': 'Lib.root', 'library': 'Lib'})
     write_json(folder / 'settings.json', defaults())
-    write_json(folder / 'canon/index.json', {'revision': 1, 'modules': {}, 'entries': entries, 'aux': {}, 'pairs': pairs})
+    write_json(folder / 'canon/index.json', {'revision': 1, 'modules': {}, 'entries': entries, 'aux': {}, 'hidden': {},
+                                             'pairs': pairs})
     write_json(folder / 'canon/records.json', records)
     write_json(folder / 'knowledge/events/c1.json', {'id': 'c1', 'sequence': 1, 'kind': 'change', 'folder': 'changes/c1',
                                                      'producer_role': 'attempt'})
@@ -849,14 +850,14 @@ class Drawing(MapCase):
             page = draw.render(data)[1]
         self.assertIn('<title>Dependency map of Lib.root</title>', page)
 
-    def test_an_instance_of_the_earlier_runtime_is_refused(self):
-        # Such an instance has an instance.json of another schema and no canon. The command names the reason and
-        # ends with the code of an input it cannot read, as the commands of the runner refuse such an instance.
+    def test_an_instance_of_another_schema_is_refused(self):
+        # The folder has an instance.json of another schema than the one `init` writes. The command names the
+        # reason and ends with the code of an input it cannot read, as the commands of the runner refuse it.
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         instance, out = Path(temp.name) / 'instance', Path(temp.name) / 'out'
         instance.mkdir()
-        write_json(instance / 'instance.json', {'schema': 1, 'root_sha256': '0' * 64})
+        write_json(instance / 'instance.json', {'schema': 1})
         with contextlib.redirect_stderr(io.StringIO()) as errors:
             self.assertEqual(depmap.main([str(instance), '--out', str(out)]), 2)
         self.assertRegex(errors.getvalue(), r'^depmap: .*instance schema 2')

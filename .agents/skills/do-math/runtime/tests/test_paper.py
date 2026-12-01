@@ -3138,45 +3138,51 @@ class SideBySideTests(PaperCase):
 class OpenFindingsTests(PaperCase):
     """A run that came to its end, taken up again with --open-findings.
 
-    Five of these tests start from the run of `leave_open`, which is one that the command made before it had
-    the stages `resolve` and `coverage`: it ends after the comparison of the statements, so the findings of
-    its reading are in its open list. The option still acts on such findings, and after a pass it compares
-    the running text of the sections that the pass changed. The other three start from a run that went
-    through every stage: one that was typeset later, in one test, and in two a run that ended with nothing
-    open, which one of them takes up with --typeset-only for what the command prints at its end."""
+    Five of these tests start from the run of `leave_open`, which leaves three findings open: a statement
+    that differs from its element, and two sentences of the running text that no element covers. The option
+    acts on the findings that are chosen, and after a pass it compares the running text of the sections that
+    the pass changed. The other three start from other runs: one that was typeset later, in one test, and in
+    two a run that ended with nothing open, which one of them takes up with --typeset-only for what the
+    command prints at its end."""
 
     # The difference is longer than a line of a terminal: the list of the open findings gives it whole.
     DIFFERENCE = ('The manuscript has k^2 + 2k = (k + 1)^2. The element has k^2 + (2k + 1) = (k + 1)^2, so the statement '
                   'of the manuscript fails at every natural number k: its left-hand side is smaller by one than its '
                   'right-hand side. The term 1 was lost when the second summand was written without its parentheses, '
                   'and the proof below the statement still expands the square with that term.')
-    OFF = TOOLS.replace('k^2 + (2k + 1)', 'k^2 + 2k')  # the section `tools` with a statement that differs from its element
-    # What the reader of the run finds in the section `proof`. A session writes what it likes, and this finding
-    # holds a character that ASCII lacks.
-    UNNAMED = {**BASE, 'problem': 'The base case is not named: the sum is 0² there.'}
+    # The sentence at the end of the introduction that no element covers, and what the session that compares the
+    # running text of the introduction reports of it. A session writes what it likes, and this report holds a
+    # character that ASCII lacks.
+    EVEN = 'Moreover $S_n$ is even whenever $n$ is even.'
+    PARITY = {'entry': 4, 'quote': EVEN, 'asserts': 'The sums of an even number of terms are even.',
+              'nearest': 'Small.root', 'difference': 'No element speaks of parity: the root gives S_n = n² alone.'}
+    PARITY_REPORTED = {'where': 'the running text of the section "Introduction"', 'section': 'sec:intro',
+                       'quote': EVEN, 'asserts': PARITY['asserts'], 'nearest': PARITY['nearest'],
+                       'difference': PARITY['difference']}
+    REASON = 'The bound is the content of Lemma 2.1.'
 
     def leave_open(self):
-        """A run that ends with two findings of its one reading kept by the repair and with a statement that differs
-        from its element after the bounded comparisons; the number of sessions it launched."""
-        script = good()
-        script['read'] = [{'output/reading.json': json.dumps({**CLEAN, 'findings': [EXPANSION, self.UNNAMED]})}]
-        script['repair:narrow'] = [{'output/response.json': answered('The reader is expected to expand a square.', 'kept')}]
+        """A run that ends with a statement that differs from its element after the bounded comparisons, and with
+        a sentence at the end of the introduction and one at the end of the section `tools` that no element
+        covers and that the repair kept; the number of sessions it launched."""
+        # The section `tools` ends with the sentence that no element covers (asserting), and its second lemma
+        # differs from its element.
+        self.off = TOOLS_SHARP.replace('k^2 + (2k + 1)', 'k^2 + 2k')
+        script = asserting(kept=self.REASON)
         differs = [dict(row) for row in SAME]
         differs[2].update(verdict='differs', difference=self.DIFFERENCE)
-        script['write:tools'] = [{'output/tools.tex': self.OFF}]
+        script['write:intro'] = [{'output/intro.tex': INTRO + '\n' + self.EVEN + '\n', 'output/abstract.tex': ABSTRACT}]
+        script['write:tools'] = [{'output/tools.tex': self.off}]
         script['compare:tools'] = [{'output/comparison.json': json.dumps(differs[1:])}]
         script['repair:comparison'] = [{'output/response.json': answered('The statement is that of the record.', 'kept')}]
-        def run():
-            with patch('paper.READING_ROUNDS', 1), patch('paper.STAGES', paper.STAGES[:4]):
-                self.assertEqual(self.run_paper(script), 2)
-
+        script['cover:intro'] = [{'output/coverage.json': json.dumps([self.PARITY])}]
         # Five tests start from this run: it is made once.
-        self.taken_up('findings left open', run)
-        self.kept = paper.KEPT + 'The reader is expected to expand a square.'
-        self.left = [{'check': paper.READING, 'after_repairs': 1,
-                      'problems': [{**EXPANSION, 'open_because': self.kept}, {**self.UNNAMED, 'open_because': self.kept}]},
-                     {'check': paper.COMPARISON, 'after_repairs': paper.COMPARISON_ROUNDS - 1,
-                      'problems': [{'label': 'lem:square', 'difference': self.DIFFERENCE}]}]
+        self.taken_up('findings left open', lambda: self.assertEqual(self.run_paper(script), 2))
+        self.kept = paper.KEPT + self.REASON
+        self.left = [{'check': paper.COMPARISON, 'after_repairs': paper.COMPARISON_ROUNDS - 1,
+                      'problems': [{'label': 'lem:square', 'difference': self.DIFFERENCE}]},
+                     {'check': paper.COVERAGE, 'after_repairs': 1,
+                      'problems': [{**self.PARITY_REPORTED, 'open_because': self.kept}, {**REPORTED, 'open_because': self.kept}]}]
         self.assertEqual(self.events('end')[-1]['open'], self.left)
         return len(self.calls())
 
@@ -3193,56 +3199,56 @@ class OpenFindingsTests(PaperCase):
         for words in ('Dry run: no session is launched and nothing is written.',
                       'came to its end (open_findings) with 3 findings left open',
                       'as in --open-findings 2,5-7',
-                      f'{paper.READING}: 2 open after 1 repair.',
-                      '    1. Lemma 2.2 [part tools]', '       quote: Expand the right-hand side.',
-                      '       problem: The expansion is not carried out.', '       open because: ' + self.kept,
-                      '    2. the proof [part proof]',
                       f'{paper.COMPARISON}: 1 open after 1 repair.',
-                      '    3. the statement with \\label{lem:square}', '       difference: ' + self.DIFFERENCE):
+                      '    1. the statement with \\label{lem:square}', '       difference: ' + self.DIFFERENCE,
+                      f'{paper.COVERAGE}: 2 open after 1 repair.',
+                      '    2. the running text of the section "Introduction" [part intro]', '       quote: ' + self.EVEN,
+                      '       open because: ' + self.kept,
+                      '    3. the running text of the section "Preliminaries" [part tools]'):
             self.assertIn(words, said)
         self.assertEqual((self.tree(), len(self.calls())), (before, launched))
-        # Acting on the first finding alone: the session of its section repairs it narrowly, and a session reads the change.
+        # Acting on the third finding alone: the session of its section repairs it narrowly, and a session reads the change.
+        cut = self.off.replace('\n' + SHARP + '\n', '')
         script = good()
-        script['repair:narrow-reading-tools'] = [{'output/tools.tex': self.OFF.replace('Expand the right-hand side.', EXPANDED),
-                                                  'output/response.json': answers('revised')}]
-        script['changes'] = [{'output/verdicts.json': verdicts([(True, [1], 'Read with the proof of Lemma 2.2.')], [(1, True, '')])}]
-        self.assertEqual(self.run_paper(script, open_findings='1'), 2)
+        script['repair:narrow-coverage-tools'] = [{'output/tools.tex': cut, 'output/response.json': answered('The sentence is cut.')}]
+        script['changes'] = [{'output/verdicts.json': verdicts([(True, [3], 'Nothing after it rests on the sentence.')], [(3, True, '')])}]
+        self.assertEqual(self.run_paper(script, open_findings='3'), 2)
         # The pass changed the section `tools`, so its running text is compared with the elements afterwards.
-        self.assertEqual(self.kinds(launched), [('repair', 'narrow-reading-tools'), ('changes', None), ('cover', 'tools'), *PLACED])
+        self.assertEqual(self.kinds(launched), [('repair', 'narrow-coverage-tools'), ('changes', None), ('cover', 'tools'), *PLACED])
         repair = self.calls()[launched]
-        self.assertEqual(read_json(self.folder(repair) / 'findings.json'),
-                         {'understanding': CLEAN['understanding'], 'findings': [{**EXPANSION, 'open_because': self.kept}]})
+        self.assertEqual(read_json(self.folder(repair) / 'findings.json'), [{**REPORTED, 'open_because': self.kept}])
         self.assertIn('So this repair is narrow.', repair['prompt'])
         self.assertIn('A finding that carries "open_because" was left open before this repair', repair['prompt'])
-        self.assertIn(EXPANDED, self.part('tools'))
+        self.assertEqual(self.part('tools'), cut)
         # The findings that were not chosen are open as they were; the one that was acted on is closed.
         end = self.events('end')[-1]
-        self.assertEqual((end['status'], end['open']), ('open_findings', [
-            {'check': paper.READING, 'after_repairs': 2, 'problems': [{**self.UNNAMED, 'open_because': self.kept}]}, self.left[1]]))
-        self.assertEqual(self.events('open findings')[0], {**self.events('open findings')[0], 'chosen': [1], 'listed': 3})
+        self.assertEqual((end['status'], end['open']), ('open_findings', [self.left[0], {
+            'check': paper.COVERAGE, 'after_repairs': 2, 'problems': [{**self.PARITY_REPORTED, 'open_because': self.kept}]}]))
+        self.assertEqual(self.events('open findings')[0], {**self.events('open findings')[0], 'chosen': [3], 'listed': 3})
         # No statement changed, so none was compared; the one that differs still does.
         self.assertEqual(len(self.events('comparison')), paper.COMPARISON_ROUNDS)
         self.assertEqual(read_json(self.out / 'state.json')['narrow'], None)
         launched = len(self.calls())
-        # Acting on all that is left: the finding of the reader in the section `proof`, and the statement that differs,
-        # which the session of its section corrects. The changes are read, and the changed statement is compared.
+        # Acting on all that is left: the statement that differs, which the session of its section corrects, and the
+        # sentence of the introduction, which the session of that section cuts. The changes are read, the changed
+        # statement is compared, and the running text of both sections is compared with the elements.
         script = good()
-        script['repair:narrow-reading-proof'] = [{'output/proof.tex': PROOF_BASED, 'output/response.json': answers('revised')}]
-        script['repair:narrow-comparison-tools'] = [{'output/tools.tex': TOOLS.replace('Expand the right-hand side.', EXPANDED),
-                                                     'output/response.json': answers('revised')}]
+        script['repair:narrow-comparison-tools'] = [{'output/tools.tex': TOOLS, 'output/response.json': answers('revised')}]
+        script['repair:narrow-coverage-intro'] = [{'output/intro.tex': INTRO, 'output/response.json': answers('revised')}]
         script['changes'] = [{'output/verdicts.json': verdicts(
-            [(True, [2], 'Read with the proof of Lemma 2.2.'), (True, [1], 'Read with the proof.')], [(1, True, ''), (2, True, '')])}]
+            [(True, [2], 'Nothing after it rests on the sentence.'), (True, [1], 'Read with its proof.')], [(1, True, ''), (2, True, '')])}]
         script['compare:tools'] = [{'output/comparison.json': json.dumps(SAME[2:])}]
         self.assertEqual(self.run_paper(script, open_findings='all'), 0)
-        self.assertEqual(self.kinds(launched), [('repair', 'narrow-reading-proof'), ('repair', 'narrow-comparison-tools'),
-                                                ('changes', None), ('compare', 'tools'), ('cover', 'tools'), *PLACED])
-        corrected = self.calls()[launched + 1]
+        self.assertEqual(self.kinds(launched), [('repair', 'narrow-comparison-tools'), ('repair', 'narrow-coverage-intro'),
+                                                ('changes', None), ('compare', 'tools'), ('cover', 'intro'), ('cover', 'tools'),
+                                                *PLACED])
+        corrected = self.calls()[launched]
         self.assertEqual(read_json(self.folder(corrected) / 'findings.json'), [{'label': 'lem:square', 'difference': self.DIFFERENCE}])
         self.assertIn('So this repair is narrow.', corrected['prompt'])
         self.assertNotIn('The whole manuscript is read again after this repair.', corrected['prompt'])
         given = read_json(self.folder(self.calls('changes')[-1]) / 'changes.json')
-        self.assertEqual([(c['part'], c['findings']) for c in given['changes']], [('tools', [2]), ('proof', [1])])
-        self.assertEqual([(f['finding'], f['check']) for f in given['findings']], [(1, paper.READING), (2, paper.COMPARISON)])
+        self.assertEqual([(c['part'], c['findings']) for c in given['changes']], [('intro', [2]), ('tools', [1])])
+        self.assertEqual([(f['finding'], f['check']) for f in given['findings']], [(1, paper.COMPARISON), (2, paper.COVERAGE)])
         # Only the statement whose text changed is compared, by a session that is told so.
         compared = self.calls('compare')[-1]
         self.assertEqual([s['label'] for s in read_json(self.folder(compared) / 'statements.json')], ['lem:square'])
@@ -3252,8 +3258,7 @@ class OpenFindingsTests(PaperCase):
         self.assertEqual([r['comparison']['verdict'] for r in rows], ['same'] * 3)
         end = self.events('end')[-1]
         self.assertEqual((end['status'], end['open']), ('complete', []))
-        self.assertEqual((self.part('tools'), self.part('proof')),
-                         (TOOLS.replace('Expand the right-hand side.', EXPANDED), PROOF_BASED))
+        self.assertEqual((self.part('intro'), self.part('tools')), (INTRO, TOOLS))
         self.assertTrue((self.out / 'paper.pdf').is_file())
         # Nothing is open now: the option refuses, and says so. Typesetting later reports the same.
         launched = len(self.calls())
@@ -3270,19 +3275,23 @@ class OpenFindingsTests(PaperCase):
         launched = self.leave_open()
         script = good()
         # The session changes the statement, and the comparison of the changed statement still finds a difference.
-        script['repair:narrow-comparison-tools'] = [{'output/tools.tex': self.OFF.replace('k^2 + 2k', 'k^2 + 2k + 0'),
+        script['repair:narrow-comparison-tools'] = [{'output/tools.tex': self.off.replace('k^2 + 2k', 'k^2 + 2k + 0'),
                                                      'output/response.json': answers('revised')}]
-        script['changes'] = [{'output/verdicts.json': verdicts([(True, [3], 'Read with its proof.')], [(3, True, '')])}]
+        script['changes'] = [{'output/verdicts.json': verdicts([(True, [1], 'Read with its proof.')], [(1, True, '')])}]
         still = 'The manuscript has k^2 + 2k + 0 = (k + 1)^2.'
         script['compare:tools'] = [{'output/comparison.json': json.dumps([{**SAME[2], 'verdict': 'differs', 'difference': still}])}]
-        self.assertEqual(self.run_paper(script, open_findings='3'), 2)
+        # The pass changed the section `tools`, so its running text is compared once more, and the sentence at its
+        # end is reported again.
+        script['cover:tools'] = [{}, {'output/coverage.json': json.dumps([UNCOVERED])}]
+        self.assertEqual(self.run_paper(script, open_findings='1'), 2)
         self.assertEqual(self.kinds(launched), [('repair', 'narrow-comparison-tools'), ('changes', None), ('compare', 'tools'),
                                                 ('cover', 'tools'), *PLACED])
-        # It is not repaired again in the same pass: it is open with the difference that was found now.
+        # It is not repaired again in the same pass: it is open with the difference that was found now. The sentences
+        # that were not chosen are open as they were.
         end = self.events('end')[-1]
-        self.assertEqual(end['open'], [self.left[0], {
+        self.assertEqual(end['open'], [{
             'check': paper.COMPARISON, 'after_repairs': paper.COMPARISON_ROUNDS,
-            'problems': [{'label': 'lem:square', 'difference': still, 'open_because': paper.DIFFERS_NOW}]}])
+            'problems': [{'label': 'lem:square', 'difference': still, 'open_because': paper.DIFFERS_NOW}]}, self.left[1]])
         # Typesetting later keeps what is open after this pass, and not what the run itself had left.
         self.assertEqual(self.run_paper(good(), only=True), 2)
         self.assertEqual(self.events('end')[-1]['open'], end['open'])
@@ -3306,43 +3315,43 @@ class OpenFindingsTests(PaperCase):
     def test_a_pass_over_open_findings_that_was_stopped_is_continued(self):
         launched = self.leave_open()
         script = good()
-        script['repair:narrow-reading-tools'] = [{'output/tools.tex': self.OFF.replace('Expand the right-hand side.', EXPANDED),
-                                                  'output/response.json': answers('revised')}]
-        script['repair:narrow-reading-proof'] = [{'output/response.json': answered('An induction on $n$ starts at $0$.', 'kept')}]
+        script['repair:narrow-coverage-intro'] = [{'output/intro.tex': INTRO, 'output/response.json': answered('The sentence is cut.')}]
+        script['repair:narrow-coverage-tools'] = [{'output/response.json': answered('The proof of the theorem uses the bound.', 'kept')}]
         script['changes'] = [{}]
         write_json(self.scenario / 'script.json', script)
         with patch('command_sessions.worker_command', side_effect=self.command), patch('builtins.print'), self.assertRaises(paper.Stop):
-            paper.act_on_open(self.read_from, self.out, TEX, parallel=1, numbers='1-2')
-        self.assertEqual(self.kinds(launched), [('repair', 'narrow-reading-tools'), ('repair', 'narrow-reading-proof'),
+            paper.act_on_open(self.read_from, self.out, TEX, parallel=1, numbers='2-3')
+        self.assertEqual(self.kinds(launched), [('repair', 'narrow-coverage-intro'), ('repair', 'narrow-coverage-tools'),
                                                 ('changes', None), ('changes', None)])
         self.assertEqual(self.events('end')[-1]['status'], 'failed')
         state = read_json(self.out / 'state.json')
         self.assertEqual((state['narrow']['step'], state['narrow']['pass'], [f['number'] for f in state['narrow']['findings']]),
-                         ('read', True, [1, 2]))
+                         ('read', True, [2, 3]))
         launched = len(self.calls())
         # A pass that was stopped is neither begun again nor typeset; it is continued with --resume.
         with self.assertRaisesRegex(paper.Stop, 'has not come to its end'):
             self.run_paper(script, open_findings='all')
         with self.assertRaisesRegex(paper.Stop, 'left open was stopped before the run ended anew'):
             self.run_paper(script, only=True)
-        script['changes'] = [{'output/verdicts.json': verdicts([(True, [1], 'Read with the proof of Lemma 2.2.')], [(1, True, '')])}]
+        script['changes'] = [{'output/verdicts.json': verdicts([(True, [2], 'Nothing after it rests on the sentence.')], [(2, True, '')])}]
         self.assertEqual(self.run_paper(script, resume=True), 2)
         # The repair is not made again: the changes are read, the running text of the section that changed is
         # compared, and the run ends anew. The statement that differs was not chosen and is open as it was; the
         # finding that the repair kept is open with the new reason.
-        self.assertEqual(self.kinds(launched), [('changes', None), ('cover', 'tools'), *PLACED])
+        self.assertEqual(self.kinds(launched), [('changes', None), ('cover', 'intro'), *PLACED])
         end = self.events('end')[-1]
-        self.assertEqual((end['status'], end['open']), ('open_findings', [
-            {'check': paper.READING, 'after_repairs': 2,
-             'problems': [{**self.UNNAMED, 'open_because': paper.KEPT + 'An induction on $n$ starts at $0$.'}]}, self.left[1]]))
-        self.assertIn(EXPANDED, self.part('tools'))
+        self.assertEqual((end['status'], end['open']), ('open_findings', [self.left[0], {
+            'check': paper.COVERAGE, 'after_repairs': 2,
+            'problems': [{**REPORTED, 'open_because': paper.KEPT + 'The proof of the theorem uses the bound.'}]}]))
+        self.assertEqual(self.part('intro'), INTRO)
         self.assertEqual(read_json(self.out / 'state.json')['narrow'], None)
         self.assertFalse((self.out / 'narrow').exists())
 
     def test_the_listing_is_printed_where_the_output_cannot_encode_a_character_of_a_finding(self):
         # Output that is redirected is encoded as the system's locale has it, and a finding quotes what a session
-        # wrote: the reader of this run wrote a character that ASCII lacks. A character that the encoding lacks is
-        # printed as an escape, and the command ends as it does otherwise.
+        # wrote: the session that compared the introduction of this run with the elements wrote a character that
+        # ASCII lacks. A character that the encoding lacks is printed as an escape, and the command ends as it
+        # does otherwise.
         import io
         self.leave_open()
         shown = io.TextIOWrapper(io.BytesIO(), encoding='ascii', newline='\n')
@@ -3350,7 +3359,8 @@ class OpenFindingsTests(PaperCase):
             code = paper.main([str(self.read_from), '--out', str(self.out), '--open-findings', '--dry-run', '--tex', *TEX])
         shown.flush()
         self.assertEqual(code, 0)
-        self.assertIn(b'       problem: The base case is not named: the sum is 0\\xb2 there.', shown.buffer.getvalue())
+        self.assertIn(b'       difference: No element speaks of parity: the root gives S_n = n\\xb2 alone.',
+                      shown.buffer.getvalue())
 
     def test_the_end_of_a_run_is_printed_where_the_output_cannot_encode_a_character_of_the_folder(self):
         # The command names the folder of the run when it ends, and the name of a folder can hold a character that

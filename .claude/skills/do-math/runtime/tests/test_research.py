@@ -2069,9 +2069,6 @@ class RunnerTests(ScenarioCase):
         self.assertEqual(runner.selection('review', job)['model'], 'claude/opus')
         runner.state['blocks']['model:claude/opus'] = {'until': time.time() + 600, 'reason': 'model_capacity'}
         self.assertIsNone(runner.selection('review', job))
-        # A block that an earlier program set for a safeguard's stop keeps no session from the model.
-        runner.state['blocks']['model:claude/opus'] = {**stopped, 'until': time.time() + 600}
-        self.assertEqual(runner.selection('review', job)['model'], 'claude/opus')
         runner.state['blocks'].clear()
         # A session of the job that another refusal ended, and a session of another job that a safeguard
         # stopped, pass nothing over.
@@ -3383,7 +3380,7 @@ class RunnerTests(ScenarioCase):
         with self.assertRaisesRegex(ValueError, 'new instance'):
             self.runner()
 
-    def test_commands_refuse_an_instance_of_an_earlier_schema(self):
+    def test_commands_refuse_an_instance_of_another_schema(self):
         meta = read_json(self.instance / 'instance.json')
         write_json(self.instance / 'instance.json', {**meta, 'schema': 1})
         with patch('builtins.print') as shown:

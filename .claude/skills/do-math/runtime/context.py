@@ -114,13 +114,10 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
     judges = role == 'review' and 'candidate' in task and (Path(task['candidate']) / 'questions/q0.md').is_file()
     if writes or judges:
         documents.append('reference/q0-account.md')
-    # `descriptions` marks a session that was launched with the guides that ask for the lines of modules and
-    # the descriptions of folders. `prepare` asks for them of such a session only (canon_tool.build_candidate):
-    # a session launched before those guides has no such key, and its candidate is prepared as it always was.
     inp = {'schema': 1, 'instance': str(instance), 'session': session.name, 'role': role,
            'pipeline': pipeline, 'task': task, 'revision': revision,
            'references': str(context / 'reference'), 'documents': documents,
-           'user_inputs': inputs, 'settings': settings, 'commands': commands, 'descriptions': True}
+           'user_inputs': inputs, 'settings': settings, 'commands': commands}
     write_json(session / 'input.json', inp)
 
     def view(name, path, text=None):

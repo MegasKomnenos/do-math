@@ -1147,17 +1147,20 @@ class ArchiveTests(FinalizeCase):
         self.assertTrue(all(name.startswith(rows[0]['record'].rsplit('/', 1)[0] + '/') for name in beside))
         self.assertEqual(rows[0]['by'], 'attempt')  # the kind of session whose work the publication carries
         self.assertEqual(rows[1]['by'], '')
-        # What was tried on a statement that was proved later stands in the canon's history, and is a line too.
-        tried = package.ledger({'canon/history/Small/root/000001-approaches/by-induction.md':
-                                b'---\ntitle: Induction on n\n---\n## Idea\n\nInduct.\n',
-                                'canon/history/Small/root/000001-record.md': b'An earlier record.\n'})
+        # What was tried on a statement that was proved later stands in the canon's history, and is a line too,
+        # after the line of the publication.
+        published = {'knowledge/events/1.json': json.dumps({'sequence': 1, 'kind': 'questions',
+                                                            'folder': 'questions/e1'}).encode('utf-8')}
+        _, *tried = package.ledger({**published, 'canon/history/Small/root/000001-approaches/by-induction.md':
+                                    b'---\ntitle: Induction on n\n---\n## Idea\n\nInduct.\n',
+                                    'canon/history/Small/root/000001-record.md': b'An earlier record.\n'})
         self.assertEqual([(row['kind'], row['title'], row['elements'], row['record']) for row in tried],
                          [('approach', 'Induction on n', ['Small.root'],
                            'canon/history/Small/root/000001-approaches/by-induction.md')])
         # While the proof of a statement is not accepted, what was tried on it stands under the canon's approaches, in
         # the folder that follows the statement's name. Such an entry is a line with its title and that statement.
-        open_ = package.ledger({'canon/approaches/Small/sq_step/by-cases.md':
-                                b'---\ntitle: Cases on n\n---\n## Idea\n\nSplit.\n'})
+        _, *open_ = package.ledger({**published, 'canon/approaches/Small/sq_step/by-cases.md':
+                                    b'---\ntitle: Cases on n\n---\n## Idea\n\nSplit.\n'})
         self.assertEqual([(row['kind'], row['title'], row['elements'], row['record']) for row in open_],
                          [('approach', 'Cases on n', ['Small.sq_step'], 'canon/approaches/Small/sq_step/by-cases.md')])
         # A change says which questions it resolves, and review judges each resolution. One that review did not
