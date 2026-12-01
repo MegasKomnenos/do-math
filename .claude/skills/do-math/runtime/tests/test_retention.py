@@ -637,7 +637,10 @@ class RetentionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
             stream = folder / 'cli.stdout.jsonl'
-            stream.write_text('\n'.join(map(json.dumps, limited)) + '\nnot json\n', encoding='utf-8')
+            # A line that is no JSON and a line whose JSON is nested too deeply to decode are passed over
+            # (cli_adapter.stream_event).
+            stream.write_text('\n'.join(map(json.dumps, limited)) + '\nnot json\n'
+                              + '[' * 100_000 + ']' * 100_000 + '\n', encoding='utf-8')
             self.assertEqual(output_limit(folder, 'claude'), message)
             self.assertIsNone(output_limit(folder, 'codex'))
             stream.write_text('\n'.join(map(json.dumps, other)), encoding='utf-8')
@@ -761,7 +764,11 @@ class RetentionTests(unittest.TestCase):
             root = Path(tmp)
             session = root / 'session'
             session.mkdir()
-            project = root / 'profile/.claude/projects/project'
+            # The folder that the CLI keeps for a session whose working folder is `session`: the path of that folder
+            # with `-` in the place of every character that is no letter and no digit. capture looks there before it
+            # asks every folder of the profile, which the other tests of capture have it do.
+            project = root / 'profile/.claude/projects' / ''.join(
+                char if char.isascii() and char.isalnum() else '-' for char in str(session.resolve()))
             stored = project / identity / 'tool-results/call1.txt'
             stored.parent.mkdir(parents=True)
             full_output = 'begin\n' + 'a' * 40000 + 'DECISIVE MIDDLE\nend'

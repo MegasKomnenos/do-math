@@ -2096,10 +2096,11 @@ class Run:
         archive = read_json(self.work / 'history' / 'archive.json')
         rows = read_json(self.work / 'history' / 'ledger.json')
         path = self.package / 'knowledge' / archive['archive']
-        names = package.archive_names(path)
-        pointed = {row['event']: package.event_members(row, names) for row in rows}
-        wanted = {name for found in pointed.values() for name in found}
-        members = package.archive_members(path, lambda name: name in wanted)
+        # The archive is unpacked once. What a line of the ledger points to lies in the folder of its record
+        # (package.event_members), so the members of those folders are taken, and each line is given its own.
+        folders = tuple({row['record'].rsplit('/', 1)[0] + '/' for row in rows})
+        members = package.archive_members(path, lambda name: name.startswith(folders))
+        pointed = {row['event']: package.event_members(row, members) for row in rows}
         by_event = {row['event']: row for row in rows}
 
         def given_members(group):
@@ -2165,7 +2166,7 @@ class Run:
             write_json(self.work / 'history' / 'entries' / (number + '.json'), found)
             entries += found
         problems = [f"the entry of the event {entry['event']} points to {entry['record']}, which is no member of the archive"
-                    for entry in entries if entry['record'] not in names]
+                    for entry in entries if entry['record'] not in members]
         problems += [f"the event {event} has no entry with a reader's verdict" for event in by_event
                      if event not in {entry['event'] for entry in entries if entry.get('verdict')}]
         if package.sha256_file(path) != package.manifest_sha(self.package / 'knowledge' / 'MANIFEST.md'):

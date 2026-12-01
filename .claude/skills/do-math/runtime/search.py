@@ -75,13 +75,13 @@ from runtime_support import (InstanceLock, alive, append_lines, popen_options, p
                              runner_alive, write_json, write_text)
 from settings import load_settings, validate
 
-# The most characters of the index, of unpublished work or of the history that one light session is given.
+# The most characters of one part of what a search reads, the text that one light session is given (build_parts).
 # Measured on the lines of the canon of one research, a token is 2.5 to 2.9 characters: 2.9 on the first
 # lines of the canon in name order, 2.5 in a folder whose descriptions are full of Lean names. So this is
 # 125,000 to 145,000 tokens, and with the instructions, the request and what the session may write
 # (light.OUTPUT_TOKENS) a part stays below 200,000 tokens also where its text is denser still by a tenth.
 PART_CHARS = 360_000
-# How full a part of the index is made with whole top-level folders, as a fraction of PART_CHARS
+# How full a part of the index or of the approaches is made with whole top-level folders, as a fraction of PART_CHARS
 # (build_parts). PART_CHARS stays the most a part holds: a folder that stands alone in its part is cut
 # inside only when it is longer than that. The fraction makes the parts smaller. A publication has the
 # part that holds its folder read afresh, at about twenty times the price of a cached reading, so smaller
@@ -1689,10 +1689,10 @@ def birth_of(identity):
         return None
 
 
-def search_command(session, file, folders=(), history=False, timeout=None, model=None, effort=None, out=None):
+def search_command(session, files, folders=(), history=False, timeout=None, model=None, effort=None, out=None):
     """The command of a search: wait for the answer, print it and return 0.
 
-    `file` is a request file, or a list of them, each holding one question; the answer answers each question
+    `files` are the request files, each holding one question; the answer answers each question
     by itself (render). A search is the answer to what was asked: the questions, the scope, whether it reads
     the history, the configuration, and the pipeline of the session that asks, whose work it leaves out
     (own_pipeline). The same request is given the same search while that search is at work, and afterwards
@@ -1712,7 +1712,6 @@ def search_command(session, file, folders=(), history=False, timeout=None, model
     if inp['role'] != 'operator' and (model or effort or out):
         raise CanonError('--model, --effort and --out are options of the operator, who gives the instance folder; '
                          'a session searches with the configuration of its instance')
-    files = [file] if isinstance(file, (str, Path)) else list(file)
     texts = request_texts(files)
     config = configuration(instance, model, effort)
     folders = sorted(set(folders))

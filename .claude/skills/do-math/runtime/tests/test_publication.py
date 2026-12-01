@@ -349,8 +349,8 @@ class PublicationTests(PublicationCase):
             self.assertEqual(self.leftovers(), [])
 
     def test_a_publication_reads_only_the_records_it_put_in_place(self):
-        # A canon holds a record for every element, and the summary of the records is gathered at every
-        # publication. Only a publication writes a record, so the summary in place says what every other record
+        # A canon holds a record for every element, and the summary of the records is gathered at every publication
+        # of a candidate. Only a publication writes a record, so the summary in place says what every other record
         # declares: the publication reads the records it wrote and no others, and the summary it leaves is the
         # one that a reading of every record gives.
         folder = self.induction()

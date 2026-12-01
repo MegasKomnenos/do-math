@@ -9,7 +9,7 @@ from availability import no_research_outcome, reported_availability
 from canon import (BESIDE_CANDIDATE, PREPARED, CanonError, beyond_allowed, load_change, name_path, relative_file,
                    remove_derived, tree_hash)
 from canon_index import check_reports, folders_of
-from coordination import section_entries
+from coordination import pipeline_sessions, section_entries
 from knowledge import ROOT_QUESTION, canonical_question, has_proof, is_statement, replay, settle
 # Loaded with this module and not inside audit_formal: a session host checks a review's output when the session
 # ends, possibly hours after it started, and a module it first loaded then would come from the installation as it
@@ -583,8 +583,7 @@ def pipeline_sections(instance, state, pipeline, model, session):
     if pipeline is None:
         return set()
     entry = state['pipelines'][pipeline]
-    owners = [entry['producer'], *entry['previous_peers'], entry['peer'], session]
-    return {s['element'] for sid in dict.fromkeys(x for x in owners if x)
+    return {s['element'] for sid in dict.fromkeys([*pipeline_sessions(entry), session])
             for s in section_entries(instance, sid, model)}
 
 

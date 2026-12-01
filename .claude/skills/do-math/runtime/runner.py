@@ -204,7 +204,7 @@ def initialize(instance, root_file, canon_folder, root_declaration, settings_fil
         # a process that is still ending keeps its log file open. A broker writes its receipt some seconds
         # after it was started, and the build above refuses when none is alive at the end of its wait
         # (lean_broker.ensure_broker): the broker it started has no receipt then. So the brokers that this
-        # command started are ended as well, by the function with which the finalize command ends its own
+        # command started are ended as well, by the function with which the finalize pipeline ends its own
         # (lean_broker.end_brokers).
         end_brokers(paths)
     entry = index['entries'].get(root_declaration)
@@ -668,8 +668,9 @@ class Runner:
             # An explorer that undertook research left no question in the sense of finish_no_research.
             job.pop('questions_met', None)
             pipeline['stage'] = 'peer'
+            # enqueue saves the state, these marks with it: the key is new, because the job of a pipeline's
+            # producer is marked done once, here.
             self.enqueue('peer', task, pipeline['id'], pipeline['id'] + ':peer')
-            self.save()
             return
         # A cancellation recorded by the host, even after a clean CLI exit between turns,
         # leaves this stage unfinished; a replacement receives the partial material.
@@ -734,11 +735,11 @@ class Runner:
             job['status'] = 'done'
             pipeline = self.state['pipelines'][job['pipeline']]
             pipeline['stage'] = 'review'
+            # enqueue saves the state, these marks with it: the key is new with the peer's session.
             self.enqueue('review', {'kind': 'candidate', 'candidate': str(candidate),
                                     'candidate_hashes': hashes,
                                     'source': str(self.session_dir(pipeline['producer'])),
                                     'peer': str(session)}, pipeline['id'], pipeline['id'] + ':review:' + sid)
-            self.save()
             return
         if s['role'] == 'review' and job['task']['kind'] == 'candidate':
             assessment = read_json(session / 'output/assessment.json')
@@ -914,7 +915,6 @@ class Runner:
                              'previous_error': reason,
                              'previous_partial_sessions': [str(self.session_dir(x)) for x in pipeline['previous_peers']]},
                      pipeline['id'], pipeline['id'] + ':peer-recovery:' + session['id'])
-        self.save()
 
     def prepare_publication(self, sid, job, kind):
         rid = uid({'change': 'c', 'review': 'v', 'organization': 'o'}[kind])

@@ -40,7 +40,8 @@ SCRIPT = Path(__file__).resolve()
 MIB = 1024 * 1024
 POLL = 0.25
 # A client that waits for a job looks for the job's result file, which costs a file-system lookup, and reads
-# the broker's whole state only at the start and at its timeout, since that file grows with the instance's jobs.
+# the broker's whole state only at the start and at its timeout, since that file holds every job and build that
+# has not ended and those that ended lately (Broker.save).
 WAIT_FIRST = 0.25  # the first pause of a waiting client; each later pause is half as long again
 WAIT_CAP = 1.0  # the longest pause between two looks for the result file
 STATE_SECONDS = 10.0  # the broker writes state.json at most this often, and at once in the cases Broker.save names
@@ -1878,7 +1879,7 @@ def end_brokers(paths):
     """End the instance's broker, the one whose receipt is alive, and the brokers that this process started
     for it (started_brokers), and wait up to 30 seconds for them to end.
 
-    For a command that leaves no broker behind in a folder it made: `init`, and the finalize command for its
+    For a command that leaves no broker behind in a folder it made: `init`, and the finalize pipeline for its
     work folder (runner.initialize, finalize.Run.stop_broker). Each broker is ended with the processes it
     started, so a compile that still runs there ends as well; the broker of a running research is ended
     alone instead, and its compiles go on (reference/operations.md). On Windows a virtual environment's

@@ -259,7 +259,7 @@ class EndingTests(InstanceCase):
                 if role == 'peer':
                     self.assertEqual((directory / 'candidate/report.md').read_text(), 'Research through turn 1.')
                     self.assertEqual(read_json(directory / 'candidate/change.json')['title'], 'Retained investigation')
-                    # The ending decision stays with its turn; it is not frozen into the candidate.
+                    # The end decision stays with its turn; it is not frozen into the candidate.
                     self.assertFalse((directory / 'candidate/end-decision.json').exists())
                     self.assertTrue((directory / 'turns/0001/submitted-end-decision.json').is_file())
                     self.assertEqual(len([j for j in engine.state['jobs'].values()
@@ -425,7 +425,7 @@ class EndingTests(InstanceCase):
                       read_json(directory / 'turns/0001/request.json')['previous_error'])
         told = read_json(directory / 'turns/0002/request.json')['previous_error']
         self.assertIn('no_research is incompatible with registered sections', told)
-        self.assertIn('Ending decision check: ', told)
+        self.assertIn('End decision check: ', told)
         self.assertIn('another request', told)
 
     def test_a_defect_of_the_program_met_while_an_opt_out_is_read_ends_the_host_and_is_not_told_to_the_session(self):
@@ -496,7 +496,7 @@ class EndingTests(InstanceCase):
         self.assertIsNone(read_json(directory / 'turns/0001/request.json')['previous_error'])
         told = read_json(directory / 'turns/0002/request.json')['previous_error']
         self.assertIn('output-token limit', told)
-        self.assertIn('Ending decision check: ', told)
+        self.assertIn('End decision check: ', told)
         self.assertIn('not valid JSON', told)
 
     def test_output_limit_at_the_last_allowed_turn_hands_off_with_the_reason(self):
@@ -545,7 +545,7 @@ class EndingTests(InstanceCase):
         self.assertIn('exceeded the output-token limit', told)
         self.assertIn('The transport check of your output found: ', told)
         self.assertIn('assessment.json', told)
-        self.assertNotIn('Ending decision check', told)
+        self.assertNotIn('End decision check', told)
 
     def test_output_limit_is_resumable_only_for_the_claude_stream(self):
         _, _, directory = self.prepare(config={'output_limit_at': [0]})

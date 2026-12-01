@@ -1,8 +1,8 @@
 """Shared fixture of the runtime tests: a small instance whose canon is compiled by the stand-in compiler.
 
-The instance is created once per test process by the operator's `init` command (runner.main), whose
-`initialize` builds the canon through a real broker with tests/canon_lean.py as its compiler. A test
-works on a copy of its own, made when the test first uses it.
+An instance is created once per test process for each variant of the root (template), by the operator's
+`init` command (runner.main), whose `initialize` builds the canon through a real broker with
+tests/canon_lean.py as its compiler. A test works on a copy of its own, made when the test first uses it.
 Tests that change the canon go through the real candidate, build and publication path with the
 helpers below; nothing here writes the index or the model by hand.
 """

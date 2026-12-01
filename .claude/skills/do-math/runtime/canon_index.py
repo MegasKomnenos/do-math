@@ -10,7 +10,8 @@ such as `Lib.Defs`, has no folder above it and stands at the top beside the fold
 Layout under <instance>/canon/:
     descriptions/modules/<Module path>.md   the line of module `Lib.A.B` is descriptions/modules/Lib/A/B.md
     descriptions/folders/<Folder path>.md   the description of folder `Lib.A` is descriptions/folders/Lib/A.md
-    descriptions.json                       the summary, gathered by machine at each publication (gather)
+    descriptions.json                       the summary, gathered by machine at each publication that applies a
+                                            candidate or descriptions of the operator (gather)
     history/descriptions/modules|folders/<path>/   what a replacement or a removal left behind
 
 No Lean file carries a description, so publishing one compiles nothing. The reading commands take the
@@ -107,9 +108,15 @@ def boundary_of(text):
 
 # ----------------------------------------------------------------------------- names and files
 
+def description_path(kind, name):
+    """The path of a description inside a canon folder or a candidate folder, as a message names it. It
+    follows the module's own path: descriptions/modules/Lib/A/B.md for the module `Lib.A.B`."""
+    return 'descriptions/' + KINDS[kind] + '/' + '/'.join(name.split('.')) + '.md'
+
+
 def description_file(root, kind, name):
-    """The file of a description under a canon folder or a candidate folder; it follows the module's own path."""
-    return Path(root) / 'descriptions' / KINDS[kind] / ('/'.join(name.split('.')) + '.md')
+    """The file of a description under a canon folder or a candidate folder (description_path)."""
+    return Path(root) / description_path(kind, name)
 
 
 def described_files(root, kind):
@@ -139,8 +146,7 @@ def candidate_descriptions(candidate):
     operator's `describe` command has the same layout and is read with this as well."""
     found = {}
     for kind, key in KINDS.items():
-        found[key] = {name: parse_description(path.read_text(encoding='utf-8-sig'), kind,
-                                              f'descriptions/{key}/' + '/'.join(name.split('.')) + '.md')
+        found[key] = {name: parse_description(path.read_text(encoding='utf-8-sig'), kind, description_path(kind, name))
                       for name, path in described_files(candidate, kind)}
     return found
 
@@ -152,7 +158,7 @@ def check_reports(values, where):
     element. A peer writes its reports in the file descriptions/reports.json of its candidate
     (candidate_reports), and a review writes its own under `index_reports` in its assessment. `where` names
     the list in the message of a refusal. Whether the names exist is asked where the canon is at hand
-    (canon_tool.description_errors, check.assessment_check)."""
+    (canon_tool.description_errors, check.index_reports_check)."""
     if not isinstance(values, list):
         raise CanonError(f'{where} is an array')
     for item in values:

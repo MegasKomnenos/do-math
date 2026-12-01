@@ -881,7 +881,7 @@ class ManuscriptTests(PaperCase):
         self.assertEqual(self.problems(proof=PROOF + 'The root of the induction is the case $n = 0$; we expand $x_n$.\n'), '')
 
     def test_the_words_lean_and_mathlib_are_found_anywhere_in_a_part(self):
-        said = 'the paper does not mention Lean, and this part has the words '
+        said = 'the paper does not mention Lean, and this text has the words '
         where = ' (method, section "The implementation does not show")'
         self.assertIn('intro: ' + said + 'Lean' + where,
                       self.problems(intro=INTRO + 'Theorem~\\ref{thm:main} has been verified in Lean 4.\n'))
@@ -966,7 +966,8 @@ class ManuscriptTests(PaperCase):
 
 
 class TypesettingTests(unittest.TestCase):
-    """What the script writes around the parts for TeX and reads from the log of TeX. No instance is needed."""
+    """What the script writes around the parts for TeX, how it runs the TeX command, and what it reads from the
+    log of TeX. No instance is needed."""
 
     def test_the_running_head_is_the_title_with_its_formulas_left_as_they_are(self):
         # amsart capitalizes the title for the head, and with no author it does so twice, formulas included.
@@ -1761,7 +1762,7 @@ class RunTests(PaperCase):
         where = ' (method, section "The implementation does not show")'
         self.assertEqual(sorted(findings), sorted([
             'intro: Lean names of the canon appear: Small.root; the paper calls an object by its mathematical name' + where,
-            'intro: the paper does not mention Lean, and this part has the words Lean, Mathlib' + where,
+            'intro: the paper does not mention Lean, and this text has the words Lean, Mathlib' + where,
             'tools: Lean names of the canon appear: Small.oddSum_succ; the paper calls an object by its mathematical name'
             + where]))
         tex = (self.out / 'paper.tex').read_text(encoding='utf-8')
@@ -3192,11 +3193,11 @@ class OpenFindingsTests(PaperCase):
         for words in ('Dry run: no session is launched and nothing is written.',
                       'came to its end (open_findings) with 3 findings left open',
                       'as in --open-findings 2,5-7',
-                      f'{paper.READING}: 2 open after 1 repairs.',
+                      f'{paper.READING}: 2 open after 1 repair.',
                       '    1. Lemma 2.2 [part tools]', '       quote: Expand the right-hand side.',
                       '       problem: The expansion is not carried out.', '       open because: ' + self.kept,
                       '    2. the proof [part proof]',
-                      f'{paper.COMPARISON}: 1 open after 1 repairs.',
+                      f'{paper.COMPARISON}: 1 open after 1 repair.',
                       '    3. the statement with \\label{lem:square}', '       difference: ' + self.DIFFERENCE):
             self.assertIn(words, said)
         self.assertEqual((self.tree(), len(self.calls())), (before, launched))
@@ -4215,7 +4216,7 @@ class FromDraftTests(PaperCase):
         # A pass over the open findings compares the canon with the materials of the run in the same way.
         code, said = self.said(['--open-findings', '--dry-run', '--tex', *TEX])
         self.assertEqual(code, 0)
-        self.assertIn('came to its end (open_findings) with 1 findings left open', said)
+        self.assertIn('came to its end (open_findings) with 1 finding left open', said)
 
     def test_a_run_that_keeps_its_title_sends_back_a_plan_with_another_title_and_keeps_a_finding_about_the_title(self):
         # As the finalize pipeline has the paper written: from its draft, whose title it has already written into a
@@ -4518,7 +4519,7 @@ class MainResultTests(PaperCase):
         launched = len(self.calls())
         code, said = self.said(['--open-findings', '--dry-run', '--tex', *TEX])
         self.assertEqual(code, 0)
-        self.assertIn('came to its end (open_findings) with 1 findings left open', said)
+        self.assertIn('came to its end (open_findings) with 1 finding left open', said)
         self.assertEqual(self.run_paper(around_the_step(), only=True), 2)
         self.assertEqual(read_json(self.out / 'correspondence.json')['main_result'], 'Small.sq_step')
         self.assertEqual(len(self.calls()), launched)
@@ -5007,7 +5008,7 @@ class CoverageTests(PaperCase):
         launched = len(self.calls())
         code, said = self.said(['--open-findings', '--dry-run', '--tex', *TEX])
         self.assertEqual(code, 0)
-        for words in (f'{paper.COVERAGE}: 1 open after 1 repairs.', '    1. the running text of the section "Preliminaries" [part tools]',
+        for words in (f'{paper.COVERAGE}: 1 open after 1 repair.', '    1. the running text of the section "Preliminaries" [part tools]',
                       '       open because: ' + paper.KEPT + reason):
             self.assertIn(words, said)
         # Acting on it: the sentence is reworded and still says more than an element states, which the comparison

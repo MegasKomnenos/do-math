@@ -864,8 +864,8 @@ class ContextTests(InstanceCase):
                 self.assertEqual([p.name for p in (folder / 'context/roles').iterdir()],
                                  [role + '.md'])
                 # The snapshot holds every reference that a guide of the pack links, so such a link leads to a
-                # copy. The two guides written for the operator and the operator's entry point are not copied: no
-                # guide of the pack names them (context.assemble).
+                # copy. The operator's guide, the method of the paper command and the operator's entry point are
+                # not copied: no guide of the pack names them (context.assemble).
                 self.assertEqual(sorted(p.name for p in (folder / 'context/reference').iterdir()),
                                  sorted(p.name for p in (self.skill / 'reference').glob('*.md')
                                         if p.name not in ('operations.md', 'paper-method.md')))

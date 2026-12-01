@@ -18,8 +18,9 @@ Layout under <instance>/canon/:
     history/questions/<id>/  what the replacement of a question's understanding left behind, and the
                            understanding of a question merged into this one
     bibliography.bib       the sources of every result taken from the literature
-    index.json             the structural index, extracted by machine at each publication
-    records.json           what the records declare about their elements, gathered at each publication
+    index.json             the structural index, extracted by machine at each publication that changes a Lean source
+    records.json           what the records declare about their elements, gathered at each publication that
+                           applies a candidate
     descriptions/          the lines of the modules and the descriptions of the folders (canon_index.py)
 """
 import difflib

@@ -260,7 +260,7 @@ def request_context(line):
         usage = event['message']['usage']
         return sum(usage.get(key) or 0
                    for key in ('input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens'))
-    except (ValueError, KeyError, TypeError, AttributeError):
+    except (ValueError, RecursionError, KeyError, TypeError, AttributeError):
         return None  # the stream is the CLI's: a line of another form is not one of these
 
 
@@ -459,10 +459,10 @@ def supervise(session, launch):
                 return result
             error = 'The transport check of your output found: ' + '; '.join(problems)
         if problem is not None:
-            error = problem if error is None else error + ' Ending decision check: ' + problem
+            error = problem if error is None else error + ' End decision check: ' + problem
         if limit is not None:
             notice = OUTPUT_LIMIT_NOTICE.format(message=limit)
-            error = notice if error is None else notice + (' ' if output_role else ' Ending decision check: ') + error
+            error = notice if error is None else notice + (' ' if output_role else ' End decision check: ') + error
         if number >= state['maximum']:
             explanation = ('The configured maximum of resumptions has been reached, and the output still does not pass '
                            'the transport check.' if output_role else

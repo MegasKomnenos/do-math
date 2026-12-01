@@ -3089,6 +3089,29 @@ class RunnerTests(ScenarioCase):
         # The instance is then served by that broker: asked for its state, the live broker is the new process.
         self.assertEqual(broker_status(paths)['broker']['process'], second)
 
+    def test_restart_broker_starts_another_broker_when_the_live_one_ended_before_the_command_could_end_it(self):
+        # The command finds the broker alive and then ends it. A broker that has ended between the two leaves
+        # that call no process to end, and the command goes on to start the broker that takes its place. Which
+        # of the two comes first is a matter of timing, so only that is stood in for: the real call ends the
+        # real broker, and the command is then given the answer of a caller that finds the process gone.
+        paths = Paths(self.instance)
+        first = ensure_broker(paths)['process']
+        (self.instance / 'control/STOP').touch()
+
+        def gone(process):
+            terminate_process(process)
+            deadline = time.monotonic() + 30
+            while alive(process) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            raise RuntimeError('Process no longer exists or cannot be opened')
+
+        with patch('runner.terminate_process', side_effect=gone) as asked, patch('builtins.print') as shown:
+            self.assertEqual(main(['restart-broker', str(self.instance)]), 0, shown.call_args)
+        asked.assert_called_once_with(first)
+        second = json.loads(shown.call_args.args[0])['broker']['process']
+        self.assertFalse(alive(first))
+        self.assertNotEqual(second, first)
+
     def test_cleanup_keeps_the_entries_of_a_published_canon_and_gives_up_the_module_the_publication_replaced(self):
         # The cache of this instance was made as the cache of a research is made: init compiled the canon, a
         # session's `prepare` compiled a candidate that replaces the root's module and adds one, and the runner
@@ -3694,7 +3717,7 @@ class InitializeTests(unittest.TestCase):
         # the end of the wait of its build (lean_broker.ensure_broker). The broker that the build started has no
         # receipt then, and init ends it all the same: left behind, it would go on holding broker.log in the
         # folder of an instance that was not created, and nothing would end it. The stand-in is a broker that
-        # never gets as far as its receipt, as in the test of the finalize command, and the wait is shortened.
+        # never gets as far as its receipt, as in the test of the finalize pipeline, and the wait is shortened.
         # The canon, the settings and init itself are those of the tests above.
         from lean_broker import started_brokers, terminate_tree
         slow = self.root / 'slow_broker.py'

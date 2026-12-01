@@ -528,9 +528,14 @@ def popen_options(detached=False, breakaway=False):
 
 
 
+def git_environment():
+    """The environment in which the runtime runs Git on an instance's repository: the caller's without its GIT_
+    variables. A caller's Git environment must not redirect the command to another repository."""
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+
 def git(instance, *args):
-    # A caller's Git environment must not redirect this instance's repository.
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env = git_environment()
     # core.fsync=all: left to its default, Git does not send to the disk the loose objects, the index and the
     # reference that a commit writes. The runner saves, through to the disk, that a publication is done once
     # its commit is made, so after a loss of power the repository has to hold that commit whole.
@@ -724,7 +729,7 @@ def remove_tree(path):
     Windows refuses to remove a read-only file or directory. Git creates its object files read-only,
     and shutil.copytree keeps the flag in its copy. No caller needs the tree it removes: it is, for example, a
     folder of a finished session whose files are in its verified archive, a staging copy of files that remain
-    where they were copied from, a folder that the finalize command made and makes again or has finished with,
+    where they were copied from, a folder that the finalize pipeline made and makes again or has finished with,
     or the fixture of a test. The flag protects nothing there, so it is cleared where Windows refuses. Windows refuses
     in the same way a file or directory that another process holds for a moment, and the removal then waits
     for it as the removal of one file does (_retried)."""

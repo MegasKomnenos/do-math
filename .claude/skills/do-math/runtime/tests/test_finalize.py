@@ -1,4 +1,4 @@
-"""The finalize command and its scripts, with stand-in sessions, the stand-in compiler and a stand-in Lake.
+"""The finalize pipeline and its scripts, with stand-in sessions, the stand-in compiler and a stand-in Lake.
 
 No AI session, no Lean and no Lake is run. The launch of a session is patched as tests/test_paper.py
 patches it: the command the program starts is tests/finalize_cli.py, which then plays the session. The

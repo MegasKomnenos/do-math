@@ -1,8 +1,9 @@
 """How a client waits for a job or build of the Lean broker (lean_broker.await_record).
 
-The broker's state file grows with the jobs of the instance, so a waiting client does not read the
-whole of it at every look. It looks for the job's result file and reads the whole record only at the
-start, when that file has appeared, and once when the timeout has passed.
+The broker's state file holds every job and build that has not ended and those that ended lately
+(lean_broker.Broker.save), so a waiting client does not read the whole of it at every look. It looks
+for the job's result file and reads the whole record only at the start, when that file has appeared,
+and once when the timeout has passed.
 These tests fix what callers rely on: what is returned, that a job which ends is
 seen, that the timeout is kept exactly, and how seldom the state is read. They run on a stand-in clock,
 so they take no real time and do not depend on the load of the machine; no broker is started.
@@ -83,8 +84,8 @@ class AwaitRecord(unittest.TestCase):
         self.running(JOB)
         job, record, ended = lean_broker.await_record(self.paths, JOB, timeout=60)
         self.assertEqual((job, record["status"], ended), (JOB, "running", False))
-        # At the start and once at the timeout, however long the wait: the state file grows with the instance's
-        # jobs, and a read at each look would take in the whole of it about once a second.
+        # At the start and once at the timeout, however long the wait: a read at each look would take in the
+        # whole state file about once a second.
         self.assertEqual(self.reads, 2)
         self.assertEqual(self.clock.sleeps[0], lean_broker.WAIT_FIRST)
         self.assertLessEqual(max(self.clock.sleeps), lean_broker.WAIT_CAP)

@@ -1,4 +1,4 @@
-"""What the finalize command does without a session: the scripts of its stages.
+"""What the finalize pipeline does without a session: the scripts of its stages.
 
 Every function here reads files and writes files, and none launches a session or decides the order
 of the work; `finalize.py` calls them, and a test can call each alone. They are grouped as the
@@ -27,7 +27,7 @@ import canon
 from canon import (BIB_ENTRY, CanonError, IMPORT_LINE, declaration_text, header_scan, library_modules, module_file,
                    name_path, parse_record, path_name, sha256_text, tree_hash)
 from command_sessions import read_file as read_text
-from runtime_support import git, popen_options, read_json, write_text as write_file
+from runtime_support import git, git_environment, popen_options, read_json, write_text as write_file
 
 MAX_LINES = 10_000       # physical lines of a Lean file, the registry's rule
 CHALLENGE_LINES = 1_000   # the registry's limits on Challenge.lean
@@ -115,7 +115,7 @@ def git_members(repository, commit, paths):
 
     The files come as Git stores them: `core.autocrlf` is off for the command, so no line ending is
     converted on the way out."""
-    environment = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
+    environment = git_environment()
     process = subprocess.Popen(['git', '-C', str(repository), '-c', 'core.autocrlf=false', 'archive', '--format=tar',
                                 commit, '--', *paths], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=environment,
                                **popen_options())
@@ -211,7 +211,10 @@ def import_order(imports, modules):
 
 
 def definition_modules(first_lean, library, root_module):
-    """The modules the root's module imported in the first commit, directly or through one another, in import order."""
+    """The modules the root's module imported in the first commit, directly or through one another, in import order.
+
+    The lock that keeps a publication from changing these modules finds them in the first commit through Git
+    (canon.definition_modules), so the two rules change together."""
     imports = local_imports(first_lean, library)
     if root_module not in imports:
         raise CanonError(f'the first commit has no module {root_module}')
@@ -810,8 +813,8 @@ def selection_digest(model, index):
         under |= reached
         modules = sorted({entries[name]['module'] for name in reached})
         lines += [f'### `{proof}`', '',
-                  f'It rests on {len(reached)} elements in {len(modules)} modules, '
-                  f'{sum(lines_of(entries[name]) for name in reached)} lines of declarations.', '',
+                  f"It rests on {counted(len(reached), 'element')} in {counted(len(modules), 'module')}, "
+                  f"{counted(sum(lines_of(entries[name]) for name in reached), 'line')} of declarations.", '',
                   'Modules: ' + ', '.join(f'`{module}`' for module in modules) + '.', '', 'The units among them:', '']
         lines += [f"- `{name}`: {elements[name]['description']}" for name in sorted(reached)
                   if elements[name]['weight'] == 'unit']
@@ -1529,11 +1532,6 @@ def archive_members(archive, wanted=lambda name: True):
     return found
 
 
-def archive_names(archive):
-    with lzma.open(archive, 'rb') as packed, tarfile.open(fileobj=packed, mode='r|') as stream:
-        return [member.name for member in stream if member.isreg()]
-
-
 def manifest_sha(manifest):
     """The SHA-256 that a knowledge archive's MANIFEST.md states."""
     found = re.search(r'SHA-256 of the archive: `([0-9a-f]{64})`', read_text(manifest))
@@ -1603,31 +1601,24 @@ def ledger(members):
                        record=folder + '/questions.json')
         rows.append(row)
     number = max((row['event'] for row in rows), default=0)
-    for prefix, kind in (('canon/approaches/', 'approach'), ('canon/questions/', 'question')):
-        for name in sorted(members):
-            if not name.startswith(prefix) or not name.endswith('.md'):
-                continue
-            number += 1
-            text = members[name].decode('utf-8-sig').replace('\r\n', '\n')
-            inner = PurePosixPath(name[len(prefix):])
-            title = re.search(r'^title:\s*(.*)$', text, re.M)
-            rows.append({'event': number, 'date': '', 'kind': kind, 'by': '',
-                         'title': title[1].strip() if kind == 'approach' and title else inner.stem,
-                         'description': text, 'elements': [path_name(inner.parent)] if kind == 'approach' else [],
-                         'review': '', 'contribution': '', 'questions': [inner.stem] if kind == 'question' else [],
-                         'record': name})
     retired = re.compile(r'canon/history/(.+)/\d+-approaches/[^/]+\.md')
-    for name in sorted(members):
-        found = retired.fullmatch(name)
-        if not found:
-            continue
+    # The lines after the events, in their order: what stands under the canon's approaches, the questions, and the
+    # approaches that went to the history. Each with its kind and, for an approach, the folder of its statement.
+    after = [(name, kind, PurePosixPath(name[len(prefix):]).parent)
+             for prefix, kind in (('canon/approaches/', 'approach'), ('canon/questions/', 'question'))
+             for name in sorted(members) if name.startswith(prefix) and name.endswith('.md')]
+    after += [(name, 'approach', PurePosixPath(found[1])) for name in sorted(members)
+              if (found := retired.fullmatch(name))]
+    for name, kind, statement in after:
         number += 1
         text = members[name].decode('utf-8-sig').replace('\r\n', '\n')
+        stem = PurePosixPath(name).stem
         title = re.search(r'^title:\s*(.*)$', text, re.M)
-        rows.append({'event': number, 'date': '', 'kind': 'approach', 'by': '',
-                     'title': title[1].strip() if title else PurePosixPath(name).stem, 'description': text,
-                     'elements': [path_name(PurePosixPath(found[1]))], 'review': '', 'contribution': '',
-                     'questions': [], 'record': name})
+        rows.append({'event': number, 'date': '', 'kind': kind, 'by': '',
+                     'title': title[1].strip() if kind == 'approach' and title else stem,
+                     'description': text, 'elements': [path_name(statement)] if kind == 'approach' else [],
+                     'review': '', 'contribution': '', 'questions': [stem] if kind == 'question' else [],
+                     'record': name})
     return rows
 
 

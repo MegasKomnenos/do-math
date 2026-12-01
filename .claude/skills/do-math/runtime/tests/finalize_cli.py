@@ -31,8 +31,6 @@ import time
 
 from paper_cli import ended  # what the CLI of a session writes as it ends, which the two stand-ins share
 
-THIS = Path(__file__).resolve()
-
 
 def stand_in_session(scenario):
     folder = Path.cwd()
@@ -98,7 +96,6 @@ def stand_in_lake(scenario, arguments):
         (scenario / 'built.json').write_text(json.dumps({'packagesDir': manifest['packagesDir']}), encoding='utf-8')
         return 0
     if arguments[:2] == ['env', 'lean'] and arguments[2] == 'DoMathExtract.lean':
-        sys.path.insert(0, str(THIS.parent))
         import canon_lean
         other = settings.get('elaborates_otherwise')
         if other:
@@ -109,7 +106,6 @@ def stand_in_lake(scenario, arguments):
                                  encoding='utf-8', newline='\n')
         return canon_lean.extract('.', 'DoMathExtract.lean')
     if arguments[:2] == ['env', 'lean'] and arguments[2] == 'Check.lean':
-        sys.path.insert(0, str(THIS.parent))
         import canon_lean
         text = Path('Check.lean').read_text(encoding='utf-8')
         # As in Lean, a name is known when a module that the file imports, directly or through others, declares it.

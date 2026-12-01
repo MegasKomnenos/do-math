@@ -113,7 +113,7 @@ The peer of each exploration of the question replaces the text as a whole. The t
 
 ## The module line and the folder description
 
-Above the self-description of an element the canon keeps a description of each module and of each folder. The three levels together are the index of the canon, which the common introduction describes under "Reading the canon". A session reads one level of the index at a time and decides from the names and the descriptions of that level which item to open. What it does not open it does not see, so the description of a module or a folder decides whether the mathematics beneath it is found.
+Above the self-description of an element the canon keeps a description of each module and of each folder. The three levels together are the index of the canon, which the common introduction describes under "Reading the canon": a session chooses what to open from the names and the descriptions of one level, so the description of a module or a folder decides whether the mathematics beneath it is found.
 
 ### Their form
 

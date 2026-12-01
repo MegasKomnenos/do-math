@@ -28,8 +28,8 @@ Sessions.session says what follows when a safeguard of the AI system stopped a s
 <out>/not-done.json keeps the checks that were not made for that reason.
 
 A repair may rewrite, and a rewriting can lose a step of a proof, so the text that a repair leaves
-is read. After every reading but the last of its stage, the next reading does that. The repair
-after the last reading is followed by no reading of the whole manuscript, so it is made narrowly,
+is read. After every reading but the last of its stage, the next reading does that. No reading
+is made for what the repair after the last reading leaves, so that repair is made narrowly,
 and a session reads what it changed. Paper.narrow_run gives the steps of such a repair (repair,
 settle, read, undo), what holds of the manuscript when they are done, and why a finding can stay
 open after them.
@@ -64,8 +64,12 @@ Paper.act). --parallel bounds the sessions that run side by side (Sessions.side_
 
 --tex takes the rest of the command line, so it comes last. The name of tectonic, latexmk or pdflatex
 by itself is run in the way that program needs. Any other command, also one of the three with options
-of its own, is run once in the folder of the manuscript with `paper.tex` appended; it has to leave
-paper.pdf with the references and the bibliography resolved, which the script does not check. Without
+of its own, is run once in the folder where the manuscript is typeset (typeset/ in <out>) with
+`paper.tex` appended; it has to leave there paper.pdf, with the references and the bibliography
+resolved, and TeX's log as paper.log. The script checks that paper.pdf is there, and a missing one
+is a failure of the typesetting (typeset); that the references are resolved it does not check. It
+reads the lines that are too wide from paper.log (wide_lines, tight_displays), so a command that
+leaves no log has none of them found. Without
 --tex the first of the three found on PATH is used. When there is none, everything except the
 typesetting is done and the command says so; --typeset-only later typesets the manuscript that <out>
 already holds.
@@ -194,6 +198,7 @@ SECTION_ID = re.compile(r'[a-z][a-z0-9-]*')
 from package import MSC as MSC_CODE  # a code of the MSC 2020, such as 05A15; the pipeline holds its selection to the same form
 from package import said as shortened  # a text on one line, cut at a word where it is longer than the length given
 from package import TEX_LETTERS, TEX_MARKS  # TeX's commands for letters and for accents, which package.plain reads back
+from package import counted  # a count with its noun in the number the count asks for: 1 finding, 3 findings
 LABEL_FORM = re.compile(r'[a-z]+:[a-z0-9-]+')
 OVERFULL = re.compile(r'Overfull \\hbox \(([0-9.]+)pt too wide\) '
                       r'(?:detected at line (\d+)|in (?:paragraph|alignment) at lines (\d+)--(\d+))')
@@ -277,7 +282,7 @@ def collection_state():
     if len(set(keys)) != len(keys):
         raise Stop(f'{path}: two papers have the same key')
     if len(keys) < CHOSEN_PAPERS + LIKENESS_PAPERS:
-        raise Stop(f'{path} lists {len(keys)} papers; the plan chooses {CHOSEN_PAPERS} and each reading beside real '
+        raise Stop(f"{path} lists {counted(len(keys), 'paper')}; the plan chooses {CHOSEN_PAPERS} and each reading beside real "
                    f'papers needs {LIKENESS_PAPERS} others, so the collection has at least '
                    f'{CHOSEN_PAPERS + LIKENESS_PAPERS}')
     wrong = [entry['key'] for entry in manifest
@@ -864,7 +869,7 @@ def choice_problems(plan, keys):
     if repeated:
         problems.append('"exemplars" names a paper more than once: ' + ', '.join(repeated))
     if len(chosen) != CHOSEN_PAPERS:
-        problems.append(f'"exemplars" names {len(chosen)} papers; it names exactly {CHOSEN_PAPERS} different ones')
+        problems.append(f'"exemplars" names {counted(len(chosen), "paper")}; it names exactly {CHOSEN_PAPERS} different ones')
     return problems
 
 
@@ -1135,7 +1140,7 @@ class Layout:
             self.spread(full, sid, lambda name: self.treatment(name) == 'absorbed' and self.elements[name]['kind'] == 'statement')
             if number == 0:
                 # The introduction outlines the proof from the explanations of the main result and of what its
-                # proof names directly (method, section "The parts of the paper").
+                # proof names directly (method, section "The components of the paper").
                 self.drawn = set(self.elements[self.main]['uses']) - full
                 full |= self.drawn
             cited = {used for name in full for used in self.named(name, sid)} - full
@@ -1930,7 +1935,7 @@ def machine_findings(materials, plan, parts, instances=()):
                 'mathematical name' + where)
         words = sorted({m[0] for m in LEAN_WORDS.finditer(plain)})
         if words:
-            bad(name, f'{name}: the paper does not mention Lean, and this part has the words ' + ', '.join(words) + where)
+            bad(name, f'{name}: the paper does not mention Lean, and this text has the words ' + ', '.join(words) + where)
     return found_problems
 
 
@@ -2285,8 +2290,8 @@ ELEMENTS_WHOLE = ('`plan.json` says which element each numbered statement states
                   'giving the specialisation, the proof keeps that form (method, section "Results from the '
                   'literature"), and the longer proof in the record is not written into the paper.')
 
-STUDY_FILE = '''- `study.md` is the planning session's account of how the papers it chose for this paper are written, part \
-by part, made so that sessions which do not see each other write from one reading of the same papers.'''
+STUDY_FILE = '''- `study.md` is the planning session's account of how the papers it chose for this paper are written, \
+component by component, made so that sessions which do not see each other write from one reading of the same papers.'''
 
 WRITE_PROMPT = CONTEXT + '''
 
@@ -2492,19 +2497,19 @@ Rewrite the parts so that at each of these places the manuscript does what the p
 the manner and the flow that the passages show, and as the papers in `exemplars/` write. ''' + LIKE_KEPT}
 
 # What a narrow repair is told in the place of the second half, the same for a section and for the whole. It is the
-# last repair that its findings receive: no reading of the whole manuscript follows it, only a reading of the passages
-# it changed, so it changes the passages that its findings name and nothing else.
+# last repair that its findings receive: no reading of the whole manuscript is made for what it leaves, only a reading
+# of the passages it changed, so it changes the passages that its findings name and nothing else.
 NARROW_READ_BY = {None: 'The session that reported the findings has read every passage of the manuscript as it stands.',
                   'coverage': 'Every passage of the manuscript as it stands has been read by a session that read the '
                               'manuscript from beginning to end, or is a change that a session read where it stands.'}
-NARROW_TEXT = '''After this repair no session reads the whole manuscript again. {read_by} After the repair another \
+NARROW_TEXT = '''No session reads the whole manuscript again to check this repair. {read_by} After the repair another \
 session reads the passages that the repair \
 changed, and those only. For each of them it has the text before and the text after. It reads the new text where it \
 stands in the manuscript and judges whether the change is sound: whether every step of an argument is still there, \
 whether every statement still says what it said, and whether the notation and the references still agree with the rest \
 of the manuscript. A change that it finds unsound is undone by the script, together with the other changes that were \
 made for the same finding, and the finding is then reported as open. A change that it finds sound stays in the paper, and \
-nobody reads that passage again. A finding for which you keep the text is reported as open as well, with your note.
+no other session judges whether it is sound. A finding for which you keep the text is reported as open as well, with your note.
 
 So this repair is narrow. For each finding change the passage that the finding names, and change it only as far as the \
 finding requires. What a finding requires can lie beside the passage it names, as when a term has to be defined before \
@@ -2536,7 +2541,7 @@ NARROW_TITLE = ''' The title of the paper stands in the plan, which a repair kee
 the text and say so.'''
 NARROW_SECTION_KINDS = {
     'reading': READ_SECTION.format(compared='') + '\n\n' + READ_DECIDE + READ_ELSEWHERE + NARROW_READ + '\n\n' + NARROW,
-    'comparison': COMPARED_SECTION + '\n\n' + NARROW,
+    'comparison': COMPARED_SECTION + '\n\n' + NARROW_COVERED,  # like 'coverage': its findings come from no reading of the whole manuscript
     'likeness': LIKE_SECTION + '\n\n' + NARROW_LIKE + LIKE_KEPT + '\n\n' + NARROW,
     'coverage': COVERED_FINDINGS + '\n\n' + COVERED_DECIDE + '\n\n' + NARROW_COVERED}
 NARROW_WHOLE_KINDS = {
@@ -2563,8 +2568,9 @@ to be read: what the reader has met before this section, and how the other secti
 {kind}
 
 Write the complete new text of {what} as {outputs}, with the file name it has in `parts/`; leave a part out when it \
-stays as it is.{response} As when the section was written, it refers to other sections only by `Section~\\ref{{sec:<id>}}` \
-and by their numbered statements, and the labels it creates begin with `eq:{id}-` or `subsec:{id}-`. The script then \
+stays as it is.{response} As when the section was written, it refers to other sections only by `Section~\\ref{{sec:<id>}}`, \
+by their numbered statements and, for a formula that the brief lists under "Displayed formulas that several sections \
+use", by the label the brief gives it, and the labels it creates begin with `eq:{id}-` or `subsec:{id}-`. The script then \
 assembles the manuscript again and repeats its checks. Use no source other than the files in this folder.
 '''
 SECTION_PAPERS_FILES = '\n' + STUDY_FILE + '''
@@ -2709,8 +2715,8 @@ reading found went to repair sessions, which then changed some passages. Nobody 
 session reads each changed passage where it now stands and says whether the change may stay.
 
 Your report decides that. The script undoes a change that you report as unsound, so that the passage reads again as it \
-did when it was read. A change that you report as sound becomes part of the paper, and no one reads that passage again \
-before the paper is handed over. So a change that is passed without having been read in its place lets an unread passage \
+did when it was read. A change that you report as sound becomes part of the paper, and no other session judges whether \
+it is sound. So a change that is passed without having been read in its place lets a passage that nobody has judged \
 into the paper, and a sound change that is faulted for its wording throws away a repair.
 
 The reader for whom the paper is written:
@@ -3393,7 +3399,7 @@ def chosen_numbers(text, count):
                        f'nothing for all of them; it was given "{text}". The instance comes before the options')
         first, last = int(match[1]), int(match[2] or match[1])
         if not 1 <= first <= last <= count:
-            raise Stop(f'--open-findings {text}: the run has {count} open findings, numbered from 1 to {count}')
+            raise Stop(f'--open-findings {text}: the run has {counted(count, "open finding")}, numbered from 1 to {count}')
         numbers.update(range(first, last + 1))
     return sorted(numbers)
 
@@ -3974,8 +3980,8 @@ class Paper(Sessions):
                    f'study.md); the log is {self.out / "log.json"}.')
         for line in not_done_lines(self.undone):
             depmap.say(line)
-        print(f"{len(draft['statements'])} statements and {len(draft['formulas'])} formulas were drafted; "
-              f"{len(draft['gaps'])} gaps and {len(draft['citations'])} results to cite are listed.")
+        print(f"{counted(len(draft['statements']), 'statement')} and {counted(len(draft['formulas']), 'formula')} were drafted; "
+              f"{counted(len(draft['gaps']), 'gap')} and {counted(len(draft['citations']), 'result')} to cite are listed.")
         return 0
 
     def written(self, section):
@@ -5404,7 +5410,7 @@ class Paper(Sessions):
         listed = self.listed()
         for item in self.open:
             say('')
-            say(f"{item['check']}: {len(item['problems'])} open after {item['after_repairs']} repairs. Acting on one: "
+            say(f"{item['check']}: {len(item['problems'])} open after {counted(item['after_repairs'], 'repair')}. Acting on one: "
                 f"{does.get(item['check'], 'nothing')}.")
             for number, check, _, problem in listed:
                 if check != item['check']:
@@ -5756,8 +5762,9 @@ class Paper(Sessions):
             say(f"The sections are {'sketched' if draft else 'written'} after the plan, and their briefs are made from it.")
         else:
             sections = self.plan['sections']
-            say(f"The plan is there and passes the check: {len(sections)} sections, {len(self.plan['statements'])} numbered "
-                f"statements, {len(self.plan['notation'])} entries of notation.")
+            say(f"The plan is there and passes the check: {counted(len(sections), 'section')}, "
+                f"{counted(len(self.plan['statements']), 'numbered statement')}, "
+                f"{counted(len(self.plan['notation']), 'entry', 'entries')} of notation.")
             if draft:
                 # A draft has no parts. Its sections are sketched side by side, and a sketch that was accepted is kept
                 # in <out>/sketch (sketch_section), so the sessions that are left are those of the other sections.
@@ -5917,12 +5924,12 @@ def produce(instance, out, tex=None, choice=None, parallel=PARALLEL, resume=Fals
         run.materials = read_json(out / 'materials.json')
         same_canon(out, run.materials, materials, 'the run cannot be continued')
         run.take_up()
-        said.append(f"The materials of the canon are those of materials.json: {len(run.materials['elements'])} elements.")
+        said.append(f"The materials of the canon are those of materials.json: {counted(len(run.materials['elements']), 'element')}.")
         said += chosen_said(run.materials)
         run.event('resume', plan=run.plan is not None, parts=list(run.parts), done=dict(run.done), parallel=run.parallel)
     else:
         run.materials = materials
-        said.append(f"The materials: {len(materials['elements'])} elements that the formal proof of the root rests on.")
+        said.append(f"The materials: {counted(len(materials['elements']), 'element')} that the formal proof of the root rests on.")
         said += chosen_said(materials)
         lost = sorted({e['source'] for e in materials['elements'] if e['source']} - set(materials['bibliography_keys']))
         if not dry:
@@ -6041,7 +6048,7 @@ def act_on_open(instance, out, tex=None, choice=None, parallel=PARALLEL, numbers
         # A character that encoding lacks is printed as an escape instead of ending the command (depmap.say).
         depmap.say('\n'.join(run.listing([
             'Dry run: no session is launched and nothing is written.',
-            f"The run in {out} came to its end ({ended['status']}) with {len(listed)} findings left open. --open-findings "
+            f"The run in {out} came to its end ({ended['status']}) with {counted(len(listed), 'finding')} left open. --open-findings "
             'acts on all of them; followed by numbers of this list, as in --open-findings 2,5-7, it acts on those, and '
             'the others stay open as they are.'])))
         return 0
@@ -6175,7 +6182,7 @@ def typeset_only(instance, out, tex=None, choice=None, parallel=PARALLEL, title_
     run.kept = list(latest.get('kept', []))
     run.closed = list(latest.get('closed', []))
     run.materials = read_json(out / 'materials.json')
-    run.take_plan(read_json(out / 'plan.json'), read_file(out / 'study.md') if (out / 'study.md').is_file() else '')
+    run.take_plan(read_json(out / 'plan.json'), None)  # no session of this pass receives the account of the papers
     run.sketched = run.recorded_draft()  # the briefs of a repair carry the drafted statements, as before
     if authors is not None:
         run.authors, run.codes = authors, codes

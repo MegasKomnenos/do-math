@@ -327,9 +327,10 @@ def main(argv=None):
     except (ValueError, OSError) as error:
         say('depmap: ' + str(error), sys.stderr)
         return 2
-    counts = data['counts']
-    say(f"{counts['units']} units, {counts['edges']} edges, {counts['groups']} groups; "
-        f"{len(data['folded'])} folded elements on edges; scope: {drawing().scope_words(data)}")
+    counts, draw = data['counts'], drawing()
+    say(f"{draw.number(counts['units'], 'unit')}, {draw.number(counts['edges'], 'edge')}, "
+        f"{draw.number(counts['groups'], 'group')}; {draw.number(len(data['folded']), 'folded element')} on edges; "
+        f"scope: {draw.scope_words(data)}")
     for path in result['files'].values():
         say(path)
     return 0

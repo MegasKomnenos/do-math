@@ -235,7 +235,7 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
         for title in available:
             lines += ['', '## ' + title, '', sections[title]]
         if approaches:
-            lines += ['', view(instance, model, name, 'approaches', loaded_index=loaded_index)]
+            lines += ['', approach_texts(canon, name, approaches)]
     else:
         # The parts are named as --part takes them, so that a name read off this line can be given to the option.
         parts = ', '.join([title.lower() for title in available] + (['approaches'] if approaches else [])) or 'none'
@@ -301,7 +301,7 @@ def question_view(instance, model, qid, history=False):
     if history:
         lines += ['## Earlier texts', '', '\n\n'.join(p.read_text(encoding='utf-8') for p in earlier) or 'None.', '']
     elif earlier:
-        lines += [f'{len(earlier)} earlier text{"s" if len(earlier) != 1 else ""} of this understanding '
+        lines += [canon_index.plural(len(earlier), 'earlier text') + ' of this understanding '
                   'can be read with --history.', '']
     return '\n'.join(lines)
 
@@ -315,7 +315,7 @@ def log(model, last):
     # Said before the first change printed, where the list would otherwise seem to begin: a reader that looks
     # for one change, or for everything published since some revision, has to know that changes came before.
     earlier = len(published) - len(changes)
-    lines = [f"{earlier} earlier change{'' if earlier == 1 else 's'} not printed; "
+    lines = [canon_index.plural(earlier, 'earlier change') + ' not printed; '
              f"--last {len(published)} prints every change.", ''] if earlier else []
     for change in changes:
         lines += [f"{change['id']} · revision {change['sequence']} · {change['role']} · {change['title']}",
@@ -368,7 +368,7 @@ def description_errors(candidate, change, index, role, organization, instance, s
     test, so a candidate that fails is refused before anything is compiled."""
     candidate = Path(candidate)
     described = canon_index.candidate_descriptions(candidate)
-    path = lambda kind, name: 'descriptions/' + canon_index.KINDS[kind] + '/' + '/'.join(name.split('.')) + '.md'
+    path = canon_index.description_path
     added = module_names(candidate / 'lean')
     created, modules = set(added), modules_after(candidate, index['modules'], organization.get('delete', []))
     if role == 'organizer':
@@ -406,8 +406,8 @@ def description_errors(candidate, change, index, role, organization, instance, s
             # Different purposes: one purpose written three times asks the reader one thing.
             purposes = len({result.get('purpose') for result in taken})
             if purposes < required:
-                errors.append(f'{label} has taken the blind descent test on {purposes} different '
-                              f'purpose{"" if purposes == 1 else "s"} with the text it has now and needs at least '
+                errors.append(f'{label} has taken the blind descent test on '
+                              f'{canon_index.plural(purposes, "different purpose")} with the text it has now and needs at least '
                               f'{required}; give it {"a purpose" if required == 1 else str(required) + " different purposes"} '
                               'in descriptions/purposes.json, each as {"target": "' + name + '", "purpose": "..."}, '
                               'and run the canon command descent-test')

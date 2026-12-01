@@ -75,7 +75,7 @@ python <broker> submit <instance> <file.lean> --session <session ID> --expect-mb
 python <broker> wait <instance> <job>
 ```
 
-`submit` returns at once and prints the job ID. `wait` waits until the job has ended, as `run` does, so it is given to the shell in the same way, and prints the finished result exactly as `run` would print it. With `--timeout <seconds>` it returns when that time passes first, with exit code 124 and a note that the job is still running; such a return is a turn in which you learn only that the job goes on. Nothing is lost between calls; `wait` can be run again until the result is there. If a `run` was started and its shell tool stopped waiting, the same recovery works, because the job ID is the first thing `run` prints on standard error.
+`submit` returns at once and prints the job ID. `wait` waits until the job has ended, as `run` does, so it is given to the shell in the same way, and prints the finished result exactly as `run` would print it. With `--timeout <seconds>`, which `run` and `build` take as well, it returns when that time passes first, with exit code 124 and a note that the job is still running; such a return is a turn in which you learn only that the job goes on. Nothing is lost between calls; `wait` can be run again until the result is there. If a `run` was started and its shell tool stopped waiting, the same recovery works, because the job ID is the first thing `run` prints on standard error.
 
 Submitting the same unchanged file again from the same session, while its earlier job is still queued or running in the same Lean environment and no cancellation of that job has been requested, does not start a second compile. The broker answers the new submission with the ID of the job already in progress, and waiting on either ID gives the same result. A file edited after its submission is a different source. Its new submission becomes a job of its own, and an earlier job that has not yet started fails with the reason that its source changed after submission.
 
@@ -85,7 +85,7 @@ Submitting the same unchanged file again from the same session, while its earlie
 |---|---|
 | `build <root> <file.lean>...` | Compiles the files together with every local module they import; the next section explains it. |
 | `result <job>` | Prints the job's or build's record as it currently stands. |
-| `status` | Prints whether the broker is alive, the configuration it is using, the Lean version, the jobs that are queued, running and recently finished, each with its estimate, its reservation and its measurements, and the builds in progress or ended within the last ten minutes. |
+| `status` | Prints whether the broker is alive, the configuration it is using, the Lean version, the jobs that are queued, running and recently finished, each with its estimate, a queued or running one with its reservation and a running or finished one with its measurements, and the builds in progress or ended within the last ten minutes. |
 | `cancel <job>` | Cancels one of your own jobs, or every compile of one of your own builds, that you no longer need. |
 | `version` | Prints the Lean version string, which the broker obtained by running the configured version command once. This is the string to give when a report names the Lean environment. |
 

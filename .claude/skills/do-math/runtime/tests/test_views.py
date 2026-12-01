@@ -68,12 +68,16 @@ class ViewTests(ScenarioCase):
         self.assertEqual(self.rewritten(before), ['board.md'])
         self.assertIn('not process liveness', self.view('board.md'))
         self.assertIn('- p1 · producer: s1 · attempt · producing · elements: (choosing)', self.view('board.md'))
-        # The frontier counts the sessions that hold each element, so it follows a change of what is held.
-        section = {'id': 's1-1', 'element': 'Small.colA', 'session': 's1', 'whole': True, 'statement': None, 'new': None}
+        # The frontier counts the pipelines that hold each element, so it follows a change of what is held. A row
+        # of the board is one pipeline and counts once, here with a section of its producer and one of its peer.
+        section = {'id': 's1-1', 'element': 'Small.colA', 'session': 's1', 'whole': False,
+                   'statement': 'The first of the two cases.', 'new': None}
+        further = {**section, 'id': 's2-1', 'session': 's2', 'statement': 'The second of the two cases.'}
+        held = {**row, 'stage': 'peer', 'elements': ['Small.colA'], 'sections': [section, further]}
         before = self.stamps()
-        knowledge.render(self.instance, model, [{**row, 'elements': ['Small.colA'], 'sections': [section]}])
+        knowledge.render(self.instance, model, [held])
         self.assertEqual(self.rewritten(before), ['frontier.md', 'board.md'])
-        self.assertIn('  - `Small.colA` — Col — correct, held back: The two cases can be merged into one. · held by 1 session\n',
+        self.assertIn('  - `Small.colA` — Col — correct, held back: The two cases can be merged into one. · held by 1 pipeline\n',
                       self.view('frontier.md'))
 
     def test_unreadable_existing_view_is_not_treated_as_missing(self):
@@ -153,9 +157,9 @@ class ViewTests(ScenarioCase):
         self.assertTrue(take(c, 'Small.monoB')['registered'])
         knowledge.render(self.instance, runner.model, board(self.instance))
         lines = self.view('frontier.md').splitlines()
-        self.assertIn('  - `Small.colA` — Col — correct, held back: The two cases can be merged into one. · held by 2 sessions', lines)
-        self.assertIn('    - `Small.colA` — Col — shown above · held by 2 sessions', lines)
-        self.assertIn('  - `Small.monoB` — Mono — no proof · 1 approach tried · held by 1 session', lines)
+        self.assertIn('  - `Small.colA` — Col — correct, held back: The two cases can be merged into one. · held by 2 pipelines', lines)
+        self.assertIn('    - `Small.colA` — Col — shown above · held by 2 pipelines', lines)
+        self.assertIn('  - `Small.monoB` — Mono — no proof · 1 approach tried · held by 1 pipeline', lines)
         self.assertIn('    - `Small.leafH` — The first odd number is one. — no proof', lines)
 
     def test_the_frontier_view_names_concerns_with_the_review_that_examines_them(self):
@@ -321,7 +325,7 @@ class CanonToolTests(ScenarioCase):
         lines = text.splitlines()
         self.assertEqual(lines[0], 'Root: Small.root · state: unresolved · revision 2')
         expected = FRONTIER.splitlines()
-        expected[8] += ' · held by 1 session'
+        expected[8] += ' · held by 1 pipeline'
         self.assertEqual(lines[2:12], expected)
         count = ('Elements of this view that are work that remains: 7. Each has one of the standings "no proof", '
                  '"proof not confirmed", "correct, held back", or a proof that names a statement refuted since.')

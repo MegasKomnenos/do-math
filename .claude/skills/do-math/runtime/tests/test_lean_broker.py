@@ -919,7 +919,7 @@ class BrokerTests(BrokerFixture):
         job_id = self.submit(self.session_file("s1", imports=("Missing.Module",)), expect_mb=40)
         self.until(lambda: self.finished(job_id))
         job = self.broker.state["jobs"][job_id]
-        calibration = next(j for j in self.broker.state["jobs"].values() if j["kind"] == "calibration")
+        calibration = self.calibrations()[0]
         self.assertEqual((calibration["status"], calibration["exit_code"]), ("finished", 1))
         self.assertIsNone(self.broker.calibration.baseline(job["closure"]))
         self.assertEqual(self.broker.calibration.entry(job["closure"])["failed"]["exit_code"], 1)
@@ -1490,8 +1490,7 @@ class BuildTests(BrokerFixture):
         self.assertEqual((basis["reads"], basis["closure"]),
                          ("public", lean_broker.closure_key(environment, imports, False, "public")))
         self.assertEqual((plain["reads"], plain["closure"]), ("full", lean_broker.closure_key(environment, imports)))
-        calibrations = {job["closure"]: Path(job["source"]).read_text(encoding="utf-8")
-                        for job in self.broker.state["jobs"].values() if job["kind"] == "calibration"}
+        calibrations = {job["closure"]: Path(job["source"]).read_text(encoding="utf-8") for job in self.calibrations()}
         self.assertEqual(calibrations, {basis["closure"]: "module\nimport Mathlib.Data.Nat.Basic\n",
                                         plain["closure"]: "import Mathlib.Data.Nat.Basic\n"})
         self.assertEqual({key: self.broker.calibration.entry(key)["reads"] for key in calibrations},
@@ -1531,9 +1530,7 @@ class BuildTests(BrokerFixture):
             olean = Path(module['olean'])
             original_files[name] = {p.name: p.read_bytes()
                                     for p in olean.parent.glob(olean.stem + '.*')}
-            self.assertEqual(set(original_files[name]),
-                             {name + suffix for suffix in
-                              ('.olean', '.olean.server', '.olean.private', '.ir')})
+            self.assertEqual(set(original_files[name]), {name + suffix for suffix in self.EMITTED})
 
         cached = self.build(root, [root / 'Target.lean'], session='sauthor')
         self.until(lambda: self.build_record(cached)['status'] in lean_broker.FINISHED)
@@ -1766,7 +1763,7 @@ class BuildTests(BrokerFixture):
         self.assertNotEqual(module["key"], key)
         olean = Path(module["olean"])
         olean.parent.mkdir(parents=True, exist_ok=True)
-        for suffix in (".olean", ".olean.private", ".olean.server", ".ir"):
+        for suffix in self.EMITTED:
             os.link(self.paths.cache / (key + suffix), olean.with_name(olean.stem + suffix))
         self.until(lambda: self.build_record(build_id)["status"] in lean_broker.FINISHED)
         module = self.build_record(build_id)["modules"]["Target"]

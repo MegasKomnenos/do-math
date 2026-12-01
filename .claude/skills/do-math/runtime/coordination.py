@@ -104,6 +104,13 @@ def question_entry(instance, sid, model):
     return {**held, 'id': canonical_question(model, held['id']), 'session': sid}
 
 
+def pipeline_sessions(pipeline):
+    """The sessions whose sections belong to a pipeline, each once: its producer, its earlier peers and its
+    present peer."""
+    return list(dict.fromkeys(sid for sid in (pipeline['producer'], *pipeline['previous_peers'], pipeline['peer'])
+                              if sid))
+
+
 def board(instance, state=None, model=None):
     """Producing work and its sections or question. A pipeline's occupancy ends with its review.
 
@@ -116,8 +123,7 @@ def board(instance, state=None, model=None):
     for pid, pipeline in state['pipelines'].items():
         if pipeline['stage'] == 'done':
             continue
-        owners = [pipeline['producer'], *pipeline['previous_peers'], pipeline['peer']]
-        sections = [s for sid in dict.fromkeys(x for x in owners if x) for s in section_entries(instance, sid, model)]
+        sections = [s for sid in pipeline_sessions(pipeline) for s in section_entries(instance, sid, model)]
         question = None
         if pipeline['role'] == 'explore':
             held = question_entry(instance, pipeline['producer'], model)
@@ -602,7 +608,7 @@ def updates(session):
     if inp.get('pipeline') and inp['role'] != 'review':
         held = state['pipelines'][inp['pipeline']]
         handed = state['jobs'][inp['pipeline'] + ':producer']['task'].get('continues', [])
-        before = [*(Path(folder).name for folder in handed), held['producer'], *held['previous_peers'], held['peer']]
+        before = [*(Path(folder).name for folder in handed), *pipeline_sessions(held)]
         inboxes += [(instance / 'sessions' / sid / 'inbox', sid)
                     for sid in dict.fromkeys(before) if sid and sid != inp['session']]
     # In the order of arrival. The name of a file is the random ID of a message or the ID of a publication, so

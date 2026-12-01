@@ -265,7 +265,7 @@ def via_text(data, edge, shown=VIA_SHOWN):
     if not names:
         return None
     if not shown:
-        return f"via {len(names)} step{'s' if len(names) > 1 else ''}"
+        return 'via ' + number(len(names), 'step')
     more = len(names) - shown
     return 'via ' + ', '.join(names[:shown]) + (f' and {more} more' if more > 0 else '')
 

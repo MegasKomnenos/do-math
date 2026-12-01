@@ -831,8 +831,9 @@ def describe(row):
 
 
 def frontier_lines(model, board=()):
-    """The frontier as text. `board` is the rows of the board (coordination.board). A line gives the number of rows
-    that hold its element as the number of sessions holding sections on it."""
+    """The frontier as text. `board` is the rows of the board, one for each pipeline that is not done
+    (coordination.board). A line gives the number of rows that hold its element, which is the number of
+    pipelines whose sessions hold sections on it."""
     holders = {}
     for row in board:
         for element in row['elements']:
@@ -841,7 +842,7 @@ def frontier_lines(model, board=()):
     for row in model['frontier']:
         label = {'statement': '', 'proof': 'other proof: ', 'repeat': ''}[row['kind']]
         held = holders.get(row['name'])
-        tail = f" · held by {held} session{'s' if held != 1 else ''}" if held else ''
+        tail = f" · held by {held} pipeline{'s' if held != 1 else ''}" if held else ''
         step = ' (step)' if row['weight'] == 'step' and row['kind'] != 'repeat' else ''
         lines.append(f"{'  ' * row['depth']}- {label}`{row['name']}`{step} — {row['short']} — {describe(row)}{tail}")
     return lines
@@ -1065,7 +1066,7 @@ SUMMARY_KEYS = frozenset(('weight', 'short', 'proves', 'refutes', 'source', 'des
 
 
 def record_summary(instance, index, earlier=None, written=()):
-    """What the records declare about their elements, gathered by machine at each publication.
+    """What the records declare about their elements, gathered by machine at each publication that applies a candidate.
 
     Replay reads this one file instead of every record. It holds nothing a record does not.
 

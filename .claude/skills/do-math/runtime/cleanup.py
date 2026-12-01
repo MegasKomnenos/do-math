@@ -26,7 +26,7 @@ third kind once that reader is gone, and nothing of the other two:
 - An entry of the module cache, runner/lean/cache/<key>.*. The broker reads an entry when a build needs a module
   with that key (lean_broker.Broker.advance_build, restore_module), and the Lean output kept with an entry is
   read for an ended build that took the module from the cache (canon.build_outcome, lean_broker.report_build).
-  The finalize command copies the folder into its own work folder when a run starts, for the builds it makes
+  The finalize pipeline copies the folder into its own work folder when a run starts, for the builds it makes
   there. An entry stays when a module of the canon as it stands has its key (canon_keys), so that the next build
   of the library compiles nothing that is unchanged, and when a build whose folder stays names its key. Every
   other entry goes. A build that later needs such a module compiles it and stores the entry again, and that

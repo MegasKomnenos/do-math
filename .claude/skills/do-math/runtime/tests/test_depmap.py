@@ -202,7 +202,9 @@ class Derivation(MapCase):
         write_json(Path(folder.name) / 'dependency_map.json', self.map(rows))
         with contextlib.redirect_stdout(io.StringIO()) as shown:
             self.assertEqual(depmap.main([str(Path(folder.name) / 'dependency_map.json'), '--out', folder.name]), 0)
-        self.assertIn('scope: the units reached from the root and from its refutation', shown.getvalue())
+        # The line gives each count with its noun in the number of the count: this map has one group.
+        self.assertIn('3 units, 2 edges, 1 group; 0 folded elements on edges; '
+                      'scope: the units reached from the root and from its refutation', shown.getvalue())
 
     def test_a_contested_root_is_shown_with_what_its_proof_and_its_refutation_rest_on(self):
         # The root and a statement that Lean confirmed as its negation both carry settled proofs, so neither stands.
@@ -802,7 +804,7 @@ class Drawing(MapCase):
         with contextlib.redirect_stdout(io.StringIO()) as shown:
             self.assertEqual(depmap.main([str(instance), '--out', str(first)]), 0)
             self.assertEqual(depmap.main([str(first / 'dependency_map.json'), '--out', str(second)]), 0)
-        self.assertIn('9 units, 15 edges, 3 groups', shown.getvalue())
+        self.assertIn('9 units, 15 edges, 3 groups; 1 folded element on edges; scope: ', shown.getvalue())
         self.assertEqual(held(), before)  # the command reads the instance and writes nothing into it
         for name in ('dependency_map.json', 'dependency_map.svg', 'dependency_map.html'):
             self.assertEqual((first / name).read_bytes(), (second / name).read_bytes(), name)

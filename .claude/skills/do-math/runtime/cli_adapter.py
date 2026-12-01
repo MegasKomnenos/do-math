@@ -186,6 +186,21 @@ def claude_answer(event: dict) -> bool:
             and isinstance(message.get("model"), str) and message["model"] != "<synthetic>")
 
 
+def stream_event(line: str) -> dict | None:
+    """The JSON object that one line of a file written by a CLI holds, or None where it holds none.
+
+    A CLI writes one JSON object on each line of its stream and of its transcript, and whatever it
+    prints on each line of its error log. A line that is no JSON, that holds JSON other than an
+    object, or whose JSON is nested more deeply than the decoder follows is passed over. The
+    usage-limit detection below, retention.events and retention.conversation read this rule here,
+    so every reader of such a file passes over the same lines."""
+    try:
+        event = json.loads(line)
+    except (ValueError, RecursionError):
+        return None
+    return event if isinstance(event, dict) else None
+
+
 def detect_usage_limit(
     provider: Provider,
     stdout_path: PathLike,
@@ -220,11 +235,8 @@ def detect_usage_limit(
     for path in (stdout_path, stderr_path):
         with open(path, encoding="utf-8", errors="replace") as stream:
             for line in stream:
-                try:
-                    event = json.loads(line)
-                except (ValueError, RecursionError):
-                    continue
-                if not isinstance(event, dict):
+                event = stream_event(line)
+                if event is None:
                     continue
                 reset = None
                 if provider == "codex":
