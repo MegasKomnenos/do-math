@@ -1220,14 +1220,19 @@ class ArchiveTests(FinalizeCase):
                                     b'---\ntitle: Cases on n\n---\n## Idea\n\nSplit.\n'})
         self.assertEqual([(row['kind'], row['title'], row['elements'], row['record']) for row in open_],
                          [('approach', 'Cases on n', ['Small.sq_step'], 'canon/approaches/Small/sq_step/by-cases.md')])
-        # A change says which questions it resolves, and review judges each resolution. One that review did not
-        # accept resolved nothing, so the line of the change does not name its question. A finding of the same
-        # review can reopen a question that was resolved before, and the line names that question.
+        # A change proposes questions and says which questions it resolves, and review judges each proposal and each
+        # resolution. A question that review did not admit was not placed, and a resolution that review did not
+        # accept resolved nothing, so the line of the change names neither. A finding of the same review can reopen
+        # a question that was resolved before, and the line names that question.
         judged = package.ledger({name: json.dumps(value).encode('utf-8') for name, value in {
             'knowledge/events/1.json': {'sequence': 1, 'kind': 'change', 'folder': 'changes/c1', 'at': 129600},
-            'knowledge/changes/c1/change.json': {'resolutions': [{'id': 'r1', 'question': 'q1'},
+            'knowledge/changes/c1/change.json': {'questions': [{'id': 'q4', 'statement': 'Is the bound attained?'},
+                                                               {'id': 'q5', 'statement': 'Does it hold for sets?'}],
+                                                 'resolutions': [{'id': 'r1', 'question': 'q1'},
                                                                  {'id': 'r2', 'question': 'q2'}]},
-            'knowledge/changes/c1/assessment.json': {'resolutions': [{'proposal': 'r1', 'resolved': True},
+            'knowledge/changes/c1/assessment.json': {'questions': [{'proposal': 'q4', 'verdict': 'admitted'},
+                                                                   {'proposal': 'q5', 'verdict': 'revise'}],
+                                                     'resolutions': [{'proposal': 'r1', 'resolved': True},
                                                                      {'proposal': 'r2', 'resolved': False}],
                                                      'findings': [{'concerns': [], 'status': 'confirmed',
                                                                    'reason': 'Its answer leaves a case out.',
@@ -1253,7 +1258,7 @@ class ArchiveTests(FinalizeCase):
             'knowledge/descriptions/d1/organization.json': {'batch': [], 'merge_questions': []},
             'knowledge/descriptions/d1/applied.json': {'added': [], 'replaced': [], 'records': [], 'retired': []},
         }.items()})
-        self.assertEqual(judged[0]['questions'], ['resolves q1', 'reopens q0'])
+        self.assertEqual(judged[0]['questions'], ['proposed q4: Is the bound attained?', 'resolves q1', 'reopens q0'])
         # The line of a publication carries the day of its event in UTC, and its heading in the timeline has that
         # day between the number and the kind. An event that gives no time has no day.
         self.assertEqual((judged[0]['date'], judged[1]['date']), ('1970-01-02', ''))

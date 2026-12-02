@@ -43,11 +43,11 @@ When the machine hosts several instances, configure each instance's share of mem
 
 The default allowed axioms are `propext`, `Classical.choice` and `Quot.sound`. `sorryAx` is never allowed. If a needed environment is unavailable, explain the concrete limitation and prepare the necessary supported environment; do not silently lower the assurance required for completion.
 
-[Operations](reference/operations.md) describes, under "External tools", what a worker session inherits and which external tools it has, with the check that the literature server scholarly-mcp answers, which you make before launch, and gives, under "Context, continuation and acceptance settings", the context window and launch settings that every worker requests.
+[Operations](reference/operations.md) describes, under "External tools", what a worker session inherits and which external tools it has. Before launch, check that the literature server scholarly-mcp answers, as that section describes. Under "Context, continuation and acceptance settings" Operations gives the context window and launch settings that every worker requests.
 
 ## Create, confirm, start and hand the run over
 
-[Operations](reference/operations.md) gives, under "Create and start", the commands that create the instance on a path that does not exist, submit any initial conditions, start the runner and confirm that it is alive, what a run does on the machine and draws from the user's accounts, which you tell the user before `start` because the permission for it is the user's to give, and what to tell the user before you end the operator conversation.
+[Operations](reference/operations.md) gives, under "Create and start", the commands that create the instance on a path that does not exist, submit any initial conditions, start the runner and confirm that it is alive. It says there what a run does on the machine and draws from the user's accounts; tell the user this before `start`, because the permission for it is the user's to give. It also says what to tell the user before you end the operator conversation.
 
 [Operations](reference/operations.md) describes, under "Attempts that find no work", the attempts and explorers that end without peer or review because they found no work to take on, under "Session hosts and continuation turns" the resumptions of a session by its host, and under "Context, continuation and acceptance settings" the setting `max_end_resumptions`.
 

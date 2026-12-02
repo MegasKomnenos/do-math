@@ -2403,7 +2403,7 @@ found an error, or met text that does not belong in a paper. Under "understandin
 paper to prove and how, so that you see how the paper was read{compared}.'''
 READ_DECIDE = '''Decide for each finding whether the manuscript has to change. A reader can misread, and a finding can ask \
 for something the method excludes; in that case keep the text and say why.'''
-READ_ELSEWHERE = ''' So do you when the cause of a finding lies in another \
+READ_ELSEWHERE = ''' Keep the text as well when the cause of a finding lies in another \
 section, which this session does not change: say in the note which section, and what would have to change there.'''
 READ_WHOLE = '''A session that had the manuscript and nothing else read it as the reader the method describes. \
 `findings.json` holds its report: "understanding" is what that reader took the paper to prove and how; "findings" are the \
@@ -2734,8 +2734,9 @@ other than the files in this folder.
 '''
 
 CHANGES_PROMPT = '''This folder holds the manuscript of a mathematical paper, `paper.tex`, its LaTeX source, with its \
-bibliography `references.bib`, and a file `changes.json`. The manuscript was read from beginning to end, and what that \
-reading found went to repair sessions, which then changed some passages. Nobody has read the manuscript since. \
+bibliography `references.bib`, and a file `changes.json`. The manuscript was read from beginning to end. Repair \
+sessions then changed some passages, to answer findings about the manuscript or to correct its LaTeX. Nobody has \
+read the manuscript since. \
 `changes.json` lists every passage that differs from the text that was read, each with its text before and after. This \
 session reads each changed passage where it now stands and says whether the change may stay.
 
@@ -4468,7 +4469,7 @@ class Paper(Sessions):
             prompt = LIKENESS_PROMPT.format(section=section,
                                             papers=', '.join(f'`exemplars/{key}.tex`' for key in keys))
             report = self.session('likeness', prompt, files, read, self.assessor,
-                                  check={None: 'the last reading of the manuscript beside published papers'})
+                                  check={None: 'the last reading of the manuscript beside real papers'})
             if report is None:
                 continue  # not made (session): it counts as one of the readings and confirms nothing
             departures = report['departures']
@@ -5146,7 +5147,7 @@ class Paper(Sessions):
                   'no element covers, or that say of a cited work what the words copied from it do not show, were taken '
                   f"out, and {count('restated')} statements were restated as their elements "
                   'say them; the last `end` event of log.json lists them under "closed".'
-                  + (f' The comparison that followed did not find {differing} statements to say what their elements '
+                  + (f' The comparison that followed found {differing} statements that do not say what their elements '
                      'say; the same list has each with its verdict.' if differing else '')
                   + (f" In the sections that a repair of the LaTeX changed during that pass, {count('uncovered')} "
                      'passages of the running text were then found that no element covers, or that say of a cited '

@@ -56,7 +56,7 @@ A line of the first sort is a publication: something that entered the research's
 | `operator` | The person or agent who runs the research. |
 | `review` | A reviewing session that examined published proofs once more. |
 
-Every change was prepared for publication by a second session, which the records call the peer, and was judged by a reviewing session before it was published. `review` holds the reason that the reviewing session gave for its judgment, and `contribution` holds what, in its judgment, the change contributed to the research. In a publication of the kind `review`, `review` holds what that review found.
+Every change was prepared for publication by a second session, which the records call the peer, and was judged by a reviewing session before it was published. `review` holds the reason that the reviewing session gave for its judgment, and `contribution` holds what, in its judgment, the change contributed to the research. `questions` goes by that judgment as well: it lists a question that the change proposed only if the reviewing session admitted it, and a question that the change set out to resolve only if the reviewing session accepted the resolution. In a publication of the kind `review`, `review` holds what that review found.
 
 The lines of the second sort follow the publications and have no date. A line of the kind `approach` is what the research kept about one way that was tried on one statement: `elements` names the statement, `title` is the title the research gave the approach, and `description` is the research's text about it. A line of the kind `question` is what the research understood of one question: `questions` names the question, and `description` is the research's text on it.
 

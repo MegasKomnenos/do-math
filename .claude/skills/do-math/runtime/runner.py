@@ -444,19 +444,25 @@ class Runner:
         are passed over for its next session while another model of the list can be launched: the first
         available model among the rest of the list is taken. Where none of the rest can be launched,
         because each of them is blocked or because a safeguard has stopped a session of the job on every
-        model of the list, the first available model among those passed over is taken, and the job waits
+        model of the list, an available model among those passed over is taken, and the job waits
         only while every model of the list is blocked: a job that waited for the rest of the list alone
         could hold the sections or the question of its task until a provider's reset. The price is that the
-        task can be stopped on that model again. A job keeps its key through the sessions that hand its task on and
-        through its retries (hand_over, retry), so its sessions are the ones whose `job` names it."""
+        task can be stopped on that model again. Among the models passed over, the one taken is the one on
+        which the job was last stopped longest ago, so the job is not launched again on the model that has
+        just stopped it while another model of the list can be launched. The sessions of a job are launched
+        one after another, so the order of their `started_at` is the order of the stops. A job keeps its key
+        through the sessions that hand its task on and through its retries (hand_over, retry), so its
+        sessions are the ones whose `job` names it."""
         now = time.time()
         listed = self.settings['roles'].get(role, self.settings['models'])
-        stopped = {s['model'] for s in self.state['sessions'].values()
-                   if s.get('job') == job['id'] and (s.get('refusal') or {}).get('reason') == 'model_refusal'
-                   } if job else set()
-        # The models the job does not pass over come first. Within each of the two groups the order is that of
-        # the list: sorted keeps the order of items whose keys are equal.
-        for item in sorted(listed, key=lambda item: item['model'] in stopped):
+        last = {}
+        for s in (self.state['sessions'].values() if job else ()):
+            if s.get('job') == job['id'] and (s.get('refusal') or {}).get('reason') == 'model_refusal':
+                last[s['model']] = max(last.get(s['model'], 0), s['started_at'])
+        # The models the job does not pass over come first, in the order of the list: sorted keeps the order of
+        # items whose keys are equal. The models it passes over follow, the one on which it was last stopped
+        # longest ago first.
+        for item in sorted(listed, key=lambda item: (item['model'] in last, last.get(item['model'], 0))):
             if not model_blocked(self.state['blocks'], provider_for_model(item['model']), item['model'], now):
                 return item
         return None
@@ -645,7 +651,9 @@ class Runner:
         is offered a free slot before every other waiting job (dispatch_pending).
 
         The task of a producing session that was cut off after it left work, without a decision of its own and
-        without the operator's cancellation, goes on in the same way (finish). `reason` says what cut it off,
+        without the operator's cancellation, goes on in the same way (finish), unless the session had finished
+        before it was cut off, on which its work goes to a peer (finished_before_reconsideration). `reason`
+        says what cut it off,
         and that is a failure: the job is retried as after any other (retry), its count of retries rises, and
         `availability` is that of retry, which finish gives where a refusal that sets a block cut
         the session off. After such a refusal the job is free again within a second, and the block that the
@@ -2781,8 +2789,12 @@ def main(argv=None):
                 if not (args.element or args.concern):
                     raise ValueError('name the evidence to review with --element or --concern')
                 model = replay(instance)
-                if any(e not in model['elements'] for e in args.element) or any(c not in model['concerns'] for c in args.concern):
-                    raise ValueError('unknown review target')
+                unknown = ([e for e in args.element if e not in model['elements']]
+                           + [c for c in args.concern if c not in model['concerns']])
+                if unknown:
+                    raise ValueError('unknown review target: ' + ', '.join(unknown) + '; --element takes the name of a '
+                                     'declaration as the canon shows it, and --concern the ID of a concern as the '
+                                     'frontier lists it')
                 request.update(elements=args.element, concerns=args.concern, reason=args.reason)
             path = instance / 'control/requests' / (uid('request') + '.json')
             write_json(path, request)

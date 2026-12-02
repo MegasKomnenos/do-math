@@ -1599,10 +1599,10 @@ def ledger(members):
     later: the research moves those to `canon/history/<statement>/<number>-approaches/`.
     First the published events by their sequence numbers, each with the change's own title and
     description, the elements it added or replaced, review's reason and its judgment of what the
-    change contributed, the questions it proposed, the questions that review accepted as resolved by
-    it and the questions that a finding of that review reopened, and under `by` the kind of session
-    whose work it carries. Then what was tried on each statement and what was understood of each
-    question, numbered after the events."""
+    change contributed, the questions it proposed that review admitted, the questions that review
+    accepted as resolved by it and the questions that a finding of that review reopened, and under
+    `by` the kind of session whose work it carries. Then what was tried on each statement and what
+    was understood of each question, numbered after the events."""
     load = lambda name: json.loads(members[name].decode('utf-8-sig')) if name in members else {}
     events = sorted((json.loads(data.decode('utf-8-sig')) for name, data in members.items()
                      if re.fullmatch(r'knowledge/events/[^/]+\.json', name)), key=lambda event: event['sequence'])
@@ -1616,14 +1616,17 @@ def ledger(members):
                'questions': [], 'record': folder}
         if event['kind'] == 'change':
             change, applied, assessment = (load(f'{folder}/{name}.json') for name in ('change', 'applied', 'assessment'))
-            # A change is published with review's judgments, and a resolution that review did not accept resolved nothing.
+            # A change is published with review's judgments. A question that review did not admit was not placed
+            # (knowledge.change_event), and a resolution that review did not accept resolved nothing.
             # The same review can report findings on what was published before, and such a finding can reopen a
             # question (knowledge.apply_findings), as a finding of a comprehensive review does below.
+            admitted = {q.get('proposal') for q in assessment.get('questions', []) if q.get('verdict') == 'admitted'}
             resolved = {r.get('proposal') for r in assessment.get('resolutions', []) if r.get('resolved')}
             row.update(title=change.get('title', ''), description=change.get('description', ''),
                        elements=applied.get('added', []) + applied.get('replaced', []),
                        review=assessment.get('reason', ''), contribution=assessment.get('contribution', ''),
-                       questions=[f"proposed {q['id']}: {q.get('statement', '')}" for q in change.get('questions', [])]
+                       questions=[f"proposed {q['id']}: {q.get('statement', '')}" for q in change.get('questions', [])
+                                  if q['id'] in admitted]
                        + [f"resolves {r.get('question', '')}" for r in change.get('resolutions', [])
                           if r.get('id') in resolved]
                        + [f'reopens {q}' for f in assessment.get('findings', []) for q in f.get('reopens', [])],

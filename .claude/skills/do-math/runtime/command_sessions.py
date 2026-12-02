@@ -18,9 +18,9 @@ from settings import load_settings
 SESSION_ATTEMPTS = 2   # sessions for one task before the command gives up on output it can read, unless the caller says otherwise
 PARALLEL = 4           # sessions side by side, unless the caller says otherwise; a session mostly waits on the network
 LIMIT_WAITS = 12       # times one session is started again after its provider refused it (Sessions.launch)
-NO_OUTPUT = ('Nothing is to be repaired by hand: the reasons are what the sessions left, and a new session may do '
-             'better. Start the same command again. If it stops in the same way, the reasons say what the task asks '
-             'and the sessions could not do.')
+NO_OUTPUT = ('Nothing is to be repaired by hand: the reasons named above say what was wrong with the output that the '
+             'sessions left, and a new session may do better. Start the same command again. If it stops in the same '
+             'way, the reasons say what the task asks and the sessions could not do.')
 # What a person does when the CLI of every session of a task ended with an error before the session wrote anything.
 DIED = ('Nothing that a session wrote is in question: the CLI of each session ended with an error before the session '
         'wrote anything, as when the network or the provider fails. The `session` events of log.json name the folders '

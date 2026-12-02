@@ -745,7 +745,8 @@ class Run:
                 raise Unusable(['"claims" in reading.json is an array'])
             for number, claim in enumerate(claims, 1):
                 if not isinstance(claim, dict) or claim.get('option') not in ids or not is_text(claim.get('claim')):
-                    problems.append(f'claim {number} names an option of the decision and gives the claim')
+                    problems.append(f'claim {number} does not name an option of the decision under "option", or gives '
+                                    'no claim under "claim"')
                 elif type(claim.get('holds')) is not bool:
                     problems.append(f'claim {number} has no verdict: "holds" is true or false')
                 elif not claim['holds'] and (not is_text(claim.get('correction'))
@@ -1360,8 +1361,9 @@ class Run:
                     texts[item['declaration']] = parsed(output, item, problems)
                 findings = Sessions.load(output / 'findings.json', list)
                 names = set(index['entries'])
-                problems += [f'finding {n} names a declaration of the library, a kind of ' + ', '.join(FINDING_KINDS)
-                             + ' and a detail' for n, f in enumerate(findings, 1)
+                problems += [f'finding {n} does not have its form: "declaration" names a public declaration of the '
+                             'library, "kind" is one of ' + ', '.join(FINDING_KINDS) + ', and "detail" is a text that '
+                             'is not empty' for n, f in enumerate(findings, 1)
                              if not (isinstance(f, dict) and f.get('declaration') in names
                                      and f.get('kind') in FINDING_KINDS and is_text(f.get('detail')))]
                 if problems:

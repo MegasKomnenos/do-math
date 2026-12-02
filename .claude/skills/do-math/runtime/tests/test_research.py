@@ -2101,8 +2101,11 @@ class RunnerTests(ScenarioCase):
         stopped = {'key': 'model:claude/opus', 'until': 0, 'reason': 'model_refusal', 'source': 'backoff'}
 
         def ended(sid, job_key, model, refusal):
+            # Each session is launched a second after the one before it, so the order of the calls is the order
+            # in which the sessions ran.
             runner.state['sessions'][sid] = session_record(sid, 'review', job_key, status='failed', model=model,
-                                                           provider=model.split('/', 1)[0], refusal=refusal)
+                                                           provider=model.split('/', 1)[0], refusal=refusal,
+                                                           started_at=1000 + len(runner.state['sessions']))
 
         ended('sstopped', key, 'claude/opus', stopped)
         self.assertEqual(runner.selection('review', job)['model'], 'codex/gpt-6.1-sol')
@@ -2119,9 +2122,14 @@ class RunnerTests(ScenarioCase):
         ended('scapacity', key, 'codex/gpt-6.1-sol', {**stopped, 'reason': 'model_capacity'})
         ended('sother', runner.enqueue('organizer', {'batch': []}), 'codex/gpt-6.1-sol', stopped)
         self.assertEqual(runner.selection('review', job)['model'], 'codex/gpt-6.1-sol')
-        # Once a safeguard has stopped a session of the job on every model of the list, none is passed over.
+        # Once a safeguard has stopped a session of the job on every model of the list, the job takes the model
+        # on which it was last stopped longest ago: the first of the list here, stopped before the second.
         ended('sstoppedagain', key, 'codex/gpt-6.1-sol', stopped)
         self.assertEqual(runner.selection('review', job)['model'], 'claude/opus')
+        # A further stop on that model sends the next session to the other one, and not back to the model that
+        # has just stopped the job.
+        ended('sstoppedthird', key, 'claude/opus', stopped)
+        self.assertEqual(runner.selection('review', job)['model'], 'codex/gpt-6.1-sol')
 
     def check_cut_off_continuation(self, basis):
         # Neither a refusal nor the operator ended the attempt, which had left work; its end has the basis given.
@@ -3455,8 +3463,13 @@ class RunnerTests(ScenarioCase):
     def test_operator_review_and_organize_requests_become_assignments(self):
         self.event('v1', 'review', comprehensive(concerns=[concern('gap', 'Small.root')]))
         with patch('builtins.print') as shown:
-            for arguments, reason in ((['--element', 'Small.missing'], 'unknown review target'),
-                                      (['--concern', 'v1/absent'], 'unknown review target'),
+            form = ('; --element takes the name of a declaration as the canon shows it, and --concern the ID of a '
+                    'concern as the frontier lists it')
+            for arguments, reason in ((['--element', 'Small.missing'], 'unknown review target: Small.missing' + form),
+                                      (['--concern', 'v1/absent'], 'unknown review target: v1/absent' + form),
+                                      # The refusal names the unknown targets alone.
+                                      (['--element', 'Small.root', '--element', 'Small.missing', '--concern', 'v1/gap'],
+                                       'unknown review target: Small.missing' + form),
                                       (['--reason', 'Look again.'], 'name the evidence to review with --element or --concern')):
                 with self.subTest(arguments=arguments):
                     self.assertEqual(main(['review', str(self.instance), *arguments]), 1)

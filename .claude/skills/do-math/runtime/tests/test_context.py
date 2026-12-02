@@ -239,10 +239,17 @@ class ContextTests(InstanceCase):
                 self.assertIn(frontier, section[VIEWS[0]])
                 self.assertIn('No exploration has written it yet.', section[VIEWS[1]])
                 # The folder level of the index of the canon, as knowledge/folders.md holds it, with the sentences
-                # that say what it is and where the guides say how the rest of the index is reached from it.
+                # that say what it is and where the guides say how the rest of the index is reached from it. Those
+                # sentences name two sections of the common guide, and the session's copy of that guide has a
+                # section under each of the two titles.
                 self.assertIn((knowledge / 'folders.md').read_text(encoding='utf-8'), section[VIEWS[2]])
                 self.assertIn('Nothing below this level is in your context.', section[VIEWS[2]])
+                self.assertIn('"Building on what already exists" in context/reference/common.md says',
+                              section[VIEWS[2]])
                 self.assertIn('"Reading the canon" there says what this level holds', section[VIEWS[2]])
+                common = (folder / 'context/reference/common.md').read_text(encoding='utf-8')
+                self.assertIn('\n### Building on what already exists\n', common)
+                self.assertIn('\n## Reading the canon\n', common)
                 self.assertIn(board, section[VIEWS[3]])
                 self.assertIn('## 001.txt\n\nUse convention K in new work.', section[VIEWS[4]])
                 # The index below the folder level, one line for each element, is a derived view a session asks

@@ -243,7 +243,7 @@ For each request, find the approaches that the researcher should look at before 
 Judge by the mathematics and not by shared words. Say of every approach you name which of two kinds it is:
 
 - "direct": it tried what the request describes or asks for, whether on the same statement or on another: the same idea, the same method or the same construction, in these words or in others, or an attempt to establish, or to refute, the statement the request asks about.
-- "related": it bears on the request in another way: a neighbouring idea, an obstacle at which it stopped that the request is likely to meet, or something it established that the request would use.
+- "related": it bears on the request in another way: a neighbouring idea, a place where it stopped that the request is likely to reach as well, or something it established that the request would use.
 
 Something that only belongs to the same broad topic does not match. When you are unsure whether an approach matches, include it as related: the researcher loses little by reading one approach too many and loses hours by repeating one that is recorded. Read the whole text to its end before you answer.
 
@@ -315,10 +315,11 @@ NOT_TESTED_OPERATOR = ('The command `describe` reads no receipt and records ever
                        'so a description of such a level that is published now is recorded as tested without a test. '
                        'Have the level tested, by this command given again, before you publish its descriptions.')
 # The lines above the two groups of hits among the approaches tried (render).
-TRIED = (('direct', 'Direct: these tried what the request describes or asks for, the same idea, method or construction '
-                    'or the same statement, on this statement or on another.'),
-         ('related', 'Related: neighbouring ideas, obstacles at which an approach stopped that the request is likely '
-                     'to meet, and what an approach established that the request would use.'))
+TRIED = (('direct', 'Direct: these tried what the request describes or asks for: the same idea, method or '
+                    'construction, on the statement the request asks about or on another, or a proof or a '
+                    'refutation of that statement.'),
+         ('related', 'Related: neighbouring ideas, places where an approach stopped that the request is likely to '
+                     'reach as well, and what an approach established that the request would use.'))
 # What an answer with a hit among the approaches says once, at its head (render). A hit names the entry of an
 # approach and gives the sentence of its reader, and the answer holds no text of the entry: the command prints
 # the entry (canon_tool.view with `approach`). The text is left to the command for two reasons. What bears on a
