@@ -1926,9 +1926,10 @@ def ensure_broker(paths):
         missing = f"No Lean broker became ready; read {paths.log}"
     except PermissionError:
         missing = (f"No Lean broker is alive, and none appeared within {READY_SECONDS:g} seconds. This process "
-                   "cannot start one outside its job, as inside a session; the runner starts the instance's "
-                   "broker while it runs. Submit again later; a job already submitted keeps its place, so "
-                   "wait on it again instead of submitting it anew.")
+                   "runs inside a job that nothing can leave, as every process of a session does, so it cannot "
+                   "start the shared broker; the runner starts the instance's broker while it runs. Submit "
+                   "again later; a job already submitted keeps its place, so wait on it again instead of "
+                   "submitting it anew.")
     deadline = time.monotonic() + READY_SECONDS
     while time.monotonic() < deadline:
         info = broker_alive(paths)

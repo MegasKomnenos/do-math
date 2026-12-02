@@ -1189,7 +1189,8 @@ Read:
         self.assertEqual(json.loads(text)['error'], (
             'the search ended with an error: CanonError: the canon is being published to: a publication is being put '
             'in place and no runner of the instance is at work to end it. A search reads the canon as its latest '
-            'publication leaves it. Run the same command again'))
+            'publication leaves it, so it can read the canon once a runner of the instance is at work again. '
+            'Run the same command again'))
         folder, = (path for path in self.folders() if not (path / 'parts.json').exists())
         # The search that does not read the history was answered at that moment, as it was before.
         self.assertEqual(plain_code, 0, plain_text)
@@ -1205,9 +1206,9 @@ Read:
         self.assertEqual(code, 0, text)
         self.assertTrue((folder / 'parts.json').is_file())
         self.assertTrue(text.startswith('Search of the canon · revision 3 · '), text)
-        self.assertIn(f'Hits in replaced texts of the history (1): 1 direct, 0 related\n\n{search.GROUPS[0][1]}\n\n'
+        self.assertIn(f'Hits in the history of the canon (1): 1 direct, 0 related\n\n{search.GROUPS[0][1]}\n\n'
                       '- Small.sumTwo · ', text)
-        self.assertIn('  the replaced texts: view Small.sumTwo --part history\n'
+        self.assertIn('  its history: view Small.sumTwo --part history\n'
                       '  why: A pairing of the odd numbers was tried on it.\n', text)
         read = next(call['system'] for call in self.calls() if '<history element="Small.sumTwo"' in call['system'])
         self.assertIn('<history element="Small.sumTwo" file="000003-approaches/pairing.md">\n', read)
@@ -1247,7 +1248,8 @@ Read:
         self.assertEqual(json.loads(text)['error'], (
             'the search ended with an error: CanonError: the canon is being published to: a publication is being put '
             'in place and no runner of the instance is at work to end it. A search reads the canon as its latest '
-            'publication leaves it. Run the same command again'))
+            'publication leaves it, so it can read the canon once a runner of the instance is at work again. '
+            'Run the same command again'))
         # The same command after the publication has ended reads the entry that came back.
         self.assertTrue((self.instance / 'canon' / 'approaches' / 'Small' / 'sumTwo' / 'pairing.md').is_file())
         code, text = self.command(*arguments)
@@ -1283,7 +1285,8 @@ Read:
         self.assertEqual((code, json.loads(text)['error']), (1, (
             'the search ended with an error: CanonError: the canon is being published to: a publication is being put '
             'in place and no runner of the instance is at work to end it. A search reads the canon as its latest '
-            'publication leaves it. Run the same command again')))
+            'publication leaves it, so it can read the canon once a runner of the instance is at work again. '
+            'Run the same command again')))
         self.assertEqual(self.calls(), [])
         folder, = (path for path in self.folders())
         self.assertFalse((folder / 'parts.json').exists())
@@ -1490,12 +1493,12 @@ Read:
             {'name': 'Small.sumZero', 'match': 'direct', 'why': 'An element of the canon, but none of its texts was given.'}])}])
         code, text = self.command(self.searcher(), '--file', self.request(), '--history')
         self.assertEqual(code, 0, text)
-        self.assertIn(f'Hits in replaced texts of the history (1): 1 direct, 0 related\n\n{search.GROUPS[0][1]}\n\n'
+        self.assertIn(f'Hits in the history of the canon (1): 1 direct, 0 related\n\n{search.GROUPS[0][1]}\n\n'
                       '- Small.sumTwo · ', text)
         self.assertNotIn(search.GROUPS[1][1], text)
-        self.assertIn('  the replaced texts: view Small.sumTwo --part history\n'
+        self.assertIn('  its history: view Small.sumTwo --part history\n'
                       '  why: Its earlier record worded the value differently.\n', text)
-        self.assertIn('- the replaced texts of 1 element\nNot read:\n\nA search can miss', text)
+        self.assertIn('- the history of 1 element\nNot read: nothing\n\nA search can miss', text)
         self.assertNotIn('--history adds it', text)
 
     def test_an_element_whose_replaced_texts_stand_in_two_parts_is_counted_once_and_not_when_one_part_was_not_read(self):
@@ -1514,7 +1517,7 @@ Read:
         self.assertEqual([part['elements'] for part in read_json(folder / 'parts.json')['parts'] if part['kind'] == 'history'],
                          [['Small.sumTwo'], ['Small.sumTwo']])
         # Both parts were read: the element is counted once, in the answer and in the ledger.
-        self.assertIn('- the unpublished work of 0 sessions\n- the replaced texts of 1 element\nNot read:\n\nA search can miss',
+        self.assertIn('- the unpublished work of 0 sessions\n- the history of 1 element\nNot read: nothing\n\nA search can miss',
                       text)
         self.assertEqual(self.ledger()[-1]['read']['history_elements'], 1)
         # One of the two parts is not read: the element is named under "Not read" and is not counted as read.
@@ -1523,7 +1526,7 @@ Read:
         self.assertEqual(code, 0, text)
         self.assertIn('Incomplete: 1 of the 6 parts of this search was not read', text)
         # The CLI of each try ended at the turn without a result (light.run_turns).
-        self.assertRegex(text, r'- the replaced texts of 0 elements\nNot read:\n- the replaced texts of 1 element, '
+        self.assertRegex(text, r'- the history of 0 elements\nNot read:\n- the history of 1 element, '
                                r'Small\.sumTwo: the Claude CLI ended with exit code 3 and gave this request no answer; '
                                r'what it wrote is in [^\n]+\n')
         closing = self.ledger()[-1]['read']
@@ -2631,7 +2634,7 @@ Named in your request, and so not repeated here: `Small.sumTwo` (direct), `Small
         self.assertIn(f"- Small.root · {search.line_standing(elements['Small.root'])} · in Small.Root — The root.\n", printed)
         self.assertIn('`Small.sumThree` (related)', printed)
         self.assertIn(f"- {head(elements['Small.sumThree'])} · named in your request\n", whole)
-        self.assertIn('  the replaced texts: view Small.sumTwo --part history\n  why: Its earlier record.\n', whole)
+        self.assertIn('  its history: view Small.sumTwo --part history\n  why: Its earlier record.\n', whole)
         self.assertEqual(read_json(folder / 'result.json')['text'].split('\n', 1)[1], printed.split('\n', 1)[1])
 
 
@@ -2806,7 +2809,7 @@ class NoticeTests(SearchCase):
         self.assertNotIn('question in the same file', message['text'])
         self.assertNotIn('Where is the sum', message['text'])
 
-    def test_the_message_of_a_search_that_read_the_history_counts_the_hits_in_the_replaced_texts(self):
+    def test_the_message_of_a_search_that_read_the_history_counts_the_hits_in_the_history(self):
         self.replaced_record()
         self.script([{'system': '<history element="Small.sumTwo"', 'answer': answer(hits=[
             {'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Its earlier record worded the value differently.'}])}])
@@ -2814,9 +2817,9 @@ class NoticeTests(SearchCase):
         folder = self.interrupted(session, '--file', self.request(), '--history')
         search.work(folder)
         message, = self.messages(session)
-        # The replaced texts have a section of their own in the answer, and the message counts its hits as well.
+        # The history has a section of its own in the answer, and the message counts its hits as well.
         self.assertIn('In the canon: 0 direct and 0 related.', message['text'])
-        self.assertIn('In the replaced texts: 1 direct and 0 related.', message['text'])
+        self.assertIn('In the history: 1 direct and 0 related.', message['text'])
 
     def test_a_session_told_to_wait_receives_one_message_when_its_search_ends(self):
         session, request = self.told(), self.request()

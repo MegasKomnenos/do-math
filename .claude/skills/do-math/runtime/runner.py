@@ -278,7 +278,7 @@ def initialize(instance, root_file, canon_folder, root_declaration, settings_fil
         checked['errors'].append(f'the root declaration {root_declaration} already has a proof; the root enters with '
                                  'its Lean proof left as `by sorry` and no "## Proof" in its record')
     if checked['errors']:
-        raise ValueError('the canon cannot be fixed as it is: ' + '; '.join(checked['errors']))
+        raise ValueError('no instance is created from this canon: ' + '; '.join(checked['errors']))
     remove_tree(instance / 'runner/stage-genesis')
     write_json(canon.index, index)
     write_json(canon.root / 'records.json', record_summary(instance, index))
@@ -300,7 +300,10 @@ class Runner:
         self.instance = Path(instance).resolve()
         self.skill = Path(skill).resolve()
         if not (self.instance / '.git').is_dir():
-            raise ValueError('fresh instance with its own Git required')
+            raise ValueError(f'{self.instance} has no Git repository of its own (no .git folder). init makes the '
+                             'repository and the first commit as its last steps, so a folder in which init did not '
+                             'run to its end has none: such a folder is not an instance, and init creates the '
+                             'instance at a new path')
         metadata = read_json(self.instance / 'instance.json')
         fixed = Canon(self.instance).load_index()['entries'].get(metadata.get('root'), {}).get('statement_hash')
         if (metadata.get('schema') != 2 or fixed != metadata['root_statement_hash']
@@ -628,7 +631,14 @@ class Runner:
             # job is retried here when its session left nothing (finish), and its next session is told of no
             # earlier one; a producing session that was cut off after it left work has its folder in `continues`
             # (hand_over), which the pack of the next session explains (context.assemble).
-            job['task']['previous_error'] = reason
+            # Where a refusal ended the earlier session, a stop by a safeguard among them, `reason` is the word
+            # under which the runner keeps the refusal (retention.refusal), and no guide of a session says what
+            # that word means. The assignment then says that the session was cut off, and not by what, as the
+            # pack of a session that continues a producing task does. The job and the session keep the word,
+            # where `status` shows it to the operator.
+            refused = reason == (session.get('refusal') or {}).get('reason')
+            job['task']['previous_error'] = ('the earlier session was cut off before it finished' if refused
+                                             else reason)
             previous = job['task'].setdefault('previous_partial_sessions', [])
             path = str(self.session_dir(session['id']))
             if path not in previous:
@@ -1919,7 +1929,9 @@ class Runner:
             conflicts = [key for key in self.conflicts() if key not in self.state['processed_conflicts']]
             if concerns or conflicts:
                 self.enqueue('review', {'kind': 'comprehensive', 'concerns': concerns, 'conflicts': conflicts,
-                                        'purpose': 'Trace the questioned proofs to their evidence and through the elements that actually use them; report precise findings.'})
+                                        'purpose': 'The runner assigned this review because the concerns listed '
+                                                   'here are not cleared and the statements listed under '
+                                                   'conflicts are contested.'})
         # One formalizer at a time holds a statement whole, whichever of its proofs it was given, so a formalizer
         # still at work keeps the statement when the proof to formalize becomes another declaration of it. It keeps
         # the statement as well when an organizer retires the declaration it was given: that name is then no element,
@@ -1932,10 +1944,15 @@ class Runner:
         for name in formalizable(model):
             if statement(name) not in active:
                 # The changes of the formalizers that were given this proof, also under the name of a declaration
-                # that an organizer has since retired into this one (knowledge.organization_event).
+                # that an organizer has since retired into this one (knowledge.organization_event). What such a
+                # formalizer submitted while its task went on was published from a pipeline of its own, which
+                # names the pipeline of that task under `submission` (take_submission), and the changes
+                # published from those pipelines are among them.
                 given = {name, *model['retired'].get(name, [])}
-                previous = [p['record'] for p in self.state['pipelines'].values()
-                            if p['role'] == 'formalizer' and p['record'] and p['element'] in given]
+                tasks = {pid for pid, p in self.state['pipelines'].items()
+                         if p['role'] == 'formalizer' and p['element'] in given}
+                previous = [p['record'] for pid, p in self.state['pipelines'].items()
+                            if (pid in tasks or (p.get('submission') or {}).get('task') in tasks) and p['record']]
                 self.producer('formalizer', {'element': name, 'previous_changes': previous})
         # The model keeps the organized changes as a list. They are looked up in a set here, because this
         # runs on every pass and asks it of every published change.

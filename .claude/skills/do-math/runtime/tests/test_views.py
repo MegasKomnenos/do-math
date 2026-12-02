@@ -66,7 +66,7 @@ class ViewTests(ScenarioCase):
         before = self.stamps()
         knowledge.render(self.instance, model, [row])
         self.assertEqual(self.rewritten(before), ['board.md'])
-        self.assertIn('not process liveness', self.view('board.md'))
+        self.assertIn('a row does not say whether its session is running at this moment', self.view('board.md'))
         self.assertIn('- p1 · producer: s1 · attempt · producing · elements: (choosing)', self.view('board.md'))
         # The frontier counts the pipelines that hold each element, so it follows a change of what is held. A row
         # of the board is one pipeline and counts once, here with a section of its producer and one of its peer.

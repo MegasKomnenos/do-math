@@ -1075,7 +1075,9 @@ def render(instance, model, board, leases=None, research=True, state=None):
             index.append('')
         write_view(base / 'index.md', '\n'.join(index) + '\n')
     board_lines = ['# Research work and occupied sections', '', f"Research revision: {model['sequence']}", '',
-                   'Saved pipeline state, not process liveness. Sections and questions remain occupied through peer and review.', '']
+                   'The rows are the pipelines as the saved state of the runner has them; a row does not say whether '
+                   'its session is running at this moment. Sections and questions remain occupied through peer and '
+                   'review.', '']
     for row in board:
         producer = row['session'] or '(not launched)'
         if row['role'] == 'explore':

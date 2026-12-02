@@ -865,7 +865,8 @@ def selection_digest(model, index):
         lines += [f'### `{proof}`', '',
                   f"It rests on {counted(len(reached), 'element')} in {counted(len(modules), 'module')}, "
                   f"{counted(sum(lines_of(entries[name]) for name in reached), 'line')} of declarations.", '',
-                  'Modules: ' + ', '.join(f'`{module}`' for module in modules) + '.', '', 'The units among them:', '']
+                  'Modules: ' + ', '.join(f'`{module}`' for module in modules) + '.', '',
+                  'The main results among them, which are the elements whose record has the weight `unit`:', '']
         lines += [f"- `{name}`: {elements[name]['description']}" for name in sorted(reached)
                   if elements[name]['weight'] == 'unit']
         lines.append('')
@@ -1532,10 +1533,10 @@ def knowledge_archive(repository, commit, folder, name, names):
     # files, that no such path was found or that these were changed, holds as far as the files were read.
     reading = ('The name was looked for in the bytes of each file as the commit has them, and in a file that is one '
                'gzip, bz2 or xz stream also in the content that the file unpacks to. No other compressed content was '
-               'unpacked: where a file is compressed in another form, is not one such stream from its first byte to '
-               'its last, as a file of several streams one after another is not, holds files that are compressed '
-               'inside it, as a zip file can, or unpacks to something that is itself compressed, a name inside that '
-               'compressed content was not found and stands there as it was.')
+               'unpacked, so a name inside it was not found and stands there as it was. Such content lies in a file '
+               'that is compressed in another form; that is not one such stream from its first byte to its last, as '
+               'a file of several streams one after another is not; that holds files that are compressed inside it, '
+               'as a zip file can; or that unpacks to something that is itself compressed.')
     write_text(folder / 'MANIFEST.md', '\n'.join([
         '# The knowledge archive', '',
         f'`{archive.name}` holds the folders `canon/` and `knowledge/` of the research as its Git repository had them '
@@ -1601,8 +1602,9 @@ def ledger(members):
     description, the elements it added or replaced, review's reason and its judgment of what the
     change contributed, the questions it proposed that review admitted, the questions that review
     accepted as resolved by it and the questions that a finding of that review reopened, and under
-    `by` the kind of session whose work it carries. Then what was tried on each statement and what
-    was understood of each question, numbered after the events."""
+    `by` the kind of session whose work it carries, or `submission` for work that was handed in to a
+    peer (Runner.take_submission). Then what was tried on each statement and what was understood of
+    each question, numbered after the events."""
     load = lambda name: json.loads(members[name].decode('utf-8-sig')) if name in members else {}
     events = sorted((json.loads(data.decode('utf-8-sig')) for name, data in members.items()
                      if re.fullmatch(r'knowledge/events/[^/]+\.json', name)), key=lambda event: event['sequence'])
@@ -1702,7 +1704,8 @@ def entry_problems(event, text, groups):
     problems = []
     if len(text.split()) > HISTORY_TEXT_WORDS:
         problems.append(f'the entry of the event {event} has {len(text.split())} words; an entry is two to four '
-                        f'sentences, at most {HISTORY_TEXT_WORDS} words, and names many elements in its list')
+                        f'sentences, at most {HISTORY_TEXT_WORDS} words, and a publication with more than three '
+                        'elements names them in its list and not in these sentences')
     if not isinstance(groups, list) or not all(
             isinstance(group, dict) and isinstance(group.get('group', ''), str) and isinstance(group.get('items'), list)
             and group['items'] and all(isinstance(item, str) and item.strip() for item in group['items'])

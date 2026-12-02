@@ -1466,10 +1466,11 @@ class RunnerTests(ScenarioCase):
     def ended(self, runner, role, exit_code=42):
         """A producing session that has ended with retained research material, at the limit of its resumptions.
 
-        The host records how a session ended in end-check.json (ending.supervise), and the runner reads there
-        whether the session was cut off, so that its task goes on in a new session, or ended in another way, so
-        that its work goes to a peer (Runner.finish). A test of a session that was cut off puts that end in the
-        place of this one (cut_off)."""
+        The host records how a session ended in end-check.json (ending.supervise), and the runner reads the basis
+        of that end there (Runner.finish). On the basis written here, `resumption_limit`, the work that the
+        session left goes to a peer. A test of a session that was cut off puts that end in the place of this one
+        (cut_off): the task of such a session goes on in a new session, unless the session had finished before it
+        was cut off (runner.finished_before_reconsideration)."""
         sid = 's' + role
         folder = self.session(runner, sid, role)  # as dispatch leaves it; the rest is what the CLI that ended left
         (folder / 'cli.stdout.jsonl').write_text(json.dumps(
@@ -2053,8 +2054,10 @@ class RunnerTests(ScenarioCase):
         self.assertEqual((session['status'], job['status'], job['retries'], job['not_before']),
                          ('failed', 'pending', 1, 1060))
         self.assertEqual(runner.state['blocks'], {})
-        # The organizer that takes its place is told what ended the session before it.
-        self.assertEqual(job['task']['previous_error'], 'model_refusal')
+        # The organizer that takes its place is told that the session before it was cut off, and not by what.
+        # The job keeps the word of the stop, which `status` shows to the operator.
+        self.assertEqual((job['task']['previous_error'], job['last_error']),
+                         ('the earlier session was cut off before it finished', 'model_refusal'))
 
     def test_approaches_are_set_aside_for_settled_statements_and_not_for_a_derivation_from_an_open_one(self):
         # A proof is settled when it is accepted and what it names is settled (knowledge.replay). A derivation of
@@ -3182,9 +3185,23 @@ class RunnerTests(ScenarioCase):
                                                          'element': 'Small.root', 'record': 'c' + str(i)}
         runner.state['pipelines']['other'] = {'id': 'other', 'role': 'formalizer', 'stage': 'done',
                                               'element': 'Small.sumZero', 'record': 'cother'}
+        # What a formalizer submitted while its task went on is published from a pipeline of its own, which the
+        # runner makes with the pipeline of that task named under `submission` (Runner.take_submission). The
+        # change published from it is among the earlier changes of the element as well: here the one that the
+        # task old0 submitted. Three others are not: one that the formalizer of another element submitted, one
+        # that the operator submitted, and a submission of the task old1 that is not published yet.
+        for number, (task, record) in enumerate((('old0', 'csubmitted'), ('other', 'celsewhere'),
+                                                 (None, 'coperator'), ('old1', None))):
+            runner.take_submission(f'request{number}.json', f'ssubmitted{number}',
+                                   {'by': 'sformalizer', 'role': 'formalizer', 'task': task, 'reason': None} if task
+                                   else {'by': 'operator', 'role': None, 'task': None, 'reason': 'Repairs of texts.'})
+            if record:
+                # As the publication of its change leaves the pipeline (Runner.publish).
+                list(runner.state['pipelines'].values())[-1].update(stage='done', record=record)
         runner.populate()
         job = next(j for j in runner.state['jobs'].values() if j['role'] == 'formalizer' and j['status'] == 'pending')
-        self.assertEqual(job['task'], {'element': 'Small.root', 'previous_changes': ['c' + str(i) for i in range(30)]})
+        self.assertEqual(job['task'], {'element': 'Small.root',
+                                       'previous_changes': ['c' + str(i) for i in range(30)] + ['csubmitted']})
 
     # -- comprehensive review ---------------------------------------------------------------------------
 

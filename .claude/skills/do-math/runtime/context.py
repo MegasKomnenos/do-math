@@ -228,9 +228,10 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
                       'work/ and in that record, '
                       'before you take up work of your own, and what they bring you shows where the task stands. '
                       'Search the canon for what it shows comes next before you take that up.' + also)
-        parts += ['You continue a task on which earlier sessions of your role worked. Each of them ended while its '
-                  'work was not done: its conversation was nearly full, or it was cut off before it could hand the '
-                  'task over. `continues` in the assignment above lists their session folders, oldest first. '
+        parts += ['You continue a task on which sessions of your role worked before you. Each of them ended while '
+                  'its work was not done: its conversation was nearly full, or it was cut off before it could hand '
+                  'the task over. `continues` in the assignment above lists their session folders, oldest first; '
+                  'the earlier sessions are those before the last of them. '
                   + stands
                   + ' "Handing a task over to a new session" in context/reference/retained-work.md describes what '
                   'you are given and read, which folders that check covers and how it is made, why the canon '

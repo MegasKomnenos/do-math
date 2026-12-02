@@ -435,10 +435,14 @@ def concerns_check(values, known):
 
 def findings_check(values, model, known):
     for finding in array(values, 'findings'):
-        need(finding.get('status') in ('cleared', 'confirmed', 'undetermined'), 'unknown finding status')
+        need(finding.get('status') in ('cleared', 'confirmed', 'undetermined'),
+             'finding.status is one of cleared, confirmed, undetermined')
         text(finding.get('reason'), 'finding.reason')
         for cid in array(finding.get('concerns'), 'finding.concerns'):
-            need(cid in model['concerns'], 'unknown concern')
+            need(cid in model['concerns'],
+                 f'finding.concerns names {cid!r}, which is no published concern. A published concern has the ID '
+                 '"<publication ID>/<id>" that the frontier and the view of its element show; a concern that this '
+                 'assessment raises has no such ID yet and cannot be named in its findings')
         for key in ('invalidates', 'validates'):
             for name in array(finding.get(key, []), key):
                 need(name in known, 'finding targets an unknown element: ' + str(name))
@@ -582,7 +586,9 @@ def assessment_check(data, root, candidate, model, instance, sid):
     if not data['publish']:
         need(not any(v == 'admitted' for v in verdicts.values()) and not any(resolved.values())
              and not data.get('concerns') and not data.get('findings'),
-             'excluded candidate cannot change shared mathematical state')
+             'an excluded candidate changes nothing that is shared: with "publish": false, give each proposed question '
+             'the verdict "declined" or "revise" and each proposed resolution "resolved": false, and leave "concerns" '
+             'and "findings" empty')
     for path in Path(root).iterdir():
         need(path.name.casefold() not in ('change.json', 'applied.json', 'provenance.json', 'verify.json'),
              'review output top-level names change.json, applied.json, provenance.json and verify.json are '

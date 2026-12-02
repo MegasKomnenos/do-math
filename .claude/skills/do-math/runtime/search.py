@@ -5,7 +5,8 @@ session works in. The search reads it on the session's behalf. It cuts the index
 gives each part to one light session (light.py) together with the session's need in its own words, and
 returns the elements those sessions named, each with what the canon itself says of it. It also reads the
 approaches tried on the statements of its scope, the work that is still being produced or is with a peer or
-a review, and on request the texts that later texts replaced. A search
+a review, and on request the history of the canon: the texts that later texts replaced, and the approaches
+that were set aside when their statement was settled. A search
 can miss: a light session judges what bears on the request, and it can overlook an element. The answer
 therefore says what was read and what was not, and the descent (canon_tool `index`) stays the reading that
 returns the whole of a scope.
@@ -1286,7 +1287,7 @@ def render(request, corpus, outcomes, model, whole):
     files = request['files']
     canon_hits, old_hits, work_hits, tried_hits, seen = [], [], [], [], set()
     read_elements, read_modules, read_sessions, missed_sessions = 0, set(), set(), set()
-    # The replaced texts of one element can stand in several parts, as the work of one session can, and the
+    # The history of one element can stand in several parts, as the work of one session can, and the
     # approaches of one element as well. An element counts as read once, and only when every part that holds
     # texts of it was read.
     read_history, missed_history, read_tried, missed_tried = set(), set(), set(), set()
@@ -1306,7 +1307,7 @@ def render(request, corpus, outcomes, model, whole):
                 what = f"the approaches tried on {plural(len(part['elements']), 'element')}, {listed(part['elements'])}"
             else:
                 missed_history |= set(part['elements'])
-                what = f"the replaced texts of {plural(len(part['elements']), 'element')}, {listed(part['elements'])}"
+                what = f"the history of {plural(len(part['elements']), 'element')}, {listed(part['elements'])}"
             not_read.append(f"{what}: {outcome['reason']}")
             continue
         if kind == 'canon':
@@ -1398,7 +1399,7 @@ def render(request, corpus, outcomes, model, whole):
     def in_history(hit):
         element = elements[hit['name']]
         return ['- ' + element['head'], f"  filed in {element['module']}",
-                f"  the replaced texts: view {hit['name']} --part history", f"  why: {hit['why']}"]
+                f"  its history: view {hit['name']} --part history", f"  why: {hit['why']}"]
 
     def in_approaches(hit):
         # The size of the entry tells a session, before it asks for an entry or for several in one command, how
@@ -1463,7 +1464,7 @@ def render(request, corpus, outcomes, model, whole):
                                         f'({len(judged)})', judged, in_work, in_work_briefly, preface=(ACCEPTED, ''))
         if request['history']:
             here = [hit for hit in old_hits if hit['question'] == asked]
-            hits['history'] += both(f'Hits in replaced texts of the history ({len(here)})', here, in_history,
+            hits['history'] += both(f'Hits in the history of the canon ({len(here)})', here, in_history,
                                     in_history_briefly)
     later = []
     scope = ('the whole canon' if not request['folders'] else
@@ -1478,7 +1479,7 @@ def render(request, corpus, outcomes, model, whole):
     later.append(f"- the unpublished work of {plural(len(whole_sessions), 'session')}"
                  + (': ' + listed(whole_sessions) if whole_sessions else ''))
     if request['history']:
-        later.append(f"- the replaced texts of {plural(whole_history, 'element')}")
+        later.append(f"- the history of {plural(whole_history, 'element')}")
     later.append('Not read:')
     later += ['- ' + item for item in not_read]
     if empty:
@@ -1497,6 +1498,8 @@ def render(request, corpus, outcomes, model, whole):
     if not request['history']:
         later.append("- the canon's history, which holds the replaced texts and the approaches that were set aside "
                      'when their statement was settled: not asked for; --history adds it')
+    if later[-1] == 'Not read:':
+        later[-1] = 'Not read: nothing'
     later += ['', CAN_MISS]
     read = {'revision': corpus['revision'], 'folders': request['folders'] or None, 'elements': read_elements,
             'modules': len(read_modules), 'unpublished_sessions': len(whole_sessions), 'history_elements': whole_history,
@@ -1616,10 +1619,12 @@ def current_research(instance, published, history=False):
                 raise CanonError(f"the canon is being published to: publication {published} is recorded and its "
                                  f"index is not in place, so the canon read as revision {behind}, and no runner of "
                                  'the instance is at work to put it there. A search reads the canon as its latest '
-                                 'publication leaves it')
+                                 'publication leaves it, so it can read the canon once a runner of the instance is '
+                                 'at work again')
             raise CanonError('the canon is being published to: a publication is being put in place and no runner '
                              'of the instance is at work to end it. A search reads the canon as its latest '
-                             'publication leaves it')
+                             'publication leaves it, so it can read the canon once a runner of the instance is at '
+                             'work again')
         time.sleep(INDEX_POLL_SECONDS)
 
 
@@ -2030,7 +2035,7 @@ def notice(result, entry, answer, asked):
         lines.append((f'Question {number}, {file}: ' if len(files) > 1 else '')
                      + f"In the canon: {counted(mine['canon'])}. Among the approaches tried: "
                      f"{counted(mine['approaches'])}. In work not yet published: {counted(mine['unpublished'])}."
-                     + (f" In the replaced texts: {counted(mine['history'])}."
+                     + (f" In the history: {counted(mine['history'])}."
                         if mine['history'] or read.get('history_elements') else ''))
         direct = [row['name'] for row in mine['canon'] if row['match'] == 'direct']
         if direct:

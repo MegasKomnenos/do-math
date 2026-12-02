@@ -612,7 +612,7 @@ def main_note(materials):
     if 'settles' not in materials:
         return ''
     main, settles = materials['main'], materials['settles']
-    return (f' In this paper the main result is `{main}`, and the declaration that settles the root is another '
+    return (f'\n\nIn this paper the main result is `{main}`, and the declaration that settles the root is another '
             f'element, `{settles}`; the head of the materials says so under "The main result of the paper". The main '
             f'theorem that the plan states first is therefore `{main}`. The script also requires that `{settles}` is a '
             'numbered statement, so that the paper states the root with its exact statement: a corollary where it '
@@ -2272,20 +2272,27 @@ form the element has; the script then changes the plan to cite it. So list a res
 literature has it in that form, and do not list a result that this research found, however natural it looks.
 '''
 PLAN_ACCEPTS = '''
-The script accepts the plan when every element of the materials appears in it exactly once; when kinds, labels, sections \
-and reasons have the form above; when the main result is a theorem stated in the first section before every other \
-theorem, proposition, lemma and corollary; when no statement mentions an object that is defined in a later numbered \
-definition, and no proof comes before a numbered statement it rests on; when an element absorbed into a numbered \
-statement is one that statement or its proof rests on; when only results with a source in the literature are cited; \
-when an element that is not stated has in its place an element its proof names, another proof of the same statement, or \
-the definition it is stated to agree with; when "exemplars" names ''' + str(CHOSEN_PAPERS) + ''' different keys \
-of `exemplars.md` and every section names ''' + str(SECTION_PAPERS) + ''' different ones of them; when every entry \
-of "displays" names an element of the materials, a section, later sections that use the formula, and a label that \
-begins with `eq:` and the id of its section; and when every \
-definition of the materials that the writers of two sections meet, because their elements state it, absorb it, name it \
-or mention it, is named in "elements" of an entry of "notation". That last check sees only the definitions of the \
+The script accepts the plan when all of these hold:
+
+- Every element of the materials appears in it exactly once.
+- Kinds, labels, sections and reasons have the form above.
+- The main result is a theorem stated in the first section before every other theorem, proposition, lemma and corollary.
+- No statement mentions an object that is defined in a later numbered definition, and no proof comes before a numbered \
+statement it rests on.
+- An element absorbed into a numbered statement is one that statement or its proof rests on.
+- Only results with a source in the literature are cited.
+- An element that is not stated has in its place an element its proof names, another proof of the same statement, or \
+the definition it is stated to agree with.
+- "exemplars" names ''' + str(CHOSEN_PAPERS) + ''' different keys of `exemplars.md`, and every section names \
+''' + str(SECTION_PAPERS) + ''' different ones of them.
+- Every entry of "displays" names an element of the materials, a section, later sections that use the formula, and a \
+label that begins with `eq:` and the id of its section.
+- Every definition of the materials that the writers of two sections meet, because their elements state it, absorb it, \
+name it or mention it, is named in "elements" of an entry of "notation". This check sees only the definitions of the \
 materials; for every other object the notation rests on your reading.'''
-PLAN_CLOSING = ''' A plan that fails goes to a new planning session with the list of failures.
+PLAN_CLOSING = '''
+
+A plan that fails goes to a new planning session with the list of failures.
 
 Write also `output/study.md`: your account of how the chosen papers are written, as the method's section "The papers \
 this paper is written like" describes it, in free text.
@@ -2753,23 +2760,27 @@ The reader for whom the paper is written:
 
 - "findings": the findings that the repair sessions answered by changing the manuscript, each {{"finding": <its number>, \
 "check": <what reported it>, "reported": <the finding as it was reported>, "repair": <what the repair session says it \
-changed>}}. A finding of a reading of the manuscript by itself gives a place where a reader could not follow, missed \
-something or found an error ("where", "quote", "problem"). A finding of a reading beside real papers gives a place where \
-the manuscript is written otherwise than research articles are, with passages from such articles that show what they do \
-there ("where", "quote", "evidence", "difference"). A finding of the comparison comes from a session that compared each numbered statement of the \
-manuscript with the result of the research which it states. It gives a statement, by its label, that was found to say \
-something else, and the difference ("label", "difference"); you do not have the research, and the difference as it is \
-reported is what such a finding asks to be corrected. A finding of the comparison of the running text comes from a \
-session that compared the text outside the numbered statements and the proofs with the results of the research. It gives \
-a passage that asserts something which none of those results states, and what the passage asserts beyond the result \
-that comes nearest ("where", "quote", "asserts", "difference"; "nearest" is the research's own name for that result and \
-names nothing in the manuscript). Where it has "source" in the place of "nearest", the passage says something of the \
-cited work with that key, and "difference" is what it says of the work beyond what was read of the work. Such a \
-finding asks that the passage be cut, or reworded so that it no longer asserts that difference. A derivation that a \
-proof uses has a third answer: it is moved into that proof as it is, where it is a step of the argument and no longer \
-a result of the paper, so one change takes the passage out and another has it in the proof. The finding is answered \
-when the manuscript no longer asserts the difference at that place, and a cut is sound when nothing that stays in the \
-manuscript rests on what was cut. The array is empty when the only changes are corrections of the LaTeX.
+changed>}}. The array is empty when the only changes are corrections of the LaTeX. What a finding gives under \
+"reported" depends on the check that reported it:
+  - A finding of a reading of the manuscript by itself gives a place where a reader could not follow, missed something \
+or found an error ("where", "quote", "problem").
+  - A finding of a reading beside real papers gives a place where the manuscript is written otherwise than research \
+articles are, with passages from such articles that show what they do there ("where", "quote", "evidence", \
+"difference").
+  - A finding of the comparison comes from a session that compared each numbered statement of the manuscript with the \
+result of the research which it states. It gives a statement, by its label, that was found to say something else, and \
+the difference ("label", "difference"); you do not have the research, and the difference as it is reported is what \
+such a finding asks to be corrected.
+  - A finding of the comparison of the running text comes from a session that compared the text outside the numbered \
+statements and the proofs with the results of the research. It gives a passage that asserts something which none of \
+those results states, and what the passage asserts beyond the result that comes nearest ("where", "quote", "asserts", \
+"difference"; "nearest" is the research's own name for that result and names nothing in the manuscript). Where it has \
+"source" in the place of "nearest", the passage says something of the cited work with that key, and "difference" is \
+what it says of the work beyond what was read of the work. Such a finding asks that the passage be cut, or reworded so \
+that it no longer asserts that difference. A derivation that a proof uses has a third answer: it is moved into that \
+proof as it is, where it is a step of the argument and no longer a result of the paper, so one change takes the passage \
+out and another has it in the proof. The finding is answered when the manuscript no longer asserts the difference at \
+that place, and a cut is sound when nothing that stays in the manuscript rests on what was cut.
 - "changes": the changed passages in the order of the manuscript, each {{"change": <its number>, "part": <"abstract", or \
 the id of the section, which follows `sec:` in the label after its heading>, "lines": <the lines of `paper.tex` at which \
 the new text stands, or the line after which text was taken out>, "before": <the passage as it was read>, "after": <the \
@@ -2834,7 +2845,8 @@ This session sketches one section of the paper: "{title}", whose id in the plan 
 the other sections at the same time. A sketch contains no prose of the paper. It fixes what the section will state: its \
 numbered statements, the displayed formulas that are used as results, and whatever else the section will assert that no \
 element states. Sessions after this one compare each sketched statement with its element. When the library is frozen, a \
-writing session receives the same files as you, with the statements and formulas of your sketch, and writes the section.
+writing session receives files like yours, made from the library as it then is, with the statements and formulas of \
+your sketch in its brief, and writes the section.
 
 In this folder:
 ''' + METHOD_BEFORE_CHECKS + '''
@@ -3106,7 +3118,9 @@ person who receives the paper reads about that finding.
 
 The keys of a plan, as the session that planned the paper was told them:
 
-{plan_keys} A plan that the script cannot accept comes back to a new session with the reasons.
+{plan_keys}
+
+A plan that the script cannot accept comes back to a new session with the reasons.
 
 After this session the script assembles the manuscript and repeats its machine checks and the typesetting. A session \
 that has nothing but the manuscript then reads it from beginning to end, the numbered statements whose text changed, \
@@ -5143,19 +5157,23 @@ class Paper(Sessions):
             # before it, and the statement is then listed below as open because its present text was not compared.
             differing = sum(entry['kind'] == 'differs' or (entry['kind'] == 'restated' and entry['verdict'] == 'differs')
                             for entry in self.closed)
-            print(f"What the bounded repairs had left open was closed without a person: {count('removed')} passages that "
-                  'no element covers, or that say of a cited work what the words copied from it do not show, were taken '
-                  f"out, and {count('restated')} statements were restated as their elements "
-                  'say them; the last `end` event of log.json lists them under "closed".'
-                  + (f' The comparison that followed found {differing} statements that do not say what their elements '
-                     'say; the same list has each with its verdict.' if differing else '')
-                  + (f" In the sections that a repair of the LaTeX changed during that pass, {count('uncovered')} "
-                     'passages of the running text were then found that no element covers, or that say of a cited '
-                     'work what the words copied from it do not show; they stay in the paper, '
-                     'and the same list has each.' if count('uncovered') else ''))
+            print('What the bounded repairs had left open was closed without a person; the last `end` event of log.json '
+                  'lists what was done under "closed".')
+            # One line for each kind of what was done, with how many there are; a kind of which there is none has no line.
+            for words, number in (
+                    ('passages taken out, which no element covers or which say of a cited work what the words copied '
+                     'from it do not show', count('removed')),
+                    ('statements restated as their elements say them', count('restated')),
+                    ('statements that the comparison which followed found not to say what their elements say, each '
+                     'with its verdict in that list', differing),
+                    ('passages of the running text that were then found in the sections that a repair of the LaTeX '
+                     'changed during that pass, which no element covers or which say of a cited work what the words '
+                     'copied from it do not show, and which stay in the paper', count('uncovered'))):
+                if number:
+                    print(f'- {words}: {number}')
         if self.kept:
-            print(f'{len(self.kept)} findings of the readings were answered with a reason, and the text stays as it is '
-                  'there; the last `end` event of log.json lists them under "kept", each with the reason.')
+            print('Findings of the readings that were answered with a reason, the text staying as it is there: '
+                  f'{len(self.kept)}. The last `end` event of log.json lists them under "kept", each with the reason.')
         if self.open:
             print('Findings are left open after the bounded repairs:')
             for item in self.open:

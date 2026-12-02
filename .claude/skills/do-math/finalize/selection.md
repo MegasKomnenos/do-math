@@ -36,7 +36,7 @@ An option is a way to present the result: a main theorem, and a proof of the roo
 
 Two things make an option available. The first is the proof that the declaration `{{root}}` carries now. Look at its entry in `index.json`. If `lean_proof` is `complete` and `axioms` lie within those the research allows, which are {{allowed_axioms}}, that proof is an option as it stands, with the root as its main theorem, and so is the same proof presented with a stronger theorem that it rests on as the main theorem. The second is a derivation that you write: a proof of the root from a theorem the root does not yet rest on, or from a second proof of the root that stands in the library under another name. If the root's own declaration has no complete proof, because the research proved the root's statement in another declaration, every option needs a derivation.
 
-The program requires the main theorem to be settled by a formal proof, and the digest is its list of the theorems that are. Take the main theorem of every option from the digest.
+The program requires the main theorem to be settled by a formal proof. Of the theorems that are, the digest names those that have the weight of a result one would name. Take the main theorem of every option from the digest.
 
 Compare the options that a mathematician presenting this result would consider. Go through the second list of the digest and ask of each theorem whether the root follows from it, alone or with what the library already has. Where it does, and the theorem says something the root does not, it is an option, and you write its derivation. Where a theorem looks stronger and you cannot derive the root from it, it is not an option.
 

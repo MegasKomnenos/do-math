@@ -470,6 +470,31 @@ class ContextTests(InstanceCase):
         self.assertEqual((code, json.loads(text)), (0, {'ok': True, 'errors': []}))
         code, text = run(commands['lean'], command='status')
         self.assertEqual((code, json.loads(text)['instance']), (0, str(self.instance)), text)
+        # A producing session submits a folder of its own while its task goes on.
+        established = attempt / 'work/established'
+        established.mkdir()
+        (established / 'report.md').write_text('What the part establishes.', encoding='utf-8')
+        code, text = run(commands['submit'], folder=str(established))
+        self.assertEqual((code, json.loads(text)['files']), (0, 1), text)
+        # A session gives a search its request with --file, which the array leaves to it. Without one the command
+        # says so, which shows that it took the session folder. The search itself is tested in test_search.py.
+        code, text = run(commands['search'])
+        self.assertEqual(code, 1, text)
+        self.assertIn('give the request with --file', json.loads(text)['error'])
+        # The question commands are the explorer's. A wait takes a lease that is free, a release gives it up, and a
+        # question is taken under its lease.
+        explore = self.running(engine, 'sexplore', 'explore')
+        commands = read_json(explore / 'input.json')['commands']
+        code, text = run(commands['question_wait'], question='q0')
+        self.assertEqual((code, json.loads(text)['leased']), (0, True), text)
+        code, text = run(commands['question_release'], question='q0')
+        answer = json.loads(text)
+        self.assertEqual((code, answer['released'], answer['holders']), (0, True, []), text)
+        code, text = run(commands['question_lease'], question='q0')
+        self.assertEqual((code, json.loads(text)['leased']), (0, True), text)
+        code, text = run(commands['question_take'], question='q0')
+        answer = json.loads(text)
+        self.assertEqual((code, answer['taken'], answer['question']), (0, True, 'q0'), text)
 
         # prepare is the peer's and verify the review's; a change without Lean is prepared without a build.
         peer = self.session('speer')

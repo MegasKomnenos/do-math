@@ -3064,9 +3064,9 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
             ('concern.evidence', {'concerns': [{k: v for k, v in concern.items() if k != 'evidence'}]}),
             ('duplicate id', {'concerns': [concern, concern]}),
             ('invalid identifier', {'concerns': [{**concern, 'id': 'a gap'}]}),
-            ('unknown finding status', {'findings': [{**finding, 'status': 'withdrawn'}]}),
+            ('finding.status is one of cleared, confirmed, undetermined', {'findings': [{**finding, 'status': 'withdrawn'}]}),
             ('finding.reason', {'findings': [{**finding, 'reason': ' '}]}),
-            ('unknown concern', {'findings': [{**finding, 'concerns': ['c0/none']}]}),
+            ("finding.concerns names 'c0/none', which is no published concern", {'findings': [{**finding, 'concerns': ['c0/none']}]}),
             ('finding targets an unknown element: Small.ghost', {'findings': [{**finding, 'invalidates': ['Small.ghost']}]}),
             ('finding targets an unknown element: Small.ghost', {'findings': [{**finding, 'validates': ['Small.ghost']}]}),
             ('finding reopens an unknown question', {'findings': [{**finding, 'reopens': ['nope']}]}),
@@ -3079,7 +3079,7 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
         # An excluded candidate changes nothing that is shared: no question admitted, no concern, no finding.
         declined = [{**verdict, 'verdict': 'declined'}]
         excluded = {**good, 'publish': False}
-        message = 'excluded candidate cannot change shared mathematical state'
+        message = 'an excluded candidate changes nothing that is shared'
         self.assert_refused(self.review_errors(session, excluded), message)
         self.assert_refused(self.review_errors(session, {**excluded, 'questions': declined, 'concerns': [concern]}), message)
         self.assert_refused(self.review_errors(session, {**excluded, 'questions': declined, 'findings': [finding]}), message)
@@ -3175,7 +3175,7 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
         cases = (
             ('a file reference is a nonempty relative path', {k: v for k, v in good.items() if k != 'feedback'}),
             ('findings: array required', {k: v for k, v in good.items() if k != 'findings'}),
-            ('unknown finding status', {**good, 'findings': [{**finding, 'status': 'open'}]}),
+            ('finding.status is one of cleared, confirmed, undetermined', {**good, 'findings': [{**finding, 'status': 'open'}]}),
             ('finding.concerns: array required', {**good, 'findings': [{k: v for k, v in finding.items() if k != 'concerns'}]}),
             ('finding targets an unknown element: Small.ghost', {**good, 'findings': [{**finding, 'invalidates': ['Small.ghost']}]}),
             ('finding reopens an unknown question', {**good, 'findings': [{**finding, 'reopens': ['nope']}]}),

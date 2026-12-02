@@ -5275,8 +5275,8 @@ class CoverageTests(PaperCase):
         # the restated statement to differ, and the command does not say that one did.
         printed = '\n'.join(' '.join(map(str, call.args)) for call in shown.call_args_list)
         self.assertIn('(\\label{lem:square}) with the element', printed)
-        self.assertIn('were restated as their elements say them', printed)
-        self.assertNotIn('that do not say what their elements say', printed)
+        self.assertIn('- statements restated as their elements say them: 1', printed)
+        self.assertNotIn('found not to say what their elements say', printed)
 
     def test_a_restatement_is_recorded_when_the_pass_is_stopped_before_its_comparison(self):
         difference, _ = self.differing()

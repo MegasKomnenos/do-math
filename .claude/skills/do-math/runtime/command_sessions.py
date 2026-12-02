@@ -45,11 +45,12 @@ REFUSED = ('Nothing is to be repaired by hand, and no output of a session is in 
 SELF_SCHEDULING = ('ScheduleWakeup', 'CronCreate', 'CronDelete', 'CronList', 'Monitor')
 AGAIN = '''
 
-A session before this one had the same task, and what it left could not be used, for these reasons:
+A session before this one had the same task, and what it left could not be used. Each line below names a fault of \
+what it left, or states a requirement that it did not meet:
 
 {problems}
 
-{left} Do the task again so that these reasons no longer hold.
+{left} Do the task again so that what you leave has none of these faults and meets each of these requirements.
 '''
 # What AGAIN says of the files of that session: where they are, or that there are none, as after a CLI that ended
 # with an error before its session wrote anything.

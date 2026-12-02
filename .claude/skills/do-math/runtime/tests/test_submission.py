@@ -60,7 +60,9 @@ class SubmissionCase(ScenarioCase):
         return code, json.loads(shown.call_args.args[0])
 
     def coordination(self, *argv):
-        """One coordination command as a session runs it from the argv of its input.json."""
+        """One coordination command through the entry point of the program (coordination.main), with the arguments
+        that the caller writes in the order in which `commands` of input.json gives them: its exit code and what
+        it printed."""
         with patch('sys.argv', ['coordination.py', *map(str, argv)]), patch('builtins.print') as shown:
             code = coordination_main()
         return code, json.loads(shown.call_args.args[0])
