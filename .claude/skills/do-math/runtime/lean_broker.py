@@ -2240,7 +2240,7 @@ def main(argv=None):
         if name in ("submit", "run", "build"):
             sub.add_argument("--expect-mb", type=int, required=True,
                              help="your probable peak private memory of one compile in MiB (reference/lean.md)")
-            sub.add_argument("--session", required=True, help="your session ID, as given in your launch prompt")
+            sub.add_argument("--session", required=True, help="your session ID, the `session` value in your input.json")
         if name in ("wait", "result", "cancel"):
             sub.add_argument("job", help="a job ID or a build ID")
         if name in ("run", "build", "wait"):

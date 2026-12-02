@@ -888,7 +888,7 @@ class Run:
                 if not found:
                     root = derived['entries'].get(self.root)
                     if root is None or root['kind'] != 'theorem' or root['statement_hash'] != self.statement_hash:
-                        found = ['the root does not have the statement the instance fixed']
+                        found = ['the root does not have the statement that was posed']
                     elif self.root_changed(index, derived):
                         found = self.root_changed(index, derived)
                     elif canon.beyond_allowed(root, self.allowed):
@@ -1244,7 +1244,7 @@ class Run:
             gone = Sessions.load(output / 'removed.json', list)
             removed = [item['declaration'] for item in gone]
             if not texts:
-                raise Unusable(['output/lean holds no file; it holds every file of the library'])
+                raise Unusable(['output/lean holds no file; it has to hold the library, with every file of it'])
             # Once the output is accepted, the records are moved and deleted by these names (package.follow_renames).
             strange = [value for value in (*renames, *renames.values(), *removed) if not named(value)]
             if strange:

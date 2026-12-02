@@ -2912,6 +2912,17 @@ class CandidateToolTests(InstanceCase):
         self.assertIn('declarations disappeared from the canon: Small.root', errors)
         self.assertIn('Small.agree is not proved in Lean from the allowed axioms: sorryAx', errors)
 
+    def test_an_organizer_that_prepares_before_it_has_written_organization_json_is_told_to_write_it(self):
+        # The command reads organization.json for what a rearrangement deletes. Where the file is not there yet,
+        # the answer says so in words, and no receipt is written.
+        session = self.session('organizer', {'batch': []})
+        output = session / 'output'
+        self.fill(output)
+        code, answer = self.tool('prepare', session)
+        self.assertEqual(code, 1, answer)
+        self.assertIn('organization.json is not in the output folder yet', answer['error'])
+        self.assertFalse((output / 'prepared.json').exists())
+
     def test_verify_compiles_the_changed_modules_afresh(self):
         folder = self.candidate(**self.induction())  # the peer's own preparation compiled the modules once
         paths = Paths(self.instance)

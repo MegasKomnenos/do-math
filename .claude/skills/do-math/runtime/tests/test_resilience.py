@@ -722,6 +722,8 @@ class LaunchFailureTests(InstanceCase):
         self.assertEqual((session['status'], job['status']), ('failed', 'pending'))
         self.assertTrue(session['launch_error'])
         self.assertEqual(job['last_error'], session['launch_error'])
+        # The organizer that takes its place is told that the session before it was cut off, and not by what.
+        self.assertEqual(job['task']['previous_error'], 'the earlier session was cut off before it finished')
         self.assertEqual(support.read_json(engine.session_dir(sid) / 'termination.json')['cause'], 'launch_error')
         # The host made the stream of the turn before it tried to start the CLI, and nothing was written into
         # it. No CLI ran, so the session's record of use counts no turn, and status does not count the session

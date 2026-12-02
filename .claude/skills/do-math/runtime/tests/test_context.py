@@ -439,7 +439,9 @@ class ContextTests(InstanceCase):
         def run(argv, **replace):
             argv = [replace.get(part.strip('<>'), part) if part.startswith('<') else part for part in argv]
             self.assertFalse([part for part in argv if part.startswith('<')], 'a placeholder was left in place')
-            result = subprocess.run(argv, capture_output=True, cwd=attempt)
+            # Without --timeout, `wait` and `question_wait` end only when the lease is the session's or the wait is
+            # refused, so each command is given a limit here: one that does not return ends the test with an error.
+            result = subprocess.run(argv, capture_output=True, cwd=attempt, timeout=120)
             return result.returncode, result.stdout.decode('utf-8')
 
         code, text = run(commands['canon'], command='frontier')

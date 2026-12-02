@@ -1883,8 +1883,8 @@ class RunnerTests(ScenarioCase):
             host.return_value.pid = runner.identity['pid']
             self.assertTrue(runner.dispatch(job['id']))
             second = job['session']
-            write_json(runner.session_dir(second) / 'end-check.json',
-                       {'resumptions': 0, 'authorization': {'basis': 'handed_over'}})
+            authorize(runner.session_dir(second), {'maximum': 3, 'resumptions': 0, 'request': None}, 'worker',
+                      'handed_over', 'The conversation is nearly full; the task goes on in a new session.')
             runner.finish(second, runner.state['sessions'][second])
             # The error that the first session's failure left on the job goes with the count of failures.
             self.assertEqual((job['status'], job['retries'], job.get('last_error')), ('pending', 0, None))
@@ -2095,9 +2095,11 @@ class RunnerTests(ScenarioCase):
         self.assertEqual([p.name for p in (canon.history / 'Small/sumTwo').glob('*-approaches/*.md')], ['induction.md'])
         self.assertEqual(elements['Small.sumTwo']['approaches'], [])
 
-    def test_the_models_a_safeguard_stopped_a_job_on_are_passed_over_while_another_remains(self):
-        # The rule holds for every role, and it reads the sessions of the job alone: a review job here, with a
-        # session that a safeguard stopped on the first model of the list.
+    def test_a_job_passes_over_the_models_a_safeguard_stopped_it_on_and_then_takes_the_one_stopped_longest_ago(self):
+        # A job passes over the models on which a safeguard stopped one of its sessions, and once it has been
+        # stopped on every model of the list it takes the one on which it was last stopped longest ago
+        # (Runner.selection). The rule holds for every role, and it reads the sessions of the job alone: a
+        # review job here, with a session that a safeguard stopped on the first model of the list.
         runner = self.runner()
         key = runner.enqueue('review', {'kind': 'comprehensive', 'concerns': []})
         job = runner.state['jobs'][key]
@@ -2781,8 +2783,8 @@ class RunnerTests(ScenarioCase):
         # The attempt's conversation fills, and its host authorizes the end on the basis of a hand-over, which
         # test_ending follows through a host. The runner collects the session.
         first = job['session']
-        write_json(runner.session_dir(first) / 'end-check.json',
-                   {'resumptions': 0, 'authorization': {'basis': 'handed_over'}})
+        authorize(runner.session_dir(first), {'maximum': 3, 'resumptions': 0, 'request': None}, 'worker',
+                  'handed_over', 'The conversation is nearly full; the task goes on in a new session.')
         runner.finish(first, runner.state['sessions'][first])
         self.assertEqual((job['status'], job['task']['continues']), ('pending', [str(runner.session_dir(first))]))
         self.assertEqual(runner.active(), [])
@@ -3158,8 +3160,8 @@ class RunnerTests(ScenarioCase):
         # would be given, it holds the root under the section its predecessor held, and no second formalizer is sent.
         first = job['session']
         held = read_json(runner.session_dir(first) / 'declaration.json')['sections']
-        write_json(runner.session_dir(first) / 'end-check.json',
-                   {'resumptions': 0, 'authorization': {'basis': 'handed_over'}})
+        authorize(runner.session_dir(first), {'maximum': 3, 'resumptions': 0, 'request': None}, 'worker',
+                  'handed_over', 'The conversation is nearly full; the task goes on in a new session.')
         runner.finish(first, runner.state['sessions'][first])
         self.assertEqual((job['status'], job['task']['continues']), ('pending', [str(runner.session_dir(first))]))
         with patch('runner.subprocess.Popen') as host:
@@ -3475,6 +3477,20 @@ class RunnerTests(ScenarioCase):
                 patch('builtins.print') as shown:
             self.assertEqual(main(['run', str(self.instance)]), 1)
         self.assertIn('the first commit of this instance cannot be read', json.loads(shown.call_args.args[0])['error'])
+        self.assertFalse((self.instance / 'runner/process.json').exists())
+
+    def test_a_runner_does_not_start_in_a_folder_that_has_no_repository_of_its_own(self):
+        # init writes instance.json before it makes the repository of the instance (runner.initialize), so an init
+        # that is ended between the two leaves a folder with instance.json and without a .git folder. Git, run in
+        # such a folder, would use the repository of a folder above it, where there is one. The runner refuses the
+        # folder before it reads anything else. `run` is the command that start launches. A pass of the runner
+        # would mean that it had started.
+        remove_tree(self.instance / '.git')
+        with patch.object(Runner, 'tick', side_effect=AssertionError('the runner began its passes')), \
+                patch('builtins.print') as shown:
+            self.assertEqual(main(['run', str(self.instance)]), 1)
+        self.assertIn('has no Git repository of its own (no .git folder)',
+                      json.loads(shown.call_args.args[0])['error'])
         self.assertFalse((self.instance / 'runner/process.json').exists())
 
     def test_operator_review_and_organize_requests_become_assignments(self):

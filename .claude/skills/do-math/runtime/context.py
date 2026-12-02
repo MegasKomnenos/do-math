@@ -197,8 +197,8 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
                       'and beyond them only in the record of its conversation, conversation.md in its folder. ')
         if not cut:
             stands = ('The state in which the last of them left the work is in its report, '
-                      f'{report}, as far as that session came to write it; start there, and search the canon for '
-                      'what it says comes next before you take that up. Of what the sessions of the task left, you '
+                      f'{report}, as far as that session came to write it; start there, and search the canon for the '
+                      'mathematics it says comes next before you take that up. Of what the sessions of the task left, you '
                       'read only the hand-over of the last of them; where `continues` lists more than one folder, '
                       'your sub-agents check against that hand-over what the first and the last two of the earlier '
                       'sessions left, before you take up work of your own.')
@@ -207,7 +207,7 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
                       'session last wrote it, which can be the report it took over from the session before it, '
                       'unchanged. What the session did after that is in the files it wrote, as far as they hold '
                       'it, and beyond them only in the record of its conversation, conversation.md in its folder. '
-                      'Start from that report, and search the canon for what it says comes next '
+                      'Start from that report, and search the canon for the mathematics it says comes next '
                       'before you take that up. Of what the sessions of the task left, you read only the '
                       'hand-over of the last of them, which here is that report with its output/; your sub-agents '
                       'check against it what the first and the last two of the earlier sessions left and what the '
@@ -215,7 +215,7 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
         elif held is not None:
             stands = (unreported
                       + f'The last report of the task is {held}, which an earlier session left. Start from that '
-                      'report, and search the canon for what it says comes next before you take that up. Of what '
+                      'report, and search the canon for the mathematics it says comes next before you take that up. Of what '
                       'the sessions of the task left, you read only that report with the output/ of its folder, '
                       'which is the hand-over here; your sub-agents check against it what the first and the last '
                       'two of the earlier sessions left, other than that report, and what the last one left in its '
@@ -227,7 +227,7 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
                       'what the first and the last two of the earlier sessions left and what the last one left in its '
                       'work/ and in that record, '
                       'before you take up work of your own, and what they bring you shows where the task stands. '
-                      'Search the canon for what it shows comes next before you take that up.' + also)
+                      'Search the canon for the mathematics it shows comes next before you take that up.' + also)
         parts += ['You continue a task on which sessions of your role worked before you. Each of them ended while '
                   'its work was not done: its conversation was nearly full, or it was cut off before it could hand '
                   'the task over. `continues` in the assignment above lists their session folders, oldest first; '

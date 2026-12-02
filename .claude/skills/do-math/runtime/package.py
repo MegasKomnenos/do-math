@@ -471,7 +471,7 @@ def definition_problems(lean_root, first_lean, definitions):
         if not now.is_file():
             problems.append(f'the definition module {module} is missing')
         elif sha256_file(now) != sha256_file(first):
-            problems.append(f'the definition module {module} is not the file of the first commit')
+            problems.append(f'the definition module {module} is not the file it was when the root was posed')
     return problems
 
 
@@ -523,7 +523,7 @@ def index_problems(index, root, statement_hash, allowed, records=None):
     if entry is None or entry['kind'] != 'theorem':
         problems.append(f'the root {root} is not a theorem of the library')
     elif entry['statement_hash'] != statement_hash:
-        problems.append(f'the statement of the root {root} is not the statement the instance fixed')
+        problems.append(f'the statement of the root {root} is not the statement that was posed')
     problems += proof_problems(index, allowed)
     if records is None:
         given = {name_path(name): {'meta': {}, 'sections': {}} for name in entries}
@@ -863,7 +863,8 @@ def selection_digest(model, index):
         under |= reached
         modules = sorted({entries[name]['module'] for name in reached})
         lines += [f'### `{proof}`', '',
-                  f"It rests on {counted(len(reached), 'element')} in {counted(len(modules), 'module')}, "
+                  f"Counted with what it rests on, it is {counted(len(reached), 'element')} in "
+                  f"{counted(len(modules), 'module')}, "
                   f"{counted(sum(lines_of(entries[name]) for name in reached), 'line')} of declarations.", '',
                   'Modules: ' + ', '.join(f'`{module}`' for module in modules) + '.', '',
                   'The main results among them, which are the elements whose record has the weight `unit`:', '']
@@ -1997,7 +1998,7 @@ def closed_lines(closed):
                          f"show. {said(entry.get('difference', ''))}")
         elif entry['kind'] == 'removed':
             lines.append(f"- Removed from {entry.get('where') or 'the manuscript'}: \"{said(entry['quote'])}\" It asserted: "
-                         f"{said(entry.get('asserts') or 'not said')} The declaration that came nearest is "
+                         f"{said(entry.get('asserts') or 'the comparison did not say.')} The declaration that came nearest is "
                          f"`{entry.get('nearest')}`. {said(entry.get('difference', ''))}")
         elif entry['kind'] == 'restated':
             after = 'found the two the same.' if entry['verdict'] == 'same' else \
@@ -2016,7 +2017,8 @@ def closed_lines(closed):
                          'the section, and no repair follows that comparison. '
                          + (f"The passage says of the cited work `{entry['source']}` something that the words copied "
                             'from that work do not show. ' if entry.get('source') else
-                            f"The passage asserts: {said(entry.get('asserts') or 'not said')} The declaration that came "
+                            f"The passage asserts: {said(entry.get('asserts') or 'the comparison did not say.')} The "
+                            'declaration that came '
                             f"nearest is `{entry.get('nearest')}`. ")
                          + said(entry.get('difference', '')))
         else:

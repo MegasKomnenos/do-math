@@ -76,9 +76,10 @@ ACCOUNT = 'The stand-in account of the chosen proof: induction on n through the 
 # header names the work, the place in the work, and the words of the work there.
 QUOTED = {'declaration': 'Small.sq_step', 'sentence': 'Passing from n to n + 1 adds the odd number 2n + 1.',
           'place': 'Section 1', 'quote': 'The stand-in words of the work at that place.'}
-INSTRUCTIONS = ('selection', 'selection-read', 'restore', 'review', 'simplify', 'arrange', 'records-write',
-                'records-compare', 'sources', 'foldback', 'draft-compare', 'history-write', 'history-read',
-                'readme-write', 'package-read')
+# The instruction files of the skill, by the names under which the command asks for them (finalize.Run.prompt): every
+# file of the installed `finalize` folder except common.md, the text that each of their prompts begins with. They are
+# read from the folder, so that the tests which go through all of them go through a file that is added there.
+INSTRUCTIONS = tuple(sorted(path.stem for path in (INSTALLED / 'finalize').glob('*.md') if path.stem != 'common'))
 _SETTLED = None
 _RECORDED = None  # the repository and the scenario of a run that stopped before the draft (FinalizeCase.from_the_records)
 # What the paper command closed without a person, as the `end` event of its log carries it.
@@ -591,7 +592,10 @@ class TakeTests(FinalizeCase):
         # descriptions of their records, and the settled units that proof does not rest on, of which this research
         # has none. An element of weight step that the proof rests on is not listed.
         digest = package.selection_digest(replay(self.instance), self.index)
-        self.assertIn('## Declarations whose proof formally settles the root\n\n### `Small.root`\n\nIt rests on ', digest)
+        # The counts are of the declaration with what it rests on: the root and the five elements below it, which
+        # stand in four modules.
+        self.assertIn('## Declarations whose proof formally settles the root\n\n### `Small.root`\n\n'
+                      'Counted with what it rests on, it is 6 elements in 4 modules, ', digest)
         self.assertIn('\n- `Small.sq_step`: Passing from n to n + 1 adds the odd number 2n + 1.\n', digest)
         self.assertNotIn('Small.helper_zero', digest)
         self.assertTrue(digest.endswith('that these proofs do not rest on\n\nNone.\n'), digest)
@@ -632,7 +636,8 @@ class LibraryCheckTests(FinalizeCase):
         self.assertTrue(any('Small/Long.lean has 10001 lines' in problem for problem in problems))
         self.assertTrue(any('Small/notes.txt is no Lean file' in problem for problem in problems))
         (lean / 'Small' / 'Defs.lean').write_text(DEFS + '\n-- a comment\n', encoding='utf-8')
-        self.assertIn('Small.Defs is not the file of the first commit', package.definition_problems(lean, first, ['Small.Defs'])[0])
+        self.assertIn('Small.Defs is not the file it was when the root was posed',
+                      package.definition_problems(lean, first, ['Small.Defs'])[0])
         (lean / 'Small' / 'Defs.lean').unlink()
         self.assertIn('is missing', package.definition_problems(lean, first, ['Small.Defs'])[0])
 
@@ -644,7 +649,7 @@ class LibraryCheckTests(FinalizeCase):
         check = lambda changed, given=records, wanted=hash_: package.index_problems(changed, 'Small.root', wanted, allowed, given)
         self.assertEqual(check(index), [])
         self.assertEqual(package.index_problems(index, 'Small.root', hash_, allowed), [])
-        self.assertIn('not the statement the instance fixed', check(index, wanted='another')[0])
+        self.assertIn('not the statement that was posed', check(index, wanted='another')[0])
 
         def with_entry(name, **changes):
             copy = json.loads(json.dumps(index))
@@ -1698,6 +1703,17 @@ class DocumentTests(FinalizeCase):
         found, = package.finding_lines([{'file': 'README.md', 'quote': passage, 'problem': passage}])
         self.assertEqual(found, f'- README.md, at "{whole}": {whole}')
 
+    def test_a_passage_of_which_the_comparison_did_not_say_what_it_asserts_is_recorded_in_whole_sentences(self):
+        # The comparison of the running text is accepted without "asserts" (paper.py), so a passage can come without
+        # what it asserts. The line of the decisions then says so in a sentence that ends before the next begins.
+        unsaid = {'where': 'the abstract', 'quote': 'A passage.', 'asserts': '', 'nearest': 'Small.sq_step',
+                  'difference': 'A difference.'}
+        removed, stays = package.closed_lines([{**unsaid, 'kind': kind} for kind in ('removed', 'uncovered')])
+        self.assertEqual(removed, '- Removed from the abstract: "A passage." It asserted: the comparison did not say. '
+                                  'The declaration that came nearest is `Small.sq_step`. A difference.')
+        self.assertTrue(stays.endswith('The passage asserts: the comparison did not say. The declaration that came '
+                                       'nearest is `Small.sq_step`. A difference.'), stays)
+
     def test_a_restated_statement_is_recorded_with_what_the_comparison_after_the_restatement_found(self):
         # The paper command compares a restated statement once more. The line of the decisions ends with what that
         # comparison found, and where the comparison was not made it says so.
@@ -2141,7 +2157,7 @@ class RefusalTests(FinalizeCase):
         with (self.instance / 'canon' / 'lean' / 'Small' / 'Defs.lean').open('ab') as module:
             module.write(b'-- a line that a publication added\n')
         git(self.instance, 'commit', '-m', 'a changed definition module', '--', 'canon/lean/Small/Defs.lean')
-        self.refused('the definition module Small.Defs is not the file of the first commit', config=self.config())
+        self.refused('the definition module Small.Defs is not the file it was when the root was posed', config=self.config())
 
     def test_a_research_that_left_a_proof_open_in_a_definition_module_is_refused(self):
         # Every theorem of a package is proved, and no step changes a definition module. The canon of the variant
@@ -3599,7 +3615,7 @@ class RunTests(FinalizeCase):
         report = (self.work / 'report.md').read_text(encoding='utf-8')
         self.assertIn('The run stopped at the step `2.5-records`', report)
         self.assertIn('a safeguard of the AI system stopped every sources session of 5, in 2 attempts', report)
-        self.assertIn('## What to do\n\nNothing is to be repaired by hand. Start the same command again: it starts the '
+        self.assertIn('## What to do\n\nNothing is to be repaired by hand. Start the command again: it starts the '
                       'session again, with the same prompt and the same files.', report)
         first, second = self.calls('sources')
         self.assertEqual((first['prompt'], first['given']), (second['prompt'], second['given']))
@@ -3860,7 +3876,7 @@ class SelectionTests(FinalizeCase):
                                  {'output/decision.json': decision(options=options[:1])}])
         self.assertEqual(self.stopped_at_the_take(plan), 2)
         second = self.calls('selection')[1]['prompt']
-        self.assertIn('the root does not have the statement the instance fixed', second)
+        self.assertIn('the root does not have the statement that was posed', second)
         self.assertIn("option c: without a derivation an option is eligible when the root's own declaration is proved", second)
         self.assertIn('the choice is not eligible; the eligible options are: a', second)
         self.assertEqual(read_json(self.work / 'state.json')['main'], 'Small.sq_step')

@@ -661,7 +661,7 @@ def role_mark(element):
 def order_note(materials):
     """What a text that lists the elements says of their number and their order, as one paragraph."""
     elements = materials['elements']
-    note = (f'{len(elements)} elements in dependence order: each comes after everything its statement mentions and its '
+    note = (f"{counted(len(elements), 'element')} in dependence order: each comes after everything its statement mentions and its "
             'proof names, ' + ('and the last is the main result.' if elements[-1]['main'] else
                                f"and the main result is `{materials['main']}`, which is not the last of them."))
     if 'settles' in materials:
@@ -1556,7 +1556,7 @@ def render_section_records(materials, section, layout):
                   *element_lines(elements[name], users=False)]
     rest = [name for name in elements if name not in full]
     lines += ['## Every other element that the proof of the root rests on, by what it says', '',
-              f'{len(rest)} elements. Each is given with the place where the paper has it and, where the plan fixes '
+              f"{counted(len(rest), 'element')}. Each is given with the place where the paper has it and, where the plan fixes "
               'one, the symbol or name under which the paper knows it. The full record of each is in the file named '
               'with it.', '']
     for name in rest:
@@ -2560,8 +2560,10 @@ NARROW, NARROW_COVERED = (NARROW_TEXT.format(read_by=NARROW_READ_BY[kind]) for k
 NARROW_AGAIN = '''
 
 A finding that carries "open_because" was left open before this repair, and the text under that key says why. In one \
-case an earlier repair took the finding up: it kept the text; or its change was found unsound and undone, so that the \
-text is again as it was; or its change stayed in the text and was found not to answer the finding. In the other case \
+case an earlier repair took the finding up: it kept the text; or its change was undone, because the session that read \
+it found it unsound or because the manuscript failed its machine checks or its typesetting with the changes of that \
+repair, so that the text is again as it was; or it reported a change that the manuscript does not show; or its change \
+stayed in the text and was found not to answer the finding. In the other case \
 no repair has taken the finding up: a comparison reported it, and no repair followed that comparison. Decide about \
 such a finding anew, on the text as it stands, with that reason in view.'''
 NARROW_READ = ''' In every other case revise the passage that the finding names, so that a reader of the paper does not \
@@ -3074,8 +3076,10 @@ place where a reader could not follow, missed something or found an error ("wher
 reading beside real papers gives a place where the manuscript is written otherwise than research articles are, with \
 passages from such articles that show what they do there ("where", "quote", "evidence", "difference"). Where a finding \
 carries "open_because", the text under that key says why it is still open: a repair kept the text and gave its reason; \
-or its change was found unsound and was undone; or its change stayed and was found not to answer the finding; or the \
-finding was repaired and too few readings followed to confirm the repair. Under "understanding" the file holds what the \
+or its change was undone, because the session that read it found it unsound or because the manuscript failed its \
+machine checks or its typesetting with the changes of that repair; or it reported a change that the manuscript does \
+not show; or its change stayed and was found not to answer the finding; or the finding was repaired and too few \
+readings followed to confirm the repair. Under "understanding" the file holds what the \
 last reader of the manuscript took the paper to prove and how, or null.{papers}
 
 What you may change. You may rewrite a passage, a proof or a whole part. You may also change the structure of the \
@@ -3275,8 +3279,9 @@ REMOVE_PROMPT = CONTEXT + '''
 
 This session takes passages out of the manuscript. The running text of the paper was compared with the elements, and \
 the passages listed in `removals.json` assert mathematics that no element states, or say of a cited work something \
-that the words copied from that work do not show. One repair has already tried to cut \
-or reword them, and they were still found afterwards. The paper is written from the research as it stands, and nothing \
+that the words copied from that work do not show. The one repair of such passages has been made, and these are \
+the passages that it left as they were and those that the comparison after it reported. The paper is written from \
+the research as it stands, and nothing \
 is added to the library for the sake of a sentence, so these passages now leave the paper. No repair of the text \
 follows this session, and the text is compared again only in a section whose LaTeX a later session has to correct. \
 That is safe only because a deletion asserts nothing, and it is why this session deletes and does not reword.
@@ -3308,7 +3313,8 @@ RESTATE_PROMPT = CONTEXT + '''
 
 This session restates numbered statements of the manuscript. Every numbered statement of the paper states one element \
 of the research, and each was compared with the statement of its element. The statements listed in `statements.json` \
-were found to differ from their elements, and they still differed after a repair. A statement of the paper may say \
+were found to differ from their elements by the last comparison of their text, which no repair follows. A statement \
+of the paper may say \
 nothing else than the library proves, so each of them is now restated as its element says it. One comparison follows \
 this session and nothing after that: what you write is what the paper will state.
 

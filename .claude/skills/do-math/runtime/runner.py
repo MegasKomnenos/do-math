@@ -156,6 +156,10 @@ def finished_before_reconsideration(session, end_check):
       output/, and it was written in the turn before. An outcome from an earlier turn says nothing of a
       later turn in which the session went on with the research and which it ended without writing one.
       The outcome of a session that undertook no research is not one (availability.no_research_outcome).
+      Nor is an outcome that an earlier session of the task left: a session that continues a task carries
+      over the output/ of the session before it (reference/retained-work.md), and the copy carries the time
+      at which it was made. So an outcome that says what the outcome in a folder under `continues` says is
+      taken for that session's, and not for one that this session wrote.
     - Neither output/ nor any file or folder under it carries a later time than end-request.json, which the
       host writes when it records the request, once the turn before has ended. What a session writes under
       output/ in the resumed turn is work under way, which its report need not hold yet, and such a session
@@ -184,6 +188,14 @@ def finished_before_reconsideration(session, end_check):
         report = output / outcome.get('report', 'report.md')
         if not report.is_file() or output.resolve() not in report.resolve().parents:
             return False
+        # A session that continues a task carries over the output/ of the session before it, the outcome of
+        # that session with it, and the copy carries the time at which it was made. An outcome that says what
+        # the outcome in a folder under `continues` says is that earlier session's: this session ended its
+        # turn without writing one.
+        for folder in read_json(session / 'input.json')['task'].get('continues', ()):
+            earlier = Path(folder) / 'output/outcome.json'
+            if earlier.is_file() and read_json(earlier) == outcome:
+                return False
         if (output / 'outcome.json').stat().st_mtime < before['invocation_started_at']:
             return False
         asked = (session / 'end-request.json').stat().st_mtime_ns
@@ -609,7 +621,7 @@ class Runner:
         retry_max_seconds. A job's retry and a refusal without a known reset both wait this long."""
         return min(self.settings['retry_max_seconds'], self.settings['retry_seconds'] * 2 ** min(attempts - 1, 20))
 
-    def retry(self, job, session, reason, *, availability=True):
+    def retry(self, job, session, reason, *, availability=True, cut_off=False):
         job['retries'] += 1
         delay = self.backoff(job['retries'])
         now = time.time()
@@ -631,13 +643,15 @@ class Runner:
             # job is retried here when its session left nothing (finish), and its next session is told of no
             # earlier one; a producing session that was cut off after it left work has its folder in `continues`
             # (hand_over), which the pack of the next session explains (context.assemble).
-            # Where a refusal ended the earlier session, a stop by a safeguard among them, `reason` is the word
-            # under which the runner keeps the refusal (retention.refusal), and no guide of a session says what
-            # that word means. The assignment then says that the session was cut off, and not by what, as the
-            # pack of a session that continues a producing task does. The job and the session keep the word,
-            # where `status` shows it to the operator.
-            refused = reason == (session.get('refusal') or {}).get('reason')
-            job['task']['previous_error'] = ('the earlier session was cut off before it finished' if refused
+            # With `cut_off`, the earlier session was stopped before it came to its end: by a refusal, a stop by
+            # a safeguard among them, by a turn that failed, by a CLI or a host that could not be started, by
+            # the loss of its host or by a cancellation (finish). `reason` then holds the runner's words for the
+            # stop: the word under which the runner keeps a refusal (retention.refusal), the error of the launch
+            # that failed, or a sentence about how the session ended. No guide of a session says what these
+            # mean. The assignment then says that the session was cut off, and not by what, as the pack of a
+            # session that continues a producing task does. The job and the session keep `reason`, where
+            # `status` shows it to the operator.
+            job['task']['previous_error'] = ('the earlier session was cut off before it finished' if cut_off
                                              else reason)
             previous = job['task'].setdefault('previous_partial_sessions', [])
             path = str(self.session_dir(session['id']))
@@ -852,7 +866,7 @@ class Runner:
                       (f"processing session ended without successful completion (exit_code={s.get('exit_code')!r})"
                        if failed else authorization['explanation']))
             self.retry(job, s, reason,
-                       availability=bool(refused or s.get('launch_error')))
+                       availability=bool(refused or s.get('launch_error')), cut_off=True)
             return
         if errors:
             if (s['role'] == 'review' and job['task']['kind'] == 'candidate'

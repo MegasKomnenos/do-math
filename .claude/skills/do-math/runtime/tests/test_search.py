@@ -1050,7 +1050,7 @@ Read:
 - the unpublished work of 2 sessions: swithpeer and swithreview
 ''', self.whole(text))
         # The printed answer gives the related hit on one line and the direct one whole.
-        self.assertIn(f'{RELATED}\n\n- session swithpeer · attempt · peer · at Part 2 — The same inequality, earlier.\n\n'
+        self.assertIn(f'{RELATED}\n\n- session swithpeer · attempt · with a peer · at Part 2 — The same inequality, earlier.\n\n'
                       'Hits in work accepted by its review and waiting to be published (1): 1 direct, 0 related\n', text)
         self.assertIn('- session swithreview · attempt · accepted by its review · waiting to be published\n', text)
         # The light session is told the stage, and what it is told of the work says what that stage means.
@@ -1091,8 +1091,8 @@ Read:
         self.assertRegex(json.loads(text)['error'], r'^the search ended with an error: CanonError: the canon is being '
                                                      r'published to: publication 1 is recorded and its index is not in '
                                                      r'place, so the canon read as revision 0, and no runner of the '
-                                                     r'instance is at work to put it there\. .* Run the same command '
-                                                     r'again$')
+                                                     r'instance is at work to put it there\. .* The same command, '
+                                                     r'given again, starts the search again$')
         self.assertEqual(self.calls(), [])
         folder, = (path for path in self.folders())
         self.assertFalse((folder / 'parts.json').exists())
@@ -1144,7 +1144,7 @@ Read:
         # The answer is final: the same command after the publication has ended is given the same text.
         self.assertEqual(self.command(*arguments), (0, text))
 
-    def test_a_search_of_the_history_given_while_a_publication_sets_approaches_aside_waits_for_its_end(self):
+    def test_a_search_of_the_history_given_while_a_publication_sets_approaches_aside_reads_nothing_before_its_end(self):
         import runner as runner_module
         # Small.sumTwo is settled: its proof is accepted and names no statement. A later change brings an approach
         # that was tried on it, and the publication of that change moves the approach into the history after it
@@ -1190,7 +1190,7 @@ Read:
             'the search ended with an error: CanonError: the canon is being published to: a publication is being put '
             'in place and no runner of the instance is at work to end it. A search reads the canon as its latest '
             'publication leaves it, so it can read the canon once a runner of the instance is at work again. '
-            'Run the same command again'))
+            'The same command, given again, starts the search again'))
         folder, = (path for path in self.folders() if not (path / 'parts.json').exists())
         # The search that does not read the history was answered at that moment, as it was before.
         self.assertEqual(plain_code, 0, plain_text)
@@ -1214,7 +1214,7 @@ Read:
         self.assertIn('<history element="Small.sumTwo" file="000003-approaches/pairing.md">\n', read)
         self.assertIn('Pair the first odd number with the last.', read)
 
-    def test_a_search_given_while_a_publication_brings_approaches_back_waits_for_its_end(self):
+    def test_a_search_given_while_a_publication_brings_approaches_back_reads_nothing_before_its_end(self):
         # The history holds an approach that was set aside for Small.sumTwo, and the statement is open: it has no
         # proof. A publication whose review withdrew the confirmation of the proof that had settled a statement
         # leaves the canon so until its end, when the runner brings the entry back (canon.restore_approaches).
@@ -1249,7 +1249,7 @@ Read:
             'the search ended with an error: CanonError: the canon is being published to: a publication is being put '
             'in place and no runner of the instance is at work to end it. A search reads the canon as its latest '
             'publication leaves it, so it can read the canon once a runner of the instance is at work again. '
-            'Run the same command again'))
+            'The same command, given again, starts the search again'))
         # The same command after the publication has ended reads the entry that came back.
         self.assertTrue((self.instance / 'canon' / 'approaches' / 'Small' / 'sumTwo' / 'pairing.md').is_file())
         code, text = self.command(*arguments)
@@ -1257,7 +1257,7 @@ Read:
         self.assertIn('- the approaches tried on 1 element of that scope\n', text)
         self.assertTrue(any('<approaches element="Small.sumTwo"' in call['system'] for call in self.calls()))
 
-    def test_a_search_given_while_a_publication_without_lean_is_put_in_place_waits_for_it(self):
+    def test_a_search_given_while_a_publication_without_lean_is_put_in_place_reads_nothing_until_it_is_in_place(self):
         from runner import main as runner_main
         source = self.root / 'described'
         path = canon_index.description_file(source, 'folder', 'Small.Sums')
@@ -1286,7 +1286,7 @@ Read:
             'the search ended with an error: CanonError: the canon is being published to: a publication is being put '
             'in place and no runner of the instance is at work to end it. A search reads the canon as its latest '
             'publication leaves it, so it can read the canon once a runner of the instance is at work again. '
-            'Run the same command again')))
+            'The same command, given again, starts the search again')))
         self.assertEqual(self.calls(), [])
         folder, = (path for path in self.folders())
         self.assertFalse((folder / 'parts.json').exists())
@@ -1480,7 +1480,7 @@ Read:
         # The printed answer gives the direct hit whole and the related one on one line.
         self.assertIn(f'- session swithreview · attempt · with a review · not reviewed\n'
                       f"  report {sessions / 'swithreview' / 'output' / 'report.md'} · candidate {candidate}\n", text)
-        self.assertIn(f'{RELATED}\n\n- session swithpeer · attempt · peer · at Part 2 — The same inequality, earlier.\n\n'
+        self.assertIn(f'{RELATED}\n\n- session swithpeer · attempt · with a peer · at Part 2 — The same inequality, earlier.\n\n'
                       'Read:\n', text)
         self.assertNotIn('sinvented', text)
         self.assertNotIn('Part 9', text)
@@ -3362,7 +3362,8 @@ class WaitingTests(SearchCase):
         write_json(state, {key: value for key, value in read_json(state).items() if key != 'pipelines'})
         code, text = self.command(*arguments)
         self.assertEqual(code, 1, text)
-        self.assertIn("the search ended with an error: KeyError: 'pipelines'. Run the same command again", json.loads(text)['error'])
+        self.assertIn("the search ended with an error: KeyError: 'pipelines'. The same command, given again, starts the "
+                      'search again', json.loads(text)['error'])
         folder, = (path for path in self.folders())
         self.assertIn(b'KeyError', (folder / 'worker.log').read_bytes())
         state.write_bytes(kept)

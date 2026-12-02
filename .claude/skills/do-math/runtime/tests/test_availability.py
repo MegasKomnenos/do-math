@@ -111,8 +111,9 @@ class AvailabilityTests(ScenarioCase):
         """The session that continues the task of the attempt `sid`: that attempt handed its task over, and the
         runner collected it and launched this one."""
         ended = self.runner.state['sessions'][sid]
-        write_json(self.runner.session_dir(sid) / 'end-check.json',
-                   {'resumptions': 0, 'authorization': {'basis': 'handed_over'}})
+        # The end as the host records it on the session's own decision to hand the task over (ending.supervise).
+        authorize(self.runner.session_dir(sid), {'maximum': 3, 'resumptions': 0, 'request': None}, 'worker',
+                  'handed_over', 'The conversation is nearly full; the task goes on in a new session.')
         self.runner.finish(sid, ended)
         job = self.runner.state['jobs'][ended['job']]
         with patch('runner.subprocess.Popen') as host:
@@ -306,7 +307,8 @@ class AvailabilityTests(ScenarioCase):
         earlier session, and the new session with its entry in the state and its job."""
         handed, ended, job = self.attempt()
         earlier = self.runner.session_dir(handed)
-        write_json(earlier / 'end-check.json', {'resumptions': 0, 'authorization': {'basis': 'handed_over'}})
+        authorize(earlier, {'maximum': 3, 'resumptions': 0, 'request': None}, 'worker', 'handed_over',
+                  'The conversation is nearly full; the task goes on in a new session.')
         self.runner.finish(handed, ended)
         with patch('runner.subprocess.Popen') as host:
             host.return_value.pid = self.runner.identity['pid']

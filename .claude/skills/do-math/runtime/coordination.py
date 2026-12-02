@@ -736,8 +736,10 @@ def submission_in_process(instance, state, task):
             request = read_json(path)
             if request.get('kind') == 'submission' and request.get('task') == task:
                 return (f'your task already has a submission that the runner has not collected yet, {path}; a task '
-                        'has one submission in process at a time, so submit again once the board no longer lists '
-                        'the pipeline the runner makes for it')
+                        'has one submission in process at a time. Once the runner has collected it, the board lists '
+                        'it under the role submission, as the entry whose session folder holds a submission.json '
+                        f'that names {path.name} under "request"; submit again once the board no longer lists '
+                        'that entry')
     return None
 
 

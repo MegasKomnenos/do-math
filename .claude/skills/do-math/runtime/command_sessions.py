@@ -19,23 +19,23 @@ SESSION_ATTEMPTS = 2   # sessions for one task before the command gives up on ou
 PARALLEL = 4           # sessions side by side, unless the caller says otherwise; a session mostly waits on the network
 LIMIT_WAITS = 12       # times one session is started again after its provider refused it (Sessions.launch)
 NO_OUTPUT = ('Nothing is to be repaired by hand: the reasons named above say what was wrong with the output that the '
-             'sessions left, and a new session may do better. Start the same command again. If it stops in the same '
+             'sessions left, and a new session may do better. Start the command again. If it stops in the same '
              'way, the reasons say what the task asks and the sessions could not do.')
 # What a person does when the CLI of every session of a task ended with an error before the session wrote anything.
 DIED = ('Nothing that a session wrote is in question: the CLI of each session ended with an error before the session '
         'wrote anything, as when the network or the provider fails. The `session` events of log.json name the folders '
         'of these sessions, and cli.stderr.log and cli.stdout.jsonl there hold what the CLI said. Where that names '
         'something of this machine, such as the network, the login of the CLI or its memory, put it right first. '
-        'Then start the same command again.')
+        'Then start the command again.')
 # What a person does when a safeguard of the AI system stopped every session of a task that the run needs.
-STOPPED = ('Nothing is to be repaired by hand. Start the same command again: it starts the session again, with the '
+STOPPED = ('Nothing is to be repaired by hand. Start the command again: it starts the session again, with the '
            'same prompt and the same files. The folders of the stopped sessions, which are named above, hold what '
            'each session was given and what the CLI answered.')
 # What a person does when a provider refused a session through every wait (Sessions.launch).
 REFUSED = ('Nothing is to be repaired by hand, and no output of a session is in question: the provider did not take '
            'the session. The reason named above is usage_limit for the usage limit of the account, model_capacity for '
            'a model for which the provider has no capacity, and model_requires_usage_credits for a model that asks for '
-           'usage credits. Start the same command again when the provider takes sessions of that model again.')
+           'usage credits. Start the command again when the provider takes sessions of that model again.')
 # The tools by which a session of the Claude CLI can arrange to be called again later. Sessions.launch
 # withholds them from every session. The command reads a session's output when its process has ended, and
 # the CLI does not exit while such a call is pending: a reading session that had set itself a reminder

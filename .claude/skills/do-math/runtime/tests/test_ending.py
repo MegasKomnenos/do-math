@@ -784,6 +784,58 @@ class EndingTests(InstanceCase):
         self.assert_continued(self.cut_off_producer({'change_identity_at': 1, 'idle_at': [1]}, self.FINISHED,
                                                      basis='resume_unavailable'))
 
+    def cut_off_successor(self, outcome):
+        """A producer that continues a task and was cut off in its resumed turn before it wrote anything under
+        output/: (session, job, pipeline, runner, the folder of the session before it, its own folder) once the
+        runner has collected it. The session before it left the outcome FINISHED and handed the task over. The
+        session itself ended its first turn with its report and with `outcome` as output/outcome.json, a file
+        made in that turn."""
+        engine, sid, directory = self.told(config={'context_at': [0], 'context_basis': 'handed_over'})
+        self.assertEqual(self.run_host(directory)['authorization']['basis'], 'handed_over')
+        write_json(directory / 'output/outcome.json', self.FINISHED)
+        s, job = self.collected(engine, sid, directory)
+        self.relaunch(engine, engine.dispatch_pending)
+        second = job['session']
+        successor = engine.session_dir(second)
+        self.assertEqual(read_json(successor / 'input.json')['task']['continues'], [str(directory)])
+        launch = read_json(successor / 'launch.json')
+        launch['command']['cwd'] = str(successor)
+        write_json(successor / 'launch.json', launch)
+        write_json(successor / 'work/ending-test.json', {'fail_at': 1, 'idle_at': [1]})
+
+        def left_the_outcome(session, folder, command, state):
+            result = run_turn(session, folder, command, state)
+            if Path(folder) == successor:
+                write_json(successor / 'output/outcome.json', outcome)
+            return result
+
+        with patch('ending.run_turn', side_effect=left_the_outcome):
+            state = self.run_host(successor)
+        self.assertEqual((state['authorization']['basis'], state['request']['round']), ('interrupted', 1))
+        s, job = self.collected(engine, second, successor)
+        return s, job, engine.state['pipelines'][job['pipeline']], engine, directory, successor
+
+    def test_a_producer_whose_outcome_is_the_one_carried_over_from_the_session_before_it_is_continued(self):
+        # A session that continues a task carries over the output/ of the session before it
+        # (reference/retained-work.md), the outcome of that session with it, and the copy is a file made in the
+        # new session's first turn. The session ended that turn without an outcome of its own, and the resumed
+        # turn was cut off before it wrote anything. The outcome that stands there says what the earlier session
+        # established and nothing of this one, so the session had not finished: the task goes on in a new
+        # session of the role, and nothing goes to a peer.
+        s, job, pipeline, engine, directory, successor = self.cut_off_successor(self.FINISHED)
+        self.assertEqual((s['status'], job['status'], pipeline['stage']), ('failed', 'pending', 'producing'))
+        self.assertEqual(job['task']['continues'], [str(directory), str(successor)])
+        self.assertNotIn(pipeline['id'] + ':peer', engine.state['jobs'])
+
+    def test_a_producer_that_continues_a_task_and_had_finished_with_its_own_outcome_sends_its_work_to_a_peer(self):
+        # As in the test above, but the outcome that the session left at the end of its first turn is its own
+        # and says something else than the one of the session before it. The session had finished, and its
+        # work goes to a peer.
+        s, job, pipeline, engine, directory, successor = self.cut_off_successor(
+            {**self.FINISHED, 'summary': 'What the second session established.'})
+        self.assertEqual((s['status'], job['status'], pipeline['stage']), ('ended', 'done', 'peer'))
+        self.assertEqual(engine.state['jobs'][pipeline['id'] + ':peer']['task']['source'], str(successor))
+
     def test_only_a_complete_decision_on_the_two_ending_bases_authorizes_a_worker_end(self):
         # reference/retained-work.md asks for exactly four fields, one of the two bases and an explanation
         # of the grounds; any other decision is rejected and the session continues to the limit.
@@ -927,8 +979,9 @@ class EndingTests(InstanceCase):
         # The first turn ended cleanly and left a prepared candidate; the turn in which the peer was to judge its
         # ending again failed, or the provider refused it. The host records an interruption, and the runner puts
         # the output to the transport check all the same. A candidate changed after it was prepared is refused,
-        # and a replacement peer takes the stage with the error of the failed turn; a prepared one is frozen for
-        # review. The refused turn comes last: the block it leaves on the provider holds back a later dispatch.
+        # and a replacement peer takes the stage: the job keeps the error of the failed turn, and the assignment
+        # of that peer says only that the earlier session was cut off. A prepared candidate is frozen for review.
+        # The refused turn comes last: the block it leaves on the provider holds back a later dispatch.
         for config, changed in (({'fail_at': 1}, True), ({'refuse_at': 1}, False)):
             with self.subTest(config=config):
                 engine, sid, directory = self.prepare(role='peer', config=config)
@@ -945,6 +998,8 @@ class EndingTests(InstanceCase):
                 if changed:
                     self.assertEqual((job['status'], s['status'], stage), ('pending', 'failed', 'peer'))
                     self.assertIn('exit_code=2', job['last_error'])
+                    self.assertEqual(job['task']['previous_error'],
+                                     'the earlier session was cut off before it finished')
                     self.assertIn(str(directory), job['task']['previous_partial_sessions'])
                     self.assertFalse((directory / 'candidate').exists())
                     self.assertEqual(reviews, [])
