@@ -49,9 +49,13 @@ elif not config.get('omit_identity'):
     print(json.dumps({'type': 'thread.started', 'thread_id': identity}), flush=True)
 print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message',
                   'text': f'Retained mathematical work from turn {number}.'}}), flush=True)
-(session / 'output/report.md').write_text(f'Research through turn {number}.', encoding='utf-8')
+# In a turn that idle_at names the session writes nothing under output/, as in a turn that is cut off before
+# the session has taken its work up again; in every other turn it writes its report anew.
+idle = number in config.get('idle_at', [])
+if not idle:
+    (session / 'output/report.md').write_text(f'Research through turn {number}.', encoding='utf-8')
 inp = json.loads((session / 'input.json').read_text(encoding='utf-8'))
-if inp['role'] == 'peer':
+if inp['role'] == 'peer' and not idle:
     sys.path.insert(0, sys.argv[1])
     from canon_tool import build_candidate
     from runtime_support import write_json
@@ -594,6 +598,191 @@ class EndingTests(InstanceCase):
                 self.assertEqual(pipeline['stage'], 'peer')
                 pipeline['stage'] = 'done'
                 engine.save()
+
+    # The outcome of a normal ending (reference/retained-work.md). It names the report that the scripted CLI
+    # writes in every turn in which it writes at all.
+    FINISHED = {'summary': 'What the session established.', 'report': 'report.md', 'remaining': []}
+
+    def cut_off_producer(self, config, outcome, turn=1, *, claude=False, basis='interrupted'):
+        """A producer that wrote `outcome` as output/outcome.json at the end of its first turn, where one is
+        given, and whose resumed turn `turn` the host then recorded as ended on `basis`, as `config` has the
+        scripted CLI end it: (session, job, pipeline, runner, folder) once the runner has collected it. With
+        `claude` the session is one on Claude that receives messages, as the runner launches one (told)."""
+        engine, sid, directory = self.told(config=config) if claude else self.prepare(config=config)
+
+        def left_the_outcome(session, folder, command, state):
+            result = run_turn(session, folder, command, state)
+            if Path(folder) == directory and outcome is not None:
+                write_json(directory / 'output/outcome.json', outcome)
+                # Where the session then ends another whole turn, the runner compares the time of this file
+                # with the start of that turn, which the host takes from time.time. On Windows that clock
+                # moves in steps of up to 16 ms, so that turn is kept from starting within such a step of this
+                # write.
+                time.sleep(.05)
+            return result
+
+        with patch('ending.run_turn', side_effect=left_the_outcome):
+            state = self.run_host(directory)
+        self.assertEqual((state['authorization']['basis'], state['resumptions'], state['request']['round']),
+                         (basis, turn, turn))
+        s, job = self.collected(engine, sid, directory)
+        return s, job, engine.state['pipelines'][job['pipeline']], engine, directory
+
+    def assert_continued(self, cut_off):
+        """The task of the session that was cut off goes on in a new session of its role, and nothing went to a
+        peer. `cut_off` is what cut_off_producer returned."""
+        s, job, pipeline, engine, directory = cut_off
+        self.assertEqual((s['status'], job['status'], pipeline['stage']), ('failed', 'pending', 'producing'))
+        self.assertEqual(job['task']['continues'], [str(directory)])
+        self.assertNotIn(pipeline['id'] + ':peer', engine.state['jobs'])
+
+    def test_a_producer_cut_off_after_it_had_finished_sends_its_work_to_a_peer(self):
+        # The first turn ended cleanly, and the session wrote the outcome of a normal ending in it, beside its
+        # report. The turn in which it was to judge its ending again failed or was refused before the session
+        # had written anything under output/. The host records an interruption, and the work goes to a peer
+        # all the same: no further session of the role is launched on the task, and no failure is counted. The
+        # refused turn comes last: the block it leaves on the provider holds back a later dispatch.
+        for config in ({'fail_at': 1, 'idle_at': [1]}, {'refuse_at': 1, 'idle_at': [1]}):
+            with self.subTest(config=config):
+                s, job, pipeline, engine, directory = self.cut_off_producer(config, self.FINISHED)
+                self.assertEqual((s['status'], job['status'], pipeline['stage']), ('ended', 'done', 'peer'))
+                self.assertEqual((job['retries'], 'continues' in job['task'], 'reason' in s), (0, False, False))
+                self.assertEqual(engine.state['jobs'][pipeline['id'] + ':peer']['task']['source'], str(directory))
+                # The record still says what the host saw, and a refusal keeps its block on the provider.
+                self.assertEqual(s['end_check']['authorization']['basis'], 'interrupted')
+                if 'refuse_at' in config:
+                    self.assertEqual(s['refusal']['reason'], 'usage_limit')
+                    self.assertEqual(engine.state['blocks']['provider:codex']['reason'], 'usage_limit')
+                pipeline['stage'] = 'done'
+                engine.save()
+
+    def test_a_producer_that_had_finished_and_whose_host_is_then_lost_sends_its_work_to_a_peer(self):
+        # The first turn ended cleanly with the outcome of a normal ending, and the host recorded the request of
+        # the turn in which the session judges its ending again. A host that is then lost, as every host is when
+        # the machine goes down, writes no exit.json: while it waits to start that turn, or once it has begun the
+        # turn. Nothing under output/ was written after the request, so the work goes to a peer, as the candidate
+        # of a peer whose host is lost at these points goes to review
+        # (test_a_peer_whose_host_is_lost_after_its_first_turn_sends_the_candidate_it_had_prepared_to_review).
+        # The host is lost here by an error that leaves it at the point named, in the second case before the CLI
+        # of the resumed turn is started.
+        from ending import wait_to_resume
+
+        def lost(*args):
+            raise RuntimeError('the host is lost')
+
+        for point in ('wait', 'resumed turn'):
+            with self.subTest(point=point):
+                engine, sid, directory = self.prepare()
+
+                def turn(session, folder, command, state):
+                    if Path(folder) != directory:
+                        lost()
+                    result = run_turn(session, folder, command, state)
+                    write_json(directory / 'output/outcome.json', self.FINISHED)
+                    return result
+
+                with patch('ending.worker_command', side_effect=self.command), \
+                        patch('ending.run_turn', side_effect=turn), \
+                        patch('ending.wait_to_resume', side_effect=lost if point == 'wait' else wait_to_resume), \
+                        self.assertRaisesRegex(RuntimeError, 'the host is lost'):
+                    session_host(directory)
+                self.assertFalse((directory / 'exit.json').exists())
+                s = engine.state['sessions'][sid]
+                s.update(host=None, cli=None)
+                engine.finish(sid, s)
+                job = engine.state['jobs'][s['job']]
+                pipeline = engine.state['pipelines'][job['pipeline']]
+                self.assertEqual((s['end_check']['authorization']['basis'], s['end_check']['request']['round']),
+                                 ('interrupted', 1))
+                self.assertEqual((s['status'], job['status'], pipeline['stage']), ('ended', 'done', 'peer'))
+                self.assertEqual(engine.state['jobs'][pipeline['id'] + ':peer']['task']['source'], str(directory))
+                pipeline['stage'] = 'done'
+                engine.save()
+
+    def test_a_producer_that_wrote_in_its_output_in_the_resumed_turn_and_was_cut_off_is_continued(self):
+        # The session had ended its first turn with the outcome of a normal ending. Asked to judge that ending
+        # again, it took the work up: the scripted CLI writes the report anew in the resumed turn, and the turn
+        # then fails. What stands under output/ is no longer what the session ended a turn on, so the session
+        # was cut off like any other, and its task goes on in a new session of the role.
+        self.assert_continued(self.cut_off_producer({'fail_at': 1}, self.FINISHED))
+
+    def test_a_producer_that_removed_a_file_of_its_output_in_the_resumed_turn_and_was_cut_off_is_continued(self):
+        # As in the test above, the session took its results up again in the resumed turn, here by removing a file
+        # that it had left under output/. No file there carries a later time than the request; the folder does.
+        engine, sid, directory = self.prepare(config={'fail_at': 1, 'idle_at': [1]})
+
+        def turn(session, folder, command, state):
+            result = run_turn(session, folder, command, state)
+            if Path(folder) == directory:
+                write_json(directory / 'output/outcome.json', self.FINISHED)
+                (directory / 'output/notes.md').write_text('A note of the first turn.', encoding='utf-8')
+            else:
+                (directory / 'output/notes.md').unlink()
+            return result
+
+        with patch('ending.run_turn', side_effect=turn):
+            self.assertEqual(self.run_host(directory)['authorization']['basis'], 'interrupted')
+        s, job = self.collected(engine, sid, directory)
+        self.assert_continued((s, job, engine.state['pipelines'][job['pipeline']], engine, directory))
+
+    def test_a_producer_cut_off_in_its_resumed_turn_without_an_outcome_is_continued_by_a_new_session(self):
+        # The resumed turn was cut off before the session wrote anything under output/, and no outcome of a
+        # normal ending stands there: the session had ended a turn without saying that it was finishing. It was
+        # cut off like any other, and its task goes on in a new session of the role from its files.
+        self.assert_continued(self.cut_off_producer({'fail_at': 1, 'idle_at': [1]}, None))
+
+    def test_a_producer_cut_off_in_its_resumed_turn_with_an_outcome_that_names_no_report_is_continued(self):
+        # The outcome names a report that is not in the output, so it is not the outcome of a normal ending.
+        self.assert_continued(self.cut_off_producer(
+            {'fail_at': 1, 'idle_at': [1]}, {'summary': 'What the session established.', 'report': 'missing.md'}))
+
+    def test_a_producer_cut_off_in_its_resumed_turn_with_an_outcome_whose_report_is_outside_output_is_continued(self):
+        # The outcome names a file that is there, the pack in the session folder, and not a report under output/.
+        self.assert_continued(self.cut_off_producer(
+            {'fail_at': 1, 'idle_at': [1]}, {'summary': 'What the session established.', 'report': '../pack.md'}))
+
+    def test_a_producer_cut_off_in_its_resumed_turn_with_an_outcome_of_no_research_is_continued(self):
+        # The session registered a section and wrote the outcome of a session that undertook no research. The
+        # host does not accept that outcome and resumes the session to say so, and the resumed turn was cut off
+        # before the session wrote anything. Such an outcome is not that of a normal ending, so the task goes on
+        # in a new session of the role.
+        self.assert_continued(self.cut_off_producer({'fail_at': 1, 'idle_at': [1]}, {'disposition': 'no_research'}))
+
+    def test_a_producer_that_was_sent_the_message_about_its_conversation_is_continued_when_it_is_cut_off(self):
+        # In its first turn the session reached the size at which the host sends its message that the
+        # conversation is nearly full, and it ended that turn with the outcome of a normal ending and without
+        # answering the message. The request of the resumed turn is then the one of the message, which offers a
+        # hand-over, and the resumed turn was cut off before the session wrote anything. The task goes on in a
+        # new session of the role.
+        cut_off = self.cut_off_producer({'context_at': [0], 'fail_at': 1, 'idle_at': [1]}, self.FINISHED,
+                                        claude=True)
+        self.assertIn('context', cut_off[0]['end_check']['request'])
+        self.assert_continued(cut_off)
+
+    def test_a_producer_whose_turn_before_ended_at_the_output_limit_is_continued_when_it_is_cut_off(self):
+        # The outcome stands in the output, and the resumed turn was cut off before the session wrote anything.
+        # But the turn before it was not ended by the session: one response reached the output-token cap and
+        # was discarded, and the host resumes such a turn as well. What that response was producing is lost, so
+        # the session had not finished, and its task goes on in a new session of the role.
+        self.assert_continued(self.cut_off_producer({'output_limit_at': [0], 'fail_at': 1, 'idle_at': [1]},
+                                                     self.FINISHED, claude=True))
+
+    def test_a_producer_whose_outcome_is_older_than_the_last_turn_it_ended_is_continued_when_it_is_cut_off(self):
+        # The session wrote its outcome in the first turn. In the second it went on with the work, wrote its
+        # report anew and ended the turn without a decision and without a new outcome. The third turn was cut
+        # off before the session wrote anything. Nothing under output/ has changed since the session last ended
+        # a turn, but it did not end that turn with the outcome of a normal ending: the outcome that stands
+        # there is that of the first turn and says nothing of the second. The task goes on in a new session.
+        self.assert_continued(self.cut_off_producer({'fail_at': 2, 'idle_at': [2]}, self.FINISHED, turn=2))
+
+    def test_a_producer_whose_resumed_turn_ran_in_another_conversation_is_continued_although_it_had_finished(self):
+        # The resumed turn returned another conversation identity, which the host records as resume_unavailable
+        # and not as an interruption. The session had ended its first turn with the outcome of a normal ending
+        # and wrote nothing in the resumed turn, and its task goes on in a new session all the same, as after
+        # every resumption that could not be made (reference/operations.md, Session hosts and continuation
+        # turns).
+        self.assert_continued(self.cut_off_producer({'change_identity_at': 1, 'idle_at': [1]}, self.FINISHED,
+                                                     basis='resume_unavailable'))
 
     def test_only_a_complete_decision_on_the_two_ending_bases_authorizes_a_worker_end(self):
         # reference/retained-work.md asks for exactly four fields, one of the two bases and an explanation

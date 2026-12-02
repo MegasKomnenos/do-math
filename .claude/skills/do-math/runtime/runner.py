@@ -131,6 +131,64 @@ def in_index(index, described):
             sorted(name for key in existing for name in described[key] if name not in existing[key]))
 
 
+def finished_before_reconsideration(session, end_check):
+    """Whether a producing session that was cut off had finished before, so that what it left goes to a peer
+    as it stands: the last turn that ended was ended by the session itself with the outcome of a normal
+    ending, and nothing under its output/ has been written since.
+
+    A session that ends a turn without a decision is asked in a resumed turn to judge its ending again, and
+    such a turn is often one in which the session goes on with the research for hours (resume/common.md).
+    That a session was cut off in a resumed turn therefore does not say where its work stood. Four things
+    together say that it stood where the session had ended it:
+
+    - The host had recorded the request of a further turn, whose `round` is the number of that turn
+      (ending.supervise), so the turn before it had ended: the session was cut off in the turn of the
+      request, or its host was lost after it recorded the request. A session cut off in its first turn has
+      no such request. A request that carries `context` is the one of the host's message that the
+      conversation is nearly full, which asks how the session ends and offers a hand-over; once the host has
+      sent that message the answer is False, whether or not the message had reached the session.
+    - The CLI of the turn before ended with exit code 0. A turn that ended at the output-token cap is
+      resumed as well, and a response of the session was discarded in it.
+    - output/outcome.json is the outcome of a normal ending, it names a report that is a file under
+      output/, and it was written in the turn before. An outcome from an earlier turn says nothing of a
+      later turn in which the session went on with the research and which it ended without writing one.
+      The outcome of a session that undertook no research is not one (availability.no_research_outcome).
+    - Neither output/ nor any file or folder under it carries a later time than end-request.json, which the
+      host writes when it records the request, once the turn before has ended. What a session writes under
+      output/ in the resumed turn is work under way, which its report need not hold yet, and such a session
+      is cut off like any other. What it wrote only under work/ in that turn, and what it said there, the
+      peer reads with the rest of its folder.
+
+    The last of these reads the times that the file system keeps, and not the content of the files. A file
+    written over with a copy that keeps the time of its source, as shutil.copy2 makes one, shows no later
+    time, and a session that did nothing else under output/ in the resumed turn is then taken to have
+    finished.
+
+    On the basis `resume_unavailable`, a conversation that could not be resumed, the answer is False, and
+    the task goes on as before. Whatever cannot be read, or is not what the host and a session write there,
+    answers False as well, on which the task goes on in a new session (Runner.finish): an error that left
+    this function would end the runner."""
+    try:
+        request = end_check.get('request') or {}
+        if (end_check.get('authorization') or {}).get('basis') != 'interrupted' or 'context' in request:
+            return False
+        session = Path(session)
+        output = session / 'output'
+        before = read_json(turn_directory(session, request['round'] - 1) / 'turn-termination.json')['result']
+        outcome = read_json(output / 'outcome.json')
+        if before['exit_code'] != 0 or 'disposition' in outcome:
+            return False
+        report = output / outcome.get('report', 'report.md')
+        if not report.is_file() or output.resolve() not in report.resolve().parents:
+            return False
+        if (output / 'outcome.json').stat().st_mtime < before['invocation_started_at']:
+            return False
+        asked = (session / 'end-request.json').stat().st_mtime_ns
+        return all(path.stat().st_mtime_ns <= asked for path in (output, *output.rglob('*')))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return False
+
+
 def initialize(instance, root_file, canon_folder, root_declaration, settings_file=None):
     """Create an instance whose root is fixed in Lean.
 
@@ -649,13 +707,22 @@ class Runner:
                 return
             authorization = s.get('end_check', {}).get('authorization') or {}
             if (authorization.get('basis') in ('interrupted', 'resume_unavailable')
-                    and not (session / 'CANCEL').exists()):
+                    and not (session / 'CANCEL').exists()
+                    and not finished_before_reconsideration(session, s.get('end_check', {}))):
                 # The session was cut off after it left work, without a decision of its own: by a refusal, a
                 # failed invocation, the loss of its host or a conversation that could not be resumed. Only its
                 # own judgment ends its task, so the task goes on in a new session of the role from its files,
                 # as after a hand-over, and nothing goes to a peer. A cancellation is the operator's decision,
                 # and the work of a session that kill-session ended goes to a peer below. So does the work of a
-                # session that reached max_end_resumptions, the operator's bound on its turns.
+                # session that reached max_end_resumptions, the operator's bound on its turns. So does the work
+                # of a session that had finished before it was cut off (finished_before_reconsideration): it
+                # had ended a turn itself with the outcome of a normal ending, the cut-off came in the turn in
+                # which it was asked to judge that ending again, or before that turn began, and nothing under
+                # its output/ has been written since. Its output/ is then what the session itself ended a turn
+                # on, and whatever it did in the turn that was cut off stands under work/ and in its
+                # conversation, which the peer reads as well. A session that wrote under output/ in the
+                # resumed turn had taken its results up again, and its task goes on like that of any other
+                # session that was cut off.
                 self.hand_over(job, s, (s.get('refusal') or {}).get('reason') or
                                f"{authorization['explanation']} (exit_code={s.get('exit_code')!r})",
                                availability=refused)
