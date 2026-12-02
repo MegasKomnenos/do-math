@@ -548,6 +548,18 @@ def own_pipeline(state, caller):
     return job.get('pipeline')
 
 
+def own_submissions(state, own):
+    """The pipelines of the submissions that the task of the pipeline `own` made, which a search leaves out with
+    `own` while that task is producing: what a producing session gave a peer is work it has before it
+    (coordination.submit, Runner.take_submission). A peer and a review of `own`, which come once the task has
+    ended, read them as other work. The peer and the review of a submission's own pipeline leave that pipeline
+    out as every session leaves out its own."""
+    if (state['pipelines'].get(own) or {}).get('stage') != 'producing':
+        return set()
+    return {pid for pid, pipeline in state['pipelines'].items()
+            if (pipeline.get('submission') or {}).get('task') == own}
+
+
 def unpublished_work(instance, state, own=None):
     """The work that is being produced, or is with a peer or a review, and is not in the canon: (sessions, units).
 
@@ -556,8 +568,10 @@ def unpublished_work(instance, state, own=None):
     stage `review` the self-descriptions of the records of the candidate that the review was given. At
     every stage, where the folder of that session holds no report, the report is the latest one that an
     earlier session of its task left. The pipeline `own`, that of the session that asks (own_pipeline),
-    is left out. `sessions` maps the ID of each such producer to its role, its stage and the files that
-    were found.
+    is left out, and while its task is producing so are the pipelines of the submissions that the task made
+    (own_submissions). The producer of a submission's pipeline is the folder that holds the submitted work,
+    and its role is `submission`. `sessions` maps the ID of each such producer to its role, its stage and the
+    files that were found.
 
     Work that is still being produced is read because the board shows only what a session occupies, and
     in one research two sessions built the same class of families 25 minutes apart, ran the same checks and
@@ -582,9 +596,10 @@ def unpublished_work(instance, state, own=None):
     publication = state.get('publication') or {}
     installed = publication.get('session') if publication.get('installed') else None
     sessions, units = {}, []
+    left = {own} | own_submissions(state, own)
     for pid, pipeline in state['pipelines'].items():
         sid = pipeline.get('producer')
-        if pipeline['stage'] not in ('producing', 'peer', 'review') or not sid or pid == own:
+        if pipeline['stage'] not in ('producing', 'peer', 'review') or not sid or pid in left:
             continue
         review = next((job for job in reversed(list(state['jobs'].values()))
                        if job.get('pipeline') == pid and job.get('role') == 'review'
@@ -721,8 +736,9 @@ def build_parts(instance, request, model, state):
     the work of each session in a part of its own, or in several:
     sessions come and go with every publication, a session that is still at work rewrites its report, and a
     part that held the work of two would be another text whenever either of them changed. The work of the
-    pipeline `request['own']`, that of the session that asks, is not read (own_pipeline). The history comes
-    last, when it was asked for.
+    pipeline `request['own']`, that of the session that asks, is not read (own_pipeline), nor, while its task
+    is producing, the work of the submissions that its task made (own_submissions). The history comes last,
+    when it was asked for.
 
     The text of a part holds what the part is about and nothing else: no revision, no date and no count
     of the canon, which would make it another text after a publication that left its content alone. Those
@@ -749,17 +765,20 @@ def build_parts(instance, request, model, state):
     for part in pack_whole(units, PART_CHARS, 0, lambda session: session):
         parts.append({'kind': 'unpublished', 'sessions': sorted({tag for tag, _ in part['held']})})
         texts.append(part['text'])
-    # The producer whose work was left out as the asker's own, for the answer to name under "Not read".
+    # The producer whose work was left out as the asker's own, and the folders of the submissions its task made,
+    # for the answer to name under "Not read".
     own = state['pipelines'].get(request['own']) or {}
     if own.get('producer') and own.get('stage') in ('producing', 'peer', 'review'):
         owner = 'session ' + own['producer']
+    submitted = sorted(state['pipelines'][pid]['producer'] for pid in own_submissions(state, request['own'])
+                       if state['pipelines'][pid]['stage'] in ('peer', 'review'))
     if request['history']:
         for part in pack(history_units(instance, model, modules), PART_CHARS):
             parts.append({'kind': 'history', 'elements': sorted({tag for tag, _ in part['held']})})
             texts.append(part['text'])
     return {'revision': model['sequence'], 'library': model['library'],
             'modules': {module: len(by_module[module]) for module in sorted(modules, key=tree_order)},
-            'unpublished': sessions, 'own': owner, 'parts': parts}, texts
+            'unpublished': sessions, 'own': owner, 'own_submissions': submitted, 'parts': parts}, texts
 
 
 # ----------------------------------------------------------------------------- reading a part
@@ -1466,6 +1485,12 @@ def render(request, corpus, outcomes, model, whole):
     if corpus['own']:
         later.append(f"- the work of {corpus['own']}, which belongs to the pipeline of the session that asked: it is "
                      'left out, since that session has it before it')
+    # A parts.json without the key names no submission here (build_parts writes it).
+    submitted = corpus.get('own_submissions')
+    if submitted:
+        later.append(f"- the work that the task of the session that asked submitted to a peer, in the "
+                     f"folder{'s' if len(submitted) > 1 else ''} {listed(submitted)} under sessions/: it is left out, "
+                     'since that session has it before it')
     if request['folders']:
         later.append('- the canon outside that scope: the search was narrowed with --folder')
     if not request['history']:

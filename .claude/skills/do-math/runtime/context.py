@@ -100,6 +100,7 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
         'question_take': [sys.executable, str(runtime / 'coordination.py'), 'question-take', str(session), '<question>'],
         'question_release': [sys.executable, str(runtime / 'coordination.py'), 'question-release', str(session), '<question>'],
         'message': [sys.executable, str(runtime / 'coordination.py'), 'message', str(session), '<recipient>', '--file', '<file>'],
+        'submit': [sys.executable, str(runtime / 'coordination.py'), 'submit', str(session), '--folder', '<folder>'],
         'check': [sys.executable, str(runtime / 'check.py'), str(session)],
         'lean': [sys.executable, str(runtime / 'lean_broker.py'), '<command>', str(instance)],
         'search': [sys.executable, str(runtime / 'search.py'), str(session)],

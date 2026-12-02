@@ -2197,6 +2197,40 @@ class AnswerTests(SearchCase):
         self.assertEqual(sum('<unpublished session="swithpeer"' in call['system'] for call in self.calls()), 1)
         self.assertNotIn('which belongs to the pipeline of the session that asked', text)
 
+    def test_what_a_producing_session_submitted_is_not_read_in_its_own_search_and_is_named_under_not_read(self):
+        # A producing session gives part of its work to a peer while its task goes on (coordination.submit). The
+        # work of the submission's pipeline is work that the session has before it, as its own report is.
+        from coordination import submit
+        engine = Runner(self.instance, self.skill)
+        producer = self.session(engine, 'ssubmitter')
+        (producer / 'output/report.md').write_text('# Report of ssubmitter\n\nThe task so far.\n', encoding='utf-8')
+        part = producer / 'work/part'
+        part.mkdir()
+        (part / 'report.md').write_text('# Submitted\n\nAn inequality cut by distances, submitted.\n', encoding='utf-8')
+        submit(producer, part)
+        engine = Runner(self.instance, self.skill)
+        engine.ingest_inputs()
+        folder, = [p['producer'] for p in engine.state['pipelines'].values() if p['role'] == 'submission']
+        code, text = self.command(producer, '--file', self.request())
+        self.assertEqual(code, 0, text)
+        systems = [call['system'] for call in self.calls()]
+        self.assertFalse(any(f'<unpublished session="{sid}"' in system for system in systems
+                             for sid in ('ssubmitter', folder)))
+        self.assertIn('- the unpublished work of 0 sessions\nNot read:\n'
+                      '- the work of session ssubmitter, which belongs to the pipeline of the session that asked: it is '
+                      'left out, since that session has it before it\n'
+                      f'- the work that the task of the session that asked submitted to a peer, in the folder {folder} '
+                      'under sessions/: it is left out, since that session has it before it\n', text)
+        corpus = read_json(self.folders()[0] / 'parts.json')
+        self.assertEqual((corpus['unpublished'], corpus['own'], corpus['own_submissions']),
+                         ({}, 'session ssubmitter', [folder]))
+        # Another session reads the submitted work, under the folder that holds it and the role `submission`.
+        code, text = self.command(self.searcher(), '--file', self.request())
+        self.assertEqual(code, 0, text)
+        self.assertEqual(sum(f'<unpublished session="{folder}" role="submission" stage="peer" source="report">'
+                             in call['system'] for call in self.calls()), 1)
+        self.assertNotIn('submitted to a peer', text)
+
     def test_the_approaches_tried_on_the_statements_are_read_and_a_hit_must_name_an_approach_of_its_part(self):
         # An idea of two paragraphs, longer than the few hundred characters an entry was once cut to, and a long
         # account of where it stops: the light session is given both whole, and the answer holds neither.

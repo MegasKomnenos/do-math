@@ -25,8 +25,8 @@ import cleanup
 from cli_adapter import provider_for_model
 from launch import open_messages, receives_messages, send_message, worker_command
 import message_hook
-from coordination import (ACTIVE_STATUSES, board, claims_lock, lease_table, question_availability,
-                          question_entry, section_entries)
+from coordination import (ACTIVE_STATUSES, board, claims_lock, copy_submission, lease_table, question_availability,
+                          question_entry, section_entries, submission_folder)
 from availability import (availability_view, no_research_outcome, opening_since,
                           reported_availability)
 from knowledge import (ROOT_QUESTION, canonical_question, carry_events, formalizable, instance_metadata,
@@ -53,7 +53,10 @@ import lean_broker
 SCRIPT = Path(__file__).resolve()
 RUNTIME = SCRIPT.parent
 SKILL = RUNTIME.parent
-PRIORITY = {'review': 0, 'peer': 1, 'formalizer': 2, 'organizer': 3, 'explore': 4, 'attempt': 5}
+# The order in which waiting jobs are offered a slot (dispatch_pending), which sorts every job of the state. The
+# producing job of a submission's pipeline is done from the moment it is made and is never offered one
+# (Runner.take_submission); it stands here so that the sort finds its role.
+PRIORITY = {'review': 0, 'peer': 1, 'formalizer': 2, 'organizer': 3, 'explore': 4, 'attempt': 5, 'submission': 6}
 
 
 def uid(prefix):
@@ -373,6 +376,62 @@ class Runner:
                                          'element': (task or {}).get('element'), 'previous_peers': []}
         # enqueue saves the state, the new pipeline with it: the job's key is new with the pipeline's ID.
         return self.enqueue(role, task or {}, pid, pid + ':producer')
+
+    def submission_source(self, name, folder, submission):
+        """The folder that holds a submission for its peer: sessions/<ID>/ with a new session ID, holding a copy of
+        `folder` as output/, an empty inbox/ and submission.json (take_submission). Returns the ID.
+
+        The copy is made through to the disk as a candidate is frozen (copy_to_disk). Where any of the three
+        fails, as the copy does on a full disk or a file that another process holds past the retries of the copy,
+        the folder made here is removed and the error goes on: the caller refuses the request (ingest_inputs),
+        and a folder left behind would be one more under sessions/ at each request so refused."""
+        sid = uid('s')
+        source = self.session_dir(sid)
+        source.mkdir()
+        try:
+            shutil.copytree(folder, source / 'output', copy_function=copy_to_disk)
+            (source / 'inbox').mkdir()
+            write_json(source / 'submission.json', {**submission, 'request': name, 'at': time.time()})
+        except BaseException:
+            remove_tree(source)
+            raise
+        return sid
+
+    def take_submission(self, name, sid, submission):
+        """Give the folder of a request of the kind `submission` to a peer of a pipeline of its own, which then
+        goes the way of every other: the peer makes a candidate, a review judges it, and the runner publishes it.
+
+        A submission is work that a producing session gave a peer while its task goes on (coordination.submit),
+        or work that the operator gave one (main, `submit`). The pipeline that a producing task's work reaches
+        a peer by stays with the task until the task ends (finish), so the submission has a pipeline of its own,
+        and the task of the session that submitted it is not touched: it stays at the stage `producing` and
+        keeps its sections or its question.
+
+        The request's folder is the copy that the command made. It is copied once more into output/ of the folder
+        `sid` (submission_source), and that folder is the source of the peer, laid out as the folder of a
+        producing session is. No session ran there, and the
+        state has no session of that ID: the folder holds submission.json, which says who submitted the work, of
+        which task, why, by which request and when, and an empty inbox/, beside the copy. The pipeline names the
+        folder as its producer and is at the stage `peer` from the start. Its producing job is done from the
+        start, with no session, so that what reads the producing job of a pipeline finds one
+        (coordination.board, coordination.updates). Its role `submission` becomes the `producer_role` of the
+        change that is published from it (prepare_publication).
+
+        The pipeline, its two jobs and the request recorded as seen go to the disk in one save, made by enqueue. A
+        runner that ends before that save collects the request again, and the folder that it made for it is left
+        unnamed beside the others under sessions/.
+
+        `submission` holds the request's `by`, `role`, `task` and `reason`."""
+        pid = uid('p')
+        self.state['pipelines'][pid] = {'id': pid, 'role': 'submission', 'stage': 'peer', 'producer': sid,
+                                         'peer': None, 'review': None, 'record': None, 'element': None,
+                                         'previous_peers': [], 'submission': submission}
+        self.state['jobs'][pid + ':producer'] = {'id': pid + ':producer', 'role': 'submission', 'task': {},
+                                                 'pipeline': pid, 'status': 'done', 'session': None, 'retries': 0,
+                                                 'not_before': 0}
+        self.state['seen_requests'].append(name)
+        self.enqueue('peer', {'source': str(self.session_dir(sid)), 'source_role': 'submission', 'element': None, 'sections': [],
+                              'question': None, 'submission': dict(submission)}, pid, pid + ':peer')
 
     def selection(self, role, job=None):
         """The model on which the next session of the role, or of `job`, is launched: the first of the role's
@@ -979,11 +1038,15 @@ class Runner:
         if peer.name not in pipeline['previous_peers']:
             pipeline['previous_peers'].append(peer.name)
         pipeline['stage'] = 'peer'
-        self.enqueue('peer', {'source': task['source'], 'source_role': pipeline['role'],
-                             'element': pipeline['element'], 'sections': sections, 'question': question,
-                             'previous_error': reason,
-                             'previous_partial_sessions': [str(self.session_dir(x)) for x in pipeline['previous_peers']]},
-                     pipeline['id'], pipeline['id'] + ':peer-recovery:' + session['id'])
+        task = {'source': task['source'], 'source_role': pipeline['role'],
+                'element': pipeline['element'], 'sections': sections, 'question': question,
+                'previous_error': reason,
+                'previous_partial_sessions': [str(self.session_dir(x)) for x in pipeline['previous_peers']]}
+        if 'submission' in pipeline:
+            # The new peer of a submission is told, as the first was, who submitted the work and why
+            # (take_submission).
+            task['submission'] = dict(pipeline['submission'])
+        self.enqueue('peer', task, pipeline['id'], pipeline['id'] + ':peer-recovery:' + session['id'])
 
     def prepare_publication(self, sid, job, kind):
         rid = uid({'change': 'c', 'review': 'v', 'organization': 'o'}[kind])
@@ -1470,9 +1533,13 @@ class Runner:
                     copy_to_disk(reports, place)
                 write_json(stage / 'applied.json', applied)
                 pipeline = self.state['pipelines'][job['pipeline']]
-                write_json(stage / 'provenance.json', {
-                    'producer_session': pipeline['producer'], 'peer_session': pipeline['peer'],
-                    'review_session': sid, 'pipeline': pipeline['id']})
+                provenance = {'producer_session': pipeline['producer'], 'peer_session': pipeline['peer'],
+                              'review_session': sid, 'pipeline': pipeline['id']}
+                if 'submission' in pipeline:
+                    # Who gave the work a peer, of which task and why (take_submission): the producer of such a
+                    # pipeline is the folder of the submission, in which no session ran.
+                    provenance['submission'] = pipeline['submission']
+                write_json(stage / 'provenance.json', provenance)
                 verified = self.session_dir(sid) / 'work/verify/outcome.json'
                 if verified.is_file():
                     copy_to_disk(verified, stage / 'verify.json')
@@ -2253,6 +2320,26 @@ class Runner:
                 self.save()
                 self.publish()
                 continue
+            if request['kind'] == 'submission':
+                try:
+                    submission = {key: request[key] for key in ('by', 'role', 'task', 'reason')}
+                    # The copy that the command made, checked as the command checked the folder it was given.
+                    submission_folder(request['folder'])
+                    sid = self.submission_source(path.name, request['folder'], submission)
+                except (ValueError, OSError, KeyError, TypeError) as exc:
+                    # As for descriptions and questions: the refusal is left in status for the operator, and the
+                    # runner goes on. A request without a field, a folder that is no path, a file of the copy that
+                    # cannot be read and a copy that cannot be made are refused alike: raised, each would end the
+                    # runner, and the next one at its start, since the request is not yet counted as collected.
+                    # The error of a copy that failed names every file that failed; the state keeps its beginning.
+                    self.state['last_error'] = {'at': time.time(),
+                                                'error': f'submission request {path.name} refused: {str(exc)[:2000]}'}
+                    self.state['seen_requests'].append(path.name)
+                    self.save()
+                    continue
+                # Outside the refusal: an error of the save that records the pipeline is the runner's own.
+                self.take_submission(path.name, sid, submission)  # records the request as seen in its save
+                continue
             if request['kind'] == 'review':
                 task = {'kind': 'comprehensive', 'concerns': request['concerns'], 'conflicts': [],
                         'requested_elements': request['elements'], 'purpose': request['reason']}
@@ -2561,7 +2648,7 @@ def archive_finished(instance):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
-    for name in ('init', 'start', 'run', 'status', 'stop', 'resume', 'input', 'message', 'render', 'review', 'organize', 'reconsider-attempts', 'questions', 'describe', 'restart-broker', 'cleanup', 'kill-session', '_session', '_archive'):
+    for name in ('init', 'start', 'run', 'status', 'stop', 'resume', 'input', 'message', 'render', 'review', 'organize', 'reconsider-attempts', 'questions', 'describe', 'submit', 'restart-broker', 'cleanup', 'kill-session', '_session', '_archive'):
         p = sub.add_parser(name)
         p.add_argument('instance', type=Path)
         if name == 'init':
@@ -2588,6 +2675,10 @@ def main(argv=None):
             p.add_argument('--revision', type=int, default=None,
                            help='the revision of the canon the descriptions were written against; without it, '
                                 'the revision the canon has when the command is given')
+        if name == 'submit':
+            p.add_argument('--folder', type=Path,
+                           help='a folder laid out as the output/ of a producing session, with report.md at its top')
+            p.add_argument('--reason', help='why this work is given to a peer')
         if name == 'cleanup':
             p.add_argument('--dry-run', action='store_true',
                            help='print what would be removed and which conditions do not hold; change nothing')
@@ -2739,6 +2830,19 @@ def main(argv=None):
             write_json(path, {'kind': 'descriptions', 'reason': args.reason, 'folder': str(copy), 'revision': revision})
             result.update(request=str(path), modules=len(described['modules']), folders=len(described['folders']),
                           revision=revision)
+        elif args.command == 'submit':
+            # The operator's material, such as approach entries or repairs of texts that reviews asked for, reaches
+            # the canon only through a peer and a review, as a producing session's work does (Runner.take_submission).
+            if args.folder is None or args.reason is None:
+                raise ValueError('submit needs --folder and --reason')
+            if not args.reason.strip():
+                raise ValueError('submit needs a nonempty --reason')
+            # The copy is complete before the request names it (copy_submission).
+            rid, copy, files = copy_submission(instance, submission_folder(args.folder))
+            path = instance / 'control/requests' / (rid + '.json')
+            write_json(path, {'kind': 'submission', 'folder': str(copy), 'reason': args.reason, 'by': 'operator',
+                              'role': None, 'task': None})
+            result.update(request=str(path), files=files)
         elif args.command == 'restart-broker':
             from lean_broker import Paths, broker_alive, ensure_broker
             # The conditions are those under which an instance is cleaned, read by one function for both

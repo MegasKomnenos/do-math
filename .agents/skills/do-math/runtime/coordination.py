@@ -8,16 +8,20 @@ runner, and last until that session's pipeline finishes review. Where a producin
 handed over, the runner copies the declaration to the session that continues it (Runner.dispatch),
 and the board reads it there. Choosing is serialized per element or question: one session at a
 time holds the lease, registers and so passes the lease to the next waiting session. Leases and
-registrations are decided first-wins under one instance lock."""
+registrations are decided first-wins under one instance lock. A producing session gives work it has
+established to a peer from here as well, while its task goes on (submit)."""
 import argparse
 from collections import namedtuple
 import json
 from pathlib import Path
+import shutil
 import time
 import uuid
 from availability import availability_view, retain_snapshot
 from knowledge import ROOT_QUESTION, canonical_question, is_statement, replay, replay_stamp
-from runtime_support import InstanceLock, alive, file_stamp, read_json, read_json_cached, write_json
+from runtime_support import (InstanceLock, alive, copy_to_disk, file_stamp, read_bytes, read_json, read_json_cached,
+                             remove_tree, rename_directory, write_json)
+from settings import PRODUCERS
 
 CLAIM_LOCK_SECONDS = 30.0
 WAIT_POLL_SECONDS = 1.0
@@ -647,7 +651,12 @@ def message(session, target, message_file):
     inp = read_json(session / 'input.json')
     instance = Path(inp['instance'])
     state = read_json(instance / 'runner/state.json')
-    if target not in state['sessions']:
+    # The folder of a submission is named as the session of its pipeline on the board and in a search, and the
+    # peer of that pipeline reads its inbox/ with its own (updates), so a message to it reaches that peer while
+    # the work is with a peer or a review. No session of that ID ever ran (Runner.take_submission).
+    submitted = any(pipeline['role'] == 'submission' and pipeline['producer'] == target
+                    and pipeline['stage'] in ('peer', 'review') for pipeline in state['pipelines'].values())
+    if target not in state['sessions'] and not submitted:
         raise ValueError('unknown recipient session')
     text = Path(message_file).read_text(encoding='utf-8-sig')
     if not text.strip():
@@ -659,11 +668,138 @@ def message(session, target, message_file):
     return {'delivered': str(directory / (name + '.json'))}
 
 
+def submission_folder(folder):
+    """Check a folder that is submitted to a peer (submit, runner.main `submit`), and return it; ValueError where
+    it is not one.
+
+    A submission is laid out as the output/ of a producing session, and its report.md is the entry point of the
+    peer that is given it, as the report of a producing session is (Runner.take_submission). So the folder holds
+    a report.md at its top with more than white space in it. It holds no filesystem link either: the copy that
+    the peer is given would take in what the link leads to, which can lie anywhere. The runner checks the copy
+    once more when it collects the request (Runner.ingest_inputs)."""
+    folder = Path(folder)
+    if not folder.is_dir():
+        raise ValueError(f'{folder} is not a folder; name the folder that holds what you submit')
+    for path in (folder, *folder.rglob('*')):
+        if path.is_symlink() or path.is_junction():
+            raise ValueError(f'{path} is a filesystem link; a submission holds files and folders only, so put a copy '
+                             'of what the link leads to in its place')
+    report = folder / 'report.md'
+    # Read as a file that another process can hold for a moment is read (read_bytes): the session that
+    # submitted the folder goes on writing in its own.
+    if not report.is_file() or not read_bytes(report).decode('utf-8-sig', errors='replace').strip():
+        raise ValueError(f'{folder} holds no report.md at its top with text in it; the peer that is given the work '
+                         'starts from that report, so write there what the work establishes and where its files are')
+    return folder
+
+
+def copy_submission(instance, folder):
+    """Copy a submitted folder that submission_folder has checked into the instance's requests:
+    (the ID of the request, the copy, the number of files copied).
+
+    The copy is control/requests/<request ID>-submission/, so that what the peer is given does not depend on the
+    folder staying as it was: the session that submitted it goes on with its task, and its files go on changing.
+    The copy is made under another name, with each file through to the disk (copy_to_disk), and takes its name
+    when it is complete, before any request names it: the runner collects a request as soon as its file is
+    there, as for the descriptions of the command `describe` (runner.main). Where the copy fails, what it made
+    is removed and the error goes on to the caller."""
+    rid = 'request' + uuid.uuid4().hex
+    copy = Path(instance) / 'control/requests' / (rid + '-submission')
+    staging = copy.with_name(copy.name + '.part')
+    try:
+        shutil.copytree(folder, staging, copy_function=copy_to_disk)
+    except BaseException:
+        # A copy that stopped part-way is named by no request, and nothing else would remove it.
+        if staging.exists():
+            remove_tree(staging)
+        raise
+    rename_directory(staging, copy)
+    return rid, copy, sum(1 for path in copy.rglob('*') if path.is_file())
+
+
+def submission_in_process(instance, state, task):
+    """Why a task cannot submit now, or None: the reason names the submission of the task that is in process.
+
+    A task has one submission in process at a time. One is in process while its pipeline stands in the state at
+    a stage other than `done`, and before that while its request waits for the runner to collect it, which the
+    request's name missing from `seen_requests` says. The state is read before the requests: the runner records
+    a request as seen in the save that adds its pipeline (Runner.take_submission) and leaves the file in place,
+    so a request collected between the two readings is found among the requests."""
+    for pid, pipeline in state['pipelines'].items():
+        if (pipeline.get('submission') or {}).get('task') == task and pipeline['stage'] != 'done':
+            return (f"your task already has a submission in process, the pipeline {pid}, at the stage "
+                    f"{pipeline['stage']}; a task has one submission in process at a time, so submit again once the "
+                    'board no longer lists that pipeline')
+    seen = set(state['seen_requests'])
+    for path in sorted((Path(instance) / 'control/requests').glob('*.json')):
+        if path.name not in seen:
+            request = read_json(path)
+            if request.get('kind') == 'submission' and request.get('task') == task:
+                return (f'your task already has a submission that the runner has not collected yet, {path}; a task '
+                        'has one submission in process at a time, so submit again once the board no longer lists '
+                        'the pipeline the runner makes for it')
+    return None
+
+
+def submit(session, folder):
+    """Give a folder of a producing session's work to a peer while the session's task goes on: (the request, the
+    number of files copied).
+
+    The folder is laid out as an output/ (submission_folder) and lies inside the session's own folder. Its copy
+    becomes a request of the kind `submission` (copy_submission), and the runner gives a copy of that to a peer of
+    a pipeline of its own (Runner.take_submission). The task of the session is not touched: it stays at the stage
+    `producing` with its sections or its question. Refused, with the reason: a session of another role, a
+    session that is not running, a folder outside the session's folder, a folder that submission_folder refuses,
+    and a task that has a submission in process (submission_in_process).
+
+    Nothing is written into the session's own folder. Whether the work of a producing session that was cut off
+    goes to a peer is read from the times of the files under its output/ (runner.finished_before_reconsideration),
+    and the command leaves them as they were."""
+    session = Path(session).resolve()
+    inp = read_json(session / 'input.json')
+    instance, sid, role = Path(inp['instance']), inp['session'], inp['role']
+    if role not in PRODUCERS:
+        raise ValueError('only an attempt, an exploration or a formalizer submits work to a peer while its task goes '
+                         f'on; a {role} session hands its work on as its role guide says')
+    if not session_live(read_json(instance / 'runner/state.json'), sid):
+        raise ValueError(f"session {sid} is not running by the runner's state, and only a running session submits work")
+    folder = Path(folder).resolve()
+    if session not in folder.parents:
+        raise ValueError(f'{folder} is not a folder inside your session folder {session}; copy what you submit into a '
+                         'folder under your session folder and name that folder')
+    submission_folder(folder)
+    # Asked before the copy, so that a refused submission costs no copy, and again under the lock below.
+    held = submission_in_process(instance, read_json(instance / 'runner/state.json'), inp['pipeline'])
+    if held is not None:
+        raise ValueError(held)
+    rid, copy, files = copy_submission(instance, folder)
+    # Under the lock, so that two commands of the task given at the same moment do not both find no submission
+    # in process. The copy is made before, so that a large folder does not hold back the coordination commands
+    # of other sessions while it is copied.
+    written = None
+    try:
+        with claims_lock(instance):
+            held = submission_in_process(instance, read_json(instance / 'runner/state.json'), inp['pipeline'])
+            if held is None:
+                path = instance / 'control/requests' / (rid + '.json')
+                write_json(path, {'kind': 'submission', 'folder': str(copy), 'reason': None, 'by': sid,
+                                  'role': role, 'task': inp['pipeline']})
+                written = path
+    finally:
+        if written is None:
+            # No request names the copy: refused, or the lock or the write failed. Left in place, it would stay
+            # under control/requests/ for good.
+            remove_tree(copy)
+    if written is None:
+        raise ValueError(held)
+    return {'request': str(written), 'files': files}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
     for name in ('updates', 'lease', 'wait', 'release', 'section', 'message',
-                 'question-lease', 'question-wait', 'question-release', 'question-take'):
+                 'question-lease', 'question-wait', 'question-release', 'question-take', 'submit'):
         p = sub.add_parser(name)
         p.add_argument('session', type=Path)
         if name in ('lease', 'wait', 'release', 'section'):
@@ -679,6 +815,8 @@ def main():
         if name == 'message':
             p.add_argument('target')
             p.add_argument('--file', required=True, type=Path)
+        if name == 'submit':
+            p.add_argument('--folder', required=True, type=Path)
     args = parser.parse_args()
     try:
         code = 0
@@ -706,6 +844,8 @@ def main():
             code = 0 if result['taken'] else 1
         elif args.command == 'message':
             result = message(args.session, args.target, args.file)
+        elif args.command == 'submit':
+            result = submit(args.session, args.folder)
         else:
             result = updates(args.session)
         print(json.dumps(result, ensure_ascii=True))

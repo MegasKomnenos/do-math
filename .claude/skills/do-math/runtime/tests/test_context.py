@@ -316,6 +316,7 @@ class ContextTests(InstanceCase):
             'question_take': [python, coordination, 'question-take', session, '<question>'],
             'question_release': [python, coordination, 'question-release', session, '<question>'],
             'message': [python, coordination, 'message', session, '<recipient>', '--file', '<file>'],
+            'submit': [python, coordination, 'submit', session, '--folder', '<folder>'],
             'check': [python, str(runtime / 'check.py'), session],
             'lean': [python, str(runtime / 'lean_broker.py'), '<command>', str(self.instance)],
             'search': [python, str(runtime / 'search.py'), session],

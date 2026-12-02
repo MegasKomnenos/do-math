@@ -270,11 +270,12 @@ All runner commands have the form `python <skill>/runtime/runner.py <command> <i
 | `organize` | Request an organizer for the published changes that no organizer has examined yet. |
 | `questions --file <file>` | Place questions of your own on the frontier from a JSON file, without a peer or a review; the operating guide gives the format and the standard such a question should meet. A question cannot be withdrawn afterwards. |
 | `describe --folder <folder> --reason <text>` | Publish descriptions of folders and modules of your own, without a session or a review; the operating guide gives the layout of the folder, the test to take first and the option `--revision`. |
-| `kill-session <id>` | End the identified session's CLI process and its session host; session IDs are in the `status` output. The session ends as an interruption, so work it retained still goes to a peer. |
+| `submit --folder <folder> --reason <text>` | Give material of your own to a peer, such as things that sessions left in their reports and the canon does not hold, or repairs of texts that reviews asked for. The folder holds a `report.md` and whatever the report names. The peer checks the material and makes a candidate from it, and a review judges the candidate, so nothing of it enters the canon unjudged; the operating guide gives the form of the report under "Submit work for a peer". |
+| `kill-session <id>` | End the identified session's CLI process and its session host; session IDs are in the `status` output. The session ends as an interruption that you decided: work that a producing session retained goes to a peer, and a peer, a review or an organizer is replaced by a new session of its role. |
 | `render` | Rebuild the derived views when no runner process is alive. |
 | `restart-broker` | Replace the Lean broker after a change of the Lean environment. Stop launching first and let the running turns, publications and compiles finish. When Lean or one of its libraries has changed, also give `lean.cache_epoch` a new value in the instance's `settings.json` before you run the command, so that modules compiled in the earlier environment are not reused; the operating guide describes the whole procedure under "Changing Lean". |
 
-A request made with `review`, `organize`, `reconsider-attempts`, `questions` or `describe` is read by the runner on its next pass, so one made while no runner is alive waits until `start`.
+A request made with `review`, `organize`, `reconsider-attempts`, `questions`, `describe` or `submit` is read by the runner on its next pass, so one made while no runner is alive waits until `start`.
 
 ## Reading the results
 
