@@ -260,7 +260,7 @@ A submission has a pipeline of its own. When you are the peer or the review of a
 
 With `--history`, further light sessions read the history of the elements in the scope.
 
-The model and the effort of the light sessions are those of `settings.search` of the instance, which your pack shows among the settings, and the first line of the answer names them. At most `settings.search.parallel` light sessions run at one time in the instance, over all searches and blind descent tests of all sessions.
+The model and the effort of the light sessions are those of `settings.search` of the instance, which your pack shows among the settings, and the first line of the answer names them. A question about a part that this reader could not read, as when its provider refuses it at a usage limit, is asked of a second reader, a model of the other CLI; the first line of such an answer names both readers. At most `settings.search.parallel` light sessions run at one time in the instance, over all searches and blind descent tests of all sessions.
 
 ### The answer
 
@@ -279,14 +279,7 @@ Direct: these state or decide what the request asks for, in this or another form
 
 - Tri.tri_le_sq · theorem · unit · accepted — The n-th triangular number is at most the square of n.
   filed in Tri.Bounds.Squares
-  why: It bounds a triangular number by a square, which is the comparison the request asks for.
-
-Related: definitions, lemmas, steps and neighbouring statements that the request would use or that do part of its work.
-
-- Tri.two_mul_tri · correct, held back · in Tri.Closed — The closed form, from which a bound by a square follows by algebra.
-- Tri.tri_succ · accepted · in Tri.Defs — The step from n to n + 1, which an induction on n would use.
-
-Named in your request, and so not repeated here: `Tri.tri` (related).
+  why: [Tri.tri_le_sq] It bounds a triangular number by a square, which is the comparison the request asks for.
 
 Hits in approaches tried on statements of the canon (2): 1 direct, 1 related
 
@@ -294,19 +287,26 @@ Direct: these tried what the request describes or asks for: the same idea, metho
 
 - approach pairing on Tri.tri_le_half_sq: Pairing the first and the last term
   the entry, 2140 characters: view Tri.tri_le_half_sq --approach pairing
-  why: It tried the comparison the request describes, by pairing terms, and stopped at odd n, where the middle term has no partner.
-
-Related: neighbouring ideas, stops at a step that is also part of the work the request describes, and what an approach established that the request would use.
-
-- approach telescoping on Tri.two_mul_tri · 1830 characters — It tried the closed form as a telescoping sum, and the work ended at the definition of the squares, a step that a bound by a square needs as well.
+  why: [approach pairing on Tri.tri_le_half_sq] It tried the comparison the request describes, by pairing terms, and stopped at odd n, where the middle term has no partner.
 
 Hits in unpublished work (1), not reviewed: 0 direct, 1 related
 
 This work is not in the canon and no review has judged it. A hit says that the work exists; check it yourself before you rest anything on it.
 
-Related: definitions, lemmas, steps and neighbouring statements that the request would use or that do part of its work.
+Related hits in the canon (3): definitions, lemmas, steps and neighbouring statements that the request would use or that do part of its work.
 
-- session s4e6ac5ea8ad04389a3d9d44ec7877dc5 · attempt · still being produced · at Part 2 of the report — It proves a sharper bound of the same kind for even n.
+- Tri.two_mul_tri · correct, held back · in Tri.Closed — the closed form, from which the bound follows by algebra
+- Tri.tri_succ · accepted · in Tri.Defs — the step an induction on n would use
+
+Named in your request, and so not repeated here: `Tri.tri` (related).
+
+Related hits in approaches tried on statements of the canon (1): neighbouring ideas, stops at a step that is also part of the work the request describes, and what an approach established that the request would use.
+
+- approach telescoping on Tri.two_mul_tri · 1830 characters — the closed form as a telescoping sum, ended at the definition of the squares
+
+Related hits in unpublished work (1), not reviewed: definitions, lemmas, steps and neighbouring statements that the request would use or that do part of its work.
+
+- session s4e6ac5ea8ad04389a3d9d44ec7877dc5 · attempt · still being produced · at Part 2 of the report — a sharper bound of the same kind for even n
 
 Read:
 - 31 of 31 elements in 9 of 9 modules: the whole canon
@@ -319,15 +319,15 @@ Not read:
 A search can miss: that it found nothing is no evidence that the canon holds nothing on the matter. The descent returns the whole of a scope: `index`, then `index <folder>` and `index <module>`.
 ```
 
-The answer has a section for the canon, one for the approaches tried, one for the unpublished work, and with `--history` one for the history of the canon. An answer to several request files has these sections once for each question, in the order of the files, each group under a line `Question 2 of 3: <file>`; what was read and what was not stand once, at the end. In each section the **direct** hits come first and the **related** hits follow, each group under the sentence that says what it holds, and within a group the hits stand by how close their readers judged them: the hit that each reader put first, part after part, then the second of each, and so on. A group without hits is not printed, and a section without any hit keeps its heading with `(0)`.
+The answer has a section for the canon, one for the approaches tried, one for the unpublished work, and with `--history` one for the history of the canon. An answer to several request files has these sections once for each question, in the order of the files, each group under a line `Question 2 of 3: <file>`; what was read and what was not stand once, at the end. For each question the sections come first with their **direct** hits alone, each group under the sentence that says what it holds, so that what states or decides your question stands together at the head, wherever it was found. The **related** hits follow, section after section, each group under a line that names its section and says what it holds. Within a group the hits stand by how close their readers judged them: the hit that each reader put first, part after part, then the second of each, and so on. A group without hits is not printed, and a section without any hit keeps its heading with `(0)`.
 
-The printed form and the whole answer hold the same hits and differ in how they lay out a related hit. Both give every direct hit in full. The printed form gives every related hit on one line, with the reader's whole sentence; the whole answer gives it in full, with the element's line, the module after `filed in` and the reader's sentence after `why:`, as the direct hit of the example shows. Neither leaves a hit out. An element of the canon that your request names, such as the statement you are proving or a neighbour you already know, the printed form names on one line at the end of the canon section, and the whole answer marks it `named in your request`.
+The printed form and the whole answer hold the same hits and differ in how they lay out a related hit. Both give every direct hit in full. The printed form gives every related hit on one line, with what its reader said of it; the whole answer gives it in full, with the element's line, the module after `filed in` and the reader's sentence after `why:`, as the direct hit of the example shows. A `why:` line names its hit in square brackets before the sentence, so that the sentence can be followed to its hit also where it is read apart from the lines above it. Neither leaves a hit out. An element of the canon that your request names, such as the statement you are proving or a neighbour you already know, the printed form names on one line after the canon's related hits, or after its direct hits where it has no related hit to print, and the whole answer marks it `named in your request`.
 
 Of a hit in the canon the program takes only the name from the light session, and only when it names an element that stood in the part that session read. A search narrowed with `--folder` therefore prints no hit from outside the named scope. The line of the element, with its kind, weight, standing and self-description, and its module come from the canon. The reader's sentence is its own account of how the element bears on your request, and whether a hit is direct or related is the reader's judgment as well; read the element before you rely on either. `view <element>` shows it, and `index <module>` with the module it is filed in shows what stands beside it.
 
-A hit among the approaches names an entry and holds no text of it. A direct hit gives the key and the title of the entry, the statement the approach was tried on, the number of characters of the entry with the command that prints it, and the reader's sentence; a related hit gives the key, the statement, that number and the reader's sentence on one line.
+A hit among the approaches names an entry and holds no text of it. A direct hit gives the key and the title of the entry, the statement the approach was tried on, the number of characters of the entry with the command that prints it, and the reader's sentence; a related hit gives the key, the statement, that number and a clause of the reader on one line.
 
-The readers are asked to say in that sentence what the approach tried, where it stopped and how that bears on your question, and, where the entry says it, whether the stop was shown or is the place where the work ended. What bears on your question can stand in any part of the entry, review's assessment at its end included, so the sentence is what tells you which entries concern what you are about to do. It is its reader's account, as the sentence with an element is: what the approach established, where exactly it stops and whether that stop was shown you read in the entry. `view <statement> --approach <key>` prints the entry, and with the option given once for each key it prints several entries of one statement; the numbers of characters tell you beforehand how long that output will be.
+Of a direct hit the readers are asked to say in that sentence what the approach tried, where it stopped and how that bears on your question, and, where the entry says it, whether the stop was shown or is the place where the work ended; of a related hit they give one clause, in the terms of your question, on how it bears on it. What bears on your question can stand in any part of the entry, review's assessment at its end included, so the sentence is what tells you which entries concern what you are about to do. It is its reader's account, as the sentence with an element is: what the approach established, where exactly it stops and whether that stop was shown you read in the entry. `view <statement> --approach <key>` prints the entry, and with the option given once for each key it prints several entries of one statement; the numbers of characters tell you beforehand how long that output will be.
 
 The program keeps a hit among the approaches only where the part that its reader read held the entry it names. Where a publication has settled the statement since the search read the entry, the entry is in the statement's history: the hit then says so in the place of the title and the number of characters, and gives `view <statement> --part history`, which prints it.
 
@@ -341,7 +341,7 @@ A hit in the history names the element and adds the command that prints what the
 
 `Read:` says how many elements of how many modules were read and in which scope, of how many elements the approaches were read, the sessions whose unpublished work was read, and, with `--history`, of how many elements the history was read. `Not read:` lists everything in the scope of the canon, the approaches, the unpublished work or the history that no reader examined, each with the reason. An element under `Not read:` was not judged at all, which is a different thing from an element that a reader saw and did not name. The list holds:
 
-- each part that could not be read, named by the folders, modules or elements it held: the provider refused its light session, for instance at a usage limit, or two readers in a row failed on the part, each because it died, did not end within the time a light session is given, which is about nine minutes, or answered in another form;
+- each part that neither reader could read, named by the folders, modules or elements it held, with what kept each from it: its provider refused the light session, for instance at a usage limit, or two light sessions in a row failed on the part, each because it died, did not end within the time a light session is given, which is about nine minutes, or answered in another form;
 - the unpublished work of a session for which neither a report nor candidate records were found;
 - the work of your own pipeline, which was left out;
 - the parts that your own task has submitted and that are with a peer or a review, each named by the folder of its submission, which were left out as well;
@@ -381,7 +381,7 @@ A search costs little in money, as the common introduction says under "Reading t
 
 A shell shows a long output only in part. The shell tool of a Claude session keeps the whole in a file and shows you its beginning with the path of that file. The shell tool of a Codex session shows the beginning and the end and keeps nothing of what stood between them, so there you send the answer to a file with the command that asks for it. `answer.txt` in the search's folder holds the whole answer as well, at the path that a line at the head of the printed answer names.
 
-Where you read a long answer through a filter of your own, such as the direct hits alone or the first line of each hit, the filter can hide what matters most to you: a related hit in unpublished work can be another session's refutation of a conjecture you are working on.
+Where you read a long answer through a filter of your own, such as the direct hits alone or the first line of each hit, the filter can hide what matters most to you: a related hit in unpublished work can be another session's refutation of a conjecture you are working on. The common introduction says under "Reading the canon" in which order an answer is worth reading.
 
 ## Occasions for reading
 

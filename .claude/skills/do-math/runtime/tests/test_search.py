@@ -15,6 +15,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -37,7 +38,23 @@ from settings import load_settings
 from support import InstanceCase, light_command_file, module_text, record_text, session_record, theorem
 
 NOTHING = '{"hits": [], "unpublished": []}'
-RELATED = search.GROUPS[1][1]  # the line above the related hits of a section
+
+
+def related(place, count, after='', kinds=search.GROUPS):
+    """The line that begins the related hits of a section (search.section): `place` names the section as its
+    heading does, `count` is the number of its related hits, and `after` stands after that number as it does
+    in the heading."""
+    return f"Related hits in {place} ({count}){after}: {kinds['related']}"
+
+
+DIRECT = search.GROUPS['direct']  # the line above the direct hits of a section
+# The second reader of a search (search.SEARCH_FALLBACK). A test has the first reader alone unless it asks for the
+# second (SearchCase.setUp, second_reader). The process that a test starts for the work of a search has the second
+# reader of the program, so the settings of every test name a Codex CLI that is not there (NO_CODEX): a call of
+# the second reader that is not replaced by a test then fails to start, and no test reaches the Codex CLI of the
+# machine.
+SECOND = search.SEARCH_FALLBACK
+NO_CODEX = 'codex-absent-in-tests'
 # The third line of the answer a command prints, before the path of answer.txt (search.render).
 WHOLE = 'The whole answer, with the line of every element and the reason for every hit: '
 # The longest that the work of one search may take in a test. Work that has not ended by then fails the test
@@ -173,9 +190,12 @@ class SearchCase(InstanceCase):
         self.script([])
         # The command file that the settings name as the Claude CLI. It hands every argument on to the stand-in.
         cli = light_command_file(self.root, self.scenario_folder)
-        self.configure(cli={'codex': 'codex', 'claude': str(cli)},
+        self.configure(cli={'codex': NO_CODEX, 'claude': str(cli)},
                        search={'model': 'claude/sonnet', 'effort': 'low', 'parallel': 2})
         started = patch.object(search, 'start', side_effect=inline)
+        alone = patch.object(search, 'SEARCH_FALLBACK', None)
+        alone.start()
+        self.addCleanup(alone.stop)
         started.start()
         self.addCleanup(started.stop)
         self.inline = started
@@ -399,6 +419,13 @@ class CorpusTests(SearchCase):
                                            'description': f'Statement {number} of the module {module}.'}
         return model
 
+    def alone(self, model, *folders):
+        """The texts of the parts into which the index of the modules of `folders`, taken by themselves, is cut
+        (search.pack_whole): what a part holds of those folders where it holds nothing else."""
+        modules = search.scope_modules(canon_index.modules_of(model), folders)
+        units = search.canon_units(model, canon_index.read_summary(self.instance), modules)
+        return [part['text'] for part in search.pack_whole(units, search.PART_CHARS, search.PART_FILL, search.top_folder)]
+
     def assert_whole(self, model, texts, limit):
         """Every element and every module of the model stands once in the texts, and no text exceeds the limit."""
         for name, element in model['elements'].items():
@@ -459,11 +486,10 @@ class CorpusTests(SearchCase):
             ['Small.Wide.One']])
         self.assert_whole(model, texts, self.PART)
         # A top-level folder has the same text alone and beside others, so the text of a part is the texts of its
-        # folders one after another; and a search narrowed to a folder that stands alone in its part, or that
-        # is cut inside, has the very parts that the search of the whole canon has for it.
-        direct, = self.parts(model, folders=['Small.Defs', 'Small.Root'])[2]
-        alone = {folder: self.parts(model, folders=['Small.' + folder])[2]
-                 for folder in ('Alpha', 'Big', 'Mid', 'Steps', 'Sums', 'Wide')}
+        # folders one after another; and a search narrowed to folders reads the very parts of this cut that hold
+        # them.
+        direct, = self.alone(model, 'Small.Defs', 'Small.Root')
+        alone = {folder: self.alone(model, 'Small.' + folder) for folder in ('Alpha', 'Big', 'Mid', 'Steps', 'Sums', 'Wide')}
         self.assertEqual([len(alone[folder]) for folder in ('Alpha', 'Big', 'Mid', 'Steps', 'Sums', 'Wide')], [1, 2, 1, 1, 1, 1])
         self.assertEqual(texts, [direct + alone['Alpha'][0], *alone['Big'], alone['Mid'][0] + alone['Steps'][0],
                                  alone['Sums'][0], alone['Wide'][0]])
@@ -516,16 +542,76 @@ class CorpusTests(SearchCase):
             ['Small.Wide.One']])
         self.assertEqual(texts_after[:3] + texts_after[5:], texts[:3] + texts[5:])
         self.assertNotIn(texts_after[4], texts)
-        steps, = self.parts(model, folders=['Small.Steps'])[2]
+        steps, = self.alone(model, 'Small.Steps')
         self.assertEqual(texts_after[4], steps + texts[4])
 
     def test_narrowing_selects_folders_and_modules_and_refuses_an_unknown_name(self):
         _, corpus, texts = self.parts(folders=['Small.Sums', 'Small.Defs'])
         self.assertEqual(sorted(corpus['modules']), ['Small.Defs', 'Small.Sums.High', 'Small.Sums.Low'])
-        self.assertNotIn('Small.sumSucc', texts[0])
-        self.assertNotIn('Small.root', texts[0])
+        # The whole canon is one part here. The search reads it, and parts.json says what it holds of the scope.
+        self.assertEqual(texts, self.parts()[2])
+        part, = corpus['parts']
+        self.assertEqual(part['modules'], {'Small.Defs': 1, 'Small.Sums.High': 1, 'Small.Sums.Low': 2})
+        self.assertEqual(part['outside'], ['Small.Root', 'Small.Steps.Next'])
         with self.assertRaisesRegex(search.CanonError, 'no folder or module of the canon has the name Small.Sum$'):
             self.parts(folders=['Small.Sum'])
+
+    def test_a_search_narrowed_to_folders_reads_the_parts_of_the_whole_cut_that_hold_something_of_its_scope(self):
+        self.small_parts(self.PART)
+        # Small.Huge.One is a module longer than a part, which the cut divides between parts of its own.
+        model = self.grown(replay(self.instance), {**self.WIDER, 'Small.Huge.One': 30})
+        _, whole, texts = self.parts(model)
+        holding = [list(part['modules']) for part in whole['parts']]
+        huge = holding.count(['Small.Huge.One'])
+        self.assertGreater(huge, 1)
+        # A scope in one part beside another folder, in two parts of its own, in two parts beside others, and in
+        # the parts of a module that the cut divides.
+        for folders, expected in ((['Small.Steps'], [['Small.Mid.One', 'Small.Steps.Next']]),
+                                  (['Small.Big'], [['Small.Big.One', 'Small.Big.Three'], ['Small.Big.Two']]),
+                                  (['Small.Root', 'Small.Wide'], [['Small.Defs', 'Small.Root', 'Small.Alpha.One'],
+                                                                  ['Small.Wide.One']]),
+                                  (['Small.Huge'], [['Small.Huge.One']] * huge)):
+            with self.subTest(folders=folders):
+                _, corpus, narrowed = self.parts(model, folders=folders)
+                scope = set(corpus['modules'])
+                self.assertEqual(scope, search.scope_modules(canon_index.modules_of(model), folders))
+                # The parts read are those of the whole cut that hold a module of the scope, in their order and
+                # with their very texts; the parts that hold nothing of the scope are not read.
+                numbers = [number for number, modules in enumerate(holding) if scope & set(modules)]
+                self.assertEqual([holding[number] for number in numbers], expected)
+                self.assertEqual(narrowed, [texts[number] for number in numbers])
+                # parts.json says what a part holds of the scope, and names the other modules whose lines it holds.
+                for part, number in zip(corpus['parts'], numbers):
+                    held = whole['parts'][number]['modules']
+                    self.assertEqual(part['modules'], {module: count for module, count in held.items() if module in scope})
+                    self.assertEqual(part.get('outside', []), [module for module in held if module not in scope])
+                # Over the parts, each module of the scope is counted with all its element lines, also where the cut
+                # divides it.
+                for module, count in corpus['modules'].items():
+                    self.assertEqual(sum(part['modules'].get(module, 0) for part in corpus['parts']), count)
+        # The answer of such a search counts the scope alone, and a divided module of which one part was not read
+        # stands under "Not read" with the lines of that part.
+        _, corpus, _ = self.parts(model, folders=['Small.Big', 'Small.Huge'])
+        outcomes = [{'ok': True, 'answer': [{'name': 'Small.inHugeOne1', 'match': 'direct', 'why': 'One.', 'question': 1},
+                                            {'name': 'Small.inBigOne1', 'match': 'direct', 'why': 'Big.', 'question': 1},
+                                            {'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Beside.', 'question': 1}]}
+                    for _ in corpus['parts']]
+        # The last part of Small.Huge.One is not read; its first, which holds Small.inHugeOne1, is.
+        missed = max(number for number, part in enumerate(corpus['parts']) if 'Small.Huge.One' in part['modules'])
+        outcomes[missed] = {'ok': False, 'reason': 'its light session died'}
+        request = {'instance': str(self.instance), 'text': 'The statements of the big folders.', 'files': ['/q.md'],
+                   'folders': ['Small.Big', 'Small.Huge'], 'history': False, 'model': 'claude/sonnet', 'effort': 'low'}
+        _, printed, read, hits = search.render(request, corpus, outcomes, search.compact(model), Path('/answer.txt'))
+        unread = corpus['parts'][missed]['modules']['Small.Huge.One']
+        self.assertEqual((read['elements'], read['modules'], read['parts'], read['parts_not_read']),
+                         (42 - unread, 4, 2 + huge, 1))
+        self.assertIn(f'Read:\n- {42 - unread} of 42 elements in 4 of 4 modules: the scope named with --folder, '
+                      'Small.Big and Small.Huge\n', printed)
+        self.assertIn(f"Not read:\n- Small.Huge ({search.plural(unread, 'element')} of 1 module): its light session "
+                      'died\n', printed)
+        # The hits are the elements of the scope that stood in a part that was read, each once.
+        self.assertEqual([hit['name'] for hit in hits['canon']], ['Small.inHugeOne1', 'Small.inBigOne1'])
+        self.assertNotIn('Small.sumTwo', printed)
 
     def test_unpublished_work_and_history_are_parts_of_their_own(self):
         candidate = self.unpublished()
@@ -852,22 +938,23 @@ class SearchTests(SearchCase):
         folder, = self.folders()
         first = (f"Search of the canon · revision {model['sequence']} · read by claude/sonnet at low effort · "
                  f"{text.splitlines()[0][-16:]}\n\n")
+        # The sections come first, each with its direct hits alone, and the related hits of the canon follow them.
         direct = f'''Hits in the canon (2): 1 direct, 1 related
 
 Direct: these state or decide what the request asks for, in this or another formulation, more generally, as a special case, or by showing that it fails.
 
 - {head(model['elements']['Small.sumTwo'])}
   filed in Small.Sums.Low
-  why: It states the value of the sum for two terms.
+  why: [Small.sumTwo] It states the value of the sum for two terms.
 
-Related: definitions, lemmas, steps and neighbouring statements that the request would use or that do part of its work.
-
-'''
-        rest = '''
 Hits in approaches tried on statements of the canon (0)
 
 Hits in unpublished work (0), not reviewed
 
+Related hits in the canon (1): definitions, lemmas, steps and neighbouring statements that the request would use or that do part of its work.
+
+'''
+        rest = '''
 Read:
 - 6 of 6 elements in 5 of 5 modules: the whole canon
 - the approaches tried on 0 elements of that scope
@@ -883,7 +970,7 @@ A search can miss: that it found nothing is no evidence that the canon holds not
         # The whole answer, answer.txt, gives every hit with the line of its element.
         self.assertEqual((folder / 'answer.txt').read_text(encoding='utf-8'), first + direct + f'''- {head(model['elements']['Small.oddSum'])}
   filed in Small.Defs
-  why: The definition of the sum.
+  why: [Small.oddSum] The definition of the sum.
 ''' + rest)
         self.assertIn('The first two odd numbers sum to four.', text)  # the self-description, from the record
         self.assertNotIn('Small.invented', text)
@@ -931,27 +1018,31 @@ A search can miss: that it found nothing is no evidence that the canon holds not
                          {'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Four.'}])}])
         code, text = self.command(self.searcher(), '--file', self.request())
         self.assertEqual(code, 0, text)
-        direct, related = (line for _, line in search.GROUPS)
         elements = replay(self.instance)['elements']
         # Within a group the first hit of every part comes first, in the order of the parts, and then the second
         # of each: Small.root, the second hit of the first part, stands after the first hits of the other parts.
         order = ('Small.oddSum', 'Small.sumThree', 'Small.sumZero', 'Small.root')
-        canon = self.whole(text).split('Hits in the canon ')[1].split('Hits in approaches tried')[0]
-        self.assertEqual(canon.split('\n\n')[0], '(6): 2 direct, 4 related')
-        self.assertEqual([line for line in canon.splitlines() if line.startswith(('Direct', 'Related', '- '))],
-                         [direct, '- ' + head(elements['Small.sumSucc']), '- ' + head(elements['Small.sumTwo']), related]
+        hits = self.whole(text).split('\nRead:\n')[0]
+        lines = [line for line in hits.splitlines() if line.startswith(('Hits in', 'Direct', 'Related', '- '))]
+        self.assertEqual(lines, ['Hits in the canon (6): 2 direct, 4 related', DIRECT, '- ' + head(elements['Small.sumSucc']),
+                                 '- ' + head(elements['Small.sumTwo']),
+                                 'Hits in approaches tried on statements of the canon (0)',
+                                 'Hits in unpublished work (0), not reviewed', related('the canon', 4)]
                          + ['- ' + head(elements[name]) for name in order])
         # The printed answer has the same order, with a related hit on one line.
-        canon = text.split('Hits in the canon ')[1].split('Hits in approaches tried')[0]
-        self.assertEqual([line.split(' · ')[0] for line in canon.splitlines() if line.startswith(('Direct', 'Related', '- '))],
-                         [direct, '- Small.sumSucc', '- Small.sumTwo', related] + ['- ' + name for name in order])
+        lines = [line.split(' · ')[0] for line in text.split('\nRead:\n')[0].splitlines()
+                 if line.startswith(('Hits in', 'Direct', 'Related', '- '))]
+        self.assertEqual(lines, ['Hits in the canon (6): 2 direct, 4 related', DIRECT, '- Small.sumSucc', '- Small.sumTwo',
+                                 'Hits in approaches tried on statements of the canon (0)',
+                                 'Hits in unpublished work (0), not reviewed', related('the canon', 4)]
+                         + ['- ' + name for name in order])
         # With related hits only, the heading says so and the group of direct hits is not printed.
         self.script([{'system': '### Module Small.Sums.Low', 'answer': answer(hits=[{'name': 'Small.sumTwo', 'why': 'Four.'}])}])
         code, text = self.command(self.searcher(), '--file', self.request('Another request.', 'other.md'))
         self.assertEqual(code, 0, text)
-        self.assertIn(f'Hits in the canon (1): 0 direct, 1 related\n\n{related}\n\n- Small.sumTwo · ', text)
-        self.assertNotIn(direct, text)
-        self.assertIn('Hits in unpublished work (0), not reviewed\n\nRead:', text)
+        self.assertIn('Hits in the canon (1): 0 direct, 1 related\n\nHits in approaches tried', text)
+        self.assertIn(f"Hits in unpublished work (0), not reviewed\n\n{related('the canon', 1)}\n\n- Small.sumTwo · ", text)
+        self.assertNotIn(DIRECT, text)
 
     def test_a_hit_counts_only_where_the_element_stood_in_the_part_that_named_it(self):
         self.small_parts()
@@ -965,7 +1056,7 @@ A search can miss: that it found nothing is no evidence that the canon holds not
         code, text = self.command(self.searcher(), '--file', self.request())
         self.assertEqual(code, 0, text)
         self.assertIn('Hits in the canon (2): 1 direct, 1 related', text)
-        self.assertIn('  why: Four.\n', text)
+        self.assertIn('  why: [Small.sumTwo] Four.\n', text)
         self.assertNotIn('Named from the request', text)
         # Where the element's own part was not read, the name is no hit at all.
         self.script([{'system': '### Module Small.Defs', 'answer': answer(hits=[elsewhere])},
@@ -996,7 +1087,8 @@ A search can miss: that it found nothing is no evidence that the canon holds not
         self.assertIn('Hits in the canon (2): 1 direct, 1 related', text)
         elements = replay(self.instance)['elements']
         # The hit is the element, with its line from the canon and the sentence of the reader that named it.
-        self.assertIn('- ' + head(elements['Small.sumTwo']) + '\n  filed in Small.Sums.Low\n  why: Four.\n', text)
+        self.assertIn('- ' + head(elements['Small.sumTwo']) + '\n  filed in Small.Sums.Low\n  why: [Small.sumTwo] Four.\n',
+                      text)
         self.assertIn(' · in Small.Steps.Next — The step.\n', text)
         for said in ('Small.Sums.Low.sumTwo', 'Small.Steps.sumSucc', 'Of another library', 'No element ends so'):
             self.assertNotIn(said, text + self.whole(text))
@@ -1040,32 +1132,34 @@ A search can miss: that it found nothing is no evidence that the canon holds not
 
 This work is not in the canon and no review has judged it. A hit says that the work exists; check it yourself before you rest anything on it.
 
-{RELATED}
-
-- session swithpeer · attempt · with a peer · not reviewed
-  report {sessions / 'swithpeer' / 'output' / 'report.md'}
-  where: Part 2
-  why: The same inequality, earlier.
-
 Hits in work accepted by its review and waiting to be published (1): 1 direct, 0 related
 
 This work is not in the canon yet. Its review has accepted it, and it waits for its turn to be published; it enters the canon when its publication has built it on the canon as the canon stands then.
 
-{search.GROUPS[0][1]}
+{DIRECT}
 
 - session swithreview · attempt · accepted by its review · waiting to be published
   report {sessions / 'swithreview' / 'output' / 'report.md'} · candidate {candidate}
   where: Part 2 of the report
-  why: It bounds the sum.
+  why: [session swithreview] It bounds the sum.
+
+{related('unpublished work', 1, ', not reviewed')}
+
+- session swithpeer · attempt · with a peer · not reviewed
+  report {sessions / 'swithpeer' / 'output' / 'report.md'}
+  where: Part 2
+  why: [session swithpeer] The same inequality, earlier.
 
 Read:
 - 6 of 6 elements in 5 of 5 modules: the whole canon
 - the approaches tried on 0 elements of that scope
 - the unpublished work of 2 sessions: swithpeer and swithreview
 ''', self.whole(text))
-        # The printed answer gives the related hit on one line and the direct one whole.
-        self.assertIn(f'{RELATED}\n\n- session swithpeer · attempt · with a peer · at Part 2 — The same inequality, earlier.\n\n'
-                      'Hits in work accepted by its review and waiting to be published (1): 1 direct, 0 related\n', text)
+        # The printed answer gives the related hit on one line, after the direct one, which it gives whole.
+        self.assertIn(f"{related('unpublished work', 1, ', not reviewed')}\n\n- session swithpeer · attempt · with a "
+                      'peer · at Part 2 — The same inequality, earlier.\n\nRead:\n', text)
+        self.assertLess(text.index('Hits in work accepted by its review and waiting to be published (1): 1 direct, 0 related\n'),
+                        text.index('Related hits in unpublished work'))
         self.assertIn('- session swithreview · attempt · accepted by its review · waiting to be published\n', text)
         # The light session is told the stage, and what it is told of the work says what that stage means.
         given = next(call['system'] for call in self.calls() if '<unpublished session="swithreview"' in call['system'])
@@ -1221,10 +1315,10 @@ Read:
         self.assertEqual(code, 0, text)
         self.assertTrue((folder / 'parts.json').is_file())
         self.assertTrue(text.startswith('Search of the canon · revision 3 · '), text)
-        self.assertIn(f'Hits in the history of the canon (1): 1 direct, 0 related\n\n{search.GROUPS[0][1]}\n\n'
+        self.assertIn(f'Hits in the history of the canon (1): 1 direct, 0 related\n\n{DIRECT}\n\n'
                       '- Small.sumTwo · ', text)
         self.assertIn('  its history: view Small.sumTwo --part history\n'
-                      '  why: A pairing of the odd numbers was tried on it.\n', text)
+                      '  why: [Small.sumTwo] A pairing of the odd numbers was tried on it.\n', text)
         read = next(call['system'] for call in self.calls() if '<history element="Small.sumTwo"' in call['system'])
         self.assertIn('<history element="Small.sumTwo" file="000003-approaches/pairing.md">\n', read)
         self.assertIn('Pair the first odd number with the last.', read)
@@ -1269,7 +1363,7 @@ Read:
         # had ended, from the history with the approach in it.
         self.assertEqual((while_waiting, code), ((True, 0), 0), text)
         self.assertTrue(text.startswith('Search of the canon · revision 3 · '), text)
-        self.assertIn(f'Hits in the history of the canon (1): 1 direct, 0 related\n\n{search.GROUPS[0][1]}\n\n'
+        self.assertIn(f'Hits in the history of the canon (1): 1 direct, 0 related\n\n{DIRECT}\n\n'
                       '- Small.sumTwo · ', text)
         read = next(call['system'] for call in self.calls() if '<history element="Small.sumTwo"' in call['system'])
         self.assertIn('<history element="Small.sumTwo" file="000003-approaches/pairing.md">\n', read)
@@ -1420,7 +1514,10 @@ Read:
         json.loads(form)
         for said in ('Say of every match which of two kinds it is:', '\n- "direct": it states or decides what the request asks for.',
                      '\n- "related": it does part of the work the request describes, or the request would use it',
-                     'The kind is a judgment of the mathematics', 'When you are unsure whether something matches, include it',
+                     'The kind is a judgment of the mathematics',
+                     'When you are unsure whether something states or decides what is asked, or is the request' + "'" + 's object '
+                     'under another name, include it', 'Do not name something in order to say that it is not what the request',
+                     'leave out what the request itself names as already known',
                      'Something you include because you are unsure whether it matches is related unless you judge it direct.'):
             self.assertIn(said, search.MATCHES)
         # What a light session is given holds it.
@@ -1517,7 +1614,8 @@ Read:
         self.assertEqual(code, 0, text)
         canon, = (call['system'] for call in self.calls() if '<unpublished session="' not in call['system'])
         self.assertIn('- Small.sumZero · ', canon)
-        self.assertNotIn('Small.sumSucc', canon)
+        # The whole canon is one part, and the search reads that part, Small.Steps in it (build_parts).
+        self.assertIn('- Small.sumSucc · ', canon)
         # The work of the two sessions is read, each in a part of its own, as in a search of the whole canon: only
         # the canon is narrowed.
         # The instructions name the form of the line too; the part's own line is the last.
@@ -1560,14 +1658,14 @@ Direct: these state or decide what the request asks for, in this or another form
 - session swithreview · attempt · with a review · not reviewed
   report {sessions / 'swithreview' / 'output' / 'report.md'} · candidate {candidate}
   where: Part 2 of the report
-  why: It bounds the sum by distances.
+  why: [session swithreview] It bounds the sum by distances.
 
-Related: definitions, lemmas, steps and neighbouring statements that the request would use or that do part of its work.
+Related hits in unpublished work (1), not reviewed: definitions, lemmas, steps and neighbouring statements that the request would use or that do part of its work.
 
 - session swithpeer · attempt · with a peer · not reviewed
   report {sessions / 'swithpeer' / 'output' / 'report.md'}
   where: Part 2
-  why: The same inequality, earlier.
+  why: [session swithpeer] The same inequality, earlier.
 
 Read:
 - 6 of 6 elements in 5 of 5 modules: the whole canon
@@ -1577,8 +1675,8 @@ Read:
         # The printed answer gives the direct hit whole and the related one on one line.
         self.assertIn(f'- session swithreview · attempt · with a review · not reviewed\n'
                       f"  report {sessions / 'swithreview' / 'output' / 'report.md'} · candidate {candidate}\n", text)
-        self.assertIn(f'{RELATED}\n\n- session swithpeer · attempt · with a peer · at Part 2 — The same inequality, earlier.\n\n'
-                      'Read:\n', text)
+        self.assertIn(f"{related('unpublished work', 1, ', not reviewed')}\n\n- session swithpeer · attempt · with a "
+                      'peer · at Part 2 — The same inequality, earlier.\n\nRead:\n', text)
         self.assertNotIn('sinvented', text)
         self.assertNotIn('Part 9', text)
         self.assertEqual(len(self.calls()), 3)
@@ -1590,11 +1688,11 @@ Read:
             {'name': 'Small.sumZero', 'match': 'direct', 'why': 'An element of the canon, but none of its texts was given.'}])}])
         code, text = self.command(self.searcher(), '--file', self.request(), '--history')
         self.assertEqual(code, 0, text)
-        self.assertIn(f'Hits in the history of the canon (1): 1 direct, 0 related\n\n{search.GROUPS[0][1]}\n\n'
+        self.assertIn(f'Hits in the history of the canon (1): 1 direct, 0 related\n\n{DIRECT}\n\n'
                       '- Small.sumTwo · ', text)
-        self.assertNotIn(search.GROUPS[1][1], text)
+        self.assertNotIn(search.GROUPS['related'], text)
         self.assertIn('  its history: view Small.sumTwo --part history\n'
-                      '  why: Its earlier record worded the value differently.\n', text)
+                      '  why: [Small.sumTwo] Its earlier record worded the value differently.\n', text)
         self.assertIn('- the history of 1 element\nNot read: nothing\n\nA search can miss', text)
         self.assertNotIn('--history adds it', text)
 
@@ -1638,7 +1736,8 @@ Read:
         code, text = self.command(*arguments)
         self.assertEqual(code, 0, text)
         # The answer that was not in the form asked for was asked for once more, in the same run, and then read.
-        self.assertIn(f'Hits in the canon (1): 0 direct, 1 related\n\n{RELATED}\n\n- Small.sumThree · ', text)
+        self.assertIn('Hits in the canon (1): 0 direct, 1 related\n', text)
+        self.assertIn(f"{related('the canon', 1)}\n\n- Small.sumThree · ", text)
         self.assertIn('Incomplete: 1 of the 4 parts of this search was not read; "Not read" below says which, each '
                       'with the reason. Run the same command again to have them read; a part that the provider '
                       'refused is read only once the provider takes sessions again.', text)
@@ -1697,7 +1796,8 @@ Read:
         self.assertEqual((code, len(self.calls())), (0, 3 + search.LIGHT_TRIES + 1), text)
         self.assertEqual(self.calls()[-1]['system'], system)
         self.assertNotIn('Incomplete', text)
-        self.assertIn(f'Hits in the canon (1): 0 direct, 1 related\n\n{RELATED}\n\n- Small.sumSucc · ', text)
+        self.assertIn('Hits in the canon (1): 0 direct, 1 related\n', text)
+        self.assertIn(f"{related('the canon', 1)}\n\n- Small.sumSucc · ", text)
         self.assertEqual(list(folder.glob('parts/*/system.txt')), [])
         self.assertEqual(list(folder.glob('parts/*/run-*')), [])  # the folders of its light sessions went with it
         for path in folder.rglob('*'):
@@ -1732,11 +1832,72 @@ Read:
         self.assertTrue(changed and all(system not in before for system in changed))
         self.assertEqual(sum(system.count('### Module Small.Steps.Back\n') for system in changed), 1)
 
-    def test_a_refusal_of_the_provider_leaves_the_parts_not_read_and_starts_no_further_session(self):
+    def second_reader(self, turn, code=0):
+        """Give the search its second reader for the rest of the test, with `turn` as what every call of it
+        returns (light.codex_turn): the mock, whose calls the test counts."""
+        named = patch.object(search, 'SEARCH_FALLBACK', SECOND)
+        named.start()
+        self.addCleanup(named.stop)
+        asked = patch.object(light, 'codex_turn', return_value=(
+            [turn], {'tokens': {'input_tokens': 50}, 'cost_usd': None, 'seconds': 1}, code))
+        self.addCleanup(asked.stop)
+        return asked.start()
+
+    def test_a_question_that_the_first_reader_left_unread_for_another_reason_goes_to_the_second_reader_as_well(self):
+        self.small_parts()
+        self.configure(search={'model': 'claude/sonnet', 'effort': 'low', 'parallel': 1})
+        # A safeguard of the model stops every light session of the first reader, in each of its tries.
+        self.script([{'refuse': 'model_refusal'}])
+        second = self.second_reader({'text': NOTHING, 'refused': None, 'error': None})
+        code, text = self.command(self.searcher(), '--file', self.request())
+        self.assertEqual(code, 0, text)
+        self.assertNotIn('Incomplete:', text)
+        self.assertIn(f'fallback {SECOND} at {search.SEARCH_FALLBACK_EFFORT} effort', text)
+        self.assertEqual(len(self.calls()), 4 * search.LIGHT_TRIES)
+        self.assertEqual(second.call_count, 4)
+        folder, = self.folders()
+        self.assertTrue(all(read_json(base / 'outcome.json').get('fallback') for base in (folder / 'parts').iterdir()))
+
+    def test_a_part_that_neither_reader_read_is_not_read_and_its_reason_names_both(self):
+        self.small_parts()
+        self.configure(search={'model': 'claude/sonnet', 'effort': 'low', 'parallel': 1})
+        self.script([{'refuse': 'model_refusal'}])
+        second = self.second_reader({'text': None, 'refused': None, 'error': 'the Codex CLI ended with exit code 1'}, 1)
+        code, text = self.command(self.searcher(), '--file', self.request())
+        self.assertEqual(code, 0, text)
+        self.assertEqual(second.call_count, 4 * search.LIGHT_TRIES)
+        self.assertIn('Incomplete: 4 of the 4 parts of this search were not read', text)
+        self.assertNotIn('fallback', text.splitlines()[0])
+        self.assertIn(f': a safeguard of the model stopped the light session; the second reader, {SECOND}, did not '
+                      'read it either: the Codex CLI ended with exit code 1\n', text)
+        folder, = self.folders()
+        outcome = read_json(folder / 'parts' / '01' / 'outcome.json')
+        self.assertEqual((outcome['ok'], outcome.get('unavailable'), outcome.get('fallback')), (False, 'model_refusal', None))
+
+    def test_search_uses_the_second_reader_for_parts_refused_at_the_claude_limit(self):
+        self.small_parts()
+        self.configure(search={'model': 'claude/sonnet', 'effort': 'medium', 'parallel': 1})
+        self.script([{'refuse': 'usage_limit'}])
+        fallback = self.second_reader({'text': NOTHING, 'refused': None, 'error': None})
+        code, text = self.command(self.searcher(), '--file', self.request())
+        self.assertEqual(code, 0, text)
+        self.assertNotIn('Incomplete:', text)
+        self.assertIn(f'fallback {SECOND} at {search.SEARCH_FALLBACK_EFFORT} effort', text)
+        self.assertEqual(len(self.calls()), 1)
+        self.assertEqual([call.args[3:6] for call in fallback.call_args_list],
+                         [(NO_CODEX, SECOND, search.SEARCH_FALLBACK_EFFORT)] * 4)
+        ledger = [json.loads(line) for line in (self.home / 'ledger.jsonl').read_text().splitlines()]
+        self.assertEqual(sum(row['tokens'].get('input_tokens', 0) for row in ledger
+                             if row['model'] == SECOND), 200)
+
+    def test_limits_on_both_providers_leave_the_parts_unread(self):
         self.small_parts()
         self.configure(search={'model': 'claude/sonnet', 'effort': 'low', 'parallel': 1})
         self.script([{'refuse': 'usage_limit'}])
+        denied = {'text': None, 'refused': {'reason': 'usage_limit', 'until': time.time() + 90}, 'error': None}
+        fallback = self.second_reader(denied, 1)
         code, text = self.command(self.searcher(), '--file', self.request())
+        self.assertEqual(fallback.call_count, 1)
         self.assertEqual(code, 0, text)
         self.assertEqual(len(self.calls()), 1)
         self.assertIn('Incomplete: 4 of the 4 parts of this search were not read', text)
@@ -1744,10 +1905,11 @@ Read:
         self.assertIn('Read:\n- 0 of 6 elements in 0 of 5 modules: the whole canon\n', text)
         self.assertRegex(text, r'Not read:\n- module Small\.Defs; module Small\.Root \(2 elements of 2 modules\): the provider '
                                r'refused the light session \(usage_limit\); it may take sessions again from about '
-                               r'(\d{4}-\d\d-\d\d \d\d:\d\d)\n'
+                               r'(\d{4}-\d\d-\d\d \d\d:\d\d); the second reader, ' + re.escape(SECOND) + r', did not read it either: the '
+                               r'provider refused the light session \(usage_limit\); [^\n]*\n'
                                r'- Small\.Steps \(1 element of 1 module\): not started: the provider had refused '
                                r'another light session of the same work \(usage_limit\); it may take sessions again '
-                               r'from about \1\n')
+                               r'from about \1; the second reader, ' + re.escape(SECOND) + r', did not read it either: not started: [^\n]*\n')
         # A safeguard of the model that stops a session is tried once more, and then the part is not read either.
         self.script([{'refuse': 'model_refusal'}])
         code, text = self.command(self.searcher(), '--file', self.request('Another request.', 'other.md'))
@@ -2241,12 +2403,12 @@ class AnswerTests(SearchCase):
 
 {search.NOT_JUDGED}
 
-{search.GROUPS[0][1]}
+{DIRECT}
 
 - session sproducing · attempt · still being produced · not reviewed
   report {report}
   where: Part 1
-  why: It is at work on the same bound.
+  why: [session sproducing] It is at work on the same bound.
 ''', text)
         self.assertIn('- the unpublished work of 1 session: sproducing\n', text)
         corpus = read_json(self.folders()[0] / 'parts.json')
@@ -2393,23 +2555,25 @@ class AnswerTests(SearchCase):
         stepping = len(telescoping.read_text(encoding='utf-8'))
         self.assertIn(f'''Hits in approaches tried on statements of the canon (2): 1 direct, 1 related
 
-{search.TRIED[0][1]}
+{search.TRIED['direct']}
 
 - approach pairing on Small.sumTwo: Pairing the odd numbers
   the entry, {pairing} characters: view Small.sumTwo --approach pairing
-  why: A pairing was tried on two terms.
+  why: [approach pairing on Small.sumTwo] A pairing was tried on two terms.
 
-{search.TRIED[1][1]}
+Hits in unpublished work (0), not reviewed
+
+{related('approaches tried on statements of the canon', 1, kinds=search.TRIED)}
 
 - approach telescoping on Small.sumSucc · {stepping} characters — A telescoping of the step.
 
-Hits in unpublished work (0), not reviewed
+Read:
 ''', text)
         # The whole answer gives the related hit in the form of the direct one.
         whole = self.whole(text)
         self.assertIn('- approach telescoping on Small.sumSucc: A telescoping sum\n'
                       f'  the entry, {stepping} characters: view Small.sumSucc --approach telescoping\n'
-                      '  why: A telescoping of the step.\n', whole)
+                      '  why: [approach telescoping on Small.sumSucc] A telescoping of the step.\n', whole)
         # Neither form holds a text of an entry. Each says so in one line at its head, before the first section,
         # with the command that prints an entry.
         entries = ('A hit among the approaches gives the key, the statement and the length of an entry and none of its '
@@ -2466,7 +2630,7 @@ Hits in unpublished work (0), not reviewed
                          [{'Small.sumTwo': ['folding']}, {'Small.sumTwo': ['pairing']}])
         # The hit is that of the reader whose part held the entry, with its kind and its sentence.
         self.assertIn('Hits in approaches tried on statements of the canon (1): 1 direct, 0 related\n', text)
-        self.assertIn('  why: It paired the terms.\n', text)
+        self.assertIn('  why: [approach pairing on Small.sumTwo] It paired the terms.\n', text)
         self.assertNotIn('Named by its key', text + self.whole(text))
 
     def test_a_hit_whose_entry_went_to_the_history_after_its_part_was_read_stays_in_the_answer_and_says_so(self):
@@ -2496,7 +2660,8 @@ Hits in unpublished work (0), not reviewed
         first, second = text.split('Question 1 of 2: ')[1].split('Question 2 of 2: ')
         self.assertIn('Hits in approaches tried on statements of the canon (1): 1 direct, 0 related\n', first)
         self.assertIn(f'- approach pairing on Small.sumTwo: {search.SET_ASIDE}\n'
-                      '  the entry: view Small.sumTwo --part history\n  why: It tried the pairing.\n', first)
+                      '  the entry: view Small.sumTwo --part history\n'
+                      '  why: [approach pairing on Small.sumTwo] It tried the pairing.\n', first)
         self.assertIn(f'- approach pairing on Small.sumTwo · {search.SET_ASIDE}: view Small.sumTwo --part history — '
                       'Its obstacle meets an induction too.\n', second)
         self.assertNotIn('view Small.sumTwo --approach pairing', text + self.whole(text))
@@ -2576,7 +2741,7 @@ Hits in unpublished work (0), not reviewed
         size = len((self.instance / 'canon/approaches/Small/sumTwo/pairing.md').read_text(encoding='utf-8'))
         self.assertIn('- approach pairing on Small.sumTwo: Pairing the odd numbers\n'
                       f'  the entry, {size} characters: view Small.sumTwo --approach pairing\n'
-                      '  why: It tried the pairing the request asks about.\n', first)
+                      '  why: [approach pairing on Small.sumTwo] It tried the pairing the request asks about.\n', first)
         self.assertIn(f'- approach pairing on Small.sumTwo · {size} characters — Its obstacle, the middle term, is one an '
                       'induction meets as well.\n', second)
         self.assertEqual((text.count('view Small.sumTwo --approach pairing'),
@@ -2605,7 +2770,9 @@ Hits in unpublished work (0), not reviewed
         parts = read_json(folder / 'parts.json')['parts']
         self.assertEqual([(part['kind'], part.get('elements')) for part in parts],
                          [('canon', None), ('approaches', ['Small.sumTwo'])])
-        self.assertFalse(any('telescoping' in call['system'] for call in self.calls()))
+        # The part is the one a search of the whole canon reads, so its reader is given the entry outside the
+        # scope as well and names it; the answer holds only what is of the scope.
+        self.assertTrue(any('telescoping' in call['system'] for call in self.calls()))
         self.assertIn('Hits in approaches tried on statements of the canon (1): 1 direct, 0 related\n', text)
         self.assertNotIn('Outside the scope', text)
         self.assertIn('Read:\n- 3 of 3 elements in 2 of 2 modules: the scope named with --folder, Small.Sums\n'
@@ -2630,19 +2797,20 @@ Hits in unpublished work (0), not reviewed
         self.assertEqual(text.splitlines()[2], WHOLE + str(folder / 'answer.txt'))
         # The direct hit is printed whole, and every related one on a line of its own, closest first, with its
         # whole reason.
-        self.assertIn('- ' + head(elements['Small.sumTwo']) + '\n  filed in Small.Sums.Low\n  why: Four.\n', text)
-        self.assertIn(f"{RELATED}\n\n- Small.oddSum · def · in Small.Defs — {long}\n"
+        self.assertIn('- ' + head(elements['Small.sumTwo']) + '\n  filed in Small.Sums.Low\n  why: [Small.sumTwo] Four.\n', text)
+        self.assertIn(f"{related('the canon', 4)}\n\n- Small.oddSum · def · in Small.Defs — {long}\n"
                       f"- Small.root · {search.line_standing(elements['Small.root'])} · in Small.Root — The root.\n"
                       f"- Small.sumZero · {search.line_standing(elements['Small.sumZero'])} · in Small.Sums.Low — Zero.\n"
                       f"- Small.sumThree · {search.line_standing(elements['Small.sumThree'])} · in Small.Sums.High — Nine.\n\n"
-                      'Hits in approaches tried', text)
+                      'Read:', text)
+        self.assertLess(text.index('Hits in unpublished work'), text.index('Related hits in the canon'))
         self.assertNotIn('Further related hits', text)
         self.assertNotIn('…', text)
         # The whole answer gives every hit with the line of its element and its whole reason, and names no file.
         whole = (folder / 'answer.txt').read_text(encoding='utf-8')
         for name, why in (('Small.oddSum', long), ('Small.root', 'The root.'), ('Small.sumZero', 'Zero.'),
                           ('Small.sumThree', 'Nine.')):
-            self.assertIn(f"- {head(elements[name])}\n  filed in {elements[name]['module']}\n  why: {why}\n", whole)
+            self.assertIn(f"- {head(elements[name])}\n  filed in {elements[name]['module']}\n  why: [{name}] {why}\n", whole)
         self.assertNotIn(WHOLE, whole)
         result = read_json(folder / 'result.json')
         self.assertEqual((result['text'] + '\n', len(result['hits']['canon'])), (text, 5))
@@ -2663,8 +2831,8 @@ Hits in unpublished work (0), not reviewed
         # The reader is given the line so, the whole answer gives the hit with it, and the one line of the printed
         # answer gives the standing in the same words.
         self.assertIn(f'\n- {line}\n', self.calls()[0]['system'])
-        self.assertIn(f'- {line}\n  filed in Small.Sums.Low\n  why: Four.\n', self.whole(text))
-        self.assertIn(f'{RELATED}\n\n- Small.sumTwo · accepted, not settled · in Small.Sums.Low — Four.\n', text)
+        self.assertIn(f'- {line}\n  filed in Small.Sums.Low\n  why: [Small.sumTwo] Four.\n', self.whole(text))
+        self.assertIn(f"{related('the canon', 1)}\n\n- Small.sumTwo · accepted, not settled · in Small.Sums.Low — Four.\n", text)
 
     def test_hits_named_in_the_request_are_collected_in_the_printed_answer_and_marked_in_the_whole(self):
         self.script([{'answer': answer(hits=[
@@ -2675,21 +2843,21 @@ Hits in unpublished work (0), not reviewed
         code, text = self.command(self.searcher(), '--file', self.request('Prove Small.sumTwo; what lies beside sumThree?'))
         self.assertEqual(code, 0, text)
         elements = replay(self.instance)['elements']
-        canon = text.split('Hits in the canon ')[1].split('Hits in approaches tried')[0]
-        self.assertEqual(canon, f'''(3): 1 direct, 2 related
-
-{RELATED}
+        # The one direct hit is named in the request, so the canon's heading stands alone before the other
+        # sections, and its related group, which follows them, ends with the line of the named hits.
+        self.assertIn('Hits in the canon (3): 1 direct, 2 related\n\nHits in approaches tried', text)
+        self.assertIn(f'''{related('the canon', 2)}
 
 - Small.oddSum · def · in Small.Defs — The definition of the sum.
 
 Named in your request, and so not repeated here: `Small.sumTwo` (direct), `Small.sumThree` (related).
 
-''')
+Read:''', text)
         whole = self.whole(text)
-        self.assertIn(f"{search.GROUPS[0][1]}\n\n- {head(elements['Small.sumTwo'])} · named in your request\n"
-                      '  filed in Small.Sums.Low\n  why: Four.\n', whole)
+        self.assertIn(f"{DIRECT}\n\n- {head(elements['Small.sumTwo'])} · named in your request\n"
+                      '  filed in Small.Sums.Low\n  why: [Small.sumTwo] Four.\n', whole)
         self.assertIn(f"- {head(elements['Small.sumThree'])} · named in your request\n"
-                      '  filed in Small.Sums.High\n  why: Nine.\n', whole)
+                      '  filed in Small.Sums.High\n  why: [Small.sumThree] Nine.\n', whole)
         self.assertIn(f"- {head(elements['Small.oddSum'])}\n  filed in Small.Defs\n", whole)
         self.assertNotIn('Named in your request, and so not repeated here', whole)
 
@@ -2735,12 +2903,12 @@ Named in your request, and so not repeated here: `Small.sumTwo` (direct), `Small
         # the history.
         whole, printed = search.render(request, corpus, outcomes, kept, folder / 'answer.txt')[:2]
         elements = model['elements']
-        self.assertIn(f"- {head(elements['Small.sumTwo'])}\n  filed in Small.Sums.Low\n  why: Four.\n", printed)
+        self.assertIn(f"- {head(elements['Small.sumTwo'])}\n  filed in Small.Sums.Low\n  why: [Small.sumTwo] Four.\n", printed)
         self.assertIn('- Small.oddSum · def · in Small.Defs — The definition.\n', printed)
         self.assertIn(f"- Small.root · {search.line_standing(elements['Small.root'])} · in Small.Root — The root.\n", printed)
         self.assertIn('`Small.sumThree` (related)', printed)
         self.assertIn(f"- {head(elements['Small.sumThree'])} · named in your request\n", whole)
-        self.assertIn('  its history: view Small.sumTwo --part history\n  why: Its earlier record.\n', whole)
+        self.assertIn('  its history: view Small.sumTwo --part history\n  why: [Small.sumTwo] Its earlier record.\n', whole)
         self.assertEqual(read_json(folder / 'result.json')['text'].split('\n', 1)[1], printed.split('\n', 1)[1])
 
 
@@ -3157,11 +3325,14 @@ class PiecesTests(unittest.TestCase):
         hits = [{'name': f'p{part}r{rank}', 'match': 'related', 'rank': rank, 'part': part}
                 for part, count in ((2, 2), (0, 3), (1, 1)) for rank in range(count)]
         hits.append({'name': 'p2r2', 'match': 'direct', 'rank': 2, 'part': 2})
-        lines, ordered = search.section('Hits', hits, lambda hit: ['- ' + hit['name']])
+        lines, after, ordered = search.section('a place', hits, lambda hit: ['- ' + hit['name']])
         order = ['p2r2', 'p0r0', 'p1r0', 'p2r0', 'p0r1', 'p2r1', 'p0r2']
         self.assertEqual([hit['name'] for hit in ordered], order)
-        self.assertEqual([line for line in lines if line.startswith('- ')], ['- ' + name for name in order])
-        self.assertEqual(lines[0], 'Hits: 1 direct, 6 related')
+        # The heading and the direct hit in the first piece, the related hits in the second, under their own line.
+        self.assertEqual([line for line in lines if line.startswith('- ')], ['- p2r2'])
+        self.assertEqual([line for line in after if line.startswith('- ')], ['- ' + name for name in order[1:]])
+        self.assertEqual(lines[0], 'Hits in a place (7): 1 direct, 6 related')
+        self.assertEqual(after[0], related('a place', 6))
 
     def test_a_request_names_an_element_by_its_full_name_or_by_a_shorter_form_that_has_the_look_of_a_lean_name(self):
         named = search.named_in('Is sum_two_eq proved? It would give Small.root, and oddSum. Compare `sumThree`.')
@@ -3252,11 +3423,12 @@ class PiecesTests(unittest.TestCase):
 
     def test_a_section_prints_every_related_hit_on_a_line_of_its_own(self):
         hits = [{'name': f'h{number}', 'match': 'related', 'rank': number, 'part': 0} for number in range(30)]
-        lines, ordered = search.section('Hits', hits, lambda hit: ['- ' + hit['name'], '  whole'],
-                                        brief=lambda hit: f"- {hit['name']} briefly")
-        self.assertEqual([line for line in lines if line.startswith('- ')], [f'- h{number} briefly' for number in range(30)])
+        lines, after, ordered = search.section('a place', hits, lambda hit: ['- ' + hit['name'], '  whole'],
+                                               brief=lambda hit: f"- {hit['name']} briefly")
+        self.assertEqual([line for line in after if line.startswith('- ')], [f'- h{number} briefly' for number in range(30)])
+        self.assertEqual(lines, ['Hits in a place (30): 0 direct, 30 related', ''])
         self.assertEqual(len(ordered), 30)
-        self.assertFalse(any('Further' in line for line in lines))
+        self.assertFalse(any('Further' in line for line in lines + after))
 
     def test_the_message_names_every_direct_hit_of_each_question(self):
         canon = ([{'question': 1, 'name': f'Small.direct{number}', 'match': 'direct'} for number in range(15)]
@@ -3385,7 +3557,8 @@ class WaitingTests(SearchCase):
         (self.scenario_folder / 'go').touch()
         code, text = first()
         self.assertEqual(code, 0, text)
-        self.assertIn(f'Hits in the canon (1): 0 direct, 1 related\n\n{RELATED}\n\n- Small.sumTwo · ', text)
+        self.assertIn('Hits in the canon (1): 0 direct, 1 related\n\nHits in approaches tried', text)
+        self.assertIn(f"{related('the canon', 1)}\n\n- Small.sumTwo · ", text)
         self.assertEqual(other(), (0, text))
         self.assertEqual((len(self.calls()), len(self.started)), (1, 1))  # one process did the work, once
         # Another request, another scope and another option are each another search.

@@ -1,9 +1,10 @@
 """The search by meaning over the index of the canon, and the blind descent test. See ../reference/canon.md.
 
 A session cannot read the index of the canon whole: the lines of all elements are several times the room a
-session works in. The search reads it on the session's behalf. It cuts the index of the scope into parts,
-gives each part to one light session (light.py) together with the session's need in its own words, and
-returns the elements those sessions named, each with what the canon itself says of it. It also reads the
+session works in. The search reads it on the session's behalf. It cuts the index of the canon into parts,
+gives each part that holds something of its scope to one light session (light.py) together with the
+session's need in its own words, and returns the elements of the scope that those sessions named, each with
+what the canon itself says of it. It also reads the
 approaches tried on the statements of its scope, the work that is still being produced or is with a peer or
 a review, and on request the history of the canon: the texts that later texts replaced, and the approaches
 that were set aside when their statement was settled. A search
@@ -27,7 +28,7 @@ and the message of a search goes into the messages/ folder of the session that a
     <key>/request.json            what was asked, with the configuration the work runs under. The key of a
                                   search is s-<16 hex digits>-r<publications at its start>, with -<k> after it
                                   where that name was taken (search_folder)
-    <key>/parts.json              a search: the parts the scope was cut into, and what each holds
+    <key>/parts.json              a search: the parts it reads, and what each holds of its scope
     <key>/parts/<n>/system.txt    the system prompt of the part's light sessions: the instructions and the text.
                                   It is removed once the part has been read, and kept for the next command
                                   while it has not (remove_read)
@@ -131,7 +132,7 @@ Judge by the mathematics and not by shared words. Something matches when it is, 
 - a definition of the object the request speaks of, perhaps under another name;
 - a lemma, a step or a tool that does the main part of what the request needs.
 
-Something that only belongs to the same broad topic does not match. When you are unsure whether something matches, include it: the researcher loses little by looking at one thing too many and loses hours by missing one that exists. Read the whole text to its end before you answer. What matches can stand anywhere in it.
+Something that only belongs to the same broad topic does not match, and neither does something that merely works with the same objects. Do not name something in order to say that it is not what the request asks for, and leave out what the request itself names as already known to the researcher. When you are unsure whether something states or decides what is asked, or is the request's object under another name, include it: the researcher loses hours by missing one that exists. Read the whole text to its end before you answer. What matches can stand anywhere in it.
 
 Say of every match which of two kinds it is:
 
@@ -196,7 +197,7 @@ The form of your answer
 
 Answer with one JSON object and nothing else: no text before it or after it, and no code fence.
 
-{"hits": [{"name": "<the full name of the element, copied exactly from its line>", "match": "<direct or related>", "why":"<one sentence: what the element states, and how that bears on the request>"}]}
+{"hits": [{"name": "<the full name of the element, copied exactly from its line>", "match": "<direct or related>", "why":"<for a direct match one sentence: what the element states, and how that bears on the request; for a related match one short clause on how it bears on the request, in the request's own terms>"}]}
 
 Give one row for each element that matches. With no match: {"hits": []}
 
@@ -213,7 +214,7 @@ The form of your answer
 
 Answer with one JSON object and nothing else: no text before it or after it, and no code fence.
 
-{"unpublished": [{"session": "<the session ID, copied exactly>", "where": "<where in that session's work: the heading or the part of the report, or the name of the declaration>", "match": "<direct or related>", "why":"<one sentence: what stands there, and how that bears on the request; for an approach that was tried, also where it stopped, with the kind of that stop where the report gives it>"}]}
+{"unpublished": [{"session": "<the session ID, copied exactly>", "where": "<where in that session's work: the heading or the part of the report, or the name of the declaration>", "match": "<direct or related>", "why":"<for a direct match one sentence: what stands there, and how that bears on the request; for an approach that was tried, also where it stopped, with the kind of that stop where the report gives it; for a related match one short clause on how it bears on the request, in the request's own terms>"}]}
 
 Give one row for each place that matches. With no match: {"unpublished": []}
 
@@ -232,7 +233,7 @@ The form of your answer
 
 Answer with one JSON object and nothing else: no text before it or after it, and no code fence.
 
-{"hits": [{"name": "<the element, copied exactly from the line that opens its text>", "match": "<direct or related>", "why":"<one sentence: what the earlier text holds, and how that bears on the request>"}]}
+{"hits": [{"name": "<the element, copied exactly from the line that opens its text>", "match": "<direct or related>", "why":"<for a direct match one sentence: what the earlier text holds, and how that bears on the request; for a related match one short clause on how it bears on the request, in the request's own terms>"}]}
 
 Give one row for each element that matches. With no match: {"hits": []}
 
@@ -248,7 +249,7 @@ Judge by the mathematics and not by shared words. Say of every approach you name
 - "direct": it tried what the request describes or asks for, whether on the same statement or on another: the same idea, the same method or the same construction, in these words or in others, or an attempt to establish, or to refute, the statement the request asks about.
 - "related": it bears on the request in another way: a neighbouring idea, a stop at a step that is also part of the work the request describes, or something it established that the request would use.
 
-Something that only belongs to the same broad topic does not match. When you are unsure whether an approach matches, include it as related: the researcher loses little by reading one approach too many and loses hours by repeating one that is recorded. Read the whole text to its end before you answer.
+Something that only belongs to the same broad topic does not match, and neither does an approach that merely worked with the same objects. Do not name an approach in order to say that it did not try what the request describes. When you are unsure whether an approach tried what the request describes, include it as related: the researcher loses hours by repeating one that is recorded. Read the whole text to its end before you answer.
 
 Name every approach that matches the request, the closest first. If nothing matches, give an empty list; that is an ordinary answer.
 
@@ -256,7 +257,7 @@ The form of your answer
 
 Answer with one JSON object and nothing else: no text before it or after it, and no code fence.
 
-{"hits": [{"name": "<the element, copied exactly from the line that opens its approaches>", "approach": "<the key of the approach, copied exactly from the line that begins it>", "match": "<direct or related>", "why":"<one sentence: what the approach tried and where it stopped, with the kind of that stop where the entry gives it, and how that bears on the request>"}]}
+{"hits": [{"name": "<the element, copied exactly from the line that opens its approaches>", "approach": "<the key of the approach, copied exactly from the line that begins it>", "match": "<direct or related>", "why":"<for a direct match one sentence: what the approach tried and where it stopped, with the kind of that stop where the entry gives it, and how that bears on the request; for a related match one short clause on how it bears on the request, in the request's own terms>"}]}
 
 Give one row for each approach that matches. With no match: {"hits": []}
 
@@ -319,12 +320,13 @@ NOT_TESTED_SESSION = ('`prepare` takes these results as they stand: a descriptio
 NOT_TESTED_OPERATOR = ('The command `describe` reads no receipt and records every description it publishes as tested, '
                        'so a description of such a level that is published now is recorded as tested without a test. '
                        'Have the level tested, by this command given again, before you publish its descriptions.')
-# The lines above the two groups of hits among the approaches tried (render).
-TRIED = (('direct', 'Direct: these tried what the request describes or asks for: the same idea, method or '
-                    'construction, on the statement the request asks about or on another, or a proof or a '
-                    'refutation of that statement.'),
-         ('related', 'Related: neighbouring ideas, stops at a step that is also part of the work the request '
-                     'describes, and what an approach established that the request would use.'))
+# What the answer says of the two groups of hits among the approaches tried, as GROUPS says it of the other
+# sections (render).
+TRIED = {'direct': 'Direct: these tried what the request describes or asks for: the same idea, method or '
+                   'construction, on the statement the request asks about or on another, or a proof or a '
+                   'refutation of that statement.',
+         'related': 'neighbouring ideas, stops at a step that is also part of the work the request describes, and '
+                    'what an approach established that the request would use.'}
 # What an answer with a hit among the approaches says once, at its head (render). A hit names the entry of an
 # approach and gives the sentence of its reader, and the answer holds no text of the entry: the command prints
 # the entry (canon_tool.view with `approach`). The text is left to the command for two reasons. What bears on a
@@ -348,14 +350,26 @@ SET_ASIDE = 'set aside into the history since this search read it, when its stat
 # after it at the most. The wait has no number of seconds of its own: it lasts while a runner of the instance
 # lives, since a runner carries a publication from its event to its end within one pass (runner_at_work).
 INDEX_POLL_SECONDS = 2
-# The lines that stand above the two groups of hits of a section, in the order they are printed (section).
-GROUPS = (('direct', 'Direct: these state or decide what the request asks for, in this or another formulation, more '
-                     'generally, as a special case, or by showing that it fails.'),
-          ('related', 'Related: definitions, lemmas, steps and neighbouring statements that the request would use or '
-                      'that do part of its work.'))
+# What the answer says of the two groups of hits of a section (section): `direct` is the line above its direct
+# hits, and `related` the sentence that ends the line which begins its related hits, after the name of the section
+# and the number of those hits.
+GROUPS = {'direct': 'Direct: these state or decide what the request asks for, in this or another formulation, more '
+                    'generally, as a special case, or by showing that it fails.',
+          'related': 'definitions, lemmas, steps and neighbouring statements that the request would use or that do '
+                     'part of its work.'}
 
 
 # ----------------------------------------------------------------------------- configuration and scope
+
+# The second reader of a search: the model and the effort that read a question about a part which the reader of
+# the settings did not read (read_joint). The reader of the settings is a call of the Claude CLI, and it can be
+# out of reach for longer than a session can wait: on one day the account it runs on reached its limit three
+# times, for half an hour to two hours each, and in the last of those spans 136 searches of two researches came
+# back with parts not read. The second reader runs on the other CLI and so on another account. With None here a
+# search has the first reader alone.
+SEARCH_FALLBACK = 'codex/gpt-6.1-terra'
+SEARCH_FALLBACK_EFFORT = 'medium'
+
 
 def configuration(instance, model=None, effort=None):
     """The model, the effort and the number of slots a search or a blind test of the instance runs with, and the
@@ -372,7 +386,8 @@ def configuration(instance, model=None, effort=None):
     # Refuses an effort the Claude CLI does not have, in the words the settings are refused with.
     build_command(settings['cli']['claude'], chosen['model'], chosen['effort'], Path.cwd())
     return {'model': chosen['model'], 'effort': chosen['effort'], 'parallel': max(1, int(chosen['parallel'])),
-            'cli': settings['cli']['claude'], 'retry_seconds': settings['retry_max_seconds']}
+            'cli': settings['cli']['claude'], 'codex_cli': settings['cli']['codex'],
+            'retry_seconds': settings['retry_max_seconds']}
 
 
 def search_settings(instance, refused):
@@ -381,7 +396,7 @@ def search_settings(instance, refused):
     The runner and the Lean broker keep their last valid settings when an edit of the file is refused, and go
     on. A search reads the file afresh for each command and has no earlier settings to keep, so a refused edit
     of a key it does not use, as one of the Lean broker's, would stop every search of the instance. What a
-    search uses is `search`, `cli.claude` and the waiting time after a refusal of the provider; those are taken
+    search uses is `search`, the Claude and Codex CLI paths and the waiting time after a refusal; those are taken
     from the file and checked, with the defaults for everything else. A refusal of one of them stops the search
     with both reasons."""
     raw = read_json(instance / 'settings.json')
@@ -389,9 +404,8 @@ def search_settings(instance, refused):
         raise refused
     used = {key: raw[key] for key in ('schema', 'search', 'retry_seconds', 'retry_max_seconds') if key in raw}
     if 'cli' in raw:
-        # An object gives its `claude` alone; anything else is refused by validate as it is refused for the runner.
-        used['cli'] = ({'claude': raw['cli']['claude']} if 'claude' in raw['cli'] else {}) if isinstance(raw['cli'], dict) \
-            else raw['cli']
+        used['cli'] = ({key: raw['cli'][key] for key in ('claude', 'codex') if key in raw['cli']}
+                       if isinstance(raw['cli'], dict) else raw['cli'])
     try:
         return validate(used)
     except ValueError as exc:
@@ -730,21 +744,38 @@ def build_parts(instance, request, model, state):
 
     The canon comes first, cut by its top-level folders (pack_whole): each folder directly under the
     library with everything beneath it, and before them the modules directly under the library, taken
-    together. A part holds whole top-level folders of the scope, in the order of their names, up to
-    PART_FILL of PART_CHARS; a folder longer than PART_CHARS is cut where a module ends into parts that
-    hold nothing else. A search narrowed to folders is cut by the same rule, so it has the very part of
-    the whole canon wherever a part of the whole canon holds exactly what it was narrowed to.
+    together. A part holds whole top-level folders, in the order of their names, up to PART_FILL of
+    PART_CHARS; a folder longer than PART_CHARS is cut where a module ends into parts that hold nothing else.
+    The approaches tried on the statements of the canon follow, cut by top-level folders in the same way, so
+    that a publication changes only the parts that hold the folders it touched.
 
-    The approaches tried on the statements of the scope follow, cut by top-level folders in the same way, so
-    that a publication changes only the parts that hold the folders it touched. The unpublished work follows,
-    also in a search narrowed to folders, which narrows the canon and not what other sessions are building: a
-    question asked of a few folders is often one that a session working nearby is answering. It stands with
-    the work of each session in a part of its own, or in several:
-    sessions come and go with every publication, a session that is still at work rewrites its report, and a
-    part that held the work of two would be another text whenever either of them changed. The work of the
-    pipeline `request['own']`, that of the session that asks, is not read (own_pipeline), nor, while its task
-    is producing, the work of the submissions that its task made (own_submissions). The history comes last,
-    when it was asked for.
+    A search narrowed to folders cuts the whole canon and its approaches in the same way, and reads those parts
+    of that cut that hold something of its scope: a part of the index that holds a module of the scope, and a
+    part of the approaches that holds an entry tried on a statement filed in such a module. Such a part is the
+    very text that a search of the whole canon has for it, so the two are read from the provider's cache and,
+    when they wait for it at the same time, in one reading (read_joint). The provider reads a text from its
+    cache, at a twentieth of the price, only when it has read the same text within the hour (light.py), and
+    the parts of the whole cut stay in the cache because the searches of the whole canon keep reading them. A
+    part cut from the scope alone would be a text that no other search reads, written afresh for each new scope
+    and again after each publication or idle hour: of $30 that the 50 narrowed searches of one afternoon cost,
+    $10 were such writes.
+
+    What parts.json says of a part that a narrowed search reads is what the part holds of the scope: under
+    `modules` the modules of the scope, each with the number of its element lines in the part, and under
+    `elements` and `entries` the statements of the scope and their entries. A part of the index also names,
+    under `outside`, the other modules whose lines it holds (render, last_components). The reader of such a
+    part names matches outside the scope as well, and render keeps a hit only where its element or its entry is
+    of the scope, so the answer, with what it says was read and not read, speaks of the scope alone. What the
+    reader is given and asked is what the reader of any part is given and asked.
+
+    The unpublished work follows, also in a search narrowed to folders, which narrows the canon and not what
+    other sessions are building: a question asked of a few folders is often one that a session working nearby
+    is answering. It stands with the work of each session in a part of its own, or in several: sessions come
+    and go with every publication, a session that is still at work rewrites its report, and a part that held
+    the work of two would be another text whenever either of them changed. The work of the pipeline
+    `request['own']`, that of the session that asks, is not read (own_pipeline), nor, while its task is
+    producing, the work of the submissions that its task made (own_submissions). The history comes last, when
+    it was asked for, cut from the history of the elements of the scope alone.
 
     The text of a part holds what the part is about and nothing else: no revision, no date and no count
     of the canon, which would make it another text after a publication that left its content alone. Those
@@ -752,20 +783,29 @@ def build_parts(instance, request, model, state):
     summary = canon_index.read_summary(instance)
     by_module = canon_index.modules_of(model)
     modules = scope_modules(by_module, request['folders'])
+    everything = set(by_module)
     parts, texts = [], []
-    for part in pack_whole(canon_units(model, summary, modules), PART_CHARS, PART_FILL, top_folder):
-        parts.append({'kind': 'canon', 'modules': dict(part['held'])})
-        texts.append(part['text'])
+    for part in pack_whole(canon_units(model, summary, everything), PART_CHARS, PART_FILL, top_folder):
+        held = dict(part['held'])
+        mine = {module: count for module, count in held.items() if module in modules}
+        if mine:
+            # The modules outside the scope whose lines the part holds as well, by which render tells whether a
+            # name with a module before its last component is that of one element of the part (last_components).
+            outside = [module for module in held if module not in modules]
+            parts.append({'kind': 'canon', 'modules': mine, **({'outside': outside} if outside else {})})
+            texts.append(part['text'])
     elements = model['elements']
-    for part in pack_whole(approach_units(instance, model, modules), PART_CHARS, PART_FILL,
+    for part in pack_whole(approach_units(instance, model, everything), PART_CHARS, PART_FILL,
                            lambda tag: top_folder(elements[tag[0]]['module'])):
-        # The entries the part holds, by their statement (approach_units): a hit counts only for one of them
-        # (render). A block that is cut inside counts as held by each part that holds a piece of it.
+        # The entries of the scope that the part holds, by their statement (approach_units): a hit counts only
+        # for one of them (render). A block that is cut inside counts as held by each part that holds a piece of it.
         entries = {}
         for (name, keys), _ in part['held']:
-            entries.setdefault(name, []).extend(keys)
-        parts.append({'kind': 'approaches', 'elements': sorted(entries), 'entries': entries})
-        texts.append(part['text'])
+            if elements[name]['module'] in modules:
+                entries.setdefault(name, []).extend(keys)
+        if entries:
+            parts.append({'kind': 'approaches', 'elements': sorted(entries), 'entries': entries})
+            texts.append(part['text'])
     owner = None
     sessions, units = unpublished_work(instance, state, request['own'])
     for part in pack_whole(units, PART_CHARS, 0, lambda session: session):
@@ -1010,6 +1050,12 @@ def read_joint(home, sha, base, kind, request, refused):
     (read_turns). A file whose search has its outcome already, or whose search no process is at work on,
     is removed and not read.
 
+    A question that the reader of the settings did not read, for whatever reason, is then asked of the second
+    reader (SEARCH_FALLBACK), one call of the other CLI for each question. An outcome that holds an answer of
+    the second reader says so (`fallback`), and the first line of the answer then names both readers (render).
+    A request that carries no path of that CLI, as one written before the second reader existed, has the first
+    reader alone, and so has every search where SEARCH_FALLBACK names none.
+
     The outcome of each search lists the hits for its own questions, numbered as its own request files are.
     Where a question of a search was not read, the outcome of that search is not ok, with the reason; the
     search's next command reads the part again. The light sessions go into the ledger under the key of the
@@ -1047,8 +1093,27 @@ def read_joint(home, sha, base, kind, request, refused):
             return  # the caller's file is gone or cannot be read now: the caller looks again
         reader = {**request, 'for': sorted({entry['key'] for entry in entries})}
         asked = [(entry, number, text) for entry in entries for number, text in enumerate(entry['questions'], 1)]
-        outcomes = read_turns(base, [request_text(text) for _, _, text in asked], hits_of(kind), reader, home,
-                              refused)
+        texts = [request_text(text) for _, _, text in asked]
+        parse = hits_of(kind)
+        outcomes = read_turns(base, texts, parse, reader, home, refused['claude'])
+        # Whatever kept the first reader from a question, the second is asked it: a refusal of the provider of
+        # any kind, a safeguard of the model, a CLI that could not be started or died, an answer in no form.
+        unread = [place for place, outcome in enumerate(outcomes) if not outcome['ok']]
+        if unread and SEARCH_FALLBACK and request.get('codex_cli'):
+            second = {**reader, 'model': SEARCH_FALLBACK, 'effort': SEARCH_FALLBACK_EFFORT,
+                      'cli': request['codex_cli']}
+            again = read_turns(base, [texts[place] for place in unread], parse, second, home, refused['codex'])
+            for place, outcome in zip(unread, again):
+                first = outcomes[place]
+                if outcome['ok']:
+                    outcomes[place] = {**outcome, 'fallback': True}
+                else:
+                    # Not read by either: the reason names both, and the first reader's refusal stays the one
+                    # that says when the same command can have the part read.
+                    unavailable = first.get('unavailable') or outcome.get('unavailable')
+                    outcomes[place] = {'ok': False, 'reason': (
+                        f"{first['reason']}; the second reader, {SEARCH_FALLBACK}, did not read it either: "
+                        f"{outcome['reason']}"), **({'unavailable': unavailable} if unavailable else {})}
         for entry in entries:
             mine_ = [(number, outcome) for (owner, number, _), outcome in zip(asked, outcomes) if owner is entry]
             failed = [outcome for _, outcome in mine_ if not outcome['ok']]
@@ -1059,6 +1124,8 @@ def read_joint(home, sha, base, kind, request, refused):
                 written = {'ok': True, 'searches': len(entries),
                            'answer': [{**hit, 'question': number} for number, outcome in mine_
                                       for hit in outcome['answer']]}
+            if any(outcome.get('fallback') for _, outcome in mine_):
+                written['fallback'] = True
             try:
                 write_json(entry['outcome'], written)
             except OSError:
@@ -1083,7 +1150,7 @@ def read_search_parts(folder, corpus, request):
     bases = [folder / 'parts' / f'{number:02d}' for number in range(1, len(parts) + 1)]
     kept = [read_json(base / 'outcome.json') if (base / 'outcome.json').is_file() else None for base in bases]
     todo = [number for number, outcome in enumerate(kept) if outcome is None or not outcome['ok']]
-    refused = {}
+    refused = {'claude': {}, 'codex': {}}
     for number in todo:
         (bases[number] / 'outcome.json').unlink(missing_ok=True)  # a failed outcome of an earlier run
         entry = joint_entry(home, parts[number]['sha'], bases[number])
@@ -1186,41 +1253,50 @@ def where_filed(corpus, modules):
     return '; '.join(named)
 
 
-def section(title, hits, entry, preface=(), brief=None, aside=None, kinds=GROUPS):
-    """One section of the answer: (its lines, its hits in the order printed).
+def section(place, hits, entry, after='', preface=(), brief=None, aside=None, kinds=GROUPS):
+    """One section of the answer in two pieces: (the lines of its heading and its direct hits, the lines of its
+    related hits, its hits in the order printed). render puts the first pieces of all sections of a question
+    before the second piece of any.
 
-    The heading is `title` with how many hits are direct and how many related; a section without hits keeps
-    the title alone. The direct hits come first and the related ones after them, each group under a line that
-    says what the group is (`kinds`); a group without hits is not printed. Within a group the hits stand by
-    how close their reader judged them: the closest hit of each part first, in the order of the parts, then
-    the second of each, and so on (`rank` and `part`, which render gives each hit). A light session names the
-    hits of its part closest first, and a hit that decided a session's course has stood among the related
-    hits, so the closest of every part come before the rest of any one. `entry` gives the lines of one hit,
-    and `preface` stands under the heading of a section that has hits.
+    The heading is `Hits in <place> (<number of hits>)<after>` with how many hits are direct and how many
+    related; a section without hits keeps the heading without those numbers. Under it stand `preface`, in a
+    section that has hits, and the direct hits, under the line that says what they are (`kinds`). The related
+    hits stand under one line, `Related hits in <place> (<number of related hits>)<after>: ` followed by the
+    sentence of `kinds` that says what they are, which names the section also where it is read apart from the
+    heading. A group without hits is not printed, and neither is its line. Within a group the hits stand by how
+    close their reader judged them: the closest hit of each part first, in the order of the parts, then the
+    second of each, and so on (`rank` and `part`, which render gives each hit). A light session names the hits
+    of its part closest first, and a hit that decided a session's course has stood among the related hits, so
+    the closest of every part come before the rest of any one. `entry` gives the lines of one hit.
 
     `brief`, for the answer a command prints, gives each related hit on one line, with the reader's whole
-    sentence. The hits for which `aside` is true are not printed one by one: one line after the groups names
-    them. No hit is left out of either form."""
+    sentence. The hits for which `aside` is true are not printed one by one: one line names them, after the
+    related hits where any are printed and otherwise after the direct ones. No hit is left out of either form."""
     order = sorted(hits, key=lambda hit: (hit['rank'], hit['part']))
-    groups = {kind: [hit for hit in order if (hit['match'] == 'direct') == (kind == 'direct')] for kind, _ in kinds}
-    lines = [title + (f": {len(groups['direct'])} direct, {len(groups['related'])} related" if hits else ''), '']
+    groups = {kind: [hit for hit in order if (hit['match'] == 'direct') == (kind == 'direct')]
+              for kind in ('direct', 'related')}
+    counts = f": {len(groups['direct'])} direct, {len(groups['related'])} related" if hits else ''
+    lines = [f'Hits in {place} ({len(hits)}){after}{counts}', '']
     if hits:
         lines += list(preface)
     put = [hit for hit in order if aside and aside(hit)]
-    for kind, heading in kinds:
-        shown = [hit for hit in groups[kind] if hit not in put]
-        if not shown:
-            continue
-        lines += [heading, '']
-        if kind == 'related' and brief:
-            lines += [brief(hit) for hit in shown] + ['']
+    shown = {kind: [hit for hit in group if hit not in put] for kind, group in groups.items()}
+    if shown['direct']:
+        lines += [kinds['direct'], '']
+        for hit in shown['direct']:
+            lines += entry(hit) + ['']
+    related_lines = []
+    if shown['related']:
+        related_lines += [f"Related hits in {place} ({len(groups['related'])}){after}: {kinds['related']}", '']
+        if brief:
+            related_lines += [brief(hit) for hit in shown['related']] + ['']
         else:
-            for hit in shown:
-                lines += entry(hit) + ['']
+            for hit in shown['related']:
+                related_lines += entry(hit) + ['']
     if put:
-        lines += ['Named in your request, and so not repeated here: '
-                  + ', '.join(f"`{hit['name']}` ({hit['match']})" for hit in put) + '.', '']
-    return lines, groups['direct'] + groups['related']
+        named = ', '.join(f"`{hit['name']}` ({hit['match']})" for hit in put)
+        (related_lines or lines).extend([f'Named in your request, and so not repeated here: {named}.', ''])
+    return lines, related_lines, groups['direct'] + groups['related']
 
 
 def named_in(text):
@@ -1273,12 +1349,20 @@ def render(request, corpus, outcomes, model, whole):
     order of the files, under a line that names the file, and each part has the sections that an answer of one
     question has. What was read and what was not stand once, at the end.
 
+    For each question the sections come first, in their order (the canon, the approaches, the unpublished work
+    not reviewed, the work accepted by its review where it has a hit, the history where it was asked for), each
+    with its heading and its direct hits alone; the related hits of the sections follow, in the same order, each
+    group under a line that names its section (section). Sessions often read only the first lines of an answer,
+    and with the related hits of the canon second, the direct hits among the approaches and in unpublished work
+    stood below where they read: in one case the most exact answer to a session's question, another session's
+    refutation, was a direct hit in unpublished work beyond the 28 lines that session printed.
+
     The whole answer gives every hit in full: of an element its line, its module and its reader's reason. The
     printed answer gives the direct hits of every section in the same form, and every related hit on one line,
     with the reader's whole sentence (section); the hits of the canon that a question names stand on one line
-    at the end of their section (named_in), where the whole answer marks them. No hit is left out of either
-    form. `whole` is the path of the file that holds the whole answer, which the printed answer names. `model`
-    is what the search kept of the research for its answer (compact).
+    after the last group of the canon that is printed (named_in), where the whole answer marks them. No hit is
+    left out of either form. `whole` is the path of the file that holds the whole answer, which the printed
+    answer names. `model` is what the search kept of the research for its answer (compact).
 
     A hit among the approaches names its entry and holds no text of it, in both forms. In full it gives the
     key and the title, the statement the approach was tried on, the number of characters of the entry with the
@@ -1351,12 +1435,13 @@ def render(request, corpus, outcomes, model, whole):
                     if key in approaches[name] or 'entries' in part:
                         seen.add((asked, kind, name, key))
                         tried_hits.append(hit)
-            # Only an element that stood in the part: for the canon one whose module the part held, for the
-            # history one whose texts it held. A light session can name an element it knows from elsewhere,
-            # as from the request; such a name would be a hit outside the scope of a narrowed search, or in a
-            # part that stands under "Not read", and it would keep the kind that a session gave it which did
-            # not read its line. What the answer says of the element is taken from the canon below and not
-            # from the light session.
+            # Only an element that stood in the part and belongs to the scope: for the canon one whose module
+            # parts.json lists for the part, for the history one whose texts it held. A light session can name an
+            # element it knows from elsewhere, as from the request, and the reader of a part that a narrowed search
+            # reads names elements outside the scope that stood in the part beside it (build_parts); such a name
+            # would be a hit outside the scope of a narrowed search, or in a part that stands under "Not read",
+            # and it would keep the kind that a session gave it which did not read its line. What the answer says
+            # of the element is taken from the canon below and not from the light session.
             else:
                 name = hit['name']
                 if kind == 'canon' and name not in elements and name.startswith(corpus['library'] + '.'):
@@ -1365,9 +1450,11 @@ def render(request, corpus, outcomes, model, whole):
                     # module `Lib.Sums.Low`. It read the line of that element, so the name is taken for the
                     # element of the part that ends in that component, where exactly one does (last_components).
                     # In one research 855 of the 40,812 names that the readers gave for parts of the canon had
-                    # this form, and the answers held 831 of those elements nowhere.
+                    # this form, and the answers held 831 of those elements nowhere. The part is the whole text
+                    # the session read, with the modules outside the scope that a narrowed search's part holds:
+                    # a component that one element of the scope and one outside it end in names neither.
                     if short is None:
-                        short = last_components(elements, part['modules'])
+                        short = last_components(elements, {*part['modules'], *part.get('outside', ())})
                     name = hit['name'] = short.get(name.rsplit('.', 1)[-1], name)
                 if name in elements and (asked, kind, name) not in seen and (
                         elements[name]['module'] in part['modules'] if kind == 'canon' else name in part['elements']):
@@ -1375,18 +1462,26 @@ def render(request, corpus, outcomes, model, whole):
                     (canon_hits if kind == 'canon' else old_hits).append(hit)
     failed = sum(not outcome['ok'] for outcome in outcomes)
     named = {asked: named_in(text) for asked, text in enumerate(questions, 1)}
-    first = [f"Search of the canon · revision {corpus['revision']} · read by {request['model']} at "
-             f"{request['effort']} effort · {time.strftime('%Y-%m-%d %H:%M')}", '']
+    primary = f"{request['model']} at {request['effort']} effort"
+    readers = f'read by {primary}'
+    if any(outcome.get('fallback') for outcome in outcomes):
+        readers = f'primary reader {primary} · fallback {SEARCH_FALLBACK} at {SEARCH_FALLBACK_EFFORT} effort'
+    first = [f"Search of the canon · revision {corpus['revision']} · {readers} · {time.strftime('%Y-%m-%d %H:%M')}", '']
     if failed:
         first += [f"Incomplete: {failed} of the {plural(len(parts), 'part')} of this search "
                   f"{'was' if failed == 1 else 'were'} not read; \"Not read\" below says which, each with the "
                   'reason. Run the same command again to have them read; a part that the provider refused is read '
                   'only once the provider takes sessions again.', '']
 
+    # A hit in full form names what it is on its first line and gives the reader's sentence on its last, after
+    # `why:`; the `why:` line names it again, in square brackets before the sentence. Sessions read the answer
+    # through filters of their own, and those that kept only the lines that begin with `  why:` had the sentences
+    # without the names of their hits: one of them then opened an element under a wrong name.
     def in_canon(hit):
         element = elements[hit['name']]
         mark = ' · named in your request' if named[hit['question']](hit['name']) else ''
-        return ['- ' + element['head'] + mark, f"  filed in {element['module']}", f"  why: {hit['why']}"]
+        return ['- ' + element['head'] + mark, f"  filed in {element['module']}",
+                f"  why: [{hit['name']}] {hit['why']}"]
 
     def in_canon_briefly(hit):
         element = elements[hit['name']]
@@ -1403,24 +1498,26 @@ def render(request, corpus, outcomes, model, whole):
                            if session[key])
         judgment = 'waiting to be published' if session['stage'] == 'accepted' else 'not reviewed'
         return [f"- session {hit['session']} · {session['role']} · {stage_said(session)} · {judgment}",
-                f'  {paths}', f"  where: {hit['where'] or '(not said)'}", f"  why: {hit['why']}"]
+                f'  {paths}', f"  where: {hit['where'] or '(not said)'}",
+                f"  why: [session {hit['session']}] {hit['why']}"]
 
     def in_history(hit):
         element = elements[hit['name']]
         return ['- ' + element['head'], f"  filed in {element['module']}",
-                f"  its history: view {hit['name']} --part history", f"  why: {hit['why']}"]
+                f"  its history: view {hit['name']} --part history", f"  why: [{hit['name']}] {hit['why']}"]
 
     def in_approaches(hit):
         # The size of the entry tells a session, before it asks for an entry or for several in one command, how
         # much that command will print. An entry that went to the history after its part was cut has no title
         # and no size to give, and `view --approach` prints it no longer: its hit names the command that does.
         entry = approaches[hit['name']].get(hit['approach'])
+        why = f"  why: [approach {hit['approach']} on {hit['name']}] {hit['why']}"
         if entry is None:
             return [f"- approach {hit['approach']} on {hit['name']}: {SET_ASIDE}",
-                    f"  the entry: view {hit['name']} --part history", f"  why: {hit['why']}"]
+                    f"  the entry: view {hit['name']} --part history", why]
         return [f"- approach {hit['approach']} on {hit['name']}: {canon_index.one_line(entry['meta']['title'])}",
                 f"  the entry, {plural(entry['size'], 'character')}: view {hit['name']} --approach {hit['approach']}",
-                f"  why: {hit['why']}"]
+                why]
 
     def in_work_briefly(hit):
         session = corpus['unpublished'][hit['session']]
@@ -1441,12 +1538,20 @@ def render(request, corpus, outcomes, model, whole):
         whole_lines += [ENTRIES, '']
         brief_lines += [ENTRIES, '']
 
-    def both(title, hits, entry, brief, aside=None, **given):
+    # The related hits of the question at hand, section after section, in the whole answer and in the printed
+    # one: they follow the direct hits of all its sections (section).
+    related = ([], [])
+
+    def both(place, hits, entry, brief, aside=None, **given):
         """The section in the whole answer and in the printed one, which alone sets aside the hits for which
-        `aside` is true; the hits in the order printed."""
-        printed, ordered = section(title, hits, entry, **given)
-        whole_lines.extend(printed)
-        brief_lines.extend(section(title, hits, entry, brief=brief, aside=aside, **given)[0])
+        `aside` is true: its heading and its direct hits go into the answer, and its related hits into `related`.
+        Returns the hits in the order printed."""
+        first, rest, ordered = section(place, hits, entry, **given)
+        whole_lines.extend(first)
+        related[0].extend(rest)
+        first, rest, _ = section(place, hits, entry, brief=brief, aside=aside, **given)
+        brief_lines.extend(first)
+        related[1].extend(rest)
         return ordered
 
     hits = {'canon': [], 'approaches': [], 'unpublished': [], 'history': []}
@@ -1456,25 +1561,28 @@ def render(request, corpus, outcomes, model, whole):
             whole_lines.extend(heading)
             brief_lines.extend(heading)
         here = [hit for hit in canon_hits if hit['question'] == asked]
-        hits['canon'] += both(f'Hits in the canon ({len(here)})', here, in_canon, in_canon_briefly,
+        hits['canon'] += both('the canon', here, in_canon, in_canon_briefly,
                               aside=lambda hit: named[hit['question']](hit['name']))
         here = [hit for hit in tried_hits if hit['question'] == asked]
-        hits['approaches'] += both(f'Hits in approaches tried on statements of the canon ({len(here)})', here,
-                                   in_approaches, in_approaches_briefly, kinds=TRIED)
+        hits['approaches'] += both('approaches tried on statements of the canon', here, in_approaches,
+                                   in_approaches_briefly, kinds=TRIED)
         # Work that its review has accepted has a section of its own, which is printed where there is such a
         # hit: what the first section says of its hits, that no review has judged them, is untrue of it.
         here = [hit for hit in work_hits if hit['question'] == asked]
         judged = [hit for hit in here if corpus['unpublished'][hit['session']]['stage'] == 'accepted']
         waiting = [hit for hit in here if hit not in judged]
-        hits['unpublished'] += both(f'Hits in unpublished work ({len(waiting)}), not reviewed', waiting, in_work,
-                                    in_work_briefly, preface=(NOT_JUDGED, ''))
+        hits['unpublished'] += both('unpublished work', waiting, in_work, in_work_briefly, after=', not reviewed',
+                                    preface=(NOT_JUDGED, ''))
         if judged:
-            hits['unpublished'] += both(f'Hits in work accepted by its review and waiting to be published '
-                                        f'({len(judged)})', judged, in_work, in_work_briefly, preface=(ACCEPTED, ''))
+            hits['unpublished'] += both('work accepted by its review and waiting to be published', judged, in_work,
+                                        in_work_briefly, preface=(ACCEPTED, ''))
         if request['history']:
             here = [hit for hit in old_hits if hit['question'] == asked]
-            hits['history'] += both(f'Hits in the history of the canon ({len(here)})', here, in_history,
-                                    in_history_briefly)
+            hits['history'] += both('the history of the canon', here, in_history, in_history_briefly)
+        whole_lines.extend(related[0])
+        brief_lines.extend(related[1])
+        related[0].clear()
+        related[1].clear()
     later = []
     scope = ('the whole canon' if not request['folders'] else
              'the scope named with --folder, ' + listed(request['folders']))

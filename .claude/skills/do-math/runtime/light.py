@@ -164,6 +164,51 @@ def results(folder):
     return [event for event in events(Path(folder) / 'cli.stdout.jsonl') if event.get('type') == 'result']
 
 
+def codex_turn(folder, system, text, executable, model, effort, retry_seconds):
+    """One call of the Codex CLI that answers the one request `text` about a part: the second reader of a search
+    (search.read_joint), for a question that the reader of the settings did not read.
+
+    `folder` and `system` are those of run_turns. The part stands where the CLI takes its instructions from
+    (`model_instructions_file`), in the place of the CLI's own, and the request is the prompt. The call keeps
+    no conversation (`--ephemeral`), has no shell tool and no web search, and runs read-only, so that, like a
+    light session of the Claude CLI, it can read nothing but what it is given and can change nothing. It ends
+    with the answer or at LIMIT_SECONDS.
+
+    Returns what run_turns returns, with one entry: the last message of the call as `text`; `refused` where
+    retention.refusal finds a refusal of the provider in its streams; `error` where the CLI could not be started,
+    was ended at the limit, or ended without a completed turn and a message. The CLI reports tokens and no
+    cost, so `cost_usd` of the usage is None."""
+    command = worker_command(executable, model, effort, folder)
+    argv = list(command.argv)
+    argv[argv.index('--sandbox') + 1] = 'read-only'
+    argv[argv.index('web_search="live"')] = 'web_search="disabled"'
+    argv[-1:-1] = ['--ephemeral', '--disable', 'shell_tool', '--disable', 'unified_exec',
+                   '-c', 'model_instructions_file=' + json.dumps(system.resolve().as_posix(), ensure_ascii=False)]
+    stdout = folder / 'cli.stdout.jsonl'
+    started = time.time()
+    error, code = None, None
+    try:
+        with stdout.open('wb') as out, (folder / 'cli.stderr.log').open('wb') as err:
+            result = subprocess.run(argv, cwd=command.cwd, env=environment(), input=text.encode('utf-8'),
+                                    stdout=out, stderr=err, timeout=LIMIT_SECONDS, **popen_options())
+            code = result.returncode
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        error = str(exc)
+    denied = refusal(folder, 'codex', model, started, retry_seconds)
+    answer, report = None, {}
+    for event in events(stdout):
+        item = event.get('item') or {}
+        if event.get('type') == 'item.completed' and item.get('type') == 'agent_message':
+            answer = item.get('text')
+        if event.get('type') == 'turn.completed':
+            report = event
+    if not denied and not error and (code != 0 or not report or not (isinstance(answer, str) and answer.strip())):
+        error = f'the Codex CLI ended with exit code {code} without a completed answer; see {folder}'
+    tokens, cost = report_totals(report, 'codex')
+    usage = {'tokens': tokens, 'cost_usd': cost, 'seconds': round(time.time() - started, 1)}
+    return [{'text': None if denied or error else answer, 'refused': denied, 'error': error}], usage, code
+
+
 def run_turns(folder, system, requests, *, executable, model, effort, retry_seconds):
     """One light session that answers `requests`, each in a turn of its own, one after another.
 
@@ -192,9 +237,16 @@ def run_turns(folder, system, requests, *, executable, model, effort, retry_seco
     conversation so far, so the last report holds it), and `exit_code` the exit code of the CLI, None where
     it was not started or was ended here. A request that the window has no more room for, or that comes after
     a turn that failed, is not asked and has no entry: the caller asks it in another session. A turn that has
-    not been answered LIMIT_SECONDS after it was asked ends the session."""
+    not been answered LIMIT_SECONDS after it was asked ends the session.
+
+    For a model of the Codex CLI, the second reader of a search, the session is one call that answers the first
+    request alone (codex_turn); the caller asks the others in calls of their own, as it asks a request that a
+    session did not come to (search.read_turns)."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
+    if provider_for_model(model) == 'codex':
+        write_text(folder / 'request.txt', json.dumps(requests[0]) + '\n')
+        return codex_turn(folder, system, requests[0], executable, model, effort, retry_seconds)
     write_text(folder / 'request.txt', '\n'.join(json.dumps(text) for text in requests) + '\n')
     line = command(executable, model, effort, folder, system)
     argv = list(line.argv)
