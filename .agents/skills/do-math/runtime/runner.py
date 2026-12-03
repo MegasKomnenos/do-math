@@ -156,6 +156,10 @@ def finished_before_reconsideration(session, end_check):
       output/, and it was written in the turn before. An outcome from an earlier turn says nothing of a
       later turn in which the session went on with the research and which it ended without writing one.
       The outcome of a session that undertook no research is not one (availability.no_research_outcome).
+      Nor is an outcome that an earlier session of the task left: a session that continues a task carries
+      over the output/ of the session before it (reference/retained-work.md), and the copy carries the time
+      at which it was made. So an outcome that says what the outcome in a folder under `continues` says is
+      taken for that session's, and not for one that this session wrote.
     - Neither output/ nor any file or folder under it carries a later time than end-request.json, which the
       host writes when it records the request, once the turn before has ended. What a session writes under
       output/ in the resumed turn is work under way, which its report need not hold yet, and such a session
@@ -184,6 +188,14 @@ def finished_before_reconsideration(session, end_check):
         report = output / outcome.get('report', 'report.md')
         if not report.is_file() or output.resolve() not in report.resolve().parents:
             return False
+        # A session that continues a task carries over the output/ of the session before it, the outcome of
+        # that session with it, and the copy carries the time at which it was made. An outcome that says what
+        # the outcome in a folder under `continues` says is that earlier session's: this session ended its
+        # turn without writing one.
+        for folder in read_json(session / 'input.json')['task'].get('continues', ()):
+            earlier = Path(folder) / 'output/outcome.json'
+            if earlier.is_file() and read_json(earlier) == outcome:
+                return False
         if (output / 'outcome.json').stat().st_mtime < before['invocation_started_at']:
             return False
         asked = (session / 'end-request.json').stat().st_mtime_ns
@@ -202,17 +214,33 @@ def initialize(instance, root_file, canon_folder, root_declaration, settings_fil
     from lean_broker import Paths, end_brokers
     instance = Path(instance).resolve()
     root = Path(root_file).read_bytes()
-    if not root.decode('utf-8-sig').strip():
+    try:
+        stated = root.decode('utf-8-sig').strip()
+    except UnicodeDecodeError:
+        # A root file in another encoding is refused with the sentence of an empty one, which names both
+        # requirements. The error of the decoding names no file, and init reads several files.
+        stated = ''
+    if not stated:
         raise ValueError('the root statement must be nonempty UTF-8')
     source = Path(canon_folder).resolve()
     if not (source / 'lean').is_dir():
         raise ValueError('the canon folder needs lean/ with the modules that state the root')
     tops = sorted({p.relative_to(source / 'lean').parts[0].removesuffix('.lean')
                    for p in (source / 'lean').rglob('*.lean')})
+    if not tops:
+        raise ValueError('the lean/ of the canon folder holds no .lean file; it needs the modules that state the root')
     if len(tops) != 1:
         raise ValueError('the modules of the canon share one top-level name, the library; found: ' + ', '.join(tops))
     library = tops[0]
-    config = validate(read_json(settings_file)) if settings_file else defaults()
+    if settings_file:
+        try:
+            given = read_json(settings_file)
+        except ValueError as exc:
+            # A file that is not UTF-8 or not JSON. The error of the reading names no file, and init reads several.
+            raise ValueError(f'the settings file {settings_file} is not UTF-8 JSON: {exc}') from None
+        config = validate(given)
+    else:
+        config = defaults()
     # A session whose server does not start begins its turn without the tool and says nothing, so a
     # server that cannot be started is refused here. The default names the literature server.
     absent = [f'{name} ({server["command"]})' for name, server in config['mcp_servers'].items()
@@ -244,9 +272,15 @@ def initialize(instance, root_file, canon_folder, root_declaration, settings_fil
              'processed_concerns': [], 'processed_conflicts': [], 'publication': None, 'publish_queue': [],
              'seen_requests': [], 'last_error': None, 'finished': False}
     write_json(instance / 'runner/state.json', state)
-    records = {p.relative_to(canon.records).as_posix()[:-3]:
-               parse_record(p.read_text(encoding='utf-8-sig'), p.relative_to(canon.records).as_posix())
-               for p in sorted(canon.records.rglob('*.md'))} if canon.records.is_dir() else {}
+    records = {}
+    for p in (sorted(canon.records.rglob('*.md')) if canon.records.is_dir() else ()):
+        name = p.relative_to(canon.records).as_posix()
+        try:
+            text = p.read_text(encoding='utf-8-sig')
+        except UnicodeDecodeError:
+            # The error of the decoding names no file, and the canon folder holds a record for every declaration.
+            raise ValueError(f'{name}: the record is not UTF-8') from None
+        records[name[:-3]] = parse_record(text, name)
     stage = instance / 'runner/stage-genesis/lean'
     copy_tree(canon.lean, stage)
     modules = [module for module, _ in library_modules(stage, library)]
@@ -256,8 +290,12 @@ def initialize(instance, root_file, canon_folder, root_declaration, settings_fil
                             modules, required_pairs(records))
         outcome = wait_build(instance, build)
         if not outcome['ok']:
+            # The exit code stands in the refusal, as in the reason of a publication that failed (advance_build):
+            # it alone tells a compile that the system ended from one that Lean rejected (reference/lean.md).
             raise ValueError('the canon does not compile: ' + '; '.join(
-                f"{e['module'] or 'build'}: {e['status']} {e.get('reason') or ''} {e['output']}" for e in outcome['errors']))
+                f"{e['module'] or 'build'}: {e['status']}"
+                + (f" (exit code {e['exit_code']})" if e.get('exit_code') is not None else '')
+                + f" {e.get('reason') or ''} {e['output']}" for e in outcome['errors']))
         index = update_index(empty_index(), outcome['rows'], outcome['pairs'], stage, 0)
         checked = check_applied(empty_index(), index, {'replace': [], 'retire': []}, records, lambda name: False,
                                 config['lean']['allowed_axioms'])
@@ -278,7 +316,7 @@ def initialize(instance, root_file, canon_folder, root_declaration, settings_fil
         checked['errors'].append(f'the root declaration {root_declaration} already has a proof; the root enters with '
                                  'its Lean proof left as `by sorry` and no "## Proof" in its record')
     if checked['errors']:
-        raise ValueError('the canon cannot be fixed as it is: ' + '; '.join(checked['errors']))
+        raise ValueError('no instance is created from this canon: ' + '; '.join(checked['errors']))
     remove_tree(instance / 'runner/stage-genesis')
     write_json(canon.index, index)
     write_json(canon.root / 'records.json', record_summary(instance, index))
@@ -300,7 +338,10 @@ class Runner:
         self.instance = Path(instance).resolve()
         self.skill = Path(skill).resolve()
         if not (self.instance / '.git').is_dir():
-            raise ValueError('fresh instance with its own Git required')
+            raise ValueError(f'{self.instance} has no Git repository of its own (no .git folder). init makes the '
+                             'repository and the first commit as its last steps, so a folder in which init did not '
+                             'run to its end has none: such a folder is not an instance, and init creates the '
+                             'instance at a new path')
         metadata = read_json(self.instance / 'instance.json')
         fixed = Canon(self.instance).load_index()['entries'].get(metadata.get('root'), {}).get('statement_hash')
         if (metadata.get('schema') != 2 or fixed != metadata['root_statement_hash']
@@ -444,19 +485,25 @@ class Runner:
         are passed over for its next session while another model of the list can be launched: the first
         available model among the rest of the list is taken. Where none of the rest can be launched,
         because each of them is blocked or because a safeguard has stopped a session of the job on every
-        model of the list, the first available model among those passed over is taken, and the job waits
+        model of the list, an available model among those passed over is taken, and the job waits
         only while every model of the list is blocked: a job that waited for the rest of the list alone
         could hold the sections or the question of its task until a provider's reset. The price is that the
-        task can be stopped on that model again. A job keeps its key through the sessions that hand its task on and
-        through its retries (hand_over, retry), so its sessions are the ones whose `job` names it."""
+        task can be stopped on that model again. Among the models passed over, the one taken is the one on
+        which the job was last stopped longest ago, so the job is not launched again on the model that has
+        just stopped it while another model of the list can be launched. The sessions of a job are launched
+        one after another, so the order of their `started_at` is the order of the stops. A job keeps its key
+        through the sessions that hand its task on and through its retries (hand_over, retry), so its
+        sessions are the ones whose `job` names it."""
         now = time.time()
         listed = self.settings['roles'].get(role, self.settings['models'])
-        stopped = {s['model'] for s in self.state['sessions'].values()
-                   if s.get('job') == job['id'] and (s.get('refusal') or {}).get('reason') == 'model_refusal'
-                   } if job else set()
-        # The models the job does not pass over come first. Within each of the two groups the order is that of
-        # the list: sorted keeps the order of items whose keys are equal.
-        for item in sorted(listed, key=lambda item: item['model'] in stopped):
+        last = {}
+        for s in (self.state['sessions'].values() if job else ()):
+            if s.get('job') == job['id'] and (s.get('refusal') or {}).get('reason') == 'model_refusal':
+                last[s['model']] = max(last.get(s['model'], 0), s['started_at'])
+        # The models the job does not pass over come first, in the order of the list: sorted keeps the order of
+        # items whose keys are equal. The models it passes over follow, the one on which it was last stopped
+        # longest ago first.
+        for item in sorted(listed, key=lambda item: (item['model'] in last, last.get(item['model'], 0))):
             if not model_blocked(self.state['blocks'], provider_for_model(item['model']), item['model'], now):
                 return item
         return None
@@ -600,7 +647,7 @@ class Runner:
         retry_max_seconds. A job's retry and a refusal without a known reset both wait this long."""
         return min(self.settings['retry_max_seconds'], self.settings['retry_seconds'] * 2 ** min(attempts - 1, 20))
 
-    def retry(self, job, session, reason, *, availability=True):
+    def retry(self, job, session, reason, *, availability=True, cut_off=False):
         job['retries'] += 1
         delay = self.backoff(job['retries'])
         now = time.time()
@@ -622,7 +669,16 @@ class Runner:
             # job is retried here when its session left nothing (finish), and its next session is told of no
             # earlier one; a producing session that was cut off after it left work has its folder in `continues`
             # (hand_over), which the pack of the next session explains (context.assemble).
-            job['task']['previous_error'] = reason
+            # With `cut_off`, the earlier session was stopped before it came to its end: by a refusal, a stop by
+            # a safeguard among them, by a turn that failed, by a CLI or a host that could not be started, by
+            # the loss of its host or by a cancellation (finish). `reason` then holds the runner's words for the
+            # stop: the word under which the runner keeps a refusal (retention.refusal), the error of the launch
+            # that failed, or a sentence about how the session ended. No guide of a session says what these
+            # mean. The assignment then says that the session was cut off, and not by what, as the pack of a
+            # session that continues a producing task does. The job and the session keep `reason`, where
+            # `status` shows it to the operator.
+            job['task']['previous_error'] = ('the earlier session was cut off before it finished' if cut_off
+                                             else reason)
             previous = job['task'].setdefault('previous_partial_sessions', [])
             path = str(self.session_dir(session['id']))
             if path not in previous:
@@ -645,7 +701,9 @@ class Runner:
         is offered a free slot before every other waiting job (dispatch_pending).
 
         The task of a producing session that was cut off after it left work, without a decision of its own and
-        without the operator's cancellation, goes on in the same way (finish). `reason` says what cut it off,
+        without the operator's cancellation, goes on in the same way (finish), unless the session had finished
+        before it was cut off, on which its work goes to a peer (finished_before_reconsideration). `reason`
+        says what cut it off,
         and that is a failure: the job is retried as after any other (retry), its count of retries rises, and
         `availability` is that of retry, which finish gives where a refusal that sets a block cut
         the session off. After such a refusal the job is free again within a second, and the block that the
@@ -683,13 +741,15 @@ class Runner:
         if not ending.exists() and (session / 'launch.json').exists():
             policy = read_json(session / 'launch.json')['end_check']
             authorize(session, {'maximum': policy['maximum'], 'resumptions': 0, 'request': None},
-                      'runner', 'interrupted', 'Session host ended before starting end reconsideration.')
+                      'runner', 'interrupted',
+                      'The session host left no end-check.json, which it writes before the first turn: it ended '
+                      'before that turn or was never started.')
         if ending.exists():
             s['end_check'] = read_json(ending)
             if s['end_check']['authorization'] is None:
                 # Host loss is an interruption, never the worker deciding to end.
                 authorize(session, s['end_check'], 'runner', 'interrupted',
-                          'Session host ended before end reconsideration could finish.')
+                          'The session host ended without recording how the session ended.')
             self.save()
         if not s.get('retained'):
             # File errors leave this stage incomplete for restart recovery.
@@ -830,11 +890,17 @@ class Runner:
         # beside it and take the seconds of a replay each time a peer, a review or an organizer is collected.
         errors = check_session(session, self.held_research()) if kept or not stopped else []
         if stopped and (errors or not kept):
+            # The job's error, which `status` shows to the operator: the error of the launch, the name of the
+            # refusal, or what the host or the runner recorded of the interruption, with the exit code, as for a
+            # producing session above. That record alone tells the loss of a host from a turn that failed. A
+            # session without one has no launch.json: the runner ended, or gave its pass up, between saving the
+            # session and writing that file (dispatch).
+            code = f" (exit_code={s.get('exit_code')!r})"
             reason = (s.get('launch_error') or (s.get('refusal') or {}).get('reason') or
-                      (f"processing session ended without successful completion (exit_code={s.get('exit_code')!r})"
-                       if failed else authorization['explanation']))
+                      (authorization['explanation'] if interrupted
+                       else f"the {s['role']} session ended without successful completion") + code)
             self.retry(job, s, reason,
-                       availability=bool(refused or s.get('launch_error')))
+                       availability=bool(refused or s.get('launch_error')), cut_off=True)
             return
         if errors:
             if (s['role'] == 'review' and job['task']['kind'] == 'candidate'
@@ -1289,6 +1355,13 @@ class Runner:
                 # check finds the changed candidate as it does when a review ends (finish).
                 session.update(status='running', record=None)
                 self.recover_candidate(job, session, CANDIDATE_CHANGED)
+                # A publication that comes back to this step has a stage from its earlier pass: after a build that
+                # ended early (below), after a change of the extraction (above), or in a runner that started after
+                # the stage was made and before its build was saved. Nothing names that stage once the publication
+                # is given up, so it is removed here, after recover_candidate has saved the state without the
+                # publication, as publication_failed removes it.
+                if stage.exists():
+                    remove_tree(stage)
                 return False
             if stage.exists():
                 remove_tree(stage)
@@ -1805,7 +1878,15 @@ class Runner:
             if current is not None and s.get('end_check') != current:
                 s['end_check'] = current
                 self.save()
-            if not (session / 'GO').exists():
+            if not s.get('end_check') and not (session / 'GO').exists():
+                # The gate of this session was never opened: its host has left no record of it. dispatch starts
+                # the host, saves its identity and only then writes GO, and the host waits at the gate until GO
+                # or CANCEL is there, or until the runner that started it has ended (runtime_support.wait_for_go).
+                # The cancellation ends a host that still waits there, as after a pass that the runner gave up
+                # for lack of memory once it had started the host and before it wrote GO (run). A host that has
+                # passed the gate does not read GO again, and it writes its record of the session before the
+                # first turn (ending.supervise), which the lines above take into the state as `end_check`. A
+                # session that removes GO from its own folder after that is at work, and it is not cancelled.
                 (session / 'CANCEL').touch()
             data = read_json_cached(session / 'process.json')
             if data is not None and s.get('cli') != data['process']:
@@ -1911,7 +1992,9 @@ class Runner:
             conflicts = [key for key in self.conflicts() if key not in self.state['processed_conflicts']]
             if concerns or conflicts:
                 self.enqueue('review', {'kind': 'comprehensive', 'concerns': concerns, 'conflicts': conflicts,
-                                        'purpose': 'Trace the questioned proofs to their evidence and through the elements that actually use them; report precise findings.'})
+                                        'purpose': 'The runner assigned this review because the concerns listed '
+                                                   'here are not cleared and the statements listed under '
+                                                   'conflicts are contested.'})
         # One formalizer at a time holds a statement whole, whichever of its proofs it was given, so a formalizer
         # still at work keeps the statement when the proof to formalize becomes another declaration of it. It keeps
         # the statement as well when an organizer retires the declaration it was given: that name is then no element,
@@ -1924,10 +2007,15 @@ class Runner:
         for name in formalizable(model):
             if statement(name) not in active:
                 # The changes of the formalizers that were given this proof, also under the name of a declaration
-                # that an organizer has since retired into this one (knowledge.organization_event).
+                # that an organizer has since retired into this one (knowledge.organization_event). What such a
+                # formalizer submitted while its task went on was published from a pipeline of its own, which
+                # names the pipeline of that task under `submission` (take_submission), and the changes
+                # published from those pipelines are among them.
                 given = {name, *model['retired'].get(name, [])}
-                previous = [p['record'] for p in self.state['pipelines'].values()
-                            if p['role'] == 'formalizer' and p['record'] and p['element'] in given]
+                tasks = {pid for pid, p in self.state['pipelines'].items()
+                         if p['role'] == 'formalizer' and p['element'] in given}
+                previous = [p['record'] for pid, p in self.state['pipelines'].items()
+                            if (pid in tasks or (p.get('submission') or {}).get('task') in tasks) and p['record']]
                 self.producer('formalizer', {'element': name, 'previous_changes': previous})
         # The model keeps the organized changes as a list. They are looked up in a set here, because this
         # runs on every pass and asks it of every published change.
@@ -2781,8 +2869,12 @@ def main(argv=None):
                 if not (args.element or args.concern):
                     raise ValueError('name the evidence to review with --element or --concern')
                 model = replay(instance)
-                if any(e not in model['elements'] for e in args.element) or any(c not in model['concerns'] for c in args.concern):
-                    raise ValueError('unknown review target')
+                unknown = ([e for e in args.element if e not in model['elements']]
+                           + [c for c in args.concern if c not in model['concerns']])
+                if unknown:
+                    raise ValueError('unknown review target: ' + ', '.join(unknown) + '; --element takes the name of a '
+                                     'declaration as the canon shows it, and --concern the ID of a concern as the '
+                                     'frontier lists it')
                 request.update(elements=args.element, concerns=args.concern, reason=args.reason)
             path = instance / 'control/requests' / (uid('request') + '.json')
             write_json(path, request)
@@ -2874,7 +2966,8 @@ def main(argv=None):
                 while alive(identity) and time.monotonic() < deadline:
                     time.sleep(.05)
                 if alive(identity):
-                    raise RuntimeError('broker termination not yet confirmed')
+                    raise RuntimeError('the Lean broker was told to end and is still alive after ten seconds, so no '
+                                       'broker was started in its place; run restart-broker again')
             result['broker'] = ensure_broker(paths)
         elif args.command == 'cleanup':
             result.update(cleanup.clean(instance, args.dry_run))

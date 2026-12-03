@@ -722,6 +722,8 @@ class LaunchFailureTests(InstanceCase):
         self.assertEqual((session['status'], job['status']), ('failed', 'pending'))
         self.assertTrue(session['launch_error'])
         self.assertEqual(job['last_error'], session['launch_error'])
+        # The organizer that takes its place is told that the session before it was cut off, and not by what.
+        self.assertEqual(job['task']['previous_error'], 'the earlier session was cut off before it finished')
         self.assertEqual(support.read_json(engine.session_dir(sid) / 'termination.json')['cause'], 'launch_error')
         # The host made the stream of the turn before it tried to start the CLI, and nothing was written into
         # it. No CLI ran, so the session's record of use counts no turn, and status does not count the session
@@ -788,6 +790,30 @@ class LaunchFailureTests(InstanceCase):
         self.assertNotIn('previous_error', job['task'])
         self.assertEqual(recovered.state['blocks'], {})
 
+    def test_a_session_that_removes_go_after_its_gate_was_opened_is_not_cancelled(self):
+        # The cancellation of a session without GO is for a gate that was never opened. A host that has passed the
+        # gate does not read GO again, and it writes its record of the session, end-check.json, before the first
+        # turn (ending.supervise); the runner takes that record into its state. A session at work can remove GO
+        # from its own folder, as one did while it tidied the folder. It is not cancelled: its host and its CLI
+        # go on, and the runner collects it once they have ended.
+        engine = runtime.Runner(self.instance, self.skill)
+        key = engine.producer('attempt')
+        with patch('runner.subprocess.Popen') as host:
+            host.return_value.pid = engine.identity['pid']
+            self.assertTrue(engine.dispatch(key))
+        sid = engine.state['jobs'][key]['session']
+        session, folder = engine.state['sessions'][sid], engine.session_dir(sid)
+        # What the host writes when it begins to supervise the session. The recorded host is this test's own
+        # process, which is alive.
+        support.write_json(folder / 'end-check.json', {'status': 'running', 'maximum': 3, 'resumptions': 0,
+                                                       'conversation_id': None, 'request': None,
+                                                       'authorization': None})
+        (folder / 'GO').unlink()
+        engine.collect()
+        self.assertFalse((folder / 'CANCEL').exists())
+        self.assertEqual((session['status'], engine.state['jobs'][key]['status']), ('running', 'running'))
+        self.assertEqual(session['end_check']['status'], 'running')
+
     def test_a_producer_whose_host_ended_before_it_launched_a_cli_is_launched_again_and_blocks_no_model(self):
         # A host can end before its first turn, for instance while it loads its modules. The gate was open, so
         # the session is not cancelled, and its folder holds neither the host's record nor a stream nor an exit
@@ -809,6 +835,28 @@ class LaunchFailureTests(InstanceCase):
         self.assertEqual((session['status'], job['status'], job['last_error']),
                          ('failed', 'pending', 'session ended without retained research material'))
         self.assertEqual(session['end_check']['authorization']['basis'], 'interrupted')
+        self.assertEqual(engine.state['blocks'], {})
+
+    def test_the_job_of_a_processing_session_whose_host_ended_before_its_first_turn_keeps_the_runners_record(self):
+        # The host of an organizer ends before its first turn and writes nothing. The runner records the end as an
+        # interruption, the job is launched again after the delay of a failed job, and no block falls on the model.
+        # `status` shows the operator the job's error, so that error is what the runner recorded of the end, with
+        # the exit code, which is None because no CLI is known to have ended. The organizer that takes its place
+        # is told only that the session before it was cut off.
+        engine = runtime.Runner(self.instance, self.skill)
+        key = engine.enqueue('organizer', {})
+        with patch('runner.subprocess.Popen') as host:
+            host.return_value.pid = engine.identity['pid']
+            self.assertTrue(engine.dispatch(key))
+        sid = engine.state['jobs'][key]['session']
+        session = engine.state['sessions'][sid]
+        session['host'] = None  # the host has ended and has written nothing
+        engine.collect()
+        job = engine.state['jobs'][key]
+        recorded = session['end_check']['authorization']
+        self.assertEqual((session['status'], job['status'], recorded['basis']), ('failed', 'pending', 'interrupted'))
+        self.assertEqual(job['last_error'], recorded['explanation'] + ' (exit_code=None)')
+        self.assertEqual(job['task']['previous_error'], 'the earlier session was cut off before it finished')
         self.assertEqual(engine.state['blocks'], {})
 
 

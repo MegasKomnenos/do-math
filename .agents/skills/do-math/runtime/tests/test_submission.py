@@ -60,7 +60,9 @@ class SubmissionCase(ScenarioCase):
         return code, json.loads(shown.call_args.args[0])
 
     def coordination(self, *argv):
-        """One coordination command as a session runs it from the argv of its input.json."""
+        """One coordination command through the entry point of the program (coordination.main), with the arguments
+        that the caller writes in the order in which `commands` of input.json gives them: its exit code and what
+        it printed."""
         with patch('sys.argv', ['coordination.py', *map(str, argv)]), patch('builtins.print') as shown:
             code = coordination_main()
         return code, json.loads(shown.call_args.args[0])
@@ -383,6 +385,20 @@ class SubmissionTests(SubmissionCase):
         self.assertEqual(Path(answer['delivered']).parent, source / 'inbox')
         self.assertEqual([(m['to'], m['from'], m['text']) for m in updates(peer)['messages']],
                          [(source.name, 'ssender', 'The bound for n = 3 is in my report.')])
+        # A file that is not there is refused in the command's own words, with the path as the command read it,
+        # and nothing more is delivered.
+        absent = self.root / 'absent.md'
+        code, answer = self.coordination('message', sender, source.name, '--file', absent)
+        self.assertEqual(code, 1, answer)
+        self.assertIn(f'{absent.resolve()} is not a file; write the message in a file', answer['error'])
+        self.assertEqual(len(list((source / 'inbox').iterdir())), 1)
+        # So is a file that is not UTF-8, where the decoder's own sentence names no file.
+        latin = self.root / 'latin.md'
+        latin.write_bytes('La borne est établie.'.encode('latin-1'))
+        code, answer = self.coordination('message', sender, source.name, '--file', latin)
+        self.assertEqual((code, answer),
+                         (1, {'error': f'{latin.resolve()} is not UTF-8; write the message as UTF-8 text'}))
+        self.assertEqual(len(list((source / 'inbox').iterdir())), 1)
         # Once the pipeline is done, and for any other ID that names no session, the message is refused.
         engine.state['pipelines'][pid]['stage'] = 'done'
         engine.save()

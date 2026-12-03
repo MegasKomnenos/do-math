@@ -352,7 +352,7 @@ class Run:
         except Unmade as error:
             if error.died:
                 raise
-            self.decide(what, f'Discarded; that part of the library keeps the form it had. {error}')
+            self.decide(what, f'Discarded; that part of the library keeps the form it had. The reason: {error}')
             return None
 
     def paper_main(self):
@@ -745,7 +745,8 @@ class Run:
                 raise Unusable(['"claims" in reading.json is an array'])
             for number, claim in enumerate(claims, 1):
                 if not isinstance(claim, dict) or claim.get('option') not in ids or not is_text(claim.get('claim')):
-                    problems.append(f'claim {number} names an option of the decision and gives the claim')
+                    problems.append(f'claim {number} does not name an option of the decision under "option", or gives '
+                                    'no claim under "claim"')
                 elif type(claim.get('holds')) is not bool:
                     problems.append(f'claim {number} has no verdict: "holds" is true or false')
                 elif not claim['holds'] and (not is_text(claim.get('correction'))
@@ -792,10 +793,11 @@ class Run:
         lines = [f"The main theorem is `{option['main']}` (option {option['id']}"
                  + (', with the root derived from it by a module the program compiled' if derivation is not None else '')
                  + f"). {decision['reasons'].strip()}", '', 'The options compared:']
-        lines += [f"- {o['id']}: `{o['main']}`. For: {o['for'].strip()} Against: {o['against'].strip()}"
+        # What a session wrote stands before words of the program here, so it is ended as a sentence (package.sentence).
+        lines += [f"- {o['id']}: `{o['main']}`. For: {package.sentence(o['for'])} Against: {package.sentence(o['against'])}"
                   for o in decision['options']]
         lines += ['', 'The runner-up: ' + (decision.get('runner_up') or 'none, there was one option') + '.']
-        lines += [f"- The independent reading corrected a claim about option {c['option']}: {c['correction'].strip()}"
+        lines += [f"- The independent reading corrected a claim about option {c['option']}: {package.sentence(c['correction'])}"
                   + (' This changed a ground of the comparison, and the selection decided once more.'
                      if c['changes_comparison'] else
                      ' The claim stood in a text that later steps take as the decision has it, and the selection '
@@ -825,7 +827,7 @@ class Run:
             problems.append('"choice" names none of the options')
         runner = data.get('runner_up')
         if len(ids) > 1 and (runner not in ids or runner == data.get('choice')):
-            problems.append('"runner_up" names another option than the choice; it is absent only when there is one option')
+            problems.append('"runner_up" names another option than the choice; it is null only when there is one option')
         if len(ids) == 1 and runner is not None:
             problems.append('"runner_up" is null when there is one option')
         registry = data.get('registry')
@@ -887,7 +889,7 @@ class Run:
                 if not found:
                     root = derived['entries'].get(self.root)
                     if root is None or root['kind'] != 'theorem' or root['statement_hash'] != self.statement_hash:
-                        found = ['the root does not have the statement the instance fixed']
+                        found = ['the root does not have the statement that was posed']
                     elif self.root_changed(index, derived):
                         found = self.root_changed(index, derived)
                     elif canon.beyond_allowed(root, self.allowed):
@@ -972,7 +974,8 @@ class Run:
                 # The build includes the extraction, whose index says whether an open proof is left.
                 found, taken = self.library_ok('take-' + output.parent.name, files=merged, extract=True, whole=False)
                 if found:
-                    raise Unusable(['the library does not build with what was put back and what was deleted:'] + found)
+                    raise Unusable(['the library does not pass its check with what was put back and what was '
+                                    'deleted:'] + found)
                 left = open_proofs(taken, taken['entries'])
                 if left:
                     raise Unusable(left)
@@ -1136,8 +1139,8 @@ class Run:
                 found = found or self.main_changed(before, added) + self.root_changed(before, added)
                 if found:
                     discarded.append(pid)
-                    self.decide(what, f'The part {pid} was discarded: the library does not pass its check with it '
-                                'added. ' + '; '.join(found))
+                    self.decide(what, f'The part {pid} was discarded. The library does not pass its check with it '
+                                'added: ' + '; '.join(found))
                 else:
                     merged.append(pid)
                     replace.update(files)
@@ -1243,7 +1246,7 @@ class Run:
             gone = Sessions.load(output / 'removed.json', list)
             removed = [item['declaration'] for item in gone]
             if not texts:
-                raise Unusable(['output/lean holds no file; it holds every file of the library'])
+                raise Unusable(['output/lean holds no file; it has to hold the library, with every file of it'])
             # Once the output is accepted, the records are moved and deleted by these names (package.follow_renames).
             strange = [value for value in (*renames, *renames.values(), *removed) if not named(value)]
             if strange:
@@ -1312,6 +1315,9 @@ class Run:
         the result from the record's proof in words, for which a record of the research can have the
         reference alone. So a record that loses the key is written from the Lean and compared after
         the check of the sources (UNSOURCED), unless it was written in this call and has such a proof."""
+        # decisions.md heads what it records of a step with the number of the step. The search for sources is a part
+        # of step 6; its tag, `6-search`, tells its sessions from those that write the records after the fold-back.
+        step = tag.split('-')[0]
         records, bibliography = target / 'records', target / 'bibliography.bib'
         canon.copy_tree(records_in, records)
         shutil.copyfile(bibliography_in, bibliography)
@@ -1360,8 +1366,9 @@ class Run:
                     texts[item['declaration']] = parsed(output, item, problems)
                 findings = Sessions.load(output / 'findings.json', list)
                 names = set(index['entries'])
-                problems += [f'finding {n} names a declaration of the library, a kind of ' + ', '.join(FINDING_KINDS)
-                             + ' and a detail' for n, f in enumerate(findings, 1)
+                problems += [f'finding {n} does not have its form: "declaration" names a public declaration of the '
+                             'library, "kind" is one of ' + ', '.join(FINDING_KINDS) + ', and "detail" is a text that '
+                             'is not empty' for n, f in enumerate(findings, 1)
                              if not (isinstance(f, dict) and f.get('declaration') in names
                                      and f.get('kind') in FINDING_KINDS and is_text(f.get('detail')))]
                 if problems:
@@ -1559,7 +1566,7 @@ class Run:
                                       for number, group in package.batches(again, package.WRITER_BATCH)])
             if lost:
                 rewritten = {item['declaration'] for item in again}
-                self.decide(f'Step {tag}: records that no longer name a source', '\n'.join([
+                self.decide(f'Step {step}: records that no longer name a source', '\n'.join([
                     'The session that checked the sources took the header key `source` out of these records: the work '
                     'that the key named was not found, could not be opened, or does not state the result in the form '
                     'the library has. The paper does not cite a work in the place of a proof of these results. It '
@@ -1570,7 +1577,7 @@ class Run:
             if gone:
                 # The session says in `note` where it searched for a work that it did not find. The work folder goes at
                 # the end, so its words are kept here.
-                self.decide(f'Step {tag}: the sources', '\n'.join([
+                self.decide(f'Step {step}: the sources', '\n'.join([
                     'Removed from the bibliography, because the session that checks the sources did not find the work '
                     'in a registry of publications. Where it searched, in its own words:', '',
                     *[f"- {row['key']}" + (f": {collapsed(row['note'])}" if is_text(row.get('note')) else '')
@@ -1593,14 +1600,14 @@ class Run:
         if problems:
             raise Stop('the records do not pass their check: ' + '; '.join(problems))
         if dropped:
-            self.decide(f'Step {tag}: the records', 'The records of declarations the library no longer has were deleted: '
+            self.decide(f'Step {step}: the records', 'The records of declarations the library no longer has were deleted: '
                         + ', '.join(f'`{name}`' for name in dropped) + '.')
         # What a comparer says of a record that it corrected is kept in the decisions, since the work folder goes at
         # the end; its instruction has it say there as well which part of a record it could not compare.
         corrected = [verdict for verdict in verdicts
                      if verdict['verdict'] == 'corrected' and is_text(verdict.get('difference'))]
         if corrected:
-            self.decide(f'Step {tag}: what the comparison of the records corrected', '\n'.join(
+            self.decide(f'Step {step}: what the comparison of the records corrected', '\n'.join(
                 f"- `{verdict['declaration']}`: {collapsed(verdict['difference'])}" for verdict in corrected))
         return findings
 
@@ -1702,7 +1709,7 @@ class Run:
         draft = read_json(self.work / 'lib' / '6-sources' / 'draft.json')
         items = [{'id': gap['id'], 'from': 'source' if gap.get('source') else 'draft', 'declaration': gap['element'],
                   'kind': gap['kind'],
-                  'detail': f"{gap['reason']} What the library has: {gap['has']}", 'wanted': gap['wanted']}
+                  'detail': f"{package.sentence(gap['reason'])} What the library has: {gap['has']}", 'wanted': gap['wanted']}
                  for gap in draft['gaps']]
         # What the writers of the records found before this step: in step 5, and in the search for sources, where a
         # record that lost its header key `source` was written again from the Lean (bring_records).
@@ -1716,8 +1723,8 @@ class Run:
             entry = entries.get(item['declaration'])
             if entry is None or entry['module'] in self.definitions:
                 outcome.append({**item, 'part': None, 'closed': False, 'declarations': [],
-                                'note': 'the declaration it concerns is in no part: it is not in the library, or it '
-                                        'stands in a definition module, which stays as it was posed'})
+                                'note': 'The declaration it concerns is in no part: it is not in the library, or it '
+                                        'stands in a definition module, which stays as it was posed.'})
             else:
                 by_part.setdefault(depmap.folder_of(entry['module']), []).append(item)
         modules = [module for module, _ in canon.library_modules(arranged / 'lean', self.library)]
@@ -1787,7 +1794,7 @@ class Run:
                 closed = bool(part in merged and answer.get('closed') and (closes or item['from'] == 'records'))
                 outcome.append({**item, 'part': part, 'closed': closed, 'declarations': closes if closed else [],
                                 'note': str(answer.get('note') or '') if part in merged else
-                                'the part was discarded, so the library keeps the form it had'})
+                                'The part was discarded, so the library keeps the form it had.'})
         write_json(folded / 'index.json', new)
         write_json(folded / 'foldback.json', {'items': outcome, 'merged': merged, 'discarded': discarded})
         lines = [f"- {item['id']} ({item['from']}, `{item['declaration']}`): "
@@ -1841,7 +1848,7 @@ class Run:
             else:
                 item = outcome.get(gap['id'], {})
                 said = (f"- `{name}`: {gap['source']} states a stronger or more general form ({gap['where']}): "
-                        f"{collapsed(gap['wanted'])}")
+                        f"{package.sentence(gap['wanted'])}")
                 if item.get('closed'):
                     new = item['declarations'][0]
                     checked = entered.get(new, {})
@@ -1853,12 +1860,12 @@ class Run:
                              + (f" {checked['note'].strip()}" if is_text(checked.get('note')) else '')))
                 elif instance:
                     lines.append(f'{said} The library could not be brought to that form, so it keeps its own. '
-                                 + (item.get('note', '').strip() or 'The fold-back did not take the gap up.')
+                                 + package.sentence(item.get('note', '').strip() or 'The fold-back did not take the gap up.')
                                  + specialised)
                 else:
                     lines.append(f'{said} The library could not be brought to that form, so it keeps its own, and the '
                                  f'paper proves `{name}`. '
-                                 + (item.get('note', '').strip() or 'The fold-back did not take the gap up.')
+                                 + package.sentence(item.get('note', '').strip() or 'The fold-back did not take the gap up.')
                                  + ' A reader who knows the source will ask why the paper does not cite it; this is '
                                    'the answer.')
         if lines:
@@ -1890,7 +1897,7 @@ class Run:
                 'not write it. A remark that is true and worth keeping stands in the explanation of the record.', '',
                 *[f'- `{name}`: {collapsed(text)}' for name, text in sorted(disagreeing.items())]]))
         if late:
-            self.decide('Step 6: the records', '\n'.join([
+            self.decide('Step 6: what the writers of the records found after the fold-back', '\n'.join([
                 'The writers of the records of what the fold-back changed reported '
                 f"{package.counted(len(late), 'further finding')}. The fold-back is one pass, so the library was not "
                 'changed for what they reported:', '',
@@ -2133,7 +2140,7 @@ class Run:
                      for name, found in axioms.items() if set(found) - set(self.allowed)]
         problems += package.definition_problems(lean, first, self.definitions)
         if entries[self.root]['statement_hash'] != self.statement_hash:
-            problems.append('the statement of the root is not the statement the instance fixed')
+            problems.append('the statement of the root is not the statement that was posed')
         problems += package.registry_problems(lean, self.config['licence'])
         if problems:
             raise Stop('the frozen library does not pass its check: ' + '; '.join(problems))
@@ -2320,7 +2327,8 @@ class Run:
 
         if kept:
             self.decide('Stage 4: findings of the readings that the paper keeps', '\n'.join(
-                f"- {told(item.get('finding'))} Kept because: {collapsed(str(item.get('reason')))}" for item in kept))
+                f"- {package.sentence(told(item.get('finding')))} Kept because: {collapsed(str(item.get('reason')))}"
+                for item in kept))
 
     # -- stage 5: documents -----------------------------------------------------------------------------
 
@@ -2552,7 +2560,7 @@ class Run:
             'byte those of the first commit, apart from the form of their line endings; the build of all modules '
             'through the run\'s compile service.',
             f"- The freeze: `lake build` ended with exit code 0; Lean reports for `{self.root}`: {facts['axioms_root']}; "
-            f"for `{self.state['main']}`: {facts['axioms_main']}; the root has the statement the instance fixed, by the "
+            f"for `{self.state['main']}`: {facts['axioms_main']}; the root has the statement that was posed, by the "
             f"term Lean elaborates; Challenge.lean states the compared theorems ({facts['compared']}) as the library does.",
             '- The records: each parses; each record that was written was compared by a session that did not write it; '
             'every cited source is in the bibliography and was verified by the sources session.',
@@ -2655,17 +2663,21 @@ class Run:
                 'program held them when the run came to its end. Delete them by hand.', '', *left, '']))
 
     def stopped(self, halt):
-        """report.md of a run that stops: the step, what the check found, and what the user does."""
+        """report.md of a run that stops: the step, what the check found, and what the user does.
+
+        `halt.step` is None where every step had passed and the end of the run could not be made (end)."""
         todo = halt.todo or ('What the check found says what is in the way. Where it names something outside the run, '
                              'such as a tool, a file that was changed, or the memory of the machine, put that right '
                              'first. Where it names only what sessions wrote, nothing is to be repaired by hand.')
+        where = (f'at the step `{halt.step}`, which could not meet its exit condition' if halt.step
+                 else 'at its end, after every step had passed')
         write_text(self.work / 'report.md', '\n'.join([
             f'# Report of the run: {self.name}', '',
-            f'The run stopped at the step `{halt.step}`, which could not meet its exit condition.', '',
+            f'The run stopped {where}.', '',
             '## What the check found', '', halt.message.strip(), '',
             '## What to do', '', todo, '',
-            'The work folder is whole. The same command with the same arguments continues at the step '
-            f'`{halt.step}`; the steps that passed are not made again.', '',
+            'The work folder is whole. The same command with the same arguments continues at '
+            + (f'the step `{halt.step}`' if halt.step else 'the end') + '; the steps that passed are not made again.', '',
             'The steps that passed: ' + ', '.join(f'`{sid}`' for sid in self.state['steps']) + '.', '']))
 
     def end(self):
@@ -2677,7 +2689,7 @@ class Run:
         try:
             self.finish()
         except OSError as error:
-            self.stopped(Halt('the end of the run', f'the run could not be brought to its end: {error}'))
+            self.stopped(Halt(None, f'the run could not be brought to its end: {error}'))
             return 2
         return 0
 

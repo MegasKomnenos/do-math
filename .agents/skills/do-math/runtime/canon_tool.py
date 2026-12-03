@@ -506,6 +506,10 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
         result['errors'] = [str(exc)]
         return result
     organizer = role == 'organizer'
+    if organizer and not (candidate / 'organization.json').is_file():
+        # Said in words: reading the missing file would answer the session with the system's error text and a path.
+        raise CanonError('organization.json is not in the output folder yet; write it before you prepare the '
+                         'change, since its "delete" is part of the change and the receipt is bound to the file')
     organization = read_json(candidate / 'organization.json') if organizer else {}
     if not isinstance(organization, dict):
         result['errors'] = ['organization.json is an object']
@@ -760,7 +764,7 @@ def main(argv=None):
             p.add_argument('target', type=Path)
         if name in ('prepare', 'verify'):
             p.add_argument('--expect-mb', type=int, default=None,
-                           help='your probable peak private memory of one module compile in MiB (reference/lean.md)')
+                           help='your probable peak private memory of one module compile in MiB (context/reference/lean.md)')
             # Without it the command waits until the build has ended, as a search waits for its answer
             # (reference/change-format.md, "Preparing the candidate").
             p.add_argument('--timeout', type=float, default=None,

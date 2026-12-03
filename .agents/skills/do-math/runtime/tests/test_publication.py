@@ -2441,6 +2441,14 @@ class TransportCheckTests(PublicationCase):
         self.assert_refused(self.peer_errors(records={'Small/ghost.md': record_text('A record of nothing.')}),
                             'prepare reported errors: records/Small/ghost.md belongs to no declaration of the canon')
 
+    def test_an_output_without_change_json_is_refused_in_words(self):
+        # The candidate passes the check, and then its manifest is taken away. The refusal says in words which file
+        # the folder lacks: reading the missing file would answer the session with the system's error text and a path.
+        self.assertEqual(self.peer_errors(approaches={'Small/root/induction.md': APPROACH}), [])
+        session = self.engine.session_dir('speer')
+        (session / 'output/change.json').unlink()
+        self.assert_refused(check_session(session), 'the output folder holds no change.json')
+
     def test_replacing_a_proof_requires_that_the_pipeline_holds_a_section_on_the_statement(self):
         options = {'replace': {'Small.root': SKETCH}, 'records': {'Small/root.md': ROOT_RECORD}}
         self.assert_refused(self.peer_errors(**options),
@@ -2887,21 +2895,22 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
             (once, {**good, 'elements': rows + [rows[0]]}),
             (once, {**good, 'elements': rows[1:] + [{**rows[0], 'element': 'Small.oddSum'}]}),
             ('assessment.elements: array required', {k: v for k, v in good.items() if k != 'elements'}),
-            ('correct is one of confirmed, not_confirmed, undetermined, not_applicable',
+            ('Small.root: correct is one of confirmed, not_confirmed, undetermined, not_applicable',
              self.judged(good, 'Small.root', correct='supported')),
-            ('accepted must be Boolean', self.judged(good, 'Small.lead', accepted=None)),
-            ('element reason', self.judged(good, 'Small.lead', reason=' ')),
+            ('Small.lead: accepted must be Boolean', self.judged(good, 'Small.lead', accepted=None)),
+            ('Small.lead: reason: nonempty text required', self.judged(good, 'Small.lead', reason=' ')),
             ('Small.root has a proof; judge whether it is correct',
              self.judged(good, 'Small.root', correct='not_applicable', accepted=False)),
             ('Small.oddSum_succ has a proof; judge whether it is correct',
              self.judged(good, 'Small.oddSum_succ', correct='not_applicable')),
-            ('Small.evenSum has no proof to judge; use correct: not_applicable',
+            ('Small.evenSum has no proof to judge; use "correct": "not_applicable" and "accepted": false',
              self.judged(good, 'Small.evenSum', correct='confirmed')),
             ('Small.lead has no proof to judge', self.judged(good, 'Small.lead', correct='not_confirmed')),
-            ('Small.lead has no proof to judge', self.judged(good, 'Small.lead', accepted=True)),
-            ('only a proof confirmed as correct can be accepted',
+            ('Small.lead has no proof to judge; use "correct": "not_applicable" and "accepted": false',
+             self.judged(good, 'Small.lead', accepted=True)),
+            ('Small.root: only a proof confirmed as correct can be accepted',
              self.judged(good, 'Small.root', correct='undetermined')),
-            ('only a proof confirmed as correct can be accepted',
+            ('Small.root: only a proof confirmed as correct can be accepted',
              self.judged(good, 'Small.root', correct='not_confirmed')),
             ('Small.root already has a proof in the canon; say with "replaces"', {**good, 'elements': without_replaces}),
             ('Small.root already has a proof in the canon; say with "replaces"',
@@ -2909,8 +2918,9 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
             ('publish must be Boolean', {**good, 'publish': 'yes'}),
             ('assessment.reason', {**good, 'reason': ''}),
             ('assessment.contribution', {k: v for k, v in good.items() if k != 'contribution'}),
-            ('missing or escaping file: absent.md', {**good, 'feedback': 'absent.md'}),
-            ('file must be a relative /-separated path: ../input.json', {**good, 'feedback': '../input.json'}),
+            ('absent.md is not a file inside the folder', {**good, 'feedback': 'absent.md'}),
+            ('assessment.feedback: a file reference is a relative path written with "/" and without "..": ../input.json',
+             {**good, 'feedback': '../input.json'}),
         )
         for message, assessment in cases:
             with self.subTest(message=message):
@@ -3062,14 +3072,14 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
             ('a concern names the elements whose proof it questions', {'concerns': [{**concern, 'targets': []}]}),
             ('concern.reason', {'concerns': [{**concern, 'reason': ''}]}),
             ('concern.evidence', {'concerns': [{k: v for k, v in concern.items() if k != 'evidence'}]}),
-            ('duplicate id', {'concerns': [concern, concern]}),
+            ('duplicate id: gap', {'concerns': [concern, concern]}),
             ('invalid identifier', {'concerns': [{**concern, 'id': 'a gap'}]}),
-            ('unknown finding status', {'findings': [{**finding, 'status': 'withdrawn'}]}),
+            ('finding.status is one of cleared, confirmed, undetermined', {'findings': [{**finding, 'status': 'withdrawn'}]}),
             ('finding.reason', {'findings': [{**finding, 'reason': ' '}]}),
-            ('unknown concern', {'findings': [{**finding, 'concerns': ['c0/none']}]}),
+            ("finding.concerns names 'c0/none', which is no published concern", {'findings': [{**finding, 'concerns': ['c0/none']}]}),
             ('finding targets an unknown element: Small.ghost', {'findings': [{**finding, 'invalidates': ['Small.ghost']}]}),
             ('finding targets an unknown element: Small.ghost', {'findings': [{**finding, 'validates': ['Small.ghost']}]}),
-            ('finding reopens an unknown question', {'findings': [{**finding, 'reopens': ['nope']}]}),
+            ('finding reopens an unknown question: nope', {'findings': [{**finding, 'reopens': ['nope']}]}),
             ('finding.accepted is Boolean', {'findings': [{**finding, 'accepted': 'yes'}]}),
             ('finding.accepted is Boolean', {'findings': [{**finding, 'accepted': True, 'validates': []}]}),
         )
@@ -3079,7 +3089,7 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
         # An excluded candidate changes nothing that is shared: no question admitted, no concern, no finding.
         declined = [{**verdict, 'verdict': 'declined'}]
         excluded = {**good, 'publish': False}
-        message = 'excluded candidate cannot change shared mathematical state'
+        message = 'an excluded candidate changes nothing that is shared'
         self.assert_refused(self.review_errors(session, excluded), message)
         self.assert_refused(self.review_errors(session, {**excluded, 'questions': declined, 'concerns': [concern]}), message)
         self.assert_refused(self.review_errors(session, {**excluded, 'questions': declined, 'findings': [finding]}), message)
@@ -3173,12 +3183,13 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
         self.assertEqual(self.review_errors(session, good), [])
         self.assertEqual(self.review_errors(session, {'feedback': 'feedback.md', 'findings': []}), [])
         cases = (
-            ('a file reference is a nonempty relative path', {k: v for k, v in good.items() if k != 'feedback'}),
+            ('assessment.feedback: a file reference is a nonempty relative path',
+             {k: v for k, v in good.items() if k != 'feedback'}),
             ('findings: array required', {k: v for k, v in good.items() if k != 'findings'}),
-            ('unknown finding status', {**good, 'findings': [{**finding, 'status': 'open'}]}),
+            ('finding.status is one of cleared, confirmed, undetermined', {**good, 'findings': [{**finding, 'status': 'open'}]}),
             ('finding.concerns: array required', {**good, 'findings': [{k: v for k, v in finding.items() if k != 'concerns'}]}),
             ('finding targets an unknown element: Small.ghost', {**good, 'findings': [{**finding, 'invalidates': ['Small.ghost']}]}),
-            ('finding reopens an unknown question', {**good, 'findings': [{**finding, 'reopens': ['nope']}]}),
+            ('finding reopens an unknown question: nope', {**good, 'findings': [{**finding, 'reopens': ['nope']}]}),
             ('concern targets an unknown element: Small.ghost', {**good, 'concerns': [{**concern, 'targets': ['Small.ghost']}]}),
         )
         for message, assessment in cases:
@@ -3209,9 +3220,10 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
         self.assertEqual(self.organizer_errors(good), [])
         self.assertEqual(self.organizer_errors({'batch': ['c1', 'c2']}), [])
         cases = (
-            ('organizer must acknowledge its exact assigned batch', {**good, 'batch': ['c1']}),
-            ('organizer must acknowledge its exact assigned batch', {**good, 'batch': ['c2', 'c1']}),
-            ('organizer must acknowledge its exact assigned batch', {'merge_questions': []}),
+            ('"batch" in organization.json is not the list in task.batch of your input.json', {**good, 'batch': ['c1']}),
+            ('"batch" in organization.json is not the list in task.batch of your input.json',
+             {**good, 'batch': ['c2', 'c1']}),
+            ('"batch" in organization.json is not the list in task.batch of your input.json', {'merge_questions': []}),
         )
         for message, organization in cases:
             with self.subTest(message=message):

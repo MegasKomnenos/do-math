@@ -39,10 +39,11 @@ The records name the sessions of the research in the research's own words. The t
 | attempt | A session that worked on proving a statement. |
 | explore, explorer, exploration | A session that investigated a question about the problem. |
 | formalizer | A session that wrote the Lean proof of a statement that was already proved in words. |
-| peer | The second session, which prepared a change for publication from the work of the first. Every change had one. |
+| peer | The second session, which prepared a change for publication from the work of the first or, for a submission, from the work that was handed in. Every change had one. |
 | review | The reviewing session that judged a change before it was published. Also a reviewing session that examined published proofs once more, whose result is a publication of its own. |
 | organizer | A session that joins what is the same, rearranges the library and keeps the descriptions of its modules and folders current. |
 | operator | The person or agent who runs the research. |
+| submission | Work that the operator handed in for publication, or that an attempt, an exploration or a formalizer handed in while its task went on. In the record of the publication, the file `provenance.json` says who handed it in, under `submission`. |
 
 The program lays the entries out under headings, so that a reader can find a date or a publication at a glance.
 
@@ -81,7 +82,7 @@ The heading and the last line come from the program. An entry therefore carries 
 
 An entry is two to four sentences.
 
-**The entry of a publication** says what was published and whose work it was, names each element, and gives the reviewing session's judgment. Where the publication proposed, resolved, reopened or merged a question, it names the question between backticks, by the name the record gives it, and says in a few words what the question asks.
+**The entry of a publication** says what was published and whose work it was, names each element, and gives the reviewing session's judgment. Where the publication proposed a question that the reviewing session admitted, resolved a question with a resolution that the reviewing session accepted, or reopened or merged a question, it names the question between backticks, by the name the record gives it, and says in a few words what the question asks.
 
 - *Whose work it was* is said in plain words, as in the table above. That a second session prepared the change holds for every change and is not repeated.
 - *Each element* that the publication added or replaced is named by its Lean name between backticks, with one clause in words that says what the element is: what a definition defines, what a statement asserts. The clause is a name that a mathematical reader understands without the library, such as "the triangular numbers" or "that two sequences with the same first value and the same increments are equal". It is not the statement in full, whose hypotheses, constants and exact form are in the record. A formula stands in a clause only where words cannot name the statement, which is the case when a clause in words would fit a neighbouring statement equally well. In a publication that is the result of a review of published proofs, the elements are those whose proofs that review found valid or invalid. In a publication by which an organizer rearranged the library, the elements are those that were added; a declaration whose proof was changed only to name another declaration in the place of one that the organizer removed is not one of them.

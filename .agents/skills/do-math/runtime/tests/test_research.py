@@ -1286,6 +1286,10 @@ class CoordinationTests(ScenarioCase):
             write_json(request, wrong)
             with self.subTest(wrong=wrong), self.assertRaisesRegex(ValueError, message):
                 section(c, 'Small.sumSucc', request)
+        # A file that is not JSON is refused by its path, where the parser's own sentence names no file.
+        request.write_text('{"whole": tru', encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, r'malformed\.json is not UTF-8 JSON: Expecting'):
+            section(c, 'Small.sumSucc', request)
         # The peer's assignment and the availability report carry the section like any other.
         self.assertEqual(runner.producer_sections('sa'), [{'id': entry['id'], 'element': 'Small.sumSucc', 'whole': False,
                                                           'statement': bridge['lean'], 'new': bridge}])
@@ -1466,10 +1470,11 @@ class RunnerTests(ScenarioCase):
     def ended(self, runner, role, exit_code=42):
         """A producing session that has ended with retained research material, at the limit of its resumptions.
 
-        The host records how a session ended in end-check.json (ending.supervise), and the runner reads there
-        whether the session was cut off, so that its task goes on in a new session, or ended in another way, so
-        that its work goes to a peer (Runner.finish). A test of a session that was cut off puts that end in the
-        place of this one (cut_off)."""
+        The host records how a session ended in end-check.json (ending.supervise), and the runner reads the basis
+        of that end there (Runner.finish). On the basis written here, `resumption_limit`, the work that the
+        session left goes to a peer. A test of a session that was cut off puts that end in the place of this one
+        (cut_off): the task of such a session goes on in a new session, unless the session had finished before it
+        was cut off (runner.finished_before_reconsideration)."""
         sid = 's' + role
         folder = self.session(runner, sid, role)  # as dispatch leaves it; the rest is what the CLI that ended left
         (folder / 'cli.stdout.jsonl').write_text(json.dumps(
@@ -1477,7 +1482,7 @@ class RunnerTests(ScenarioCase):
         (folder / 'cli.stderr.log').write_text('', encoding='utf-8')
         (folder / 'work/notes.md').write_text('An unfinished mathematical argument.', encoding='utf-8')
         authorize(folder, {'maximum': 0, 'resumptions': 0, 'request': None}, 'runner', 'resumption_limit',
-                  'The configured maximum of end-reconsideration resumptions has been reached.')
+                  'The configured maximum of resumptions has been reached without a valid end decision of the session.')
         session = runner.state['sessions'][sid]
         session.update(started_at=1, exit_code=exit_code)
         runner.save()
@@ -1882,8 +1887,8 @@ class RunnerTests(ScenarioCase):
             host.return_value.pid = runner.identity['pid']
             self.assertTrue(runner.dispatch(job['id']))
             second = job['session']
-            write_json(runner.session_dir(second) / 'end-check.json',
-                       {'resumptions': 0, 'authorization': {'basis': 'handed_over'}})
+            authorize(runner.session_dir(second), {'maximum': 3, 'resumptions': 0, 'request': None}, 'worker',
+                      'handed_over', 'The conversation is nearly full; the task goes on in a new session.')
             runner.finish(second, runner.state['sessions'][second])
             # The error that the first session's failure left on the job goes with the count of failures.
             self.assertEqual((job['status'], job['retries'], job.get('last_error')), ('pending', 0, None))
@@ -2053,8 +2058,10 @@ class RunnerTests(ScenarioCase):
         self.assertEqual((session['status'], job['status'], job['retries'], job['not_before']),
                          ('failed', 'pending', 1, 1060))
         self.assertEqual(runner.state['blocks'], {})
-        # The organizer that takes its place is told what ended the session before it.
-        self.assertEqual(job['task']['previous_error'], 'model_refusal')
+        # The organizer that takes its place is told that the session before it was cut off, and not by what.
+        # The job keeps the word of the stop, which `status` shows to the operator.
+        self.assertEqual((job['task']['previous_error'], job['last_error']),
+                         ('the earlier session was cut off before it finished', 'model_refusal'))
 
     def test_approaches_are_set_aside_for_settled_statements_and_not_for_a_derivation_from_an_open_one(self):
         # A proof is settled when it is accepted and what it names is settled (knowledge.replay). A derivation of
@@ -2092,17 +2099,22 @@ class RunnerTests(ScenarioCase):
         self.assertEqual([p.name for p in (canon.history / 'Small/sumTwo').glob('*-approaches/*.md')], ['induction.md'])
         self.assertEqual(elements['Small.sumTwo']['approaches'], [])
 
-    def test_the_models_a_safeguard_stopped_a_job_on_are_passed_over_while_another_remains(self):
-        # The rule holds for every role, and it reads the sessions of the job alone: a review job here, with a
-        # session that a safeguard stopped on the first model of the list.
+    def test_a_job_passes_over_the_models_a_safeguard_stopped_it_on_and_then_takes_the_one_stopped_longest_ago(self):
+        # A job passes over the models on which a safeguard stopped one of its sessions, and once it has been
+        # stopped on every model of the list it takes the one on which it was last stopped longest ago
+        # (Runner.selection). The rule holds for every role, and it reads the sessions of the job alone: a
+        # review job here, with a session that a safeguard stopped on the first model of the list.
         runner = self.runner()
         key = runner.enqueue('review', {'kind': 'comprehensive', 'concerns': []})
         job = runner.state['jobs'][key]
         stopped = {'key': 'model:claude/opus', 'until': 0, 'reason': 'model_refusal', 'source': 'backoff'}
 
         def ended(sid, job_key, model, refusal):
+            # Each session is launched a second after the one before it, so the order of the calls is the order
+            # in which the sessions ran.
             runner.state['sessions'][sid] = session_record(sid, 'review', job_key, status='failed', model=model,
-                                                           provider=model.split('/', 1)[0], refusal=refusal)
+                                                           provider=model.split('/', 1)[0], refusal=refusal,
+                                                           started_at=1000 + len(runner.state['sessions']))
 
         ended('sstopped', key, 'claude/opus', stopped)
         self.assertEqual(runner.selection('review', job)['model'], 'codex/gpt-6.1-sol')
@@ -2119,9 +2131,14 @@ class RunnerTests(ScenarioCase):
         ended('scapacity', key, 'codex/gpt-6.1-sol', {**stopped, 'reason': 'model_capacity'})
         ended('sother', runner.enqueue('organizer', {'batch': []}), 'codex/gpt-6.1-sol', stopped)
         self.assertEqual(runner.selection('review', job)['model'], 'codex/gpt-6.1-sol')
-        # Once a safeguard has stopped a session of the job on every model of the list, none is passed over.
+        # Once a safeguard has stopped a session of the job on every model of the list, the job takes the model
+        # on which it was last stopped longest ago: the first of the list here, stopped before the second.
         ended('sstoppedagain', key, 'codex/gpt-6.1-sol', stopped)
         self.assertEqual(runner.selection('review', job)['model'], 'claude/opus')
+        # A further stop on that model sends the next session to the other one, and not back to the model that
+        # has just stopped the job.
+        ended('sstoppedthird', key, 'claude/opus', stopped)
+        self.assertEqual(runner.selection('review', job)['model'], 'codex/gpt-6.1-sol')
 
     def check_cut_off_continuation(self, basis):
         # Neither a refusal nor the operator ended the attempt, which had left work; its end has the basis given.
@@ -2563,6 +2580,31 @@ class RunnerTests(ScenarioCase):
                          ('integrated', 'done', 'done'))
         self.assertFalse(left.parent.exists())
 
+    def test_the_stage_of_a_publication_that_is_given_up_for_a_changed_candidate_is_removed(self):
+        # A publication can come to its staging step a second time: after a build that ended early, after a change
+        # of the extraction, or in a runner that started after the stage was made and before its build was saved
+        # (Runner.advance_build). The copy of the canon's modules that the earlier pass made then stands under
+        # runner/stage-<event>. Where the candidate is found changed at that step, the publication is given up and
+        # its work goes to a new peer, so nothing names that stage again, and the runner removes it. The runner
+        # that ended is stood in for by an error where the candidate is first read after the stage was made, as
+        # the tests above stand in for one at a write. The candidate is then changed by a file written into it.
+        runner = self.runner()
+        candidate = self.candidate(understanding={'q0.md': 'The sum grows by one odd number at a time.\n'})
+        with patch.object(self, 'drain'):  # the candidate is queued and carried no further
+            self.publish(candidate, role='explore', question='q0', engine=runner, expect=False)
+        job = runner.state['jobs'][runner.state['publish_queue'][-1]['job']]
+        with patch.object(runner, 'effective_change', side_effect=RuntimeError('simulated end of the runner')), \
+                self.assertRaisesRegex(RuntimeError, 'simulated'):
+            runner.publish()
+        [stage] = (self.instance / 'runner').glob('stage-*')
+        self.assertTrue((stage / 'lean').is_dir())
+        (candidate / 'late.md').write_text('Written after the candidate was frozen.', encoding='utf-8')
+        runner.publish()
+        # The publication was given up for the changed candidate, and its stage went with it.
+        self.assertIsNone(runner.state['publication'])
+        self.assertEqual((job['status'], runner.state['pipelines'][job['pipeline']]['stage']), ('cancelled', 'peer'))
+        self.assertFalse(stage.exists())
+
     # -- launch spacing, exploration requests and priority ----------------------------------------------
 
     def test_attempts_and_explorations_share_one_spacing_and_a_queued_element_launches_none(self):
@@ -2770,8 +2812,8 @@ class RunnerTests(ScenarioCase):
         # The attempt's conversation fills, and its host authorizes the end on the basis of a hand-over, which
         # test_ending follows through a host. The runner collects the session.
         first = job['session']
-        write_json(runner.session_dir(first) / 'end-check.json',
-                   {'resumptions': 0, 'authorization': {'basis': 'handed_over'}})
+        authorize(runner.session_dir(first), {'maximum': 3, 'resumptions': 0, 'request': None}, 'worker',
+                  'handed_over', 'The conversation is nearly full; the task goes on in a new session.')
         runner.finish(first, runner.state['sessions'][first])
         self.assertEqual((job['status'], job['task']['continues']), ('pending', [str(runner.session_dir(first))]))
         self.assertEqual(runner.active(), [])
@@ -3147,8 +3189,8 @@ class RunnerTests(ScenarioCase):
         # would be given, it holds the root under the section its predecessor held, and no second formalizer is sent.
         first = job['session']
         held = read_json(runner.session_dir(first) / 'declaration.json')['sections']
-        write_json(runner.session_dir(first) / 'end-check.json',
-                   {'resumptions': 0, 'authorization': {'basis': 'handed_over'}})
+        authorize(runner.session_dir(first), {'maximum': 3, 'resumptions': 0, 'request': None}, 'worker',
+                  'handed_over', 'The conversation is nearly full; the task goes on in a new session.')
         runner.finish(first, runner.state['sessions'][first])
         self.assertEqual((job['status'], job['task']['continues']), ('pending', [str(runner.session_dir(first))]))
         with patch('runner.subprocess.Popen') as host:
@@ -3174,9 +3216,23 @@ class RunnerTests(ScenarioCase):
                                                          'element': 'Small.root', 'record': 'c' + str(i)}
         runner.state['pipelines']['other'] = {'id': 'other', 'role': 'formalizer', 'stage': 'done',
                                               'element': 'Small.sumZero', 'record': 'cother'}
+        # What a formalizer submitted while its task went on is published from a pipeline of its own, which the
+        # runner makes with the pipeline of that task named under `submission` (Runner.take_submission). The
+        # change published from it is among the earlier changes of the element as well: here the one that the
+        # task old0 submitted. Three others are not: one that the formalizer of another element submitted, one
+        # that the operator submitted, and a submission of the task old1 that is not published yet.
+        for number, (task, record) in enumerate((('old0', 'csubmitted'), ('other', 'celsewhere'),
+                                                 (None, 'coperator'), ('old1', None))):
+            runner.take_submission(f'request{number}.json', f'ssubmitted{number}',
+                                   {'by': 'sformalizer', 'role': 'formalizer', 'task': task, 'reason': None} if task
+                                   else {'by': 'operator', 'role': None, 'task': None, 'reason': 'Repairs of texts.'})
+            if record:
+                # As the publication of its change leaves the pipeline (Runner.publish).
+                list(runner.state['pipelines'].values())[-1].update(stage='done', record=record)
         runner.populate()
         job = next(j for j in runner.state['jobs'].values() if j['role'] == 'formalizer' and j['status'] == 'pending')
-        self.assertEqual(job['task'], {'element': 'Small.root', 'previous_changes': ['c' + str(i) for i in range(30)]})
+        self.assertEqual(job['task'], {'element': 'Small.root',
+                                       'previous_changes': ['c' + str(i) for i in range(30)] + ['csubmitted']})
 
     # -- comprehensive review ---------------------------------------------------------------------------
 
@@ -3452,11 +3508,30 @@ class RunnerTests(ScenarioCase):
         self.assertIn('the first commit of this instance cannot be read', json.loads(shown.call_args.args[0])['error'])
         self.assertFalse((self.instance / 'runner/process.json').exists())
 
+    def test_a_runner_does_not_start_in_a_folder_that_has_no_repository_of_its_own(self):
+        # init writes instance.json before it makes the repository of the instance (runner.initialize), so an init
+        # that is ended between the two leaves a folder with instance.json and without a .git folder. Git, run in
+        # such a folder, would use the repository of a folder above it, where there is one. The runner refuses the
+        # folder before it reads anything else. `run` is the command that start launches. A pass of the runner
+        # would mean that it had started.
+        remove_tree(self.instance / '.git')
+        with patch.object(Runner, 'tick', side_effect=AssertionError('the runner began its passes')), \
+                patch('builtins.print') as shown:
+            self.assertEqual(main(['run', str(self.instance)]), 1)
+        self.assertIn('has no Git repository of its own (no .git folder)',
+                      json.loads(shown.call_args.args[0])['error'])
+        self.assertFalse((self.instance / 'runner/process.json').exists())
+
     def test_operator_review_and_organize_requests_become_assignments(self):
         self.event('v1', 'review', comprehensive(concerns=[concern('gap', 'Small.root')]))
         with patch('builtins.print') as shown:
-            for arguments, reason in ((['--element', 'Small.missing'], 'unknown review target'),
-                                      (['--concern', 'v1/absent'], 'unknown review target'),
+            form = ('; --element takes the name of a declaration as the canon shows it, and --concern the ID of a '
+                    'concern as the frontier lists it')
+            for arguments, reason in ((['--element', 'Small.missing'], 'unknown review target: Small.missing' + form),
+                                      (['--concern', 'v1/absent'], 'unknown review target: v1/absent' + form),
+                                      # The refusal names the unknown targets alone.
+                                      (['--element', 'Small.root', '--element', 'Small.missing', '--concern', 'v1/gap'],
+                                       'unknown review target: Small.missing' + form),
                                       (['--reason', 'Look again.'], 'name the evidence to review with --element or --concern')):
                 with self.subTest(arguments=arguments):
                     self.assertEqual(main(['review', str(self.instance), *arguments]), 1)
@@ -3505,11 +3580,12 @@ class RunnerTests(ScenarioCase):
         self.assertIn('questions request request-a.json refused', runner.state['last_error']['error'])
 
     def test_a_request_made_after_the_instance_finished_is_taken_up_and_the_runner_goes_on(self):
-        # Once the root is formally settled and the remaining work has ended, the instance is finished and the
-        # runner exits. A review requested after that takes effect at the next start, whose runner goes on until
-        # that work has ended (reference/operations.md, Commands). So the pass that collects the request takes
-        # `finished` back: the runner does not exit while the requested session works, and it keeps a broker
-        # alive for that session again, which a session cannot start for itself (Runner.ensure_broker).
+        # Once the root is formally settled and the runner has finished the work it still had, the instance is
+        # finished and the runner exits. A review requested after that takes effect at the next start, whose
+        # runner goes on until the work of that request has ended (reference/operations.md, Commands). So the pass
+        # that collects the request takes `finished` back: the runner does not exit while the requested session
+        # works, and it keeps a broker alive for that session again, which a session cannot start for itself
+        # (Runner.ensure_broker).
         self.formal()
         runner = self.runner()
         runner.check_root()  # an earlier pass compared the settled root with the first commit; no process starts below
@@ -3862,7 +3938,10 @@ class InitializeTests(unittest.TestCase):
         complete = ROOT.replace('  sorry', '  rfl')
         written = RECORDS['Small/root.md'] + '\n## Proof\n\nBy induction on $n$, comparing consecutive squares.\n'
         proved = ('the root declaration Small.root already has a proof',)
-        cases = (('broken', ('the canon does not compile', 'Small.Root', 'unknown constant Small.gone'), {'root': broken}),
+        # The refusal of a module gives the exit code of its compile, which alone tells a compile that Lean rejected
+        # from one that the system ended (reference/lean.md); the stand-in compiler rejects with code 1.
+        cases = (('broken', ('the canon does not compile', 'Small.Root: finished (exit code 1)',
+                             'unknown constant Small.gone'), {'root': broken}),
                  ('cycle', ('the canon does not compile', 'build: failed', 'import cycle'), {'root': cyclic}),
                  ('definition', ('the root declaration Small.oddSum is not a theorem of the canon',),
                   {'declaration': 'Small.oddSum'}),
@@ -3888,24 +3967,35 @@ class InitializeTests(unittest.TestCase):
 
     def test_the_other_refusals_made_before_anything_is_created_leave_nothing_behind(self):
         # Before it creates the instance folder, init also refuses an empty root file, a canon folder without
-        # lean/ or with more than one top-level module name, a settings file that is not valid, and a path that
-        # exists (reference/operations.md, Create and start). Each case differs in one thing from the input of
-        # the last case, which init accepts until it meets the existing path.
+        # lean/, with a lean/ that holds no Lean file or with more than one top-level module name, a settings file
+        # that is not valid, and a path that exists (reference/operations.md, Create and start). A root file that
+        # is not UTF-8 it refuses with the sentence of the empty one. Each case differs in one thing from the input
+        # of the last case, which init accepts until it meets the existing path.
         goal, blank, settings, invalid = (self.root / name for name in ('goal.md', 'blank.md', 'settings.json', 'invalid.json'))
         goal.write_text('For every natural number n, the sum of the first n odd numbers is n * n.', encoding='utf-8')
         blank.write_text(' \n', encoding='utf-8')
+        # The sentence of goal.md in UTF-16, whose first bytes, the byte order mark, are no UTF-8.
+        encoded = self.root / 'utf16.md'
+        encoded.write_text(goal.read_text(encoding='utf-8'), encoding='utf-16')
         write_json(settings, fixture_settings())
         write_json(invalid, {**fixture_settings(), 'max_sessions': 0})
-        whole, bare, two = (self.root / name for name in ('whole', 'bare', 'two'))
+        # A settings file that is no JSON. Its refusal names the file: the error of the parsing names none.
+        garbled = self.root / 'garbled.json'
+        garbled.write_text('{not json', encoding='utf-8')
+        whole, bare, hollow, two = (self.root / name for name in ('whole', 'bare', 'hollow', 'two'))
         write_canon(whole)
         (bare / 'records').mkdir(parents=True)
+        (hollow / 'lean').mkdir(parents=True)
         write_canon(two)
         (two / 'lean/Other.lean').write_text('module\n', encoding='utf-8')
         target = self.root / 'instance'
         cases = (('the root statement must be nonempty UTF-8', blank, whole, settings),
+                 ('the root statement must be nonempty UTF-8', encoded, whole, settings),
                  ('the canon folder needs lean/', goal, bare, settings),
+                 ('the lean/ of the canon folder holds no .lean file', goal, hollow, settings),
                  ('share one top-level name, the library; found: Other, Small', goal, two, settings),
-                 ('max_sessions must be a positive integer', goal, whole, invalid))
+                 ('max_sessions must be a positive integer', goal, whole, invalid),
+                 (r'the settings file .*garbled\.json is not UTF-8 JSON', goal, whole, garbled))
         for message, root, canon, config in cases:
             with self.subTest(message), self.assertRaisesRegex(ValueError, message):
                 initialize(target, root, canon, 'Small.root', config)
@@ -3914,6 +4004,21 @@ class InitializeTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             initialize(target, goal, whole, 'Small.root', settings)
         self.assertEqual(list(target.iterdir()), [])
+
+    def test_a_record_that_is_not_utf8_is_refused_by_its_path(self):
+        # init reads a record for every declaration of the canon folder, so its refusal of one that is not UTF-8
+        # names the record, as its refusal of a malformed record does: the error of the decoding names no file.
+        # The record of the root is written here in UTF-16, whose first bytes, the byte order mark, are no UTF-8.
+        # The refusal comes after the folder was created and before anything is compiled, so no broker is
+        # started and the folder is no instance.
+        canon, goal, settings = (self.root / name for name in ('canon', 'goal.md', 'settings.json'))
+        write_canon(canon)
+        (canon / 'records/Small/root.md').write_text(RECORDS['Small/root.md'], encoding='utf-16')
+        goal.write_text('For every natural number n, the sum of the first n odd numbers is n * n.', encoding='utf-8')
+        write_json(settings, fixture_settings())
+        with self.assertRaisesRegex(ValueError, r'^Small/root\.md: the record is not UTF-8$'):
+            initialize(self.root / 'instance', goal, canon, 'Small.root', settings)
+        self.assertFalse((self.root / 'instance/instance.json').exists())
 
     def test_a_file_that_an_ignore_rule_names_is_in_the_first_commit(self):
         # The first commit holds the instance as it began: the lock on the definition modules and the check of a

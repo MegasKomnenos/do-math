@@ -44,7 +44,7 @@ Keep a search log as you go, in a file under `work/literature/`. Its purpose is 
 
 The form is a recommendation and nothing checks it.
 
-The log stays in your session's working files, which later sessions cannot open. What later sessions need therefore goes into the canon: the bibliography entry and the `## Literature` part described in the next section, and, wherever a record says that something is new or not in the literature, the scope of the search behind that statement.
+The log stays in your session's working files. The peer and the reviewer of your work read it there; the sessions after them work from the canon and do not open it. What those later sessions need therefore goes into the canon: the bibliography entry and the `## Literature` part described in the next section, and, wherever a record says that something is new or not in the literature, the scope of the search behind that statement.
 
 ## A result from the literature in the canon
 

@@ -197,8 +197,8 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
                       'and beyond them only in the record of its conversation, conversation.md in its folder. ')
         if not cut:
             stands = ('The state in which the last of them left the work is in its report, '
-                      f'{report}, as far as that session came to write it; start there, and search the canon for '
-                      'what it says comes next before you take that up. Of what the sessions of the task left, you '
+                      f'{report}, as far as that session came to write it; start there, and search the canon for the '
+                      'mathematics it says comes next before you take that up. Of what the sessions of the task left, you '
                       'read only the hand-over of the last of them; where `continues` lists more than one folder, '
                       'your sub-agents check against that hand-over what the first and the last two of the earlier '
                       'sessions left, before you take up work of your own.')
@@ -207,7 +207,7 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
                       'session last wrote it, which can be the report it took over from the session before it, '
                       'unchanged. What the session did after that is in the files it wrote, as far as they hold '
                       'it, and beyond them only in the record of its conversation, conversation.md in its folder. '
-                      'Start from that report, and search the canon for what it says comes next '
+                      'Start from that report, and search the canon for the mathematics it says comes next '
                       'before you take that up. Of what the sessions of the task left, you read only the '
                       'hand-over of the last of them, which here is that report with its output/; your sub-agents '
                       'check against it what the first and the last two of the earlier sessions left and what the '
@@ -215,7 +215,7 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
         elif held is not None:
             stands = (unreported
                       + f'The last report of the task is {held}, which an earlier session left. Start from that '
-                      'report, and search the canon for what it says comes next before you take that up. Of what '
+                      'report, and search the canon for the mathematics it says comes next before you take that up. Of what '
                       'the sessions of the task left, you read only that report with the output/ of its folder, '
                       'which is the hand-over here; your sub-agents check against it what the first and the last '
                       'two of the earlier sessions left, other than that report, and what the last one left in its '
@@ -227,15 +227,22 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
                       'what the first and the last two of the earlier sessions left and what the last one left in its '
                       'work/ and in that record, '
                       'before you take up work of your own, and what they bring you shows where the task stands. '
-                      'Search the canon for what it shows comes next before you take that up.' + also)
-        parts += ['You continue a task on which earlier sessions of your role worked. Each of them ended while its '
-                  'work was not done: its conversation was nearly full, or it was cut off before it could hand the '
-                  'task over. `continues` in the assignment above lists their session folders, oldest first. '
+                      'Search the canon for the mathematics it shows comes next before you take that up.' + also)
+        # retained-work.md is one of the guides of a producing role and of a peer (ROLE_REFERENCES). A review and an
+        # organizer have it only as the copy under context/reference/, so the paragraph sends them to that file.
+        unread = ('' if 'retained-work.md' in ROLE_REFERENCES[role] else
+                  ' That guide is not among the guides of this pack: read that section in the file before you '
+                  'take up the work.')
+        parts += ['You continue a task on which sessions of your role worked before you. Each of them ended while '
+                  'its work was not done: its conversation was nearly full, or it was cut off before it could hand '
+                  'the task over. `continues` in the assignment above lists their session folders, oldest first; '
+                  'the earlier sessions are those before the last of them. '
                   + stands
                   + ' "Handing a task over to a new session" in context/reference/retained-work.md describes what '
                   'you are given and read, which folders that check covers and how it is made, why the canon '
                   'comes first here as well, and '
-                  'what your own report is to hold.', '']
+                  'what your own report is to hold.'
+                  + unread, '']
     for name in documents:
         source = context / name
         body = source.read_text(encoding='utf-8-sig')
@@ -250,9 +257,9 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
     folders = instance / 'knowledge/folders.md'
     parts += view('Index of the canon at launch: the folder level', folders,
                   'This is the folder level of the index of the canon as it stood at your launch. Nothing below this '
-                  'level is in your context. "Building on what already exists" in context/reference/common.md says '
-                  'that a search of the canon comes before every piece of work, and "Reading the canon" there says '
-                  'what this level holds and how the search and the descent reach what lies beneath it.\n\n'
+                  'level is in your context. The common introduction above says under "Building on what already '
+                  'exists" that a search of the canon comes before every piece of work, and under "Reading the '
+                  'canon" what this level holds and how the search and the descent reach what lies beneath it.\n\n'
                   + folders.read_text(encoding='utf-8-sig'))
     parts += view('Board at launch', instance / 'knowledge/board.md')
     parts += ['# User conditions supplied at launch', '',

@@ -429,8 +429,9 @@ class EndingTests(InstanceCase):
                       read_json(directory / 'turns/0001/request.json')['previous_error'])
         told = read_json(directory / 'turns/0002/request.json')['previous_error']
         self.assertIn('no_research is incompatible with registered sections', told)
-        self.assertIn('End decision check: ', told)
-        self.assertIn('another request', told)
+        # The two problems stand as two sentences.
+        self.assertIn('as a session that undertook research does. End decision check: End decision belongs to '
+                      'another request.', told)
 
     def test_a_defect_of_the_program_met_while_an_opt_out_is_read_ends_the_host_and_is_not_told_to_the_session(self):
         # What a session wrote wrongly in outcome.json fails with a ValueError, and a file that cannot be read
@@ -503,7 +504,7 @@ class EndingTests(InstanceCase):
         self.assertIn('End decision check: ', told)
         self.assertIn('not valid JSON', told)
 
-    def test_output_limit_at_the_last_allowed_turn_hands_off_with_the_reason(self):
+    def test_output_limit_at_the_last_allowed_turn_ends_the_session_with_the_reason_and_sends_its_work_to_a_peer(self):
         engine, sid, directory = self.prepare_claude(maximum=1, config={'output_limit_at': [0, 1]})
         state = self.run_host(directory)
         self.assertEqual(state['resumptions'], 1)
@@ -784,6 +785,58 @@ class EndingTests(InstanceCase):
         self.assert_continued(self.cut_off_producer({'change_identity_at': 1, 'idle_at': [1]}, self.FINISHED,
                                                      basis='resume_unavailable'))
 
+    def cut_off_successor(self, outcome):
+        """A producer that continues a task and was cut off in its resumed turn before it wrote anything under
+        output/: (session, job, pipeline, runner, the folder of the session before it, its own folder) once the
+        runner has collected it. The session before it left the outcome FINISHED and handed the task over. The
+        session itself ended its first turn with its report and with `outcome` as output/outcome.json, a file
+        made in that turn."""
+        engine, sid, directory = self.told(config={'context_at': [0], 'context_basis': 'handed_over'})
+        self.assertEqual(self.run_host(directory)['authorization']['basis'], 'handed_over')
+        write_json(directory / 'output/outcome.json', self.FINISHED)
+        s, job = self.collected(engine, sid, directory)
+        self.relaunch(engine, engine.dispatch_pending)
+        second = job['session']
+        successor = engine.session_dir(second)
+        self.assertEqual(read_json(successor / 'input.json')['task']['continues'], [str(directory)])
+        launch = read_json(successor / 'launch.json')
+        launch['command']['cwd'] = str(successor)
+        write_json(successor / 'launch.json', launch)
+        write_json(successor / 'work/ending-test.json', {'fail_at': 1, 'idle_at': [1]})
+
+        def left_the_outcome(session, folder, command, state):
+            result = run_turn(session, folder, command, state)
+            if Path(folder) == successor:
+                write_json(successor / 'output/outcome.json', outcome)
+            return result
+
+        with patch('ending.run_turn', side_effect=left_the_outcome):
+            state = self.run_host(successor)
+        self.assertEqual((state['authorization']['basis'], state['request']['round']), ('interrupted', 1))
+        s, job = self.collected(engine, second, successor)
+        return s, job, engine.state['pipelines'][job['pipeline']], engine, directory, successor
+
+    def test_a_producer_whose_outcome_is_the_one_carried_over_from_the_session_before_it_is_continued(self):
+        # A session that continues a task carries over the output/ of the session before it
+        # (reference/retained-work.md), the outcome of that session with it, and the copy is a file made in the
+        # new session's first turn. The session ended that turn without an outcome of its own, and the resumed
+        # turn was cut off before it wrote anything. The outcome that stands there says what the earlier session
+        # established and nothing of this one, so the session had not finished: the task goes on in a new
+        # session of the role, and nothing goes to a peer.
+        s, job, pipeline, engine, directory, successor = self.cut_off_successor(self.FINISHED)
+        self.assertEqual((s['status'], job['status'], pipeline['stage']), ('failed', 'pending', 'producing'))
+        self.assertEqual(job['task']['continues'], [str(directory), str(successor)])
+        self.assertNotIn(pipeline['id'] + ':peer', engine.state['jobs'])
+
+    def test_a_producer_that_continues_a_task_and_had_finished_with_its_own_outcome_sends_its_work_to_a_peer(self):
+        # As in the test above, but the outcome that the session left at the end of its first turn is its own
+        # and says something else than the one of the session before it. The session had finished, and its
+        # work goes to a peer.
+        s, job, pipeline, engine, directory, successor = self.cut_off_successor(
+            {**self.FINISHED, 'summary': 'What the second session established.'})
+        self.assertEqual((s['status'], job['status'], pipeline['stage']), ('ended', 'done', 'peer'))
+        self.assertEqual(engine.state['jobs'][pipeline['id'] + ':peer']['task']['source'], str(successor))
+
     def test_only_a_complete_decision_on_the_two_ending_bases_authorizes_a_worker_end(self):
         # reference/retained-work.md asks for exactly four fields, one of the two bases and an explanation
         # of the grounds; any other decision is rejected and the session continues to the limit.
@@ -927,8 +980,9 @@ class EndingTests(InstanceCase):
         # The first turn ended cleanly and left a prepared candidate; the turn in which the peer was to judge its
         # ending again failed, or the provider refused it. The host records an interruption, and the runner puts
         # the output to the transport check all the same. A candidate changed after it was prepared is refused,
-        # and a replacement peer takes the stage with the error of the failed turn; a prepared one is frozen for
-        # review. The refused turn comes last: the block it leaves on the provider holds back a later dispatch.
+        # and a replacement peer takes the stage: the job keeps the error of the failed turn, and the assignment
+        # of that peer says only that the earlier session was cut off. A prepared candidate is frozen for review.
+        # The refused turn comes last: the block it leaves on the provider holds back a later dispatch.
         for config, changed in (({'fail_at': 1}, True), ({'refuse_at': 1}, False)):
             with self.subTest(config=config):
                 engine, sid, directory = self.prepare(role='peer', config=config)
@@ -945,6 +999,8 @@ class EndingTests(InstanceCase):
                 if changed:
                     self.assertEqual((job['status'], s['status'], stage), ('pending', 'failed', 'peer'))
                     self.assertIn('exit_code=2', job['last_error'])
+                    self.assertEqual(job['task']['previous_error'],
+                                     'the earlier session was cut off before it finished')
                     self.assertIn(str(directory), job['task']['previous_partial_sessions'])
                     self.assertFalse((directory / 'candidate').exists())
                     self.assertEqual(reviews, [])
@@ -1049,13 +1105,23 @@ class EndingTests(InstanceCase):
 
     def test_host_loss_is_recorded_as_interruption_and_the_task_goes_on_in_a_new_session(self):
         # The loss of the host is no decision of the session, so its task goes on from its files in a new
-        # session of the role, and nothing goes to a peer.
+        # session of the role, and nothing goes to a peer. The host is lost here by an error once the CLI of the
+        # first turn has ended and before the host records how that turn ended, so the session folder holds what
+        # a host that is lost there leaves: its first record of the session, in which no end is authorized, the
+        # report that the session wrote in that turn, and no exit.json.
         engine, sid, directory = self.prepare()
-        write_json(directory / 'end-check.json', {'maximum': 3, 'resumptions': 0,
-                   'status': 'running', 'request': None, 'authorization': None})
-        (directory / 'output/report.md').write_text('Retained interrupted mathematics.')
+
+        def turn(session, folder, command, state):
+            run_turn(session, folder, command, state)
+            raise RuntimeError('the host is lost')
+
+        with patch('ending.run_turn', side_effect=turn), self.assertRaisesRegex(RuntimeError, 'the host is lost'):
+            session_host(directory)
+        self.assertIsNone(read_json(directory / 'end-check.json')['authorization'])
+        self.assertEqual((directory / 'output/report.md').read_text(), 'Research through turn 0.')
+        self.assertFalse((directory / 'exit.json').exists())
         s = engine.state['sessions'][sid]
-        s.update(host=None, cli=None, exit_code=None)
+        s.update(host=None, cli=None)
         engine.finish(sid, s)
         self.assertEqual(s['end_check']['authorization']['basis'], 'interrupted')
         job = engine.state['jobs'][s['job']]
@@ -1121,6 +1187,10 @@ class EndingTests(InstanceCase):
         # task over and was not cut off.
         self.assertIn(str(directory / 'output/report.md'), (successor / 'pack.md').read_text(encoding='utf-8'))
         self.assertNotIn('The last of them was cut off', (successor / 'pack.md').read_text(encoding='utf-8'))
+        # An attempt has the guide that describes the hand-over among the guides of its pack, and is not sent to
+        # the file for it.
+        self.assertNotIn('That guide is not among the guides of this pack',
+                         (successor / 'pack.md').read_text(encoding='utf-8'))
         # The task is handed over a second time. It then lists both folders, oldest first, and the session
         # that follows is pointed at the report of the second session and not at that of the first.
         second = job['session']
@@ -1263,8 +1333,12 @@ class EndingTests(InstanceCase):
         self.assertEqual((s['status'], job['status'], job['retries']), ('ended', 'pending', 0))
         self.assertEqual(job['task']['continues'], [str(directory)])
         self.assertTrue(self.relaunch(engine, lambda: engine.dispatch(job['id'])))
-        self.assertIn(str(directory / 'work/report.md'),
-                      (engine.session_dir(job['session']) / 'pack.md').read_text(encoding='utf-8'))
+        pack = (engine.session_dir(job['session']) / 'pack.md').read_text(encoding='utf-8')
+        self.assertIn(str(directory / 'work/report.md'), pack)
+        # The guide that describes the hand-over is not one of the guides of a review's pack
+        # (context.ROLE_REFERENCES). The pack says so and sends the review to the copy in its session folder.
+        self.assertIn('That guide is not among the guides of this pack', pack)
+        self.assertTrue((engine.session_dir(job['session']) / 'context/reference/retained-work.md').is_file())
         # A review that answers the message on another basis has not ended by that. This one left its assessment
         # in the same turn, so it ends as a review does, on the check of its output.
         _, _, directory = self.told(role='review', config={'context_at': [0], 'context_basis': 'task_completed'})

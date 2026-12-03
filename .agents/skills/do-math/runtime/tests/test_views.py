@@ -66,7 +66,7 @@ class ViewTests(ScenarioCase):
         before = self.stamps()
         knowledge.render(self.instance, model, [row])
         self.assertEqual(self.rewritten(before), ['board.md'])
-        self.assertIn('not process liveness', self.view('board.md'))
+        self.assertIn('a row does not say whether its session is running at this moment', self.view('board.md'))
         self.assertIn('- p1 · producer: s1 · attempt · producing · elements: (choosing)', self.view('board.md'))
         # The frontier counts the pipelines that hold each element, so it follows a change of what is held. A row
         # of the board is one pipeline and counts once, here with a section of its producer and one of its peer.
@@ -144,7 +144,10 @@ class ViewTests(ScenarioCase):
         self.ways()
         view = self.view('frontier.md')
         self.assertTrue(view.startswith('# Frontier\n\nRevision: 2 · Root: `Small.root` · State: unresolved\n'))
-        self.assertIn('A statement that is settled is not opened.', view)
+        # The head says which lines are work that remains, in the words that the standings have on the lines.
+        self.assertIn('A statement that is settled is not opened. The work that remains is every line whose standing '
+                      'is "no proof", "proof not confirmed" or "correct, held back", and every line whose proof names '
+                      'a statement that has since been refuted. A refuted statement is not among them.\n\n', view)
         self.assertEqual(view.split('\n\n')[3] + '\n', FRONTIER)
         # Nothing the frontier passes over is listed: the settled unit, the accepted step, the unused statement.
         for name in ('unitG', 'stepE', 'strayS'):

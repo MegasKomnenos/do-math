@@ -172,6 +172,18 @@ class AwaitRecord(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(lean_broker.wait(self.paths, JOB, timeout=1), 7)
 
+    def test_wait_reports_a_build_that_goes_on_under_the_key_of_a_build(self):
+        # A build's ID stands under `build` in every other line the client prints for it: the receipt, the summary
+        # line and the answer of `cancel`. The line of a wait that reached its timeout names it in the same way.
+        import contextlib
+        import io
+        self.running(builds=(BUILD,))
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            self.assertEqual(lean_broker.wait(self.paths, BUILD, timeout=1), 124)
+        self.assertIn(f'"build": "{BUILD}"', errors.getvalue())
+        self.assertIn(f"the build continues; run wait {BUILD} again", errors.getvalue())
+
     def test_wait_build_refuses_an_unknown_build_times_out_and_returns_the_outcome(self):
         with self.assertRaisesRegex(canon.CanonError, "unknown build"):
             canon.wait_build(self.instance, BUILD, timeout=1)

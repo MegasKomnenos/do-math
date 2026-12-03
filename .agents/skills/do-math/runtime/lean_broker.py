@@ -1726,7 +1726,7 @@ class Broker:
                 raise OSError(f"source does not exist: {job['source']}")
             data = Path(job["source"]).read_bytes()
             if job.get('source_sha256') and hashlib.sha256(data).hexdigest() != job['source_sha256']:
-                raise OSError('source changed after submission; submit the completed source again')
+                raise OSError('source changed after submission; compile the current source again')
             if job.get("olean"):
                 Path(job["olean"]).parent.mkdir(parents=True, exist_ok=True)
                 # Lean writes its output into the file that stands at the path. A file left there can be a
@@ -1926,9 +1926,10 @@ def ensure_broker(paths):
         missing = f"No Lean broker became ready; read {paths.log}"
     except PermissionError:
         missing = (f"No Lean broker is alive, and none appeared within {READY_SECONDS:g} seconds. This process "
-                   "cannot start one outside its job, as inside a session; the runner starts the instance's "
-                   "broker while it runs. Submit again later; a job already submitted keeps its place, so "
-                   "wait on it again instead of submitting it anew.")
+                   "runs inside a job that nothing can leave, as every process of a session does, so it cannot "
+                   "start the shared broker; the runner starts the instance's broker while it runs. Submit "
+                   "again later; a job already submitted keeps its place, so wait on it again instead of "
+                   "submitting it anew.")
     deadline = time.monotonic() + READY_SECONDS
     while time.monotonic() < deadline:
         info = broker_alive(paths)
@@ -2089,8 +2090,9 @@ def wait(paths, job_id, timeout=None):
     """Relay the finished job's output and exit code; 124 if the timeout passed first."""
     job_id, record, ended = await_record(paths, job_id, timeout, broker_first=True)
     if not ended:
-        print(json.dumps({"job": job_id, "status": record["status"], "timeout": True,
-                          "hint": f"the job continues; run wait {job_id} again"}), file=sys.stderr, flush=True)
+        kind = "build" if BUILD_ID.match(job_id) else "job"
+        print(json.dumps({kind: job_id, "status": record["status"], "timeout": True,
+                          "hint": f"the {kind} continues; run wait {job_id} again"}), file=sys.stderr, flush=True)
         return 124
     if BUILD_ID.match(job_id):
         return report_build(paths, record)
@@ -2239,7 +2241,7 @@ def main(argv=None):
         if name in ("submit", "run", "build"):
             sub.add_argument("--expect-mb", type=int, required=True,
                              help="your probable peak private memory of one compile in MiB (reference/lean.md)")
-            sub.add_argument("--session", required=True, help="your session ID, as given in your launch prompt")
+            sub.add_argument("--session", required=True, help="your session ID, the `session` value in your input.json")
         if name in ("wait", "result", "cancel"):
             sub.add_argument("job", help="a job ID or a build ID")
         if name in ("run", "build", "wait"):

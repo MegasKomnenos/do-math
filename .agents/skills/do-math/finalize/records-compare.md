@@ -10,7 +10,13 @@ When only some groups of records were compared in this way, wrong remarks were f
 
 ## What you are given
 
-- `todo.json`: the declarations whose records you compare, each with its `file` under `lean/` and the path of its `record`. The field `why` says why the record was written: the declaration was `new`, it had `changed`, its earlier record named a declaration that is gone, its earlier record claimed under `proves` or `refutes` what Lean did not confirm for the library as it now stands, a comparison of the paper's draft with the library found that its statement in words said something the Lean statement does not, which the entry then gives under `disagreement`, or the session that checks the cited sources took the header key `source` out of its earlier record, so that the paper proves the result from the record's proof where it had cited the work.
+- `todo.json`: the declarations whose records you compare, each with its `file` under `lean/` and the path of its `record`. The field `why` says why the record was written:
+  - `new`: the declaration had no record.
+  - `changed`: the declaration had changed since its earlier record was written.
+  - `names a declaration that is gone`: its earlier record named a declaration that the library no longer has.
+  - `claims what Lean did not confirm`: its earlier record claimed under `proves` or `refutes` what Lean did not confirm for the library as it now stands.
+  - `its statement in words says something that its Lean statement does not`: a comparison of the paper's draft with the library found this, and the entry gives what it found under `disagreement`.
+  - `the source that its header named was taken out`: the session that checks the cited sources took the header key `source` out of its earlier record, so that the paper proves the result from the record's proof where it would have cited the work.
 
 ```json
 [{"declaration": "Lib.count_le", "file": "Lib/Count/Basic.lean", "why": "changed", "record": "records/Lib/count_le.md"}]

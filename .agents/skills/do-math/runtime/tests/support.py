@@ -257,7 +257,6 @@ class InstanceCase(unittest.TestCase):
         folder = self.root / 'skill'
         for name in ('reference', 'roles', 'resume'):
             shutil.copytree(installed / name, folder / name)
-        shutil.copyfile(installed / 'SKILL.md', folder / 'SKILL.md')
         return folder
 
     def starting_instance(self):

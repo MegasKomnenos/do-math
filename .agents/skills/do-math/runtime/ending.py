@@ -25,8 +25,8 @@ from runtime_support import (alive, file_stamp, popen_options, process_identity,
 OUTPUT_ROLES = ('review', 'organizer')
 OUTPUT_LIMIT_NOTICE = (
     'Your previous turn ended because one response exceeded the output-token limit '
-    '(CLI message: "{message}"). That response was discarded: its reasoning and anything it was '
-    'producing are not in this conversation and were not saved. Your files, your earlier messages '
+    '(CLI message: "{message}"). That response was discarded: nothing it was producing is in this '
+    'conversation, and nothing of it was saved. Your files, your earlier messages '
     'and the results of your earlier tool calls remain; continue your work from them.')
 # The bases on which a decision of the session itself ends it (end_decision). The first two are the session's
 # judgment of its work under its role guide. HANDED_OVER says that the work is to go on: the conversation is
@@ -64,17 +64,16 @@ CONTEXT_MESSAGE = (
     'happens before you have answered, the task goes on in a new session of your role from your files as they '
     'stand at that moment, so what the limit takes is what no file of yours holds by then.\n\n'
     'So begin by taking stock of what you have in hand, and judge of each part of it which leaves the session '
-    'that takes the work up after you better placed: that you finish it here, where the reasoning behind it is '
-    'present, or that you hand it on as it stands and say exactly how it stands. Measure each against the room '
+    'that takes the work up after you better placed: that you finish it here, or that you hand it on as it '
+    'stands and say exactly how it stands. Measure each against the room '
     'you have. What can be brought to its end within it is worth finishing here, such as a check that takes a '
     'few calls, a wait, or the last pieces of work that is nearly complete. A line of work whose end you cannot '
     'see from here, or one that you have not started, belongs to the session after you.\n\n'
-    'What exists only in this conversation, such as an argument you worked out, a statement you settled on or the '
-    'reason an approach failed, is what the limit would take, and it is safe once a file holds it; that is the '
-    'reason to write it down before the rest. A result that you have reached and not checked, such as a proof you '
-    'have not read a second time, a Lean proof that has not been compiled or a bound you quote from memory, can '
-    'be checked here by the session that knows how it was found. The session after you has what you wrote and not '
-    'the reasoning behind it, and has to establish the result again before it builds on it. What you hand on '
+    'Write down first the mathematics that no file of yours holds yet, such as an argument, a proof, a statement '
+    'you settled on or the reason an approach failed. A result that you have reached and not checked, such as a '
+    'proof you have not read a second time, a Lean proof that has not been compiled or a bound you quote from '
+    'memory, can be checked here by the session that knows how it was found. The session after you has to '
+    'establish an unchecked result again before it builds on it. What you hand on '
     'unchecked is still worth having when the report says that it is unchecked and what the check would be. A '
     'computation, a compile or a sub-agent that is still at work ends with this session: the broker '
     'cancels a compile that is under way, and on Windows every process this session started ends with it. Its '
@@ -93,22 +92,20 @@ CONTEXT_MESSAGE = (
     'again. The judgment that you cannot carry the work further is therefore the one such a turn asks for: a '
     'conclusion reached through sustained, serious mathematical effort, including possibilities beyond the '
     'approaches that failed. Being able to explain the difficulties or to list what was tried is not itself '
-    'a ground for ending. Before the decision says of anything that you have no handle on it, no approach to '
-    'it or no way into it, you must first consider whether you really have none or are simply saying so to '
-    'justify avoiding it; you really have none only when you yourself have worked on that thing and have '
-    'nothing left to try. Work in which a meaningful direction is left is work that is to go on, however '
+    'a ground for ending, and neither is the fact that the work is hard or that you expect to fail at it. Do not '
+    'give the work up easily. Work in which a meaningful direction is left is work that is to go on, however '
     'hard or long that direction is. '
     'A review and an organizer write no decision: the session ends when their output passes '
     'the transport check.\n\n'
     'If the work is to go on, it goes on in a new session of your role. The runner launches that session on '
     'the same assignment once you hand the task over. Your registered sections or your question stay held '
     'for it, nothing is published in between, and its assignment names your session folder. It has your '
-    'files and not your conversation, and the record of a conversation holds little or none of the '
-    'reasoning in it. '
+    'files and not your conversation. '
     'So bring your report to the state from which the work can go on without you. What it '
     'needs for that is what your work has produced and no file holds yet, such as the statements you settled '
     'on, the proofs that closed and how far each is checked, the results of computations, the lines of attack '
-    'that failed and where each stopped, the argument in hand as far as it goes and the point at which it is '
+    'you pursued and where each stopped (at an obstacle you have shown, or where your work on it ended), the '
+    'argument in hand as far as it goes and the point at which it is '
     'still open, and what you would do next and why. '
     'Of the files of this task the new session reads your report and your output/, and not the reports and the '
     'notebook files of the sessions before you, so what of their work the task still needs in order to go on and '
@@ -458,14 +455,17 @@ def supervise(session, launch):
                 return result
             error = 'The transport check of your output found: ' + '; '.join(problems)
         if problem is not None:
-            error = problem if error is None else error + ' End decision check: ' + problem
+            # What stands before it is the refusal of an outcome or what the transport check found, a phrase that
+            # ends without a full stop.
+            error = problem if error is None else error.rstrip('.') + '. End decision check: ' + problem
         if limit is not None:
             notice = OUTPUT_LIMIT_NOTICE.format(message=limit)
             error = notice if error is None else notice + (' ' if output_role else ' End decision check: ') + error
         if number >= state['maximum']:
             explanation = ('The configured maximum of resumptions has been reached, and the output still does not pass '
                            'the transport check.' if output_role else
-                           'The configured maximum of end-reconsideration resumptions has been reached.')
+                           'The configured maximum of resumptions has been reached without a valid end decision of '
+                           'the session.')
             if limit is not None:
                 explanation += ' The last turn ended at the output-token limit: ' + limit
             authorize(session, state, 'runner', 'resumption_limit', explanation)

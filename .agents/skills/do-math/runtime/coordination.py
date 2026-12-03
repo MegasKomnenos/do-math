@@ -382,7 +382,7 @@ def wait(session, name, timeout=None, kind=ELEMENT_LEASES):
             position = [w['session'] for w in table[name]['queue']].index(sid) + 1
         if deadline is not None and time.monotonic() >= deadline:
             return {'leased': False, 'waiting': True, 'position': position, 'timeout': True,
-                    'hint': f'Your place is kept; run {kind.wait_command} again, or take another {kind.noun}.',
+                    'hint': f'Your place is kept; run commands.{kind.wait_command} again, or choose another {kind.noun}.',
                     **kind.view(name, table, rows)}
         time.sleep(WAIT_POLL_SECONDS)
 
@@ -413,7 +413,15 @@ def section(session, element, request_file):
     itself is the registering session's judgement, recorded with its reasons."""
     inp, instance = context(session)
     sid = inp['session']
-    request = read_json(request_file)
+    source = Path(request_file).resolve()
+    if not source.is_file():
+        raise ValueError(f'{source} is not a file; write the section request in a file and name that file after '
+                         '--file. A relative path is read from the folder in which the command is run')
+    try:
+        request = read_json(source)
+    except ValueError as exc:
+        # The parser's own sentence names no file, and the command reads several.
+        raise ValueError(f'{source} is not UTF-8 JSON: {exc}') from None
     if not isinstance(request, dict):
         raise ValueError('a section request is an object')
     whole = request.get('whole', False)
@@ -658,7 +666,15 @@ def message(session, target, message_file):
                     and pipeline['stage'] in ('peer', 'review') for pipeline in state['pipelines'].values())
     if target not in state['sessions'] and not submitted:
         raise ValueError('unknown recipient session')
-    text = Path(message_file).read_text(encoding='utf-8-sig')
+    source = Path(message_file).resolve()
+    if not source.is_file():
+        raise ValueError(f'{source} is not a file; write the message in a file and name that file after --file. A '
+                         'relative path is read from the folder in which the command is run')
+    try:
+        text = source.read_text(encoding='utf-8-sig')
+    except UnicodeDecodeError:
+        # The decoder's own sentence names no file.
+        raise ValueError(f'{source} is not UTF-8; write the message as UTF-8 text') from None
     if not text.strip():
         raise ValueError('empty coordination message')
     directory = instance / 'sessions' / target / 'inbox'
@@ -736,8 +752,10 @@ def submission_in_process(instance, state, task):
             request = read_json(path)
             if request.get('kind') == 'submission' and request.get('task') == task:
                 return (f'your task already has a submission that the runner has not collected yet, {path}; a task '
-                        'has one submission in process at a time, so submit again once the board no longer lists '
-                        'the pipeline the runner makes for it')
+                        'has one submission in process at a time. Once the runner has collected it, the board lists '
+                        'it under the role submission, as the entry whose session folder holds a submission.json '
+                        f'that names {path.name} under "request"; submit again once the board no longer lists '
+                        'that entry')
     return None
 
 

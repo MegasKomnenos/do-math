@@ -19,6 +19,7 @@ from canon_tool import main as canon_main, question_view
 from check import Invalid, assessment_check, change_check, check_session, organization_check
 from coordination import (board, claims_lock, main as coordination_main, question_availability, question_lease,
                           question_lease_table, question_release, question_take, question_wait, updates)
+from ending import authorize
 from knowledge import canonical_question, question_proposal_lines, render, replay, resolved_question_lines
 from runner import Runner, main, operator_questions, status, uid
 from runtime_support import git, read_json, write_json
@@ -104,13 +105,13 @@ class QuestionCase(InstanceCase):
 
     def assert_root_question_is_closed_to_explanations_and_merges(self, model, other):
         folder = self.candidate(understanding={'q0.md': ACCOUNT}, resolutions=[resolution('r', 'q0')])
-        with self.assertRaisesRegex(Invalid, 'root question'):
+        with self.assertRaisesRegex(Invalid, 'question q0'):
             change_check(folder, model, 'speer')
         # The same text without the resolution is an ordinary replacement of q0's understanding.
         change_check(self.candidate(understanding={'q0.md': ACCOUNT}), model, 'speer')
         output = self.empty_output()
         for merge in ({'from': 'q0', 'into': other}, {'from': other, 'into': 'q0'}):
-            with self.subTest(merge=merge), self.assertRaisesRegex(Invalid, 'root question'):
+            with self.subTest(merge=merge), self.assertRaisesRegex(Invalid, 'question q0'):
                 organization_check({'batch': [], 'merge_questions': [{**merge, 'reason': 'No.'}]}, output, model, [])
 
     def assert_settlement(self, state, proofs):
@@ -309,14 +310,15 @@ class QuestionKnowledgeTests(QuestionCase):
         merge = {'from': 'op-a', 'into': 'op-b', 'reason': 'Both ask about the same scale.'}
         organization_check({'batch': [], 'merge_questions': [merge]}, output, model, [])
         cases = (
-            ('existing questions', {'batch': [], 'merge_questions': [{**merge, 'into': 'missing'}]}),
-            ('existing questions', {'batch': [], 'merge_questions': [{**merge, 'from': 'missing'}]}),
-            ('existing questions', {'batch': [], 'merge_questions': [{'into': 'op-b', 'reason': 'No source.'}]}),
+            ('existing questions: "into" is \'missing\'', {'batch': [], 'merge_questions': [{**merge, 'into': 'missing'}]}),
+            ('existing questions: "from" is \'missing\'', {'batch': [], 'merge_questions': [{**merge, 'from': 'missing'}]}),
+            ('existing questions: "from" is None',
+             {'batch': [], 'merge_questions': [{'into': 'op-b', 'reason': 'No source.'}]}),
             ('question merge reason', {'batch': [], 'merge_questions': [{**merge, 'reason': ' '}]}),
             ('question merge reason', {'batch': [], 'merge_questions': [{'from': 'op-a', 'into': 'op-b'}]}),
             ('merge_questions: array', {'batch': [], 'merge_questions': merge}),
-            ('exact assigned batch', {'batch': ['c-other'], 'merge_questions': [merge]}),
-            ('exact assigned batch', {'merge_questions': [merge]}),
+            ('is not the list in task.batch of your input.json', {'batch': ['c-other'], 'merge_questions': [merge]}),
+            ('is not the list in task.batch of your input.json', {'merge_questions': [merge]}),
         )
         for pattern, data in cases:
             with self.subTest(pattern=pattern, data=data), self.assertRaisesRegex(Invalid, pattern):
@@ -817,15 +819,16 @@ class QuestionCheckTests(QuestionCase):
             ('peer session prefix: speer-', {'questions': [question('other-new')]}),
             ('peer session prefix: speer-', {'questions': [question('speer-')]}),
             ('peer session prefix: speer-', {'questions': [question('speer')]}),
-            ('already names a question', {'questions': [question('speer-taken')]}),
+            ('already names a question or a question alias: speer-taken', {'questions': [question('speer-taken')]}),
             ('invalid identifier', {'questions': [question('speer-new id')]}),
             ('invalid identifier', {'questions': [{'statement': 'S', 'grounds': 'G'}]}),
-            ('duplicate id', {'questions': [question('speer-new'), question('speer-new')]}),
+            ('duplicate id: speer-new', {'questions': [question('speer-new'), question('speer-new')]}),
             ('"id", "statement" and "grounds"', {'questions': [{'id': 'speer-x', 'statement': 'S'}]}),
             ('"id", "statement" and "grounds"', {'questions': [{**question('speer-x'), 'priority': 'high'}]}),
             ('question.statement', {'questions': [{**question('speer-x'), 'statement': ' '}]}),
             ('question.grounds', {'questions': [{**question('speer-x'), 'grounds': ''}]}),
-            ('existing question', {'understanding': account, 'resolutions': [resolution('r', 'speer-x')]}),
+            ("resolution r: \"question\" must name an existing question, and 'speer-x' names none",
+             {'understanding': account, 'resolutions': [resolution('r', 'speer-x')]}),
             ('existing question', {'understanding': account, 'resolutions': [{'id': 'r'}]}),
             ('duplicate id', {'understanding': account,
                               'resolutions': [resolution('r', 'op-scale'), resolution('r', 'op-scale')]}),
@@ -889,19 +892,27 @@ class QuestionCheckTests(QuestionCase):
         admitted = {'proposal': 'speer-new', 'verdict': 'admitted', 'reason': 'Important and exact.'}
         settled = {'proposal': 'res', 'resolved': True, 'reason': 'The account settles it.'}
         cases = (
-            ('assess every question proposal', {'questions': []}),
-            ('assess every resolution proposal', {'resolutions': []}),
-            ('admitted, declined or revise', {'questions': [{**admitted, 'verdict': 'maybe'}]}),
-            ('a duplicate is declined', {'questions': [{**admitted, 'verdict': 'revise', 'duplicate_of': 'op-scale'}]}),
-            ('a duplicate is declined', {'questions': [{**admitted, 'duplicate_of': 'op-scale'}]}),
-            ('existing question', {'questions': [{**admitted, 'verdict': 'declined', 'duplicate_of': 'nope'}]}),
-            ('question assessment reason', {'questions': [{**admitted, 'reason': ''}]}),
-            ('unknown/duplicate question proposal', {'questions': [admitted, admitted]}),
-            ('unknown/duplicate question proposal', {'questions': [{**admitted, 'proposal': 'speer-other'}]}),
-            ('resolved must be Boolean', {'resolutions': [{**settled, 'resolved': 'yes'}]}),
-            ('resolution reason', {'resolutions': [{**settled, 'reason': ' '}]}),
-            ('unknown/duplicate resolution proposal', {'resolutions': [settled, settled]}),
-            ('unknown/duplicate resolution proposal', {'resolutions': [{**settled, 'proposal': 'other'}]}),
+            ('"questions" needs one entry for each question the candidate proposes; none judges speer-new',
+             {'questions': []}),
+            ('"resolutions" needs one entry for each resolution the candidate proposes; none judges res',
+             {'resolutions': []}),
+            ('question speer-new: verdict must be admitted, declined or revise',
+             {'questions': [{**admitted, 'verdict': 'maybe'}]}),
+            ('question speer-new: "duplicate_of" is allowed only with the verdict "declined"',
+             {'questions': [{**admitted, 'verdict': 'revise', 'duplicate_of': 'op-scale'}]}),
+            ('question speer-new: "duplicate_of" is allowed only with the verdict "declined"',
+             {'questions': [{**admitted, 'duplicate_of': 'op-scale'}]}),
+            ("question speer-new: duplicate_of must name an existing question, and 'nope' names none",
+             {'questions': [{**admitted, 'verdict': 'declined', 'duplicate_of': 'nope'}]}),
+            ('question speer-new: reason: nonempty text required', {'questions': [{**admitted, 'reason': ''}]}),
+            ('"questions" judges the proposal speer-new twice', {'questions': [admitted, admitted]}),
+            ("\"questions\" judges 'speer-other', which is no question this candidate proposes; its proposals are "
+             'speer-new', {'questions': [{**admitted, 'proposal': 'speer-other'}]}),
+            ('resolution res: resolved must be Boolean', {'resolutions': [{**settled, 'resolved': 'yes'}]}),
+            ('resolution res: reason: nonempty text required', {'resolutions': [{**settled, 'reason': ' '}]}),
+            ('"resolutions" judges the proposal res twice', {'resolutions': [settled, settled]}),
+            ("\"resolutions\" judges 'other', which is no resolution this candidate proposes; its proposals are res",
+             {'resolutions': [{**settled, 'proposal': 'other'}]}),
         )
         for pattern, changed in cases:
             with self.subTest(pattern=pattern, changed=changed), self.assertRaisesRegex(Invalid, pattern):
@@ -1549,7 +1560,8 @@ class QuestionDispatchTests(QuestionCase):
             for sid in sessions:
                 folder, session = runner.session_dir(sid), runner.state['sessions'][sid]
                 write_json(folder / 'output/outcome.json', {'disposition': 'no_research'})
-                write_json(folder / 'end-check.json', {'resumptions': 0, 'authorization': {'basis': 'no_research'}})
+                authorize(folder, {'maximum': 3, 'resumptions': 0, 'request': None}, 'runner', 'no_research',
+                          'Valid availability-only outcome.')
                 session['exit_code'] = 0
                 runner.finish(sid, session)
                 self.assertEqual((session['status'], session.get('disposition')), ('ended', 'no_research'))

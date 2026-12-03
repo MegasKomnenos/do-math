@@ -777,6 +777,18 @@ class LightTests(SearchCase):
         self.assertEqual(answered, [{'text': None, 'refused': None,
                                      'error': 'the light session had not taken the request after 1 seconds and was ended'}])
 
+    def test_a_cli_that_ends_before_it_reads_a_long_request_leaves_the_request_not_taken(self):
+        # The stand-in ends as it starts, with the exit code 3, and reads nothing of its input (the rule `gone` of
+        # tests/light_cli.py). The request is longer than a pipe holds, so writing it waits for a reader and fails
+        # once the CLI has ended. The request after it is not asked.
+        self.script([{'gone': 3}])
+        long = 'A request longer than a pipe holds. ' * 32000
+        self.assertGreater(len(long), 1 << 20)
+        _, (answered, usage, code) = self.run_turns([long, 'Request two.'])
+        self.assertEqual(answered, [{'text': None, 'refused': None,
+                                     'error': 'the light session ended before it took the request'}])
+        self.assertEqual((code, self.calls()), (3, []))
+
     def read_turns(self, texts, refused):
         """search.read_turns on a part of its own, with the use of each session in the ledger of self.root / 'home'."""
         base, home = self.root / 'part', self.root / 'home'
@@ -815,8 +827,10 @@ class LightTests(SearchCase):
         self.assertEqual((outcomes[1]['ok'], outcomes[1]['unavailable']), (False, 'usage_limit'))
         self.assertRegex(outcomes[1]['reason'], r'^the provider refused the light session \(usage_limit\); it may take '
                                                 r'sessions again from about \d{4}-\d\d-\d\d \d\d:\d\d$')
+        # The question that was not asked names the same time as the one that was refused.
         self.assertEqual(outcomes[2], {'ok': False, 'unavailable': 'usage_limit', 'reason': (
-            'not started: the provider had refused another light session of the same work (usage_limit)')})
+            'not started: the provider had refused another light session of the same work (usage_limit); '
+            + outcomes[1]['reason'].split('; ')[1])})
         self.assertEqual(refused['reason'], 'usage_limit')
         self.assertEqual([call['request'] for call in self.calls()], ['Question one.', 'Question two.'])
         # Another part of the same work starts no session either.
@@ -1050,7 +1064,7 @@ Read:
 - the unpublished work of 2 sessions: swithpeer and swithreview
 ''', self.whole(text))
         # The printed answer gives the related hit on one line and the direct one whole.
-        self.assertIn(f'{RELATED}\n\n- session swithpeer · attempt · peer · at Part 2 — The same inequality, earlier.\n\n'
+        self.assertIn(f'{RELATED}\n\n- session swithpeer · attempt · with a peer · at Part 2 — The same inequality, earlier.\n\n'
                       'Hits in work accepted by its review and waiting to be published (1): 1 direct, 0 related\n', text)
         self.assertIn('- session swithreview · attempt · accepted by its review · waiting to be published\n', text)
         # The light session is told the stage, and what it is told of the work says what that stage means.
@@ -1088,11 +1102,12 @@ Read:
         with waits, patch.object(search, 'replay', side_effect=behind):
             code, text = self.command(*arguments)
         self.assertEqual(code, 1, text)
-        self.assertRegex(json.loads(text)['error'], r'^the search ended with an error: CanonError: the canon is being '
-                                                     r'published to: publication 1 is recorded and its index is not in '
+        self.assertRegex(json.loads(text)['error'], r'^the search ended with an error: '
+                                                     r'publication 1 is recorded and its index is not in '
                                                      r'place, so the canon read as revision 0, and no runner of the '
-                                                     r'instance is at work to put it there\. .* Run the same command '
-                                                     r'again$')
+                                                     r'instance is at work to put it there\. .* so the same command '
+                                                     r'ends with this error until a runner of the instance is at '
+                                                     r'work again$')
         self.assertEqual(self.calls(), [])
         folder, = (path for path in self.folders())
         self.assertFalse((folder / 'parts.json').exists())
@@ -1144,7 +1159,7 @@ Read:
         # The answer is final: the same command after the publication has ended is given the same text.
         self.assertEqual(self.command(*arguments), (0, text))
 
-    def test_a_search_of_the_history_given_while_a_publication_sets_approaches_aside_waits_for_its_end(self):
+    def test_a_search_of_the_history_given_while_a_publication_sets_approaches_aside_reads_nothing_before_its_end(self):
         import runner as runner_module
         # Small.sumTwo is settled: its proof is accepted and names no statement. A later change brings an approach
         # that was tried on it, and the publication of that change moves the approach into the history after it
@@ -1187,9 +1202,10 @@ Read:
         # publication leaves.
         self.assertEqual((installed, still, code, calls), (True, True, 1, 0), text)
         self.assertEqual(json.loads(text)['error'], (
-            'the search ended with an error: CanonError: the canon is being published to: a publication is being put '
+            'the search ended with an error: a publication is being put '
             'in place and no runner of the instance is at work to end it. A search reads the canon as its latest '
-            'publication leaves it. Run the same command again'))
+            'publication leaves it, so the same command ends with this error until a runner of the instance is '
+            'at work again'))
         folder, = (path for path in self.folders() if not (path / 'parts.json').exists())
         # The search that does not read the history was answered at that moment, as it was before.
         self.assertEqual(plain_code, 0, plain_text)
@@ -1205,15 +1221,60 @@ Read:
         self.assertEqual(code, 0, text)
         self.assertTrue((folder / 'parts.json').is_file())
         self.assertTrue(text.startswith('Search of the canon · revision 3 · '), text)
-        self.assertIn(f'Hits in replaced texts of the history (1): 1 direct, 0 related\n\n{search.GROUPS[0][1]}\n\n'
+        self.assertIn(f'Hits in the history of the canon (1): 1 direct, 0 related\n\n{search.GROUPS[0][1]}\n\n'
                       '- Small.sumTwo · ', text)
-        self.assertIn('  the replaced texts: view Small.sumTwo --part history\n'
+        self.assertIn('  its history: view Small.sumTwo --part history\n'
                       '  why: A pairing of the odd numbers was tried on it.\n', text)
         read = next(call['system'] for call in self.calls() if '<history element="Small.sumTwo"' in call['system'])
         self.assertIn('<history element="Small.sumTwo" file="000003-approaches/pairing.md">\n', read)
         self.assertIn('Pair the first odd number with the last.', read)
 
-    def test_a_search_given_while_a_publication_brings_approaches_back_waits_for_its_end(self):
+    def test_a_search_of_the_history_given_while_a_living_runner_sets_approaches_aside_waits_for_the_end(self):
+        import runner as runner_module
+        # The publication of the test above, with a runner of the instance alive, here the process of the test. The
+        # search of the history then ends with no error: it asks again until the runner's state names no
+        # publication, and reads the history as the publication leaves it, with the approach in it.
+        proved = self.candidate(
+            replace={'Small.sumTwo': theorem('sumTwo', ': oddSum 2 = 4', proof='-- one and three\n  sorry')},
+            records={'Small/sumTwo.md': record_text('The first two odd numbers sum to four.', weight='unit',
+                                                    proof='The first two odd numbers are $1$ and $3$, and $1 + 3 = 4$.')})
+        self.publish(proved)
+        tried = self.candidate(approaches={'Small/sumTwo/pairing.md': (
+            '---\ntitle: Pairing the odd numbers\nsessions: searly\n---\n## Idea\n\n'
+            'Pair the first odd number with the last.\n\n## Where it stops\n\nThe pairing is not carried out.\n')})
+        self.script([{'system': '<history element="Small.sumTwo"', 'answer': answer(hits=[
+            {'name': 'Small.sumTwo', 'match': 'direct', 'why': 'A pairing of the odd numbers was tried on it.'}])}])
+        history = (self.searcher(), '--file', self.request('Was a pairing of the odd numbers tried?'), '--history')
+        write_json(self.instance / 'runner' / 'process.json', {'process': process_identity(os.getpid())})
+        real, given = runner_module.retire_approaches, []
+
+        def setting_aside(canon, name, revision):
+            """The runner has marked the publication as installed and is about to move the approach into the
+            history. A session gives its search of the history then, here in a thread, and the runner goes on once
+            the search has found the publication under way and has asked whether a runner lives."""
+            if name == 'Small.sumTwo' and not given:
+                given.append(self.background(*history))
+                self.until(lambda: asked.call_count)
+                state = read_json(self.instance / 'runner' / 'state.json')
+                given.append((state['publication'].get('installed'), len(self.calls())))
+            return real(canon, name, revision)
+
+        with patch.object(search, 'INDEX_POLL_SECONDS', 0.05), \
+                patch.object(search, 'runner_at_work', wraps=search.runner_at_work) as asked, \
+                patch('runner.retire_approaches', side_effect=setting_aside):
+            self.publish(tried)
+            waited, while_waiting = given
+            code, text = waited()
+        # While the publication was under way the search had read nothing. It was answered once the publication
+        # had ended, from the history with the approach in it.
+        self.assertEqual((while_waiting, code), ((True, 0), 0), text)
+        self.assertTrue(text.startswith('Search of the canon · revision 3 · '), text)
+        self.assertIn(f'Hits in the history of the canon (1): 1 direct, 0 related\n\n{search.GROUPS[0][1]}\n\n'
+                      '- Small.sumTwo · ', text)
+        read = next(call['system'] for call in self.calls() if '<history element="Small.sumTwo"' in call['system'])
+        self.assertIn('<history element="Small.sumTwo" file="000003-approaches/pairing.md">\n', read)
+
+    def test_a_search_given_while_a_publication_brings_approaches_back_reads_nothing_before_its_end(self):
         # The history holds an approach that was set aside for Small.sumTwo, and the statement is open: it has no
         # proof. A publication whose review withdrew the confirmation of the proof that had settled a statement
         # leaves the canon so until its end, when the runner brings the entry back (canon.restore_approaches).
@@ -1245,9 +1306,10 @@ Read:
         # Nothing was read and nothing kept: the approaches were not yet where this publication leaves them.
         self.assertEqual((installed, code, calls), (True, 1, 0), text)
         self.assertEqual(json.loads(text)['error'], (
-            'the search ended with an error: CanonError: the canon is being published to: a publication is being put '
+            'the search ended with an error: a publication is being put '
             'in place and no runner of the instance is at work to end it. A search reads the canon as its latest '
-            'publication leaves it. Run the same command again'))
+            'publication leaves it, so the same command ends with this error until a runner of the instance is '
+            'at work again'))
         # The same command after the publication has ended reads the entry that came back.
         self.assertTrue((self.instance / 'canon' / 'approaches' / 'Small' / 'sumTwo' / 'pairing.md').is_file())
         code, text = self.command(*arguments)
@@ -1255,7 +1317,44 @@ Read:
         self.assertIn('- the approaches tried on 1 element of that scope\n', text)
         self.assertTrue(any('<approaches element="Small.sumTwo"' in call['system'] for call in self.calls()))
 
-    def test_a_search_given_while_a_publication_without_lean_is_put_in_place_waits_for_it(self):
+    def test_a_search_given_while_a_living_runner_brings_approaches_back_waits_for_the_end(self):
+        # The publication of the test above, with a runner of the instance alive, here the process of the test. The
+        # search then ends with no error: it asks again until the runner has brought the entry back, and reads it.
+        aside = self.instance / 'canon' / 'history' / 'Small' / 'sumTwo' / '000001-approaches'
+        aside.mkdir(parents=True)
+        (aside / 'pairing.md').write_text(
+            '---\ntitle: Pairing the odd numbers\nsessions: searly\n---\n## Idea\n\n'
+            'Pair the first odd number with the last.\n\n## Where it stops\n\nThe pairing is not carried out.\n',
+            encoding='utf-8', newline='\n')
+        arguments = (self.searcher(), '--file', self.request('Was a pairing of the odd numbers tried?'))
+        write_json(self.instance / 'runner' / 'process.json', {'process': process_identity(os.getpid())})
+        import runner as runner_module
+        real, given = runner_module.restore_approaches, []
+
+        def bringing_back(canon, name):
+            """The runner has marked the publication as installed and is about to bring the entry back. A session
+            gives its search then, here in a thread, and the runner goes on once the search has found that the
+            entry is still to come back and has asked whether a runner lives."""
+            if name == 'Small.sumTwo' and not given:
+                given.append(self.background(*arguments))
+                self.until(lambda: asked.call_count)
+                given.append(len(self.calls()))
+            return real(canon, name)
+
+        with patch.object(search, 'INDEX_POLL_SECONDS', 0.05), \
+                patch.object(search, 'runner_at_work', wraps=search.runner_at_work) as asked, \
+                patch('runner.restore_approaches', side_effect=bringing_back):
+            self.publish(self.candidate(
+                modules={'Small/Steps/Back.lean': module_text(theorem('sumOne', ': oddSum 1 = 1'))},
+                records={'Small/sumOne.md': record_text('The first odd number is one.')}))
+            waited, read_while_waiting = given
+            code, text = waited()
+        # While the entry was still to come back the search had read nothing. It was answered with the entry.
+        self.assertEqual((read_while_waiting, code), (0, 0), text)
+        self.assertIn('- the approaches tried on 1 element of that scope\n', text)
+        self.assertTrue(any('<approaches element="Small.sumTwo"' in call['system'] for call in self.calls()))
+
+    def test_a_search_given_while_a_publication_without_lean_is_put_in_place_reads_nothing_until_it_is_in_place(self):
         from runner import main as runner_main
         source = self.root / 'described'
         path = canon_index.description_file(source, 'folder', 'Small.Sums')
@@ -1281,9 +1380,10 @@ Read:
         (code, text), = during
         # Nothing was read and nothing kept: the canon was neither the one before the publication nor the one after.
         self.assertEqual((code, json.loads(text)['error']), (1, (
-            'the search ended with an error: CanonError: the canon is being published to: a publication is being put '
+            'the search ended with an error: a publication is being put '
             'in place and no runner of the instance is at work to end it. A search reads the canon as its latest '
-            'publication leaves it. Run the same command again')))
+            'publication leaves it, so the same command ends with this error until a runner of the instance is '
+            'at work again')))
         self.assertEqual(self.calls(), [])
         folder, = (path for path in self.folders())
         self.assertFalse((folder / 'parts.json').exists())
@@ -1477,7 +1577,7 @@ Read:
         # The printed answer gives the direct hit whole and the related one on one line.
         self.assertIn(f'- session swithreview · attempt · with a review · not reviewed\n'
                       f"  report {sessions / 'swithreview' / 'output' / 'report.md'} · candidate {candidate}\n", text)
-        self.assertIn(f'{RELATED}\n\n- session swithpeer · attempt · peer · at Part 2 — The same inequality, earlier.\n\n'
+        self.assertIn(f'{RELATED}\n\n- session swithpeer · attempt · with a peer · at Part 2 — The same inequality, earlier.\n\n'
                       'Read:\n', text)
         self.assertNotIn('sinvented', text)
         self.assertNotIn('Part 9', text)
@@ -1490,12 +1590,12 @@ Read:
             {'name': 'Small.sumZero', 'match': 'direct', 'why': 'An element of the canon, but none of its texts was given.'}])}])
         code, text = self.command(self.searcher(), '--file', self.request(), '--history')
         self.assertEqual(code, 0, text)
-        self.assertIn(f'Hits in replaced texts of the history (1): 1 direct, 0 related\n\n{search.GROUPS[0][1]}\n\n'
+        self.assertIn(f'Hits in the history of the canon (1): 1 direct, 0 related\n\n{search.GROUPS[0][1]}\n\n'
                       '- Small.sumTwo · ', text)
         self.assertNotIn(search.GROUPS[1][1], text)
-        self.assertIn('  the replaced texts: view Small.sumTwo --part history\n'
+        self.assertIn('  its history: view Small.sumTwo --part history\n'
                       '  why: Its earlier record worded the value differently.\n', text)
-        self.assertIn('- the replaced texts of 1 element\nNot read:\n\nA search can miss', text)
+        self.assertIn('- the history of 1 element\nNot read: nothing\n\nA search can miss', text)
         self.assertNotIn('--history adds it', text)
 
     def test_an_element_whose_replaced_texts_stand_in_two_parts_is_counted_once_and_not_when_one_part_was_not_read(self):
@@ -1514,7 +1614,7 @@ Read:
         self.assertEqual([part['elements'] for part in read_json(folder / 'parts.json')['parts'] if part['kind'] == 'history'],
                          [['Small.sumTwo'], ['Small.sumTwo']])
         # Both parts were read: the element is counted once, in the answer and in the ledger.
-        self.assertIn('- the unpublished work of 0 sessions\n- the replaced texts of 1 element\nNot read:\n\nA search can miss',
+        self.assertIn('- the unpublished work of 0 sessions\n- the history of 1 element\nNot read: nothing\n\nA search can miss',
                       text)
         self.assertEqual(self.ledger()[-1]['read']['history_elements'], 1)
         # One of the two parts is not read: the element is named under "Not read" and is not counted as read.
@@ -1523,7 +1623,7 @@ Read:
         self.assertEqual(code, 0, text)
         self.assertIn('Incomplete: 1 of the 6 parts of this search was not read', text)
         # The CLI of each try ended at the turn without a result (light.run_turns).
-        self.assertRegex(text, r'- the replaced texts of 0 elements\nNot read:\n- the replaced texts of 1 element, '
+        self.assertRegex(text, r'- the history of 0 elements\nNot read:\n- the history of 1 element, '
                                r'Small\.sumTwo: the Claude CLI ended with exit code 3 and gave this request no answer; '
                                r'what it wrote is in [^\n]+\n')
         closing = self.ledger()[-1]['read']
@@ -1539,8 +1639,9 @@ Read:
         self.assertEqual(code, 0, text)
         # The answer that was not in the form asked for was asked for once more, in the same run, and then read.
         self.assertIn(f'Hits in the canon (1): 0 direct, 1 related\n\n{RELATED}\n\n- Small.sumThree · ', text)
-        self.assertIn('Incomplete: 1 of the 4 parts of this search was not read; "Not read" below says which. '
-                      'Run the same command again to have them read.', text)
+        self.assertIn('Incomplete: 1 of the 4 parts of this search was not read; "Not read" below says which, each '
+                      'with the reason. Run the same command again to have them read; a part that the provider '
+                      'refused is read only once the provider takes sessions again.', text)
         self.assertIn('Read:\n- 4 of 6 elements in 4 of 5 modules: the whole canon\n', text)
         folder, = (path for path in self.folders())
         failed = folder / 'parts' / '04'
@@ -1643,9 +1744,10 @@ Read:
         self.assertIn('Read:\n- 0 of 6 elements in 0 of 5 modules: the whole canon\n', text)
         self.assertRegex(text, r'Not read:\n- module Small\.Defs; module Small\.Root \(2 elements of 2 modules\): the provider '
                                r'refused the light session \(usage_limit\); it may take sessions again from about '
-                               r'\d{4}-\d\d-\d\d \d\d:\d\d\n'
+                               r'(\d{4}-\d\d-\d\d \d\d:\d\d)\n'
                                r'- Small\.Steps \(1 element of 1 module\): not started: the provider had refused '
-                               r'another light session of the same work \(usage_limit\)\n')
+                               r'another light session of the same work \(usage_limit\); it may take sessions again '
+                               r'from about \1\n')
         # A safeguard of the model that stops a session is tried once more, and then the part is not read either.
         self.script([{'refuse': 'model_refusal'}])
         code, text = self.command(self.searcher(), '--file', self.request('Another request.', 'other.md'))
@@ -1808,6 +1910,13 @@ Read:
         code, text = self.command(self.searcher(), '--file', one, '--file', self.request(' \n', 'empty.md'))
         self.assertEqual(code, 1, text)
         self.assertIn('empty.md is empty', json.loads(text)['error'])
+        # A file that is not there is refused under the path that was read, with the folder from which a
+        # relative path is taken.
+        absent = self.root / 'absent.md'
+        code, text = self.command(self.searcher(), '--file', one, '--file', absent)
+        self.assertEqual((code, json.loads(text)), (1, {'error': (
+            f'no request file is at {absent.resolve()}. A relative path is taken from the current folder of the '
+            'shell that gives the command')}))
         code, text = self.command(self.searcher(), '--file', self.request('x' * (search.REQUEST_CHARS + 1), 'long.md'),
                                   '--file', one)
         self.assertEqual(code, 1, text)
@@ -2631,7 +2740,7 @@ Named in your request, and so not repeated here: `Small.sumTwo` (direct), `Small
         self.assertIn(f"- Small.root · {search.line_standing(elements['Small.root'])} · in Small.Root — The root.\n", printed)
         self.assertIn('`Small.sumThree` (related)', printed)
         self.assertIn(f"- {head(elements['Small.sumThree'])} · named in your request\n", whole)
-        self.assertIn('  the replaced texts: view Small.sumTwo --part history\n  why: Its earlier record.\n', whole)
+        self.assertIn('  its history: view Small.sumTwo --part history\n  why: Its earlier record.\n', whole)
         self.assertEqual(read_json(folder / 'result.json')['text'].split('\n', 1)[1], printed.split('\n', 1)[1])
 
 
@@ -2806,7 +2915,7 @@ class NoticeTests(SearchCase):
         self.assertNotIn('question in the same file', message['text'])
         self.assertNotIn('Where is the sum', message['text'])
 
-    def test_the_message_of_a_search_that_read_the_history_counts_the_hits_in_the_replaced_texts(self):
+    def test_the_message_of_a_search_that_read_the_history_counts_the_hits_in_the_history(self):
         self.replaced_record()
         self.script([{'system': '<history element="Small.sumTwo"', 'answer': answer(hits=[
             {'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Its earlier record worded the value differently.'}])}])
@@ -2814,9 +2923,9 @@ class NoticeTests(SearchCase):
         folder = self.interrupted(session, '--file', self.request(), '--history')
         search.work(folder)
         message, = self.messages(session)
-        # The replaced texts have a section of their own in the answer, and the message counts its hits as well.
+        # The history has a section of its own in the answer, and the message counts its hits as well.
         self.assertIn('In the canon: 0 direct and 0 related.', message['text'])
-        self.assertIn('In the replaced texts: 1 direct and 0 related.', message['text'])
+        self.assertIn('In the history: 1 direct and 0 related.', message['text'])
 
     def test_a_session_told_to_wait_receives_one_message_when_its_search_ends(self):
         session, request = self.told(), self.request()
@@ -2893,8 +3002,9 @@ class NoticeTests(SearchCase):
         folder = self.interrupted(session, '--file', request)
         search.work(folder)
         message, = self.messages(session)
-        self.assertIn('Incomplete: 1 of its 1 part was not read. The same command, given again, has them read.',
-                      message['text'])
+        self.assertIn('Incomplete: 1 of its 1 part was not read. The same command, given again, has them read; a part '
+                      'that the provider refused is read only once the provider takes sessions again, and the answer '
+                      'gives the reason for each part.', message['text'])
         self.assertFalse(read_json(folder / 'result.json')['complete'])
         # The message counts as the one time an incomplete result is given: the next command has the part read.
         self.script([{'answer': answer(hits=[{'name': 'Small.sumTwo', 'why': 'Four.'}])}])
@@ -2903,6 +3013,23 @@ class NoticeTests(SearchCase):
         self.assertNotIn('Incomplete', text)
         self.assertIn('Hits in the canon (1): 0 direct, 1 related', text)
         self.assertEqual(len(self.messages(session)), 1)
+
+    def test_a_session_whose_search_ended_with_an_error_is_told_that_it_has_no_answer_and_why(self):
+        session, request = self.told(), self.request()
+        folder = self.interrupted(session, '--file', request)
+        # The process cannot read the pipelines, as in WaitingTests: the search ends with an error and has no answer.
+        state = self.instance / 'runner' / 'state.json'
+        write_json(state, {key: value for key, value in read_json(state).items() if key != 'pipelines'})
+        # The process that does the work prints what ended it; here that process is the test's own.
+        with patch('traceback.print_exc'):
+            search.work(folder)
+        message, = self.messages(session)
+        self.assertEqual(message['text'], (
+            'A search of the canon that was given from your session folder has ended without an answer. This message '
+            'only tells you why; it asks nothing else of you.\n'
+            f'Request: {request.resolve()}\n'
+            "The search ended with an error: KeyError: 'pipelines'. The same command, given again, starts the search again."))
+        self.assertFalse((folder / 'answer.txt').exists())
 
     def test_the_notice_is_taken_back_while_the_command_still_holds_the_lock_by_which_it_waits(self):
         session, request = self.told(), self.request()
@@ -3145,7 +3272,7 @@ class PiecesTests(unittest.TestCase):
                       'Direct in the canon: ' + ', '.join(f'`Small.direct{number}`' for number in range(15)) + '.\n'
                       'Question 2, /second.md: In the canon: 0 direct and 1 related. Among the approaches tried: 0 direct '
                       'and 0 related. In work not yet published: 8 direct and 0 related.\n'
-                      'Direct in work not yet published, which no review has judged unless its answer says so: '
+                      'Direct in work not yet published, which no review has judged unless the answer says so: '
                       + '; '.join(f'session s{number} at Part {number}' for number in range(8)) + '.\n', text)
         self.assertNotIn('more', text)
         # A search of one question has no heading for it.
@@ -3359,7 +3486,8 @@ class WaitingTests(SearchCase):
         write_json(state, {key: value for key, value in read_json(state).items() if key != 'pipelines'})
         code, text = self.command(*arguments)
         self.assertEqual(code, 1, text)
-        self.assertIn("the search ended with an error: KeyError: 'pipelines'. Run the same command again", json.loads(text)['error'])
+        self.assertIn("the search ended with an error: KeyError: 'pipelines'. The same command, given again, starts the "
+                      'search again', json.loads(text)['error'])
         folder, = (path for path in self.folders())
         self.assertIn(b'KeyError', (folder / 'worker.log').read_bytes())
         state.write_bytes(kept)
@@ -3623,8 +3751,9 @@ END LEVEL
         self.assertEqual(code, 0, text)
         self.assertRegex(text, r'Not tested, recorded as unavailable \(1\)\n- Small\.Sums\.Four at the level Small\.Sums — purpose: '
                                r'what the first four odd numbers add up to — the provider refused the light session \(usage_limit\)')
-        self.assertIn('1 purpose: 0 passed, 0 failed, 1 not tested. Run the same command again to test those not tested.\n'
-                      'The reader of the level Small.Sums could not be had. `prepare` takes these results as they stand: '
+        self.assertIn('1 purpose: 0 passed, 0 failed, 1 not tested. Run the same command again to test those not tested; '
+                      'a level that the provider refused is tested only once the provider takes sessions again.\n'
+                      'No test could be taken at the level Small.Sums. `prepare` takes these results as they stand: '
                       'a description on which no test could be taken is published as not tested, and `index --due` '
                       'lists it for the organizers.\n', text)
         result, = read_json(output / 'descriptions' / 'tests.json')['results']
@@ -3681,8 +3810,9 @@ END LEVEL
         said = 'the light session did not answer in the form it was asked for'
         self.assertIn('Not tested, recorded as unavailable (1)\n- Small.Sums.Four at the level Small.Sums — purpose: what '
                       f'the first four odd numbers add up to — {said}\n\n'
-                      '1 purpose: 0 passed, 0 failed, 1 not tested. Run the same command again to test those not tested.\n'
-                      'The reader of the level Small.Sums could not be had. `prepare` takes these results as they stand: '
+                      '1 purpose: 0 passed, 0 failed, 1 not tested. Run the same command again to test those not tested; '
+                      'a level that the provider refused is tested only once the provider takes sessions again.\n'
+                      'No test could be taken at the level Small.Sums. `prepare` takes these results as they stand: '
                       'a description on which no test could be taken is published as not tested, and `index --due` '
                       'lists it for the organizers.\n', text)
         self.assertEqual(read_json(output / 'descriptions' / 'tests.json')['results'], [{**row, 'unavailable': said}])
@@ -3849,6 +3979,27 @@ END LEVEL
         self.assertEqual((code, json.loads(text)['error']), (1, 'descriptions/purposes.json, entry 1: Small.Steps is no '
                                                                'module of the canon or of this change'))
 
+    def test_a_bare_target_that_is_both_a_folder_and_a_module_gives_two_results_and_the_counts_say_so(self):
+        # An organizer's change brings the module Small.Sums beside the folder of that name and describes both, so
+        # the bare name means both (search.levels_of): the one purpose is tested on the two descriptions.
+        session, output = self.writer('organizer', 'sorganizer')
+        (output / 'rewrite' / 'lean' / 'Small').mkdir(parents=True)
+        (output / 'rewrite' / 'lean' / 'Small' / 'Sums.lean').write_text(
+            module_text(theorem('sumAll', '(n : Nat) : oddSum n = n * n')), encoding='utf-8')
+        self.describe(output, 'module', 'Small.Sums', 'The closed form of the sum, for every number of terms.\n')
+        self.describe(output, 'folder', 'Small.Sums', 'Particular values of the sum, each computed outright.\n')
+        self.purposes(output, ('Small.Sums', 'the closed form'))
+        # The reader names the module alone: the line of the module passes and the description of the folder fails.
+        self.script([{'answer': self.opens(['Small.Sums (module)'])}])
+        code, text = self.command('descent-test', session, main=canon_tool_main)
+        self.assertEqual(code, 1, text)
+        results = read_json(output / 'descriptions' / 'tests.json')['results']
+        self.assertEqual([(result['target'], result['kind'], result['passed']) for result in results],
+                         [('Small.Sums', 'module', True), ('Small.Sums', 'folder', False)])
+        # The three numbers count the results, and the line says how many they are beside the one purpose.
+        self.assertIn('1 purpose, 2 results, since a purpose whose target names both a folder and a module was tested '
+                      'on both descriptions: 1 passed, 1 failed, 0 not tested.\n', text)
+
     def test_a_folder_description_whose_paragraphs_were_joined_is_another_text_and_is_tested_anew(self):
         session, output = self.writer('organizer', 'sorganizer')
         apart, joined = 'Base cases of the sum.\n\nA stock for inductions.\n', 'Base cases of the sum.\nA stock for inductions.\n'
@@ -3912,8 +4063,8 @@ END LEVEL
 
     def test_what_cannot_be_tested_is_refused_in_plain_words(self):
         session, output = self.peer()
-        def refused(said, arguments=None):
-            code, text = self.command(*(arguments or ('descent-test', session)), main=canon_tool_main)
+        def refused(said, arguments=None, main=canon_tool_main):
+            code, text = self.command(*(arguments or ('descent-test', session)), main=main)
             self.assertEqual(code, 1, text)
             self.assertIn(said, json.loads(text)['error'])
 
@@ -3925,10 +4076,16 @@ END LEVEL
         refused('entry 1: an entry has exactly "target" and "purpose"')
         write_json(output / 'descriptions' / 'purposes.json', [])
         refused('descriptions/purposes.json holds an array of')
+        (output / 'descriptions' / 'purposes.json').write_text('[{"target": ', encoding='utf-8')
+        refused('descriptions/purposes.json is not JSON (')
         (output / 'descriptions' / 'purposes.json').unlink()
         refused('purposes.json is not there')
         refused('a peer or an organizer', arguments=('descent-test', self.searcher()))
         refused('works in the session folder of a peer or an organizer', arguments=('descent-test', self.instance))
+        # The operator's own command takes none of the options of a search beside it.
+        for more in (('--file', self.request()), ('--folder', 'Small.Sums'), ('--history',)):
+            refused('--descent-test takes --model, --effort and --out only',
+                    arguments=(self.instance, '--descent-test', output, *more), main=search.main)
         self.assertEqual(self.calls(), [])
 
     def test_the_operator_tests_the_descriptions_of_a_folder_outside_the_instance(self):
@@ -3952,8 +4109,9 @@ END LEVEL
         self.assertEqual((code, len(self.calls())), (0, 2), text)
         # The operator has no `prepare`, and `describe` records what it publishes as tested: the command says
         # that, and not what it says to a session.
-        self.assertIn('1 purpose: 0 passed, 0 failed, 1 not tested. Run the same command again to test those not tested.\n'
-                      'The reader of the level Small could not be had. The command `describe` reads no receipt and '
+        self.assertIn('1 purpose: 0 passed, 0 failed, 1 not tested. Run the same command again to test those not tested; '
+                      'a level that the provider refused is tested only once the provider takes sessions again.\n'
+                      'No test could be taken at the level Small. The command `describe` reads no receipt and '
                       'records every description it publishes as tested, so a description of such a level that is '
                       'published now is recorded as tested without a test. Have the level tested, by this command '
                       'given again, before you publish its descriptions.\n'

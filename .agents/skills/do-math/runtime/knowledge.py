@@ -1046,8 +1046,9 @@ def render(instance, model, board, leases=None, research=True, state=None):
     elements = model['elements']
     lines = ['# Frontier', '', f"Revision: {model['sequence']} · Root: `{model['root']}` · State: {model['root_state']}", '',
              'Derived from the root downward along what each proof names. A statement that is settled is not opened. '
-             'The work that remains is every line whose proof is not accepted, and every line whose proof names a '
-             'statement that has since been refuted. A refuted statement is not among them.', '']
+             'The work that remains is every line whose standing is "no proof", "proof not confirmed" or '
+             '"correct, held back", and every line whose proof names a statement that has since been refuted. A '
+             'refuted statement is not among them.', '']
     lines += frontier_lines(model, board)
     lines += frontier_notes(model, investigation)
     lines += question_lines(model)
@@ -1075,7 +1076,9 @@ def render(instance, model, board, leases=None, research=True, state=None):
             index.append('')
         write_view(base / 'index.md', '\n'.join(index) + '\n')
     board_lines = ['# Research work and occupied sections', '', f"Research revision: {model['sequence']}", '',
-                   'Saved pipeline state, not process liveness. Sections and questions remain occupied through peer and review.', '']
+                   'The rows are the pipelines as the saved state of the runner has them; a row does not say whether '
+                   'its session is running at this moment. Sections and questions remain occupied through peer and '
+                   'review.', '']
     for row in board:
         producer = row['session'] or '(not launched)'
         if row['role'] == 'explore':

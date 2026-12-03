@@ -28,7 +28,7 @@ Your research is a different one, and its options may differ from each other in 
 - `canon/lean/`: the library. `canon/records/`: the record of each element. `canon/questions/`: what the research came to understand about each of its questions, `q0.md` being the problem as a whole. `canon/approaches/`: what was tried on statements that are not settled. `canon/bibliography.bib`: the sources.
 - Only when this is the second decision: `reading.json` and `previous/`. The last section says what they are.
 
-The digest shows two kinds of candidate. For every declaration whose proof formally settles the root it gives what that proof rests on, with the number of elements, modules and lines, and the main results among them with their descriptions. And it lists every theorem that is settled by a formal proof, has the weight of a result one would name, and is not among the things the root's present proofs rest on, each with its statement and description. The second list is there because a research stops working on its root once the root is settled. A stronger theorem proved afterwards, or beside it, usually stands in the library without any proof of the root through it, and it is still a way to present the result.
+The digest shows two kinds of candidate. For every declaration whose proof formally settles the root it gives the number of elements, modules and lines, counted for the declaration together with everything it rests on, and the main results among those elements with their descriptions. And it lists every theorem that is settled by a formal proof, has the weight of a result one would name, and is not among the things the root's present proofs rest on, each with its statement and description. The second list is there because a research stops working on its root once the root is settled. A stronger theorem proved afterwards, or beside it, usually stands in the library without any proof of the root through it, and it is still a way to present the result.
 
 ## The options
 
@@ -36,7 +36,7 @@ An option is a way to present the result: a main theorem, and a proof of the roo
 
 Two things make an option available. The first is the proof that the declaration `{{root}}` carries now. Look at its entry in `index.json`. If `lean_proof` is `complete` and `axioms` lie within those the research allows, which are {{allowed_axioms}}, that proof is an option as it stands, with the root as its main theorem, and so is the same proof presented with a stronger theorem that it rests on as the main theorem. The second is a derivation that you write: a proof of the root from a theorem the root does not yet rest on, or from a second proof of the root that stands in the library under another name. If the root's own declaration has no complete proof, because the research proved the root's statement in another declaration, every option needs a derivation.
 
-The program requires the main theorem to be settled by a formal proof, and the digest is its list of the theorems that are. Take the main theorem of every option from the digest.
+The program requires the main theorem to be settled by a formal proof. Of the theorems that are, the digest names those that have the weight of a result one would name. Take the main theorem of every option from the digest.
 
 Compare the options that a mathematician presenting this result would consider. Go through the second list of the digest and ask of each theorem whether the root follows from it, alone or with what the library already has. Where it does, and the theorem says something the root does not, it is an option, and you write its derivation. Where a theorem looks stronger and you cannot derive the root from it, it is not an option.
 
@@ -44,7 +44,7 @@ Compare the options that a mathematician presenting this result would consider. 
 
 For every option whose proof of the root is not the one `{{root}}` carries now, you return the root's module with the root proved on that route: `output/derivations/<option id>.lean`. The file is the complete text of the root's module, whose path is the `file` of the root's entry in `index.json`. It keeps the statement of `{{root}}` exactly as it is, character for character, with the lines above it that Lean reads the statement by, and it keeps every other declaration of the module. It replaces the proof of the root, and it adds the `public import` lines that the new proof needs. The new proof names the option's main theorem. A derivation can be one line that applies an existing second proof of the root, or it can be the argument that leads from the stronger theorem to the root. A module that itself imports the root's module cannot be imported, since that is a cycle; an option that would need it is not available.
 
-The program compiles each derivation in the place of the root's module and requires four things: the library builds; the statement of the root is the one that was posed; the proof is complete and Lean reports no axiom beyond those the research allows; and the proof rests on the option's main theorem. Compile it yourself first, so that the choice does not rest on a derivation that fails:
+The program compiles each derivation in the place of the root's module and holds it to four requirements: the library builds; the statement of the root is the one that was posed; the proof is complete and Lean reports no axiom beyond those the research allows; and the proof rests on the option's main theorem. An option whose derivation fails one of them is not available. The program refuses the output for that only when the option is the choice; under any other option it sets the derivation aside and leaves the option in the decision as you compared it, also where it is the runner-up. Compile each derivation yourself first, so that neither the choice nor the comparison rests on one that fails:
 
 1. Copy `canon/lean/` to a folder of its own in your folder, outside `output/`, one for each derivation.
 2. Put the derivation there in the place of the root's module.
@@ -73,12 +73,12 @@ You may give the reading of single routes to sub-agents of your own, one route e
 
 For each option:
 
-- `id`: a lowercase letter or short lowercase word; it names the derivation file.
+- `id`: a lowercase letter, or a short lowercase word of letters, digits and hyphens, beginning with a letter; it names the derivation file.
 - `main`: the full name of the main theorem. The `main` of the chosen option becomes the main theorem of the package.
 - `route`: `"present"` when the proof of the root is the one `{{root}}` carries now, and `"derivation"` when you return a derivation for it.
 - `proves`: what the option proves, in words: the main theorem with its hypotheses and conclusion, and what it says beyond the root.
 - `rests_on`: what the proof rests on: the results it is built from, by name, and any result taken from the literature or established by computation.
-- `size`: the elements, modules and lines the proof rests on, as the digest or the index gives them, and for a derivation its own length.
+- `size`: the number of elements, modules and lines of the proof, counted as the digest counts them: the declaration that carries the proof together with everything it rests on. Take the numbers from the digest or count them from the index, and give for a derivation its own length as well.
 - `for` and `against`: what speaks for presenting the result this way and what speaks against it, by the user's standard. State facts as facts and judgments as judgments.
 
 Then, for the decision:

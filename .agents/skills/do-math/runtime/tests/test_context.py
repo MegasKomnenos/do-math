@@ -13,6 +13,7 @@ from canon import read_index
 from canon_tool import view
 from context import assemble, rebase_links
 from coordination import updates
+from ending import authorize
 from knowledge import render, replay
 from launch import open_messages, send_message, worker_command, worker_environment
 from message_hook import HANDED, WHOLE
@@ -239,10 +240,17 @@ class ContextTests(InstanceCase):
                 self.assertIn(frontier, section[VIEWS[0]])
                 self.assertIn('No exploration has written it yet.', section[VIEWS[1]])
                 # The folder level of the index of the canon, as knowledge/folders.md holds it, with the sentences
-                # that say what it is and where the guides say how the rest of the index is reached from it.
+                # that say what it is and where the guides say how the rest of the index is reached from it. Those
+                # sentences name two sections of the common guide, and the session's copy of that guide has a
+                # section under each of the two titles.
                 self.assertIn((knowledge / 'folders.md').read_text(encoding='utf-8'), section[VIEWS[2]])
                 self.assertIn('Nothing below this level is in your context.', section[VIEWS[2]])
-                self.assertIn('"Reading the canon" there says what this level holds', section[VIEWS[2]])
+                self.assertIn('The common introduction above says under "Building on what already exists" that',
+                              section[VIEWS[2]])
+                self.assertIn('and under "Reading the canon" what this level holds', section[VIEWS[2]])
+                common = (folder / 'context/reference/common.md').read_text(encoding='utf-8')
+                self.assertIn('\n### Building on what already exists\n', common)
+                self.assertIn('\n## Reading the canon\n', common)
                 self.assertIn(board, section[VIEWS[3]])
                 self.assertIn('## 001.txt\n\nUse convention K in new work.', section[VIEWS[4]])
                 # The index below the folder level, one line for each element, is a derived view a session asks
@@ -368,11 +376,13 @@ class ContextTests(InstanceCase):
         # directly after another, the pack says so, because the session after such a one was itself cut off and
         # may not have checked what that one left in its work/ and in its conversation
         # (reference/retained-work.md, "Checking the hand-over against the earlier sessions"). The folders are
-        # those of ended sessions as the host leaves them: the basis of the authorization in end-check.json, and
-        # the report where the session wrote or carried one.
+        # those of ended sessions as the host leaves them: the end that the host records in end-check.json, by the
+        # function with which it writes that record (ending.authorize), and the report where the session wrote or
+        # carried one.
         def ended(name, basis, report):
             folder = self.session(name)
-            write_json(folder / 'end-check.json', {'authorization': {'basis': basis}})
+            authorize(folder, {'maximum': 3, 'resumptions': 0, 'request': None},
+                      'worker' if basis == 'handed_over' else 'runner', basis, 'The end that the host recorded.')
             if report:
                 (folder / 'output/report.md').write_text('Where the task stands.', encoding='utf-8')
             return folder
@@ -432,7 +442,9 @@ class ContextTests(InstanceCase):
         def run(argv, **replace):
             argv = [replace.get(part.strip('<>'), part) if part.startswith('<') else part for part in argv]
             self.assertFalse([part for part in argv if part.startswith('<')], 'a placeholder was left in place')
-            result = subprocess.run(argv, capture_output=True, cwd=attempt)
+            # Without --timeout, `wait` and `question_wait` end only when the lease is the session's or the wait is
+            # refused, so each command is given a limit here: one that does not return ends the test with an error.
+            result = subprocess.run(argv, capture_output=True, cwd=attempt, timeout=120)
             return result.returncode, result.stdout.decode('utf-8')
 
         code, text = run(commands['canon'], command='frontier')
@@ -463,6 +475,31 @@ class ContextTests(InstanceCase):
         self.assertEqual((code, json.loads(text)), (0, {'ok': True, 'errors': []}))
         code, text = run(commands['lean'], command='status')
         self.assertEqual((code, json.loads(text)['instance']), (0, str(self.instance)), text)
+        # A producing session submits a folder of its own while its task goes on.
+        established = attempt / 'work/established'
+        established.mkdir()
+        (established / 'report.md').write_text('What the part establishes.', encoding='utf-8')
+        code, text = run(commands['submit'], folder=str(established))
+        self.assertEqual((code, json.loads(text)['files']), (0, 1), text)
+        # A session gives a search its request with --file, which the array leaves to it. Without one the command
+        # says so, which shows that it took the session folder. The search itself is tested in test_search.py.
+        code, text = run(commands['search'])
+        self.assertEqual(code, 1, text)
+        self.assertIn('give the request with --file', json.loads(text)['error'])
+        # The question commands are the explorer's. A wait takes a lease that is free, a release gives it up, and a
+        # question is taken under its lease.
+        explore = self.running(engine, 'sexplore', 'explore')
+        commands = read_json(explore / 'input.json')['commands']
+        code, text = run(commands['question_wait'], question='q0')
+        self.assertEqual((code, json.loads(text)['leased']), (0, True), text)
+        code, text = run(commands['question_release'], question='q0')
+        answer = json.loads(text)
+        self.assertEqual((code, answer['released'], answer['holders']), (0, True, []), text)
+        code, text = run(commands['question_lease'], question='q0')
+        self.assertEqual((code, json.loads(text)['leased']), (0, True), text)
+        code, text = run(commands['question_take'], question='q0')
+        answer = json.loads(text)
+        self.assertEqual((code, answer['taken'], answer['question']), (0, True, 'q0'), text)
 
         # prepare is the peer's and verify the review's; a change without Lean is prepared without a build.
         peer = self.session('speer')
@@ -755,6 +792,12 @@ class ContextTests(InstanceCase):
             self.assertEqual(environment['DISABLE_AUTO_COMPACT'], '1')
             self.assertNotIn('CLAUDE_CODE_AUTO_COMPACT_WINDOW', environment)
             self.assertNotIn('DISABLE_COMPACT', environment)
+
+    def test_the_limits_in_a_workers_environment_are_the_runtimes_own_whatever_the_operators_shell_holds(self):
+        folder, told = self.root / 'without-messages', self.root / 'with-messages'
+        folder.mkdir()
+        told.mkdir()
+        open_messages(told)  # as the runner makes the folder of messages for a session on Claude
         with patch.dict(os.environ, {'CLAUDE_CODE_MAX_OUTPUT_TOKENS': '32000'}):
             # The worker's output cap is explicit, not the operator's or the CLI default.
             self.assertEqual(worker_environment()['CLAUDE_CODE_MAX_OUTPUT_TOKENS'], '128000')

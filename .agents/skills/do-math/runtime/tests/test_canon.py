@@ -624,24 +624,24 @@ class LoadChangeTests(TempCase):
             'replacement with an unknown key': ({'replace': [{**replacement, 'reason': 'shorter'}]},
                                                 'a replacement has "declaration", "file"'),
             'replacement without a declaration': ({'replace': [{'file': 'replace/root.lean'}]},
-                                                  'missing or repeated replacement declaration'),
+                                                  'a replacement needs "declaration"'),
             'repeated declaration': ({'replace': [replacement, dict(replacement)]},
-                                     'missing or repeated replacement declaration'),
+                                     '"replace" lists Small.root twice'),
             'declaration that is no name': ({'replace': [{**replacement, 'declaration': 'Small..root'}]},
                                             'not a declaration name'),
             'replacement without a file': ({'replace': [{'declaration': 'Small.root'}]}, 'nonempty relative path'),
             'replacement file that does not exist': ({'replace': [{**replacement, 'file': 'replace/absent.lean'}]},
-                                                     'missing or escaping file: replace/absent.lean'),
+                                                     'replace/absent.lean is not a file inside the folder'),
             'absolute replacement file': ({'replace': [{**replacement, 'file': '/replace/root.lean'}]},
-                                          'relative /-separated path'),
+                                          'a relative path written with "/"'),
             'replacement file with a drive': ({'replace': [{**replacement, 'file': 'C:/replace/root.lean'}]},
-                                              'relative /-separated path'),
+                                              'a relative path written with "/"'),
             'replacement file that leaves the folder': ({'replace': [{**replacement, 'file': '../outside.lean'}]},
-                                                        'relative /-separated path'),
+                                                        'a relative path written with "/"'),
             'replacement file with a backslash': ({'replace': [{**replacement, 'file': 'replace\\root.lean'}]},
-                                                  'relative /-separated path'),
+                                                  'a relative path written with "/"'),
             'replacement file that is a folder': ({'replace': [{**replacement, 'file': 'replace'}]},
-                                                  'missing or escaping file'),
+                                                  'replace is not a file inside the folder'),
             'imports that are no array': ({'replace': [{**replacement, 'imports': 'Small.Step'}]},
                                           '"imports" lists module names'),
             'import that is no text': ({'replace': [{**replacement, 'imports': [3]}]}, '"imports" lists module names'),
@@ -2912,6 +2912,17 @@ class CandidateToolTests(InstanceCase):
         self.assertIn('declarations disappeared from the canon: Small.root', errors)
         self.assertIn('Small.agree is not proved in Lean from the allowed axioms: sorryAx', errors)
 
+    def test_an_organizer_that_prepares_before_it_has_written_organization_json_is_told_to_write_it(self):
+        # The command reads organization.json for what a rearrangement deletes. Where the file is not there yet,
+        # the answer says so in words, and no receipt is written.
+        session = self.session('organizer', {'batch': []})
+        output = session / 'output'
+        self.fill(output)
+        code, answer = self.tool('prepare', session)
+        self.assertEqual(code, 1, answer)
+        self.assertIn('organization.json is not in the output folder yet', answer['error'])
+        self.assertFalse((output / 'prepared.json').exists())
+
     def test_verify_compiles_the_changed_modules_afresh(self):
         folder = self.candidate(**self.induction())  # the peer's own preparation compiled the modules once
         paths = Paths(self.instance)
@@ -3044,6 +3055,15 @@ class CandidateToolTests(InstanceCase):
         write_json(session / 'input.json', {**read_json(session / 'input.json'), 'role': 'review',
                                             'task': {'kind': 'comprehensive'}})
         self.assertEqual(check_session(session), ['filesystem links cannot be published: ' + str(link)])
+
+    def test_the_transport_check_says_in_words_that_a_review_or_an_organizer_has_not_written_its_file_yet(self):
+        # A review runs the check to see that its candidate is as it was assigned, before it has written its
+        # assessment, and an organizer can run it before organization.json is there. The fault names the file
+        # and carries neither the system's error text nor a path of this machine.
+        for role, task, name in (('review', {'kind': 'comprehensive'}, 'assessment.json'),
+                                 ('organizer', {'batch': []}, 'organization.json')):
+            with self.subTest(role):
+                self.assertEqual(check_session(self.session(role, task)), [f'the output folder holds no {name}'])
 
 
 if __name__ == '__main__':

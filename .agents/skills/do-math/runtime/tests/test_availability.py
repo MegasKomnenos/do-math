@@ -111,8 +111,9 @@ class AvailabilityTests(ScenarioCase):
         """The session that continues the task of the attempt `sid`: that attempt handed its task over, and the
         runner collected it and launched this one."""
         ended = self.runner.state['sessions'][sid]
-        write_json(self.runner.session_dir(sid) / 'end-check.json',
-                   {'resumptions': 0, 'authorization': {'basis': 'handed_over'}})
+        # The end as the host records it on the session's own decision to hand the task over (ending.supervise).
+        authorize(self.runner.session_dir(sid), {'maximum': 3, 'resumptions': 0, 'request': None}, 'worker',
+                  'handed_over', 'The conversation is nearly full; the task goes on in a new session.')
         self.runner.finish(sid, ended)
         job = self.runner.state['jobs'][ended['job']]
         with patch('runner.subprocess.Popen') as host:
@@ -239,7 +240,9 @@ class AvailabilityTests(ScenarioCase):
         value = read_json(folder / 'output/outcome.json')
         # The report as updates gave it passes. Each refusal changes one thing of it, and the check names that thing.
         self.assertEqual(check_session(folder), [])
-        for message, changed in (('unknown availability status', {'status': 'some_work_is_free'}),
+        for message, changed in (('unknown availability status; the one status is all_unresolved_work_occupied, and '
+                                  'an outcome that does not report it leaves "availability" out',
+                                  {'status': 'some_work_is_free'}),
                                  ('availability needs exactly the fields status and snapshot, and no others',
                                   {'note': 'Nothing else was looked at.'})):
             with self.subTest(message=message):
@@ -247,7 +250,7 @@ class AvailabilityTests(ScenarioCase):
                 self.assertEqual(check_session(folder), [message])
         value['availability']['snapshot'] = '../not-a-token'
         write_json(folder / 'output/outcome.json', value)
-        self.assertEqual(check_session(folder), ['availability.snapshot must be a token returned by updates'])
+        self.assertEqual(check_session(folder), ['availability.snapshot must be a token returned by commands.updates'])
         self.runner.finish(sid, session)
         self.assertEqual(job['status'], 'done')
         self.assertEqual(session['availability_report']['status'], 'invalid')
@@ -286,7 +289,8 @@ class AvailabilityTests(ScenarioCase):
                     # The last turn ended at the output cap with no resumption left, and the host recorded the
                     # limit and no interruption: the exit code alone keeps the opt-out from being taken.
                     authorize(folder, {'maximum': 0, 'resumptions': 0, 'request': None}, 'runner', 'resumption_limit',
-                              'The configured maximum of end-reconsideration resumptions has been reached.')
+                              'The configured maximum of resumptions has been reached without a valid end decision of '
+                              'the session.')
                 elif kind == 'refused_after_a_decision':
                     # The session had answered with a decision of its own before the provider refused a request,
                     # and the host ended it on that decision: the refusal alone keeps the opt-out from being taken.
@@ -306,7 +310,8 @@ class AvailabilityTests(ScenarioCase):
         earlier session, and the new session with its entry in the state and its job."""
         handed, ended, job = self.attempt()
         earlier = self.runner.session_dir(handed)
-        write_json(earlier / 'end-check.json', {'resumptions': 0, 'authorization': {'basis': 'handed_over'}})
+        authorize(earlier, {'maximum': 3, 'resumptions': 0, 'request': None}, 'worker', 'handed_over',
+                  'The conversation is nearly full; the task goes on in a new session.')
         self.runner.finish(handed, ended)
         with patch('runner.subprocess.Popen') as host:
             host.return_value.pid = self.runner.identity['pid']
@@ -344,7 +349,7 @@ class AvailabilityTests(ScenarioCase):
         # The session ends with the outcome as it was, at the limit of its resumptions. The runner does not
         # take the opt-out either, and what the task holds goes to a peer.
         authorize(folder, {'maximum': 0, 'resumptions': 0, 'request': None}, 'runner', 'resumption_limit',
-                  'The configured maximum of end-reconsideration resumptions has been reached.')
+                  'The configured maximum of resumptions has been reached without a valid end decision of the session.')
         self.runner.finish(sid, session)
         self.assertEqual(session['no_research_error'], refusal)
         self.assertNotIn('disposition', session)
@@ -478,7 +483,7 @@ class AvailabilityTests(ScenarioCase):
                 write_json(folder / 'output/outcome.json', value)
                 code, report = check()
                 self.assertEqual((code, report['ok']), (1, False))
-                self.assertIn('token returned by updates', report['errors'][0])
+                self.assertIn('token returned by commands.updates', report['errors'][0])
 
 
 class OpeningTests(unittest.TestCase):

@@ -25,9 +25,12 @@ starts: where its `system` occurs in the system prompt, the CLI reads nothing of
 there (up to a minute), as a CLI that hangs before it reads, and then goes on as without the rule. A rule with
 "linger": <file name> is read once as well, at the end of the input: where its `system` occurs in the system
 prompt, the CLI does not end until that file is there (up to a minute), as a CLI that hangs after it has
-answered. A request that no rule applies to is answered with an empty list of hits. After a request the CLI
-goes on to the next line of its input, unless the rule was `exit`, and at the end of its input it ends with
-the exit code of its last request: 1 after a refusal or an error, and otherwise 0.
+answered. A rule with "gone": <code> is read once, when the CLI starts: where its `system` occurs in the
+system prompt, the CLI ends at once with that exit code, reads nothing of its input and records no request,
+as a CLI that fails before it reads. A request that no rule applies to is answered with an empty list of
+hits. After a request the CLI goes on to the next line of its input, unless the rule was `exit`, and at the
+end of its input it ends with the exit code of its last request: 1 after a refusal or an error, and
+otherwise 0.
 
 Each request leaves <scenario>/calls/<time>-<pid>-<turn>.json, named so that the records sort by the time at
 which they were written: the arguments, the working folder, the system prompt, the request, the rule that
@@ -138,6 +141,9 @@ def main(scenario, argv):
     mark.touch()
     beside = len(list((scenario / 'running').iterdir()))
     try:
+        for rule in json.loads((scenario / 'script.json').read_text(encoding='utf-8')):
+            if 'gone' in rule and rule.get('system', '') in system:
+                return rule['gone']  # before anything of the input is read
         for rule in json.loads((scenario / 'script.json').read_text(encoding='utf-8')):
             if 'deaf' in rule and rule.get('system', '') in system:
                 deadline = time.time() + 60

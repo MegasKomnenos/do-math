@@ -66,9 +66,9 @@ def array(value, name):
     return value
 
 
-def file(root, name):
+def file(root, name, key):
     try:
-        return relative_file(root, name)
+        return relative_file(root, name, key)
     except CanonError as exc:
         raise Invalid(str(exc)) from None
 
@@ -103,7 +103,8 @@ def candidate_differences(candidate, assigned):
 
 def unique(rows):
     ids = [identifier(row.get('id')) for row in rows]
-    need(len(ids) == len(set(ids)), 'duplicate id')
+    repeated = sorted({value for value in ids if ids.count(value) > 1})
+    need(not repeated, 'duplicate id: ' + ', '.join(repeated))
     return set(ids)
 
 
@@ -403,7 +404,8 @@ def change_check(root, model, owner, held=()):
     prefix = identifier(owner) + '-'
     need(all(q.startswith(prefix) and len(q) > len(prefix) for q in proposed),
          'new question proposals must use their peer session prefix: ' + prefix)
-    need(not proposed & taken_question_ids(model), 'question proposal ID already names a question')
+    taken = sorted(proposed & taken_question_ids(model))
+    need(not taken, 'question proposal ID already names a question or a question alias: ' + ', '.join(taken))
     for question in questions:
         need(set(question) == {'id', 'statement', 'grounds'}, 'a question proposal has "id", "statement" and "grounds"')
         text(question.get('statement'), 'question.statement')
@@ -413,8 +415,8 @@ def change_check(root, model, owner, held=()):
     for resolution in resolutions:
         target = resolution.get('question')
         need(target in model['questions'] or target in model['question_aliases'],
-             'a resolution must name an existing question')
-        need(canonical_question(model, target) != ROOT_QUESTION, 'the root question is not resolved by an explanation')
+             f"resolution {resolution['id']}: \"question\" must name an existing question, and {target!r} names none")
+        need(canonical_question(model, target) != ROOT_QUESTION, 'question q0 is not resolved by an explanation')
         need(any(canonical_question(model, relative[:-3]) == canonical_question(model, target)
                  for relative in change['understanding']),
              f'a resolution of {target} comes with the text that settles it, as questions/{target}.md')
@@ -435,10 +437,14 @@ def concerns_check(values, known):
 
 def findings_check(values, model, known):
     for finding in array(values, 'findings'):
-        need(finding.get('status') in ('cleared', 'confirmed', 'undetermined'), 'unknown finding status')
+        need(finding.get('status') in ('cleared', 'confirmed', 'undetermined'),
+             'finding.status is one of cleared, confirmed, undetermined')
         text(finding.get('reason'), 'finding.reason')
         for cid in array(finding.get('concerns'), 'finding.concerns'):
-            need(cid in model['concerns'], 'unknown concern')
+            need(cid in model['concerns'],
+                 f'finding.concerns names {cid!r}, which is no published concern. A published concern has the ID '
+                 '"<publication ID>/<id>" that the frontier and the view of its element show; a concern that this '
+                 'assessment raises has no such ID yet and cannot be named in its findings')
         for key in ('invalidates', 'validates'):
             for name in array(finding.get(key, []), key):
                 need(name in known, 'finding targets an unknown element: ' + str(name))
@@ -446,7 +452,8 @@ def findings_check(values, model, known):
         need('accepted' not in finding or (type(finding['accepted']) is bool and bool(finding.get('validates'))),
              'finding.accepted is Boolean and says whether the proofs the finding names in "validates" are accepted')
         for qid in array(finding.get('reopens', []), 'reopens'):
-            need(qid in model['questions'] or qid in model['question_aliases'], 'finding reopens an unknown question')
+            need(qid in model['questions'] or qid in model['question_aliases'],
+                 'finding reopens an unknown question: ' + str(qid))
 
 
 def audit_formal(instance, session, check):
@@ -480,7 +487,7 @@ def assessment_check(data, root, candidate, model, instance, sid):
     need(type(data.get('publish')) is bool, 'publish must be Boolean')
     text(data.get('reason'), 'assessment.reason')
     text(data.get('contribution'), 'assessment.contribution')
-    file(root, data.get('feedback'))
+    file(root, data.get('feedback'), 'assessment.feedback')
     try:
         change = load_change(candidate)
     except CanonError as exc:
@@ -493,16 +500,17 @@ def assessment_check(data, root, candidate, model, instance, sid):
     formal = False
     for row in rows:
         entry = receipt['entries'][row['element']]
-        need(row.get('correct') in VERDICTS, 'correct is one of ' + ', '.join(VERDICTS))
-        need(type(row.get('accepted')) is bool, 'accepted must be Boolean')
-        text(row.get('reason'), 'element reason')
+        need(row.get('correct') in VERDICTS, f"{row['element']}: correct is one of " + ', '.join(VERDICTS))
+        need(type(row.get('accepted')) is bool, f"{row['element']}: accepted must be Boolean")
+        text(row.get('reason'), f"{row['element']}: reason")
         proved = is_statement(entry) and has_proof(entry)
         if proved:
             need(row['correct'] != 'not_applicable', f"{row['element']} has a proof; judge whether it is correct")
         else:
             need(row['correct'] == 'not_applicable' and not row['accepted'],
-                 f"{row['element']} has no proof to judge; use correct: not_applicable")
-        need(not row['accepted'] or row['correct'] == 'confirmed', 'only a proof confirmed as correct can be accepted')
+                 f"{row['element']} has no proof to judge; use \"correct\": \"not_applicable\" and \"accepted\": false")
+        need(not row['accepted'] or row['correct'] == 'confirmed',
+             f"{row['element']}: only a proof confirmed as correct can be accepted")
         if row['element'] in receipt['replaced']:
             if model['elements'].get(row['element'], {}).get('standing') == 'no_proof':
                 # A first proof has no other proof to take the place of; it enters with the verdict given here.
@@ -553,23 +561,35 @@ def assessment_check(data, root, candidate, model, instance, sid):
     questions = {q['id'] for q in change['questions']}
     verdicts = {}
     for row in array(data.get('questions', []), 'assessment.questions'):
-        need(row.get('proposal') in questions and row['proposal'] not in verdicts, 'unknown/duplicate question proposal')
-        need(row.get('verdict') in ('admitted', 'declined', 'revise'), 'question verdict must be admitted, declined or revise')
-        text(row.get('reason'), 'question assessment reason')
+        need(row.get('proposal') in questions,
+             f"\"questions\" judges {row.get('proposal')!r}, which is no question this candidate proposes; its "
+             'proposals are ' + (', '.join(sorted(questions)) or 'none'))
+        need(row['proposal'] not in verdicts, f"\"questions\" judges the proposal {row['proposal']} twice")
+        need(row.get('verdict') in ('admitted', 'declined', 'revise'),
+             f"question {row['proposal']}: verdict must be admitted, declined or revise")
+        text(row.get('reason'), f"question {row['proposal']}: reason")
         duplicate = row.get('duplicate_of')
         need(duplicate is None or duplicate in model['questions'] or duplicate in model['question_aliases'],
-             'duplicate_of must name an existing question')
-        need(duplicate is None or row['verdict'] == 'declined', 'a duplicate is declined')
+             f"question {row['proposal']}: duplicate_of must name an existing question, and {duplicate!r} names none")
+        need(duplicate is None or row['verdict'] == 'declined',
+             f"question {row['proposal']}: \"duplicate_of\" is allowed only with the verdict \"declined\"")
         verdicts[row['proposal']] = row['verdict']
-    need(set(verdicts) == questions, 'assess every question proposal')
+    need(set(verdicts) == questions,
+         '"questions" needs one entry for each question the candidate proposes; none judges '
+         + ', '.join(sorted(questions - set(verdicts))))
     resolutions = {r['id'] for r in change['resolutions']}
     resolved = {}
     for row in array(data.get('resolutions', []), 'assessment.resolutions'):
-        need(row.get('proposal') in resolutions and row['proposal'] not in resolved, 'unknown/duplicate resolution proposal')
-        need(type(row.get('resolved')) is bool, 'resolved must be Boolean')
-        text(row.get('reason'), 'resolution reason')
+        need(row.get('proposal') in resolutions,
+             f"\"resolutions\" judges {row.get('proposal')!r}, which is no resolution this candidate proposes; its "
+             'proposals are ' + (', '.join(sorted(resolutions)) or 'none'))
+        need(row['proposal'] not in resolved, f"\"resolutions\" judges the proposal {row['proposal']} twice")
+        need(type(row.get('resolved')) is bool, f"resolution {row['proposal']}: resolved must be Boolean")
+        text(row.get('reason'), f"resolution {row['proposal']}: reason")
         resolved[row['proposal']] = row['resolved']
-    need(set(resolved) == resolutions, 'assess every resolution proposal')
+    need(set(resolved) == resolutions,
+         '"resolutions" needs one entry for each resolution the candidate proposes; none judges '
+         + ', '.join(sorted(resolutions - set(resolved))))
     known = set(model['elements']) | set(receipt['added'])
     concerns_check(data.get('concerns', []), known)
     findings_check(data.get('findings', []), model, known)
@@ -582,7 +602,9 @@ def assessment_check(data, root, candidate, model, instance, sid):
     if not data['publish']:
         need(not any(v == 'admitted' for v in verdicts.values()) and not any(resolved.values())
              and not data.get('concerns') and not data.get('findings'),
-             'excluded candidate cannot change shared mathematical state')
+             'an excluded candidate changes nothing that is shared: with "publish": false, give each proposed question '
+             'the verdict "declined" or "revise" and each proposed resolution "resolved": false, and leave "concerns" '
+             'and "findings" empty')
     for path in Path(root).iterdir():
         need(path.name.casefold() not in ('change.json', 'applied.json', 'provenance.json', 'verify.json'),
              'review output top-level names change.json, applied.json, provenance.json and verify.json are '
@@ -605,7 +627,7 @@ def index_reports_check(data, modules, known, where):
 
 
 def comprehensive_check(data, root, model):
-    file(root, data.get('feedback'))
+    file(root, data.get('feedback'), 'assessment.feedback')
     findings_check(data.get('findings'), model, set(model['elements']))
     concerns_check(data.get('concerns', []), set(model['elements']))
     # A comprehensive review assesses no candidate, so its reports name descriptions and elements of the canon.
@@ -654,12 +676,15 @@ def organization_check(data, root, model, batch):
     Its change adds elements stating that two definitions or statements agree, with Lean proofs, or
     rearranges modules; `retire` names an alternative proof whose text now stands under the statement's
     own name. The machine checks of that change are made when it is prepared and again at publication."""
-    need(data.get('batch') == batch, 'organizer must acknowledge its exact assigned batch')
+    need(data.get('batch') == batch,
+         '"batch" in organization.json is not the list in task.batch of your input.json; copy that list as it '
+         'stands, every ID in the same order')
     for merge in array(data.get('merge_questions', []), 'merge_questions'):
-        need(merge.get('from') in model['questions'] and merge.get('into') in model['questions'],
-             'question merge needs existing questions')
+        for key in ('from', 'into'):
+            need(merge.get(key) in model['questions'],
+                 f'question merge needs existing questions: "{key}" is {merge.get(key)!r}, which names no question')
         need(ROOT_QUESTION not in (canonical_question(model, merge['from']), canonical_question(model, merge['into'])),
-             'the root question keeps its identity: it neither merges into another question nor absorbs one')
+             'question q0 keeps its identity: it is not merged into another question, and no question is merged into it')
         text(merge.get('reason'), 'question merge reason')
     if not (Path(root) / 'change.json').exists():
         need(not (Path(root) / 'rewrite').exists() and not (Path(root) / 'lean').exists() and not data.get('delete'),
@@ -699,6 +724,15 @@ def pipeline_sections(instance, state, pipeline, model, session):
             for s in section_entries(instance, sid, model)}
 
 
+def output_json(output, name):
+    """The JSON file in which a review or an organizer writes what it decided, read from its output folder.
+
+    Where the file is not there yet, the fault says so in words: reading the missing file would answer the
+    session with the system's error text and a path of this machine."""
+    need((output / name).is_file(), f'the output folder holds no {name}')
+    return read_json(output / name)
+
+
 def check_session(session, model=None):
     """The faults found in the output of a session, as a list of texts; an empty list where the output passes.
 
@@ -734,12 +768,12 @@ def check_session(session, model=None):
             # kind that the candidate was frozen with, and every file that is then there is compared.
             remove_derived(candidate, task['candidate_hashes'])
             need(tree_hashes(candidate) == task['candidate_hashes'], CANDIDATE_CHANGED)
-            assessment_check(read_json(output / 'assessment.json'), output, candidate, model,
+            assessment_check(output_json(output, 'assessment.json'), output, candidate, model,
                              instance, inp['session'])
         elif role == 'review':
-            comprehensive_check(read_json(output / 'assessment.json'), output, model)
+            comprehensive_check(output_json(output, 'assessment.json'), output, model)
         elif role == 'organizer':
-            organization_check(read_json(output / 'organization.json'), output, model, task['batch'])
+            organization_check(output_json(output, 'organization.json'), output, model, task['batch'])
         else:
             raise Invalid('unknown role')
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:

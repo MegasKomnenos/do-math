@@ -76,9 +76,10 @@ ACCOUNT = 'The stand-in account of the chosen proof: induction on n through the 
 # header names the work, the place in the work, and the words of the work there.
 QUOTED = {'declaration': 'Small.sq_step', 'sentence': 'Passing from n to n + 1 adds the odd number 2n + 1.',
           'place': 'Section 1', 'quote': 'The stand-in words of the work at that place.'}
-INSTRUCTIONS = ('selection', 'selection-read', 'restore', 'review', 'simplify', 'arrange', 'records-write',
-                'records-compare', 'sources', 'foldback', 'draft-compare', 'history-write', 'history-read',
-                'readme-write', 'package-read')
+# The instruction files of the skill, by the names under which the command asks for them (finalize.Run.prompt): every
+# file of the installed `finalize` folder except common.md, the text that each of their prompts begins with. They are
+# read from the folder, so that the tests which go through all of them go through a file that is added there.
+INSTRUCTIONS = tuple(sorted(path.stem for path in (INSTALLED / 'finalize').glob('*.md') if path.stem != 'common'))
 _SETTLED = None
 _RECORDED = None  # the repository and the scenario of a run that stopped before the draft (FinalizeCase.from_the_records)
 # What the paper command closed without a person, as the `end` event of its log carries it.
@@ -304,7 +305,8 @@ class FinalizeCase(InstanceCase):
             return 2
         (out / 'paper.pdf').write_bytes(b'%PDF-1.4 stand-in\n')
         write_json(out / 'log.json', [session, {'event': 'end', 'status': 'complete', 'open': [],
-                                                'kept': [{'check': 'reading', 'finding': 'The title is long.',
+                                                # The first finding ends without a full stop, as a session can leave it.
+                                                'kept': [{'check': 'reading', 'finding': 'The title is long',
                                                           'reason': 'It names the result.'},
                                                          {'check': 'reading', 'finding': KEPT,
                                                           'reason': 'The paper is short.'}],
@@ -591,7 +593,10 @@ class TakeTests(FinalizeCase):
         # descriptions of their records, and the settled units that proof does not rest on, of which this research
         # has none. An element of weight step that the proof rests on is not listed.
         digest = package.selection_digest(replay(self.instance), self.index)
-        self.assertIn('## Declarations whose proof formally settles the root\n\n### `Small.root`\n\nIt rests on ', digest)
+        # The counts are of the declaration with what it rests on: the root and the five elements below it, which
+        # stand in four modules.
+        self.assertIn('## Declarations whose proof formally settles the root\n\n### `Small.root`\n\n'
+                      'Counted with what it rests on, it is 6 elements in 4 modules, ', digest)
         self.assertIn('\n- `Small.sq_step`: Passing from n to n + 1 adds the odd number 2n + 1.\n', digest)
         self.assertNotIn('Small.helper_zero', digest)
         self.assertTrue(digest.endswith('that these proofs do not rest on\n\nNone.\n'), digest)
@@ -632,7 +637,8 @@ class LibraryCheckTests(FinalizeCase):
         self.assertTrue(any('Small/Long.lean has 10001 lines' in problem for problem in problems))
         self.assertTrue(any('Small/notes.txt is no Lean file' in problem for problem in problems))
         (lean / 'Small' / 'Defs.lean').write_text(DEFS + '\n-- a comment\n', encoding='utf-8')
-        self.assertIn('Small.Defs is not the file of the first commit', package.definition_problems(lean, first, ['Small.Defs'])[0])
+        self.assertIn('Small.Defs is not the file it was when the root was posed',
+                      package.definition_problems(lean, first, ['Small.Defs'])[0])
         (lean / 'Small' / 'Defs.lean').unlink()
         self.assertIn('is missing', package.definition_problems(lean, first, ['Small.Defs'])[0])
 
@@ -644,7 +650,7 @@ class LibraryCheckTests(FinalizeCase):
         check = lambda changed, given=records, wanted=hash_: package.index_problems(changed, 'Small.root', wanted, allowed, given)
         self.assertEqual(check(index), [])
         self.assertEqual(package.index_problems(index, 'Small.root', hash_, allowed), [])
-        self.assertIn('not the statement the instance fixed', check(index, wanted='another')[0])
+        self.assertIn('not the statement that was posed', check(index, wanted='another')[0])
 
         def with_entry(name, **changes):
             copy = json.loads(json.dumps(index))
@@ -971,10 +977,21 @@ class RegistryTests(FinalizeCase):
         self.assertEqual((data['status']['axioms'], package.formalization(
             'T', known, BIBLIOGRAPHY, config, *arguments, named, {}, 't', None, ['Quot.sound', 'propext'])['status']['axioms']),
             ([], ['Quot.sound', 'propext']))
-        self.assertIn('It does not say that this work proves it.', data['sources'][0]['note'])
+        self.assertIn('Whether this work proves the statement or states it without a proof is not said here.',
+                      data['sources'][0]['note'])
         rooted = package.formalization('T', known, BIBLIOGRAPHY, config, 'CC-BY-4.0', [], 'Small', ['Small.root'], named,
                                        {'Small.root': 'Small.Root'}, 't')
         self.assertIn('The record of `Small.root`, `records/Small/root.md`, names this work', rooted['sources'][0]['note'])
+        # The README gives the work with its own sentence for the relationship and then with this note, which says
+        # nothing of that sentence a second time and names no field of the registry's file.
+        path = self.root / 'formalization.yaml'
+        package.write_text(path, package.yaml_text(rooted) + '\n')
+        listed = package.provenance_lines(package.provenance(known['registry'], path))
+        self.assertTrue(any(line.endswith(
+            'This work has the result, and the proof in the library does not come from it. The record of `Small.root`, '
+            '`records/Small/root.md`, names this work as the place where that statement is found in the literature. '
+            'Whether this work proves the statement or states it without a proof is not said here.')
+            for line in listed), listed)
         # A compared theorem is aligned with the statement of its own record.
         both = package.formalization('T', known, BIBLIOGRAPHY, config, 'CC-BY-4.0', [], 'Small', ['Small.root', 'Small.a'],
                                      named, {'Small.root': 'Small.Root', 'Small.a': 'Small.A'}, 't', {'Small.a': 'The step.'})
@@ -1013,7 +1030,7 @@ class RegistryTests(FinalizeCase):
                                      'formal-proof registry, the result is recorded as source-based, which there means a '
                                      'result that was presented elsewhere before. The records name no proof of it and '
                                      'report no search for one.'])
-        self.assertIn('- One (doi:10.1000/1). The library formalises the result of this work. Theorem 1.', lines)
+        self.assertIn('- One (doi:10.1000/1). The library formalises the proof that this work gives. Theorem 1.', lines)
         self.assertIn('- Three (https://example.org/three). A table of values.', lines)
         self.assertIn('- https://example.org/formal. In another prover.', lines)
 
@@ -1030,6 +1047,17 @@ class RegistryTests(FinalizeCase):
                          ('On $\\mathbb{F}_q^n$ and a theorem of Erd\u0151s and Tur\u00e1n',
                           ['Erd\u0151s, Paul', 'S\u00f8rensen, J\u00fcrgen', '\u0141uczak, Tomasz'],
                           'http://example.org/\\~rado/a'))
+        # The bibliography names these authors with the family name first. A name then holds a comma, so the README
+        # parts the names by semicolons. The work goes there as the freeze writes it into the registry's file.
+        chosen = json.loads(decision())
+        chosen['registry']['sources'] = [{'key': 'er1960', 'relationship': 'background', 'note': 'It poses the problem.'}]
+        path = self.root / 'formalization.yaml'
+        package.write_text(path, package.yaml_text(package.formalization(
+            'T', chosen, bibliography, finalize.default_config(), 'CC-BY-4.0', [], 'Small', [], None, {}, 't')) + '\n')
+        self.assertIn('- On $\\mathbb{F}_q^n$ and a theorem of Erd\u0151s and Tur\u00e1n, Erd\u0151s, Paul; '
+                      'S\u00f8rensen, J\u00fcrgen; \u0141uczak, Tomasz (http://example.org/\\~rado/a). This work gives '
+                      'context and not the result. It poses the problem.',
+                      package.provenance_lines(package.provenance(chosen['registry'], path)))
         data = package.formalization('Sums after Erd\\H{o}s and Szemer\\\'edi', json.loads(decision()), BIBLIOGRAPHY,
                                      finalize.default_config(), 'CC-BY-4.0', [], 'Small', [], None, {}, 't')
         self.assertEqual(data['project']['name'], 'Sums after Erd\u0151s and Szemer\u00e9di')
@@ -1068,7 +1096,8 @@ class RegistryTests(FinalizeCase):
                   'Small/Step.lean does not begin with `module`'),
                  (edit_json('comparator.json', extra=1), 'keys the registry does not accept: extra'),
                  (edit_json('comparator.json', theorem_names=[]), 'names no theorem'),
-                 (edit_json('comparator.json', permitted_axioms=['propext', 'sorryAx']), 'other axioms than the three'),
+                 (edit_json('comparator.json', permitted_axioms=['propext', 'sorryAx']),
+                  'does not permit exactly propext, Quot.sound, Classical.choice'),
                  (lambda copy: write_json(copy / 'comparator.json', {key: value for key, value in read_json(
                      copy / 'comparator.json').items() if key != 'solution_module'}), 'comparator.json lacks solution_module'),
                  (edit_yaml(['project', 'name'], 'x' * 301), 'project.name'),
@@ -1131,7 +1160,7 @@ class RegistryTests(FinalizeCase):
 
 
 class ArchiveTests(FinalizeCase):
-    def test_the_archive_is_the_commit_with_the_account_name_replaced_and_the_ledger_points_into_it(self):
+    def test_the_archive_is_the_commit_with_the_account_name_replaced(self):
         # The research wrote paths of its machine into a text of the canon: the home folder of the account `pat` with
         # either separator, with the doubled backslash of a JSON string, and as another system writes it; the home
         # folder of another account, whose name begins with that name; and a folder that is no home folder. The
@@ -1190,6 +1219,13 @@ class ArchiveTests(FinalizeCase):
         self.assertEqual(names, ['pat', 'pat.STUDY'])
         kept = package.archive_members(self.root / 'renamed' / 'odd-knowledge.tar.xz')['canon/questions/q0.md']
         self.assertTrue(kept.endswith(b'Kept in C:\\Users\\<account>\\notes, and before that in C:/Users/<account>/notes.\n'))
+
+    def test_the_ledger_points_into_the_archive_and_the_timeline_has_a_heading_for_each_of_its_lines(self):
+        # The ledger is made from the members of the archive. This archive is of the research as its last commit
+        # has it, and it is made under an account whose name stands in none of its files.
+        package.knowledge_archive(self.instance, package.head_commit(self.instance), self.root / 'knowledge', 'odd',
+                                  ['nobody-of-this-name'])
+        members = package.archive_members(self.root / 'knowledge' / 'odd-knowledge.tar.xz')
         rows = package.ledger({path: data for path, data in members.items()
                                if path.startswith(('knowledge/', 'canon/approaches/', 'canon/questions/'))})
         self.assertEqual([(row['event'], row['kind']) for row in rows], [(1, 'change'), (2, 'question')])
@@ -1220,14 +1256,19 @@ class ArchiveTests(FinalizeCase):
                                     b'---\ntitle: Cases on n\n---\n## Idea\n\nSplit.\n'})
         self.assertEqual([(row['kind'], row['title'], row['elements'], row['record']) for row in open_],
                          [('approach', 'Cases on n', ['Small.sq_step'], 'canon/approaches/Small/sq_step/by-cases.md')])
-        # A change says which questions it resolves, and review judges each resolution. One that review did not
-        # accept resolved nothing, so the line of the change does not name its question. A finding of the same
-        # review can reopen a question that was resolved before, and the line names that question.
+        # A change proposes questions and says which questions it resolves, and review judges each proposal and each
+        # resolution. A question that review did not admit was not placed, and a resolution that review did not
+        # accept resolved nothing, so the line of the change names neither. A finding of the same review can reopen
+        # a question that was resolved before, and the line names that question.
         judged = package.ledger({name: json.dumps(value).encode('utf-8') for name, value in {
             'knowledge/events/1.json': {'sequence': 1, 'kind': 'change', 'folder': 'changes/c1', 'at': 129600},
-            'knowledge/changes/c1/change.json': {'resolutions': [{'id': 'r1', 'question': 'q1'},
+            'knowledge/changes/c1/change.json': {'questions': [{'id': 'q4', 'statement': 'Is the bound attained?'},
+                                                               {'id': 'q5', 'statement': 'Does it hold for sets?'}],
+                                                 'resolutions': [{'id': 'r1', 'question': 'q1'},
                                                                  {'id': 'r2', 'question': 'q2'}]},
-            'knowledge/changes/c1/assessment.json': {'resolutions': [{'proposal': 'r1', 'resolved': True},
+            'knowledge/changes/c1/assessment.json': {'questions': [{'proposal': 'q4', 'verdict': 'admitted'},
+                                                                   {'proposal': 'q5', 'verdict': 'revise'}],
+                                                     'resolutions': [{'proposal': 'r1', 'resolved': True},
                                                                      {'proposal': 'r2', 'resolved': False}],
                                                      'findings': [{'concerns': [], 'status': 'confirmed',
                                                                    'reason': 'Its answer leaves a case out.',
@@ -1253,7 +1294,7 @@ class ArchiveTests(FinalizeCase):
             'knowledge/descriptions/d1/organization.json': {'batch': [], 'merge_questions': []},
             'knowledge/descriptions/d1/applied.json': {'added': [], 'replaced': [], 'records': [], 'retired': []},
         }.items()})
-        self.assertEqual(judged[0]['questions'], ['resolves q1', 'reopens q0'])
+        self.assertEqual(judged[0]['questions'], ['proposed q4: Is the bound attained?', 'resolves q1', 'reopens q0'])
         # The line of a publication carries the day of its event in UTC, and its heading in the timeline has that
         # day between the number and the kind. An event that gives no time has no day.
         self.assertEqual((judged[0]['date'], judged[1]['date']), ('1970-01-02', ''))
@@ -1294,7 +1335,8 @@ class ArchiveTests(FinalizeCase):
         # An entry beyond the form is refused: too long a text, too long an item, a list that is no list of groups.
         self.assertEqual(package.entry_problems(1, 'Short.', listed), [])
         self.assertIn('121 words', package.entry_problems(1, 'word ' * 121, [])[0])
-        self.assertIn('more than 30 words', package.entry_problems(1, 'Short.', [{'group': '', 'items': ['w ' * 31]}])[0])
+        self.assertIn('has 1 item of more than 30 words',
+                      package.entry_problems(1, 'Short.', [{'group': '', 'items': ['w ' * 31]}])[0])
         self.assertIn('array of groups', package.entry_problems(1, 'Short.', ['an item'])[0])
         # What was tried on a statement stands under the statement and the title of the approach, between the
         # publications and the questions.
@@ -1693,6 +1735,24 @@ class DocumentTests(FinalizeCase):
         found, = package.finding_lines([{'file': 'README.md', 'quote': passage, 'problem': passage}])
         self.assertEqual(found, f'- README.md, at "{whole}": {whole}')
 
+    def test_a_passage_of_which_the_comparison_did_not_say_what_it_asserts_is_recorded_in_whole_sentences(self):
+        # The comparison of the running text is accepted without "asserts" (paper.py), so a passage can come without
+        # what it asserts. The line of the decisions then says so in a sentence that ends before the next begins.
+        unsaid = {'where': 'the abstract', 'quote': 'A passage.', 'asserts': '', 'nearest': 'Small.sq_step',
+                  'difference': 'A difference.'}
+        removed, stays = package.closed_lines([{**unsaid, 'kind': kind} for kind in ('removed', 'uncovered')])
+        self.assertEqual(removed, '- Removed from the abstract: "A passage." It asserted: the comparison did not say. '
+                                  'The declaration that came nearest is `Small.sq_step`. A difference.')
+        self.assertTrue(stays.endswith('The passage asserts: the comparison did not say. The declaration that came '
+                                       'nearest is `Small.sq_step`. A difference.'), stays)
+        # What the comparison wrote of a passage can end without a full stop, as a sentence that ends with a formula
+        # does. The sentence of the program that follows it begins after a full stop all the same.
+        removed, stays = package.closed_lines([{**unsaid, 'kind': kind, 'asserts': 'The sum is $n^2$'}
+                                               for kind in ('removed', 'uncovered')])
+        self.assertIn('It asserted: The sum is $n^2$. The declaration that came nearest is `Small.sq_step`.', removed)
+        self.assertIn('The passage asserts: The sum is $n^2$. The declaration that came nearest is `Small.sq_step`.',
+                      stays)
+
     def test_a_restated_statement_is_recorded_with_what_the_comparison_after_the_restatement_found(self):
         # The paper command compares a restated statement once more. The line of the decisions ends with what that
         # comparison found, and where the comparison was not made it says so.
@@ -1707,12 +1767,15 @@ class DocumentTests(FinalizeCase):
         self.assertEqual(same, start + 'found the two the same.')
         self.assertEqual(differs, start + 'still found a difference: The range of n.')
         self.assertEqual(unmade, start + 'was not made.')
+        # The difference that the comparison had found is a sentence of a session as well, and a text follows it.
+        bare, = package.closed_lines([{**restated, 'verdict': 'same', 'difference': 'The element has every n'}])
+        self.assertEqual(bare, same)
 
     def test_the_readme_gives_each_count_with_its_noun_in_the_number_of_the_count(self):
         # A package can have one of a kind: one numbered statement in its paper, one entry in its timeline.
         facts = {'title': 'Odd numbers sum to squares', 'library': 'Small', 'root': 'Small.root', 'main': 'Small.root',
                  'toolchain': 'leanprover/lean4:v4.99.0', 'requires': '', 'axioms_root': 'none', 'axioms_main': 'none',
-                 'models': 'codex/m', 'archive': 'odd-knowledge.tar.xz', 'compared': 'Small.root'}
+                 'models': 'codex/m', 'archive': 'odd-knowledge.tar.xz', 'compared': '`Small.root`'}
         counts = ('modules', 'lines', 'declarations', 'records', 'statements', 'statements_differing',
                   'timeline_entries', 'archive_files')
         origin = {'settles': 'It settles a question.', 'novelty': 'It is new.', 'origin': 'original', 'sources': [],
@@ -2136,7 +2199,7 @@ class RefusalTests(FinalizeCase):
         with (self.instance / 'canon' / 'lean' / 'Small' / 'Defs.lean').open('ab') as module:
             module.write(b'-- a line that a publication added\n')
         git(self.instance, 'commit', '-m', 'a changed definition module', '--', 'canon/lean/Small/Defs.lean')
-        self.refused('the definition module Small.Defs is not the file of the first commit', config=self.config())
+        self.refused('the definition module Small.Defs is not the file it was when the root was posed', config=self.config())
 
     def test_a_research_that_left_a_proof_open_in_a_definition_module_is_refused(self):
         # Every theorem of a package is proved, and no step changes a definition module. The canon of the variant
@@ -2410,7 +2473,7 @@ class RunTests(FinalizeCase):
                       '`canon/evidence/`.', readme)
         # The models are those of the sessions that made the package; nothing is said of the models of the research.
         self.assertIn('The sessions that made this package from the research ran on ', readme)
-        self.assertIn('It compares: Small.root, Small.sq_step.', readme)
+        self.assertIn('It compares: `Small.root`, `Small.sq_step`.', readme)
         # The README says which proofs of a research are published without a review. The configuration of this run
         # states a review by a person, and the README states it after that as it was given, where the README of a
         # run without one says that no person reviewed the proof.
@@ -2425,11 +2488,15 @@ class RunTests(FinalizeCase):
                       'In `lean/formalization.yaml`, the file that describes the package for a formal-proof registry, the '
                       'result is recorded as original, which there means a result that the formalisation presents first. '
                       'The records name no proof of it and report no search for one.\n', readme)
-        self.assertIn('- Disquisitiones Arithmeticae, Gauss, Carl Friedrich (gauss1801). This work gives context and not '
+        # The bibliography gives no DOI, arXiv number or web address for this work, so it stands with its key, and
+        # the sentence before the list says what the parentheses hold.
+        self.assertIn('or, where `records/bibliography.bib` gives none of these for it, its key in that file.\n\n'
+                      '- Disquisitiones Arithmeticae, Gauss, Carl Friedrich (gauss1801). This work gives context and not '
                       'the result. It has the step in its first section.\n', readme)
         self.assertIn('The records of the research name no earlier formal proof of this result.\n\n## Outline of the proof',
                       readme)
-        self.assertIn('names for it, the library proves formally: `Small.sq_step`.', readme)
+        self.assertIn('in the place of a proof is named here: `Small.sq_step`. `paper/correspondence.json` names the '
+                      'source for each, and the library proves each of them formally.', readme)
         self.assertNotIn('names no author', readme)
         timeline = (self.solved / 'history' / 'timeline.md').read_text(encoding='utf-8')
         self.assertIn('The account of the root question was written.\n\nRecord: `canon/questions/q0.md`', timeline)  # the reader's text
@@ -2445,8 +2512,8 @@ class RunTests(FinalizeCase):
         self.assertEqual(sorted(path.name for path in self.work.iterdir()), ['decisions.md', 'log.json', 'report.md'])
         decisions = self.decisions()
         self.assertIn('The main theorem is `Small.sq_step` (option a)', decisions)
-        self.assertIn('## Step 3: the simplification of the part aux\n\nDiscarded; that part of the library keeps the form it had.',
-                      decisions)
+        self.assertIn('## Step 3: the simplification of the part aux\n\nDiscarded; that part of the library keeps the form it had. '
+                      'The reason: no simplify session left output the script can use, in 2 attempts', decisions)
         self.assertIn('g1 (draft, `Small.sq_step`): closed by `Small.sq_step_strict`', decisions)
         self.assertIn('r1 (records, `Small.added_six`): not closed. The lemma is wanted by the cross-part item.', decisions)
         self.assertIn('Restated as the declaration says it: g1', decisions)
@@ -2456,6 +2523,8 @@ class RunTests(FinalizeCase):
                       + ' Kept because: The paper is short.', decisions)
         # What the writers of the records found after the fold-back is kept in the decisions, since the work folder goes.
         self.assertIn('- `Small.sq_step_strict` (other): Its doc comment says less than it states.', decisions)
+        self.assertIn('## Step 6: what the writers of the records found after the fold-back\n\nThe writers of the records of '
+                      'what the fold-back changed reported', decisions)
         # So is what the comparer of a record says of its correction, where it also says what it could not compare.
         self.assertIn('## Step 6: what the comparison of the records corrected\n\n- `Small.sq_step_strict`: A word.\n',
                       decisions)
@@ -2716,7 +2785,7 @@ class RunTests(FinalizeCase):
         # that check: the part that brought the open proof is discarded, and the run goes on with the other.
         self.assertEqual(read_json(self.work / 'lib' / '4-merged' / 'merge.json'), {'merged': ['core'], 'discarded': ['aux']})
         # Every problem of that check is in the decisions, and not the first of them alone.
-        self.assertIn('The part aux was discarded: the library does not pass its check with it added. Small.open_eight is '
+        self.assertIn('The part aux was discarded. The library does not pass its check with it added: Small.open_eight is '
                       'not proved from the allowed axioms: sorryAx; Small.open_seven is not proved from the allowed axioms: '
                       'sorryAx', self.decisions())
         merged = self.work / 'lib' / '4-merged' / 'lean' / 'Small'
@@ -2744,7 +2813,7 @@ class RunTests(FinalizeCase):
         changed = ('the main theorem Small.sq_step does not state what it stated before this step, and the package describes '
                    'it in the words that the selection wrote of it as it stood: the statement of Small.sq_step is not the '
                    'statement the library before this step has')
-        self.assertIn('The part aux was discarded: the library does not pass its check with it added. ' + changed,
+        self.assertIn('The part aux was discarded. The library does not pass its check with it added: ' + changed,
                       self.decisions())
         # The first arrangement went back to a second session, which was told what the comparison found.
         first, second = self.calls('arrange')
@@ -2772,7 +2841,7 @@ class RunTests(FinalizeCase):
         self.assertEqual(read_json(self.work / 'lib' / '4-merged' / 'merge.json'), {'merged': [], 'discarded': ['core']})
         without = ('the proof of the root Small.root does not rest on the main theorem Small.sq_step after this step, and '
                    'the package presents the root as proved from that theorem')
-        self.assertIn('The part core was discarded: the library does not pass its check with it added. ' + without,
+        self.assertIn('The part core was discarded. The library does not pass its check with it added: ' + without,
                       self.decisions())
         # The first arrangement went back to a second session, which was told what the program found.
         first, second = self.calls('arrange')
@@ -2793,9 +2862,9 @@ class RunTests(FinalizeCase):
         self.assertEqual((outcome['merged'], outcome['discarded']), ([], ['Small']))
         self.assertEqual((folded / 'lean' / 'Small' / 'Step.lean').read_text(encoding='utf-8'), STEP)
         decisions = self.decisions()
-        self.assertIn('The part Small was discarded: the library does not pass its check with it added. the main theorem '
+        self.assertIn('The part Small was discarded. The library does not pass its check with it added: the main theorem '
                       'Small.sq_step does not state what it stated before this step', decisions)
-        self.assertIn('g1 (draft, `Small.sq_step`): not closed. the part was discarded, so the library keeps the form it had',
+        self.assertIn('g1 (draft, `Small.sq_step`): not closed. The part was discarded, so the library keeps the form it had.',
                       decisions)
 
     def test_a_manuscript_that_fails_its_typesetting_as_it_is_written_stops_the_run_and_the_next_start_writes_it_anew(self):
@@ -2890,7 +2959,7 @@ class RunTests(FinalizeCase):
 
         def stopped_at_the_end():
             report = (self.work / 'report.md').read_text(encoding='utf-8')
-            self.assertIn('The run stopped at the step `the end of the run`', report)
+            self.assertIn('The run stopped at its end, after every step had passed.', report)
             self.assertIn('It is in use by another program', report)
 
         # The first start cannot move the package, because another program holds its folder. The run stops there as
@@ -3252,7 +3321,8 @@ class RunTests(FinalizeCase):
 
     def test_a_source_whose_form_the_library_cannot_be_given_is_recorded_and_the_paper_proves_the_result(self):
         self.from_the_records()
-        plan = self.not_closed(self.asking_to_cite(), 'The general form needs a lemma on products that does not compile.')
+        # The session's note ends without a full stop; the decisions end it as a sentence before they go on.
+        plan = self.not_closed(self.asking_to_cite(), 'The general form needs a lemma on products that does not compile')
         self.halted_after_the_freeze(plan)
         # Nothing has the source's form, so nothing is entered and no source is checked a second time.
         self.assertEqual([call['section'] for call in self.calls('sources')], ['5', '6-search'])
@@ -3317,6 +3387,8 @@ class RunTests(FinalizeCase):
             encoding='utf-8')
         self.assertIn('Both sides unfold to the same sum.', given)
         self.assertNotIn('source: gauss1801', given)
+        # The search is a part of step 6, and decisions.md heads what it recorded with the number of that step.
+        self.assertIn('## Step 6: records that no longer name a source', self.decisions())
 
     def test_a_report_of_a_stronger_form_names_a_verified_entry_and_what_the_source_states(self):
         self.from_the_records()
@@ -3594,7 +3666,7 @@ class RunTests(FinalizeCase):
         report = (self.work / 'report.md').read_text(encoding='utf-8')
         self.assertIn('The run stopped at the step `2.5-records`', report)
         self.assertIn('a safeguard of the AI system stopped every sources session of 5, in 2 attempts', report)
-        self.assertIn('## What to do\n\nNothing is to be repaired by hand. Start the same command again: it starts the '
+        self.assertIn('## What to do\n\nNothing is to be repaired by hand. Start the command again: it starts the '
                       'session again, with the same prompt and the same files.', report)
         first, second = self.calls('sources')
         self.assertEqual((first['prompt'], first['given']), (second['prompt'], second['given']))
@@ -3798,6 +3870,8 @@ class SelectionTests(FinalizeCase):
         self.assertIn('derivations/b.lean', calls[1]['given'])
         self.assertIn('The independent reading corrected a claim about option b: It is not shorter. This changed a ground',
                       self.decisions())
+        # What the session wrote for and against an option ends as a sentence before the words that follow it.
+        self.assertIn('- b: `Small.named_four`. For: f. Against: a.\n', self.decisions())
 
     def test_a_corrected_claim_in_a_text_the_package_prints_sends_the_decision_back(self):
         reading = {'claims': [{'option': 'a', 'claim': 'It settles a conjecture.', 'holds': False,
@@ -3855,7 +3929,7 @@ class SelectionTests(FinalizeCase):
                                  {'output/decision.json': decision(options=options[:1])}])
         self.assertEqual(self.stopped_at_the_take(plan), 2)
         second = self.calls('selection')[1]['prompt']
-        self.assertIn('the root does not have the statement the instance fixed', second)
+        self.assertIn('the root does not have the statement that was posed', second)
         self.assertIn("option c: without a derivation an option is eligible when the root's own declaration is proved", second)
         self.assertIn('the choice is not eligible; the eligible options are: a', second)
         self.assertEqual(read_json(self.work / 'state.json')['main'], 'Small.sq_step')
@@ -3883,7 +3957,10 @@ class SelectionTests(FinalizeCase):
         # Four faults of the values given, and what this registry block lacks: the account of fidelity, the three
         # texts on where the result comes from, and the list of earlier formalisations.
         self.assertEqual(len(raised.exception.problems), 9, raised.exception.problems)
-        self.assertTrue(any('"registry.divergences"' in problem for problem in raised.exception.problems))
+        # Each of the nine has a sentence of its own, which names its key. Two are looked for here: the codes that
+        # were given, and the account of fidelity, which the block lacks.
+        for key in (faults[2][1], '"registry.divergences"'):
+            self.assertTrue(any(key in problem for problem in raised.exception.problems), key)
 
 
 class TakeStepTests(FinalizeCase):

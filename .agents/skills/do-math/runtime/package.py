@@ -471,7 +471,7 @@ def definition_problems(lean_root, first_lean, definitions):
         if not now.is_file():
             problems.append(f'the definition module {module} is missing')
         elif sha256_file(now) != sha256_file(first):
-            problems.append(f'the definition module {module} is not the file of the first commit')
+            problems.append(f'the definition module {module} is not the file it was when the root was posed')
     return problems
 
 
@@ -523,7 +523,7 @@ def index_problems(index, root, statement_hash, allowed, records=None):
     if entry is None or entry['kind'] != 'theorem':
         problems.append(f'the root {root} is not a theorem of the library')
     elif entry['statement_hash'] != statement_hash:
-        problems.append(f'the statement of the root {root} is not the statement the instance fixed')
+        problems.append(f'the statement of the root {root} is not the statement that was posed')
     problems += proof_problems(index, allowed)
     if records is None:
         given = {name_path(name): {'meta': {}, 'sections': {}} for name in entries}
@@ -644,7 +644,8 @@ def follow_renames(records_root, renames, removed):
         header = lambda match: match[1] + renames.get(match[2], match[2])
         for path in files_under(records_root).values():
             text = read_text(path)
-            changed = re.sub(r'^((?:proves|refutes):\s*)(\S+)[ \t]*$', header, with_new_names(text, renames), flags=re.M)
+            changed = re.sub(r'^((?:proves|refutes):[ \t]*)(\S+)[ \t]*$', header, with_new_names(text, renames),
+                             flags=re.M)
             if changed != text:
                 write_text(path, changed)
     for folder in sorted((p for p in records_root.rglob('*') if p.is_dir()), reverse=True):
@@ -863,9 +864,11 @@ def selection_digest(model, index):
         under |= reached
         modules = sorted({entries[name]['module'] for name in reached})
         lines += [f'### `{proof}`', '',
-                  f"It rests on {counted(len(reached), 'element')} in {counted(len(modules), 'module')}, "
+                  f"Counted with what it rests on, it is {counted(len(reached), 'element')} in "
+                  f"{counted(len(modules), 'module')}, "
                   f"{counted(sum(lines_of(entries[name]) for name in reached), 'line')} of declarations.", '',
-                  'Modules: ' + ', '.join(f'`{module}`' for module in modules) + '.', '', 'The units among them:', '']
+                  'Modules: ' + ', '.join(f'`{module}`' for module in modules) + '.', '',
+                  'The main results among them, which are the elements whose record has the weight `unit`:', '']
         lines += [f"- `{name}`: {elements[name]['description']}" for name in sorted(reached)
                   if elements[name]['weight'] == 'unit']
         lines.append('')
@@ -1159,13 +1162,15 @@ def formalization(title, decision, bibliography, config, licence, models, librar
                 for source in registry['sources'] if source['key'] in entered]
     key = ((root_record or {}).get('meta') or {}).get('source')
     if registry['origin'] != 'original' and key and key not in [s['key'] for s in registry['sources']]:
+        # The README prints this note after its own sentence for the relationship, which says that the proof in the
+        # library does not come from the work (provenance_lines). The note says the rest, in words that read in the
+        # registry's file and in the README alike.
         sources.append(source_entry(bibliography, key, 'independently-proves',
                                     'The record of ' + (f'`{compared[0]}`, `records/{name_path(compared[0])}.md`,'
                                                         if compared else 'the proposition')
                                     + ' names this work as the place where that statement is found in '
-                                    'the literature. The relationship says that the library proves the statement by a '
-                                    'proof of its own, which does not come from this work. It does not say that this '
-                                    'work proves it.'))
+                                    'the literature. Whether this work proves the statement or states it without a '
+                                    'proof is not said here.'))
     review = config['human_review']
     if review['status'] == 'none':
         status = {'status': 'agent-reviewed', 'reviewers': [],
@@ -1223,7 +1228,8 @@ def registry_problems(lean_folder, licence):
         if not data.get('theorem_names'):
             problems.append('comparator.json names no theorem')
         if sorted(data.get('permitted_axioms', [])) != sorted(PERMITTED_AXIOMS):
-            problems.append('comparator.json permits other axioms than the three')
+            problems.append('comparator.json does not permit exactly ' + ', '.join(PERMITTED_AXIOMS)
+                            + ", the axioms that the registry's comparator permits")
     if (lean_folder / 'formalization.yaml').is_file():
         try:
             data = yaml.safe_load(read_text(lean_folder / 'formalization.yaml'))
@@ -1532,10 +1538,10 @@ def knowledge_archive(repository, commit, folder, name, names):
     # files, that no such path was found or that these were changed, holds as far as the files were read.
     reading = ('The name was looked for in the bytes of each file as the commit has them, and in a file that is one '
                'gzip, bz2 or xz stream also in the content that the file unpacks to. No other compressed content was '
-               'unpacked: where a file is compressed in another form, is not one such stream from its first byte to '
-               'its last, as a file of several streams one after another is not, holds files that are compressed '
-               'inside it, as a zip file can, or unpacks to something that is itself compressed, a name inside that '
-               'compressed content was not found and stands there as it was.')
+               'unpacked, so a name inside it was not found and stands there as it was. Such content lies in a file '
+               'that is compressed in another form; that is not one such stream from its first byte to its last, as '
+               'a file of several streams one after another is not; that holds files that are compressed inside it, '
+               'as a zip file can; or that unpacks to something that is itself compressed.')
     write_text(folder / 'MANIFEST.md', '\n'.join([
         '# The knowledge archive', '',
         f'`{archive.name}` holds the folders `canon/` and `knowledge/` of the research as its Git repository had them '
@@ -1599,10 +1605,11 @@ def ledger(members):
     later: the research moves those to `canon/history/<statement>/<number>-approaches/`.
     First the published events by their sequence numbers, each with the change's own title and
     description, the elements it added or replaced, review's reason and its judgment of what the
-    change contributed, the questions it proposed, the questions that review accepted as resolved by
-    it and the questions that a finding of that review reopened, and under `by` the kind of session
-    whose work it carries. Then what was tried on each statement and what was understood of each
-    question, numbered after the events."""
+    change contributed, the questions it proposed that review admitted, the questions that review
+    accepted as resolved by it and the questions that a finding of that review reopened, and under
+    `by` the kind of session whose work it carries, or `submission` for work that was handed in to a
+    peer (Runner.take_submission). Then what was tried on each statement and what was understood of
+    each question, numbered after the events."""
     load = lambda name: json.loads(members[name].decode('utf-8-sig')) if name in members else {}
     events = sorted((json.loads(data.decode('utf-8-sig')) for name, data in members.items()
                      if re.fullmatch(r'knowledge/events/[^/]+\.json', name)), key=lambda event: event['sequence'])
@@ -1616,14 +1623,17 @@ def ledger(members):
                'questions': [], 'record': folder}
         if event['kind'] == 'change':
             change, applied, assessment = (load(f'{folder}/{name}.json') for name in ('change', 'applied', 'assessment'))
-            # A change is published with review's judgments, and a resolution that review did not accept resolved nothing.
+            # A change is published with review's judgments. A question that review did not admit was not placed
+            # (knowledge.change_event), and a resolution that review did not accept resolved nothing.
             # The same review can report findings on what was published before, and such a finding can reopen a
             # question (knowledge.apply_findings), as a finding of a comprehensive review does below.
+            admitted = {q.get('proposal') for q in assessment.get('questions', []) if q.get('verdict') == 'admitted'}
             resolved = {r.get('proposal') for r in assessment.get('resolutions', []) if r.get('resolved')}
             row.update(title=change.get('title', ''), description=change.get('description', ''),
                        elements=applied.get('added', []) + applied.get('replaced', []),
                        review=assessment.get('reason', ''), contribution=assessment.get('contribution', ''),
-                       questions=[f"proposed {q['id']}: {q.get('statement', '')}" for q in change.get('questions', [])]
+                       questions=[f"proposed {q['id']}: {q.get('statement', '')}" for q in change.get('questions', [])
+                                  if q['id'] in admitted]
                        + [f"resolves {r.get('question', '')}" for r in change.get('resolutions', [])
                           if r.get('id') in resolved]
                        + [f'reopens {q}' for f in assessment.get('findings', []) for q in f.get('reopens', [])],
@@ -1699,7 +1709,8 @@ def entry_problems(event, text, groups):
     problems = []
     if len(text.split()) > HISTORY_TEXT_WORDS:
         problems.append(f'the entry of the event {event} has {len(text.split())} words; an entry is two to four '
-                        f'sentences, at most {HISTORY_TEXT_WORDS} words, and names many elements in its list')
+                        f'sentences, at most {HISTORY_TEXT_WORDS} words, and a publication with more than three '
+                        'elements names them in its list and not in these sentences')
     if not isinstance(groups, list) or not all(
             isinstance(group, dict) and isinstance(group.get('group', ''), str) and isinstance(group.get('items'), list)
             and group['items'] and all(isinstance(item, str) and item.strip() for item in group['items'])
@@ -1708,8 +1719,8 @@ def entry_problems(event, text, groups):
                            'a list that is not divided) and "items" (a nonempty array of texts)']
     long = [item for group in groups for item in group['items'] if len(item.split()) > HISTORY_ITEM_WORDS]
     if long:
-        problems.append(f'the list of the event {event} has {len(long)} items of more than {HISTORY_ITEM_WORDS} words; '
-                        'an item is the name of an element, a colon and one clause')
+        problems.append(f"the list of the event {event} has {counted(len(long), 'item')} of more than "
+                        f'{HISTORY_ITEM_WORDS} words; an item is the name of an element, a colon and one clause')
     return problems
 
 
@@ -1792,7 +1803,7 @@ def package_facts(package, name, library, root, main, index, freeze, archive, ti
             'records': sum(relative.endswith('.md') for relative in files_under(package / 'records')),
             'sources': len(bibliography_keys(read_text(package / 'records' / 'bibliography.bib'))),
             'registry_sources': registry_sources(package / 'lean' / 'formalization.yaml'),
-            'compared': ', '.join(freeze['compared']),
+            'compared': ', '.join(f'`{name}`' for name in freeze['compared']),
             'axioms_root': ', '.join(freeze['axioms'][root]) or 'none',
             'axioms_main': ', '.join(freeze['axioms'][main]) or 'none',
             'timeline_entries': len(timeline_entries),
@@ -1819,7 +1830,7 @@ def provenance_lines(given):
     """The part of the README that says whose question the result settles, what was known, and from which works."""
     recorded = {'original': 'original, which there means a result that the formalisation presents first',
                 'source-based': 'source-based, which there means a result that was presented elsewhere before'}
-    relation = {'formalizes': 'The library formalises the result of this work.',
+    relation = {'formalizes': 'The library formalises the proof that this work gives.',
                 'adapts': 'The library changes or extends the result of this work.',
                 'independently-proves': 'This work has the result, and the proof in the library does not come from it.',
                 'background': 'This work gives context and not the result.'}
@@ -1828,9 +1839,14 @@ def provenance_lines(given):
              f"result is recorded as {recorded[given['origin']]}. " + given['novelty'].strip(), '']
     works = [source for source in given['sources'] if source.get('type') != 'original-proof']
     if works:
-        lines += ['The works that `lean/formalization.yaml` lists as sources:', '']
+        lines += ['The works that `lean/formalization.yaml` lists as sources follow. The parentheses after a work hold '
+                  'its DOI, its arXiv number or its web address, or, where `records/bibliography.bib` gives none of '
+                  'these for it, its key in that file.', '']
         for source in works:
-            head = source['title'] + (', ' + ', '.join(source['authors']) if source.get('authors') else '')
+            # A name can hold a comma itself, as `Gauss, Carl Friedrich` does. Such names are parted by semicolons.
+            names = source.get('authors') or []
+            head = source['title'] + (', ' + ('; ' if any(',' in name for name in names) else ', ').join(names)
+                                      if names else '')
             parts = [head + (f" ({source['id']})" if source.get('id') else '') + '.',
                      relation.get(source.get('relationship'), ''), (source.get('note') or '').strip()]
             lines.append('- ' + ' '.join(part for part in parts if part))
@@ -1945,9 +1961,9 @@ def readme_text(facts, root_words, root_statement, main_statement, outline, obta
               '- `MANIFEST.sha256`: the SHA-256 of every other file of this folder.', '',
               '## The paper', '',
               'The paper proves the result for a mathematical reader and mentions no formal proof.'
-              + (' Each statement that it attributes to the literature, to the source that '
-                 '`paper/correspondence.json` names for it, the library proves formally: '
-                 + ', '.join(f'`{name}`' for name in cited_rows) + '.' if cited_rows else '')
+              + (' Each statement that the paper cites from the literature in the place of a proof is named here: '
+                 + ', '.join(f'`{name}`' for name in cited_rows) + '. `paper/correspondence.json` names the source '
+                 'for each, and the library proves each of them formally.' if cited_rows else '')
               + (' Each statement that the paper proves by specialising a general theorem of the literature, which it '
                  'cites, is named here: ' + ', '.join(f"`{entry['element']}`" for entry in instances)
                  + '. `paper/correspondence.json` names the theorem for each. The library does not rest on a cited '
@@ -1974,6 +1990,17 @@ def said(text, length=None):
     return text if length is None or len(text) <= length else text[:length].rsplit(' ', 1)[0] + ' ...'
 
 
+def sentence(text):
+    """A text on one line that ends as a sentence does: a full stop is added where it ends without one.
+
+    A line of decisions.md gives what a session wrote in a sentence, such as what a passage asserts, and goes on
+    with a sentence of the program (closed_lines). Nothing holds the session to a full stop at the end, and without
+    one the two sentences read as one. A text ends as a sentence when a full stop, a question mark or an
+    exclamation mark is its last character, or the last before a closing quotation mark or bracket."""
+    text = said(text)
+    return text if text.rstrip('"\')]').endswith(('.', '?', '!')) else text + '.'
+
+
 def finding_lines(findings):
     """What the reader of the package found, one line for each: the file, the passage, and the problem, each whole."""
     return [f"- {finding['file']}" + (f", at \"{said(finding['quote'])}\"" if finding['quote'].strip() else '')
@@ -1991,15 +2018,15 @@ def closed_lines(closed):
                          f"show. {said(entry.get('difference', ''))}")
         elif entry['kind'] == 'removed':
             lines.append(f"- Removed from {entry.get('where') or 'the manuscript'}: \"{said(entry['quote'])}\" It asserted: "
-                         f"{said(entry.get('asserts') or 'not said')} The declaration that came nearest is "
-                         f"`{entry.get('nearest')}`. {said(entry.get('difference', ''))}")
+                         f"{sentence(entry.get('asserts') or 'the comparison did not say.')} The declaration that came "
+                         f"nearest is `{entry.get('nearest')}`. {said(entry.get('difference', ''))}")
         elif entry['kind'] == 'restated':
             after = 'found the two the same.' if entry['verdict'] == 'same' else \
                 'still found a difference: ' + said(entry.get('difference_after', '')) if entry['verdict'] == 'differs' \
                 else 'was not made.'
             lines.append(f"- {entry['number']} (`{entry['label']}`) was restated as its declaration `{entry['element']}` "
                          f"says it. Before: \"{said(entry['before'])}\" The comparison had found: "
-                         f"{said(entry['difference'])} After: \"{said(entry['after'])}\" The comparison after the "
+                         f"{sentence(entry['difference'])} After: \"{said(entry['after'])}\" The comparison after the "
                          f'restatement {after}')
         elif entry['kind'] == 'differs':
             lines.append(f"- {entry['number']} (`{entry['label']}`) differs from its declaration `{entry['element']}` after "
@@ -2010,8 +2037,8 @@ def closed_lines(closed):
                          'the section, and no repair follows that comparison. '
                          + (f"The passage says of the cited work `{entry['source']}` something that the words copied "
                             'from that work do not show. ' if entry.get('source') else
-                            f"The passage asserts: {said(entry.get('asserts') or 'not said')} The declaration that came "
-                            f"nearest is `{entry.get('nearest')}`. ")
+                            f"The passage asserts: {sentence(entry.get('asserts') or 'the comparison did not say.')} "
+                            f"The declaration that came nearest is `{entry.get('nearest')}`. ")
                          + said(entry.get('difference', '')))
         else:
             lines.append(f"- A line of the typeset paper is wider than the text block: {said(entry.get('problem', ''))}")
