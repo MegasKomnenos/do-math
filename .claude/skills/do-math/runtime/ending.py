@@ -11,9 +11,10 @@ import uuid
 
 from availability import no_research_outcome
 from check import CANDIDATE_CHANGED, check_session
-from launch import (CONTEXT_MESSAGE_TOKENS, CONTEXT_WINDOW, MAX_OUTPUT_TOKENS, receives_messages, send_message,
-                    worker_command, worker_environment)
-from retention import context_limit, conversation_identity, events, model_blocked, output_limit, refusal
+from launch import (CODEX_CONTEXT_MESSAGE_TOKENS, CONTEXT_MESSAGE_TOKENS, CONTEXT_WINDOW, MAX_OUTPUT_TOKENS,
+                    codex_window, receives_messages, send_message, worker_command, worker_environment)
+from retention import (codex_transcripts, context_limit, conversation_identity, events, model_blocked, output_limit,
+                       refusal)
 from runtime_support import (alive, file_stamp, popen_options, process_identity, read_json, replace_file,
                              terminate_process, write_json, write_text)
 
@@ -37,10 +38,10 @@ HANDED_OVER = 'handed_over'
 # The basis of the host's own authorization when a turn ended at the limit of the context window and the session
 # had written no valid decision in it (retention.context_limit). The runner continues the task all the same.
 CONTEXT_LIMIT = 'context_limit'
-# What the host sends a session, once in its life, when the context of the session's own requests reaches
-# launch.CONTEXT_MESSAGE_TOKENS (run_turn). It is a request to decide the ending and carries the ID of that
-# request; a resumed turn that follows it unanswered is given the same text (request_prompt). The text stands
-# here and nowhere else.
+# What the host sends a session, once in its life, when the context of the session's own requests reaches the
+# size at which a session of its CLI is told (MEASURES, run_turn). It is a request to decide the ending and
+# carries the ID of that request; a resumed turn that follows it unanswered is given the same text
+# (request_prompt). The text stands here and nowhere else.
 # The session reads it in the middle of its work, and what it does next follows from this text. The text
 # therefore states the room that is left, what fills it and what happens at the limit, and what the room is for:
 # closing the work in the way that hands it over best, judged without haste. The answers come after that. Under
@@ -48,7 +49,7 @@ CONTEXT_LIMIT = 'context_limit'
 # hands a message over whole.
 CONTEXT_MESSAGE = (
     'When this message was sent, your conversation held about {size:,} tokens of context, and the window of your '
-    'model holds {window:,}. The conversation is not shortened on the way there, so this session ends within the '
+    'model holds {window:,}{listed}. The conversation is not shortened on the way there, so this session ends within the '
     'room that is left, and this message is the request to decide how it ends. Its request ID is {request}. The '
     'message is sent at this size, and not closer to the limit, so that the session can close its work with care, '
     'and nothing in it presses you for time. What it asks for first is that you close the work in the way that '
@@ -57,10 +58,10 @@ CONTEXT_MESSAGE = (
     'this message holds what you need.\n\n'
     'The room you have is the difference between those two figures, less what the conversation has gained since '
     'the message was sent. Each response of yours adds what it holds, its reasoning as well as the text and the '
-    'files it writes, and one response can hold up to {response:,} tokens. Each tool call adds what it returns. '
+    'files it writes{response}. Each tool call adds what it returns. '
     'Waiting for something that is running adds only the calls that wait. That room is the one bound on this '
     'turn. No clock runs on the turn, and the answer to this request is the last thing you write in it, after the '
-    'work is closed. At the limit the CLI refuses the next request and the turn ends at that point. Where that '
+    'work is closed. {limit} Where that '
     'happens before you have answered, the task goes on in a new session of your role from your files as they '
     'stand at that moment, so what the limit takes is what no file of yours holds by then.\n\n'
     'So begin by taking stock of what you have in hand, and judge of each part of it which leaves the session '
@@ -79,12 +80,7 @@ CONTEXT_MESSAGE = (
     'cancels a compile that is under way, and on Windows every process this session started ends with it. Its '
     'result can still be had by waiting for it, which is worth the wait where the result bears on what is done '
     'next and its end is in sight. One that you stop, or that ends with the session, can be repeated only from '
-    'what the report says of it: the command, its input and how far it got. The session itself does not end, '
-    'though, while a command that you left running in the background of your shell tool, or a sub-agent, is '
-    'still at work: the process of the CLI stays until each of them has ended or has been '
-    'stopped at its time limit, which can take more than an hour, and only then is your answer read and the '
-    'new session launched. Leaving one at work is therefore the same as waiting for it, so stop what you have '
-    'judged not worth the wait before you answer, a computation by its process ID.\n\n'
+    'what the report says of it: the command, its input and how far it got. {waiting}\n\n'
     'If the work you took on is complete, or you judge under your role guide that you cannot carry it '
     'further, end as your role ends. An attempt, an explorer, a formalizer and a peer write '
     'output/end-decision.json in this turn, with this request ID and the basis task_completed or '
@@ -128,10 +124,46 @@ CONTEXT_MESSAGE = (
     'conversation and not the research.')
 
 
-def context_message(request):
-    """CONTEXT_MESSAGE for a request that carries, as `context`, the size at which the message was sent."""
-    return CONTEXT_MESSAGE.format(size=request['context'], window=CONTEXT_WINDOW, response=MAX_OUTPUT_TOKENS,
-                                  request=request['id'])
+# What CONTEXT_MESSAGE says of the CLI the session runs on, where the two differ: whose figure the window is,
+# how much one response can hold where the runner sets that, what happens at the limit, and what becomes of
+# work that is still running when the session answers.
+# A Claude worker's window and the cap on one response are what the runner launches it with (launch.py), and
+# its CLI stays, after the turn, for a command left in the background and for a sub-agent.
+# A Codex worker's window is the one its provider's list gave the model when the command of the turn was
+# made (launch.codex_model_list). The provider has taken larger requests than that (launch.py,
+# CODEX_CONTEXT_MESSAGE_TOKENS), and the turn ends where it refuses one (retention.context_limit). The runner
+# sets no cap on a response of that CLI. A command that its shell tool is still running when the turn ends is
+# ended by the CLI, which exits at once (seen on CLI 0.173.0).
+CONTEXT_PARTS = {
+    'claude': {
+        'listed': '',
+        'response': ', and one response can hold up to {response:,} tokens',
+        'limit': 'At the limit the CLI refuses the next request and the turn ends at that point.',
+        'waiting': ('The session itself does not end, '
+                    'though, while a command that you left running in the background of your shell tool, or a '
+                    'sub-agent, is still at work: the process of the CLI stays until each of them has ended or has '
+                    'been stopped at its time limit, which can take more than an hour, and only then is your '
+                    'answer read and the new session launched. Leaving one at work is therefore the same as '
+                    'waiting for it, so stop what you have judged not worth the wait before you answer, a '
+                    'computation by its process ID.')},
+    'codex': {
+        'listed': ", by the list of its provider",
+        'response': '',
+        'limit': ('The provider has taken requests somewhat larger than that window, and you cannot count on '
+                  'it. Where it refuses a request, the turn ends at that point.'),
+        'waiting': ('A command that your shell tool is still running is ended as well when you end the turn, '
+                    'because the CLI exits at once. So wait, before you answer, for what you have judged worth '
+                    'the wait, and stop the rest, a computation by its process ID.')},
+}
+
+
+def context_message(request, provider='claude'):
+    """CONTEXT_MESSAGE for a request that carries, as `context`, the size at which the message was sent, in
+    the words for a session of the provider's CLI. The request of a Codex session carries its window as well,
+    which is the one its provider's list gave the model when the message was sent (send_context_message)."""
+    parts = {key: text.format(response=MAX_OUTPUT_TOKENS) for key, text in CONTEXT_PARTS[provider].items()}
+    return CONTEXT_MESSAGE.format(size=request['context'], window=request.get('window', CONTEXT_WINDOW),
+                                  request=request['id'], **parts)
 
 
 def turn_directory(session, number):
@@ -174,7 +206,7 @@ def end_decision(path, request):
     return data, None
 
 
-def request_prompt(request, role, guidance_dir, *, snapshot=None):
+def request_prompt(request, role, guidance_dir, *, snapshot=None, provider='claude'):
     """Read current guidance for each turn; retain the actual source bytes delivered.
 
     A role that ends with its output is told what the transport check found, in output.md; it is asked
@@ -196,7 +228,7 @@ def request_prompt(request, role, guidance_dir, *, snapshot=None):
     if 'context' in request:
         # The session has been sent CONTEXT_MESSAGE and has not answered it. The message is handed over with
         # the results of tool calls and may still wait, so the prompt of this turn ends with the same text.
-        prompt += '\n' + context_message(request) + '\n'
+        prompt += '\n' + context_message(request, provider) + '\n'
     if snapshot is not None:
         snapshot = Path(snapshot)
         snapshot.mkdir(parents=True, exist_ok=True)
@@ -261,41 +293,108 @@ def request_context(line):
         return None  # the stream is the CLI's: a line of another form is not one of these
 
 
-def send_context_message(session, stream, rest, state):
-    """Read what the stream of a running turn has gained since the last look, and send the session
-    CONTEXT_MESSAGE if a request of its own held launch.CONTEXT_MESSAGE_TOKENS or more.
+def codex_request_context(line):
+    """The tokens of context that one request of the session itself held, read from one line of the record
+    that the Codex CLI keeps of the conversation (retention.codex_transcripts); None for any other line.
+
+    The CLI's stream gives the tokens of a turn only when the turn has ended. Its record of the conversation
+    gains a `token_count` event after every request, with what that request sent, cached or not. A sub-agent
+    has a record of its own, so this one holds the session's requests alone. A count that reports no request,
+    as the CLI writes one where it has only a reading of the account's limits, is none."""
+    if b'"token_count"' not in line:
+        return None
+    try:
+        event = json.loads(line)
+        payload = event['payload']
+        if event['type'] != 'event_msg' or payload['type'] != 'token_count':
+            return None
+        size = payload['info']['last_token_usage']['input_tokens']
+        return size if type(size) is int and size > 0 else None
+    except (ValueError, RecursionError, KeyError, TypeError, AttributeError):
+        return None  # the record is the CLI's: a line of another form is not one of these
+
+
+# How the host reads the size of a session's own requests while a turn runs, for each CLI: the function that
+# reads it from one line of the file the host follows (followed), and the size at which the session is sent
+# CONTEXT_MESSAGE.
+MEASURES = {'claude': (request_context, CONTEXT_MESSAGE_TOKENS),
+            'codex': (codex_request_context, CODEX_CONTEXT_MESSAGE_TOKENS)}
+
+
+def followed(folder, provider, state):
+    """The file in which the size of the session's own requests can be read while the turn whose folder is
+    `folder` runs; None while there is none yet.
+
+    A Claude turn's stream carries the size, and the host makes that file before it starts the CLI. A Codex
+    turn's does not (codex_request_context): the size is in the CLI's own record of the conversation, which
+    is found by the identity of the conversation. The host has that identity from the turn before, and a
+    first turn announces it at the head of its stream; the record is there once the CLI has begun it. The
+    record of a resumed conversation holds its earlier turns as well, and it is read from its beginning. Their
+    requests were below the size, or the message would have been sent then, but for a request that came after
+    the host's last look of its turn, which is found in this way."""
+    if provider != 'codex':
+        return folder / 'cli.stdout.jsonl'
+    try:
+        identity = state.get('conversation_id') or conversation_id(folder, provider)
+    except ValueError:
+        return None  # the stream names no one conversation; supervise ends the session on that when the turn ends
+    return next(iter(codex_transcripts(identity)), None) if identity else None
+
+
+def gained(path, position):
+    """What a file has gained since `position`, and the position after it. The file is opened for each look
+    and closed again: the record of a Codex conversation is the CLI's own file, and nothing of the host's is
+    to stand in the way of what the CLI does with it."""
+    with path.open('rb') as stream:
+        stream.seek(position)
+        data = stream.read()
+    return data, position + len(data)
+
+
+def send_context_message(session, data, rest, state, provider='claude', result=None):
+    """Read `data`, what the followed file of a running turn has gained since the last look, and send the
+    session CONTEXT_MESSAGE if a request of its own held the size at which a session of its CLI is told
+    (MEASURES).
 
     The message is a request to decide the ending, and a session has one such request at a time. A resumed
     turn was started with one, so the message carries the ID of that one; a first turn has none, and one is
     opened here. From then on the request carries the size as `context`. That is what lets a decision on it
-    hand the task over (end_decision), and what says that the session has been sent the message.
+    hand the task over (end_decision), and what says that the session has been sent the message. The request
+    of a Codex session carries the window of its model as well, which differs with the provider's list
+    (launch.codex_window), so that the same text can be given again in a resumed turn.
 
     `rest` is the beginning of a line that was not complete at the last look. Returns whether the message
-    was sent, and the new `rest`."""
-    data = stream.read()
+    was sent, and the new `rest`. Where `result` is given, the size of the latest request that was read is
+    left in it as `context_read`."""
     if not data:
         return False, rest
+    measure, told = MEASURES[provider]
     *lines, rest = (rest + data).split(b'\n')
     for line in lines:
-        size = request_context(line)
-        if size is not None and size >= CONTEXT_MESSAGE_TOKENS:
+        size = measure(line)
+        if size is not None and result is not None:
+            result['context_read'] = size
+        if size is not None and size >= told:
             request = state['request'] or {'id': uuid.uuid4().hex, 'round': state['resumptions'],
                                            'previous_error': None}
-            request['context'] = size
+            request = {**request, 'context': size, **({'window': codex_window(session)} if provider == 'codex' else {})}
             state['request'] = request
             write_json(session / 'end-check.json', state)
             write_json(session / 'end-request.json', request)
-            send_message(session, 'runner', context_message(request))
+            send_message(session, 'runner', context_message(request, provider))
             return True, b''
     return False, rest
 
 
-def run_turn(session, folder, command, state):
+def run_turn(session, folder, command, state, provider='claude'):
     """Retain one invocation's receipts; publish the current CLI identity for the runner.
 
     While the turn runs, a session that receives messages and has not yet been sent CONTEXT_MESSAGE has
-    the turn's stream followed for the size of its context (send_context_message). `state` is the host's
-    record of the session, in which the request of that message is kept.
+    the size of its context followed, in the file that holds it for the CLI of `provider` (followed,
+    send_context_message). `state` is the host's record of the session, in which the request of that message
+    is kept. The result of such a turn carries, as `context_read`, the size of the latest request the host
+    read, and None where it read none: the file was not found, or no line of it gave a size in the form the
+    host reads, as after a change of the CLI. Such a session is never sent the message.
 
     A CLI that could not be started is recorded as a failed launch, which the runner counts against the
     model (Runner.finish). An error of the host's own once the CLI runs, as in reading the identity of the
@@ -304,12 +403,17 @@ def run_turn(session, folder, command, state):
     started = time.time()
     result = {'exit_code': None, 'invocation_started_at': started}
     follow, rest = receives_messages(session) and 'context' not in (state['request'] or {}), b''
+    # The file that is followed, once it is there, how far it has been read, and when it was last looked for:
+    # the record of a Codex conversation is found by a search of the CLI's folder, which is made once a second
+    # until it succeeds.
+    seen, position, looked = None, 0, None
+    if follow:
+        result['context_read'] = None
     # The first turn is given the pack, which is the session's first prompt (context.assemble); a resumed turn
     # is given the prompt that the host wrote into the turn's folder (supervise).
     with (session / 'pack.md' if folder == session else folder / 'prompt.txt').open('rb') as inp, \
             (folder / 'cli.stdout.jsonl').open('wb') as out, \
-            (folder / 'cli.stderr.log').open('wb') as err, \
-            (folder / 'cli.stdout.jsonl').open('rb') as seen:
+            (folder / 'cli.stderr.log').open('wb') as err:
         try:
             child = subprocess.Popen(command['argv'], cwd=command['cwd'], env=worker_environment(session),
                                      stdin=inp, stdout=out, stderr=err, shell=False, **popen_options())
@@ -331,10 +435,17 @@ def run_turn(session, folder, command, state):
                             raise
                 if follow:
                     try:
-                        told, rest = send_context_message(session, seen, rest, state)
-                    except OSError:
-                        # The stream could not be read, or the request or the message not written, at this
-                        # look. The turn goes on, and a later request of the session is looked at again.
+                        if seen is None and (looked is None or time.monotonic() - looked >= 1):
+                            looked = time.monotonic()
+                            seen = followed(folder, provider, state)
+                        told = False
+                        if seen is not None:
+                            data, position = gained(seen, position)
+                            told, rest = send_context_message(session, data, rest, state, provider, result)
+                    except (OSError, ValueError, KeyError):
+                        # The file could not be found or read, or the request or the message not written, at
+                        # this look; or the window of a Codex session could not be read from its folder. The
+                        # turn goes on, and a later request of the session is looked at again.
                         told, rest = False, b''
                     follow = not told
                 time.sleep(.1)
@@ -378,7 +489,7 @@ def supervise(session, launch):
     while True:
         number = state['resumptions']
         folder = turn_directory(session, number)
-        result = run_turn(session, folder, command, state)
+        result = run_turn(session, folder, command, state, policy['provider'])
         signal = refusal(folder, policy['provider'], policy['model'],
                          result['invocation_started_at'], policy['retry_seconds'])
         write_json(folder / 'turn-termination.json', {'result': result, 'refusal': signal})
@@ -392,8 +503,8 @@ def supervise(session, launch):
         failed = not cancelled and not signal and result['exit_code'] not in (0, None)
         limit = output_limit(folder, policy['provider']) if failed else None
         if failed and limit is None and context_limit(folder, policy['provider']):
-            # The conversation is full. With compaction off the CLI shortens nothing, so no further turn of
-            # this conversation can do anything. The session may have written its decision before the request
+            # The conversation is full. The CLI shortens nothing for a session that receives messages, so no
+            # further turn of this conversation can do anything. The session may have written its decision before the request
             # that was refused, and the decision is then its answer all the same, read as at the end of a turn
             # below: the refused request took nothing from its files. A review and an organizer end on a
             # decision only where it hands the task over. Their task goes on in a new session with or without
@@ -484,7 +595,7 @@ def supervise(session, launch):
         told = state['request'] if 'context' in (state['request'] or {}) else None
         request = {'id': told['id'] if told else uuid.uuid4().hex, 'round': number + 1, 'previous_error': error}
         if told:
-            request['context'] = told['context']
+            request.update({key: told[key] for key in ('context', 'window') if key in told})
         state['request'] = request
         state['status'] = 'waiting_dispatch'
         write_json(session / 'end-check.json', state)
@@ -492,13 +603,22 @@ def supervise(session, launch):
         if not wait_to_resume(session, policy, state):
             authorize(session, state, 'runner', 'interrupted', 'Operator cancelled the pending resumption.')
             return result
+        try:
+            selected = worker_command(policy['executable'], policy['model'], policy['effort'], session,
+                                      policy['mcp_servers'], resume_id=state['conversation_id'])
+        except ValueError as exc:
+            # The command of the turn could not be made: the Codex CLI did not bring its model list up to
+            # date, or the list no longer gives what a session of the model is launched with
+            # (launch.codex_model_list). The conversation is not resumed, and the task goes on as after any
+            # conversation that could not be.
+            authorize(session, state, 'runner', 'resume_unavailable', str(exc))
+            return result
         next_folder = turn_directory(session, number + 1)
         next_folder.mkdir(parents=True)
         write_text(next_folder / 'prompt.txt', request_prompt(
-            request, policy['role'], policy['resume_guidance'], snapshot=next_folder / 'guidance'))
+            request, policy['role'], policy['resume_guidance'], snapshot=next_folder / 'guidance',
+            provider=policy['provider']))
         write_json(next_folder / 'request.json', request)
-        selected = worker_command(policy['executable'], policy['model'], policy['effort'], session,
-                                  policy['mcp_servers'], resume_id=state['conversation_id'])
         command = {'argv': selected.argv, 'cwd': str(selected.cwd)}
         write_json(next_folder / 'launch.json', {'command': command, 'request': request})
         state.update(resumptions=number + 1, status='running')

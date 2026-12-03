@@ -11,7 +11,8 @@ from pathlib import Path
 import re
 import shutil
 import time
-from cli_adapter import claude_answer, codex_error_message, detect_usage_limit, stream_event
+from cli_adapter import claude_answer, codex_error_message, codex_home, detect_usage_limit, stream_event
+from message_hook import HELD
 from runtime_support import copy_to_disk, turn_streams, write_json
 
 
@@ -231,6 +232,15 @@ def conversation_identity(event, provider):
     return event.get('session_id')
 
 
+def codex_transcripts(identity):
+    """The files in which the Codex CLI keeps the conversation with the given identity, under its own folder.
+
+    The CLI names the file of a conversation after the time it began and its identity, and files it by
+    date. The retained copy (capture) and the session host, which reads from the file how large the
+    conversation has grown while a turn runs (ending.followed), both find it by this rule."""
+    return (codex_home() / 'sessions').glob('**/*' + identity + '*.jsonl')
+
+
 def model_refused(event):
     """Whether a Claude CLI stream event says that a refusal of the model ended the turn.
 
@@ -331,8 +341,7 @@ def capture(session, provider):
         if not identity or any(c not in '0123456789abcdefABCDEF-' for c in identity):
             continue
         if provider == 'codex':
-            root = Path(os.environ.get('CODEX_HOME', str(profile / '.codex'))) / 'sessions'
-            paths = root.glob('**/*' + identity + '*.jsonl')
+            paths = codex_transcripts(identity)
         else:
             root = Path(os.environ.get('CLAUDE_CONFIG_DIR', str(profile / '.claude'))) / 'projects'
             # The CLI keeps the conversations of one working folder in one folder of its profile, which it names
@@ -427,18 +436,36 @@ def output_limit(folder, provider):
     return message
 
 
-def context_limit(folder, provider):
-    """Whether the Claude turn whose folder is `folder` ended because its conversation had reached the limit
-    of the context window.
+# How the Codex CLI's message begins when its provider has refused a request that the model's window no longer
+# holds (CLI 0.173.0: "Codex ran out of room in the model's context window. Start a new thread or clear earlier
+# history before retrying."). The stream carries it as an error and as the failure of the turn.
+CODEX_WINDOW_FULL = "Codex ran out of room in the model's context window"
 
-    With automatic compaction off (launch.worker_environment) the CLI shortens nothing: it refuses the
-    request that no longer fits, and the result of the turn names that ground. The conversation and the
-    files are as they were. No provider and no model refused anything, and `refusal` below gives no signal
-    for such a turn."""
-    if provider != 'claude':
-        return False
+
+def context_limit(folder, provider):
+    """Whether the turn whose folder is `folder` ended because its conversation had reached the limit of the
+    context window.
+
+    A Claude session that receives messages runs with automatic compaction off (launch.worker_environment),
+    so the CLI shortens nothing: it refuses the request that no longer fits, and the result of the turn names
+    that ground.
+
+    The compaction point of such a Codex session lies beyond what its provider accepts
+    (launch.codex_model_list), so what ends its turn is the provider's refusal of a request, which the CLI
+    reports in the words of CODEX_WINDOW_FULL, as the last error of the turn's stream. A further turn of that
+    conversation is refused in the same way. Should the CLI come to compact all the same, the session's
+    hook ends the turn there and leaves a file in the turn's folder (message_hook.hold); the CLI writes
+    nothing of that to its stream.
+
+    The conversation and the files are as they were. No provider and no model refused the session as such,
+    and `refusal` below gives no signal for such a turn."""
+    folder = Path(folder)
+    if provider == 'codex':
+        errors = [message for message in map(codex_error_message, events(folder / 'cli.stdout.jsonl'))
+                  if isinstance(message, str)]
+        return (folder / HELD).is_file() or bool(errors) and errors[-1].startswith(CODEX_WINDOW_FULL)
     return any(event.get('type') == 'result' and event.get('terminal_reason') == 'blocking_limit'
-               for event in events(Path(folder) / 'cli.stdout.jsonl'))
+               for event in events(folder / 'cli.stdout.jsonl'))
 
 
 def refusal(folder, provider, model, started, retry_seconds):

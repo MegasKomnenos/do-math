@@ -26,6 +26,12 @@ class UsageLimit:
     source: Literal["provider", "fallback"]
 
 
+def codex_home() -> Path:
+    """The folder in which the Codex CLI keeps its files: the list of its models (launch.codex_model_list)
+    and the transcripts of its conversations (retention.codex_transcripts)."""
+    return Path(os.environ.get('CODEX_HOME', str(Path.home() / '.codex')))
+
+
 def provider_for_model(model: str) -> Provider:
     """Use the explicit protocol provider; leave model availability to the CLI."""
     if isinstance(model, str):

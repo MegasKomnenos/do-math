@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import canon_index
 from canon_tool import build_candidate, main as canon_tool_main, verify
 from check import check_session, tree_hashes
+import launch
 from lean_broker import Paths, broker_alive, terminate_tree
 from runner import Runner, main, uid
 from runtime_support import alive, read_json, remove_tree, write_json
@@ -31,6 +32,42 @@ from settings import defaults
 
 HERE = Path(__file__).resolve().parent
 POPEN = subprocess.Popen  # captured before any test patches it
+
+# The window that the model list of the tests gives each of its models, as the provider's list gives one.
+CODEX_LISTED = 872_000
+
+
+def codex_models(home, *slugs, window=CODEX_LISTED, age=0, **more):
+    """Write the model list of a Codex CLI into its folder `home`, in the form in which the CLI keeps it: one
+    entry for each of `slugs`, with the fields the runner reads and some of those it passes on. The list says
+    that it was fetched `age` seconds ago."""
+    home.mkdir(parents=True, exist_ok=True)
+    fetched = time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(time.time() - age)) + '.491746800Z'
+    write_json(home / 'models_cache.json', {
+        'fetched_at': fetched, 'etag': 'W/"tests"', 'client_version': '0.173.0',
+        'models': [{'slug': slug, 'display_name': slug, 'context_window': 272_000, 'max_context_window': window,
+                    'effective_context_window_percent': 95,
+                    'model_messages': {'instructions_template': 'The instructions of the provider.'}, **more}
+                   for slug in slugs]})
+    return home / 'models_cache.json'
+
+
+# The folder of the Codex CLI as the tests see it. A session that the runner launches on Codex is given the
+# entry of its model from the list the CLI keeps there (launch.codex_model_list), and its host looks there for
+# the CLI's record of the conversation (ending.followed). The tests have a folder of their own for both, so
+# they neither read nor need an installation of the CLI on the machine. It holds the models that the settings
+# of the fixture and the session records of the tests name.
+CODEX_HOME = Path(tempfile.mkdtemp(prefix='do-math-codex-home-'))
+atexit.register(shutil.rmtree, CODEX_HOME, ignore_errors=True)
+codex_models(CODEX_HOME, 'gpt-6.1-sol', 'test')
+os.environ['CODEX_HOME'] = str(CODEX_HOME)
+# Before it reads that list the runtime has the CLI bring it up to date (launch.codex_refresh), by a command of
+# the CLI itself. The tests have no CLI to run, and their list is as they wrote it, so the command is stood in
+# for throughout a test process; test_context runs the real function against stand-in programs.
+CODEX_REFRESH = launch.codex_refresh
+launch.codex_refresh = lambda executable: None
+launch.CODEX_LIST_SECONDS = 10 ** 9  # a run of the tests can last longer than a list may be old
+launch.CODEX_LIST_PAUSE = 0
 
 DEFS = '''module
 

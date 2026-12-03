@@ -574,10 +574,8 @@ class Runner:
                 return False
         self.make_pack(sid, job)
         provider = provider_for_model(selected['model'])
-        if provider == 'claude':
-            # A Claude worker runs the hook that hands it messages while a turn runs (launch.py). A Codex
-            # worker is launched with its hooks disabled, so nothing could hand it one.
-            open_messages(session)
+        # A worker of either CLI runs the hook that hands it messages while a turn runs (launch.py).
+        open_messages(session)
         s = {'id': sid, 'role': job['role'], 'job': key, 'status': 'starting',
              'model': selected['model'], 'effort': selected['effort'], 'provider': provider,
              'started_at': time.time(), 'host': None, 'cli': None, 'record': None}
@@ -2849,16 +2847,17 @@ def main(argv=None):
                 raise ValueError('session is no longer running')
             if not receives_messages(directory):
                 raise ValueError('session receives no messages: it has no messages/ folder, which the runner '
-                                 'makes for a session it launches on Claude')
+                                 'makes for a session at its launch')
             content = args.file.read_text(encoding='utf-8-sig')
             if not content.strip():
                 raise ValueError('empty message')
             result['message'] = str(send_message(directory, 'operator', content))
-            # The CLI hands a session a message whole only up to message_hook.WHOLE characters, the line that names
-            # its sender included. A longer message is sent all the same, and messages/delivered/ will hold its
-            # whole text, so the result says what the session receives of it.
+            # The Claude CLI hands a session a message whole only up to message_hook.WHOLE characters, the line that
+            # names its sender included. A longer message is sent all the same, and messages/delivered/ will hold
+            # its whole text, so the result says what the session receives of it. The Codex CLI is told to hand
+            # on whatever the hook returns (launch.codex_hooks), so a session on it receives such a message whole.
             size = len(message_hook.HANDED % ('operator', content))
-            if size > message_hook.WHOLE:
+            if size > message_hook.WHOLE and state['sessions'][args.session]['provider'] == 'claude':
                 result['shortened'] = (f'the message is {size} characters with the line that names its sender, and '
                                        f'the CLI hands a session at most {message_hook.WHOLE} characters whole: the '
                                        'session receives the beginning of the message and the path of a file that '

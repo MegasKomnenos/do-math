@@ -281,9 +281,10 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
     # standard input (ending.run_turn). A pack holds hundreds of thousands of bytes: read from the file, it takes
     # a dozen calls of a reading tool, and each of them is a request that reads again from the cache what the
     # calls before it returned. The one file serves the first turn and those who read the pack later: a peer and
-    # a review that examine this session, and the session itself once a compaction has replaced its first
-    # prompt. A second file with the same text would add the size of a pack to every session folder. So the
-    # opening lines are the first lines of the pack, and they say what holds whenever they are read.
+    # a review that examine this session, and the session itself in a later turn. A second file with the same
+    # text would add the size of a pack to every session folder. So the opening lines are the first lines of the
+    # pack, and they say what holds whenever they are read. The Codex CLI takes a prompt of at most 1,048,576
+    # characters and refuses a longer one before it makes any request (seen on CLI 0.173.0).
     opening = (f'You are a do-math {role} session. Your working directory is {session}.\n'
                'This text is your pack, and it reaches you as your first message: it is your whole starting '
                f'context, and it describes the role you are to carry out. {session / "pack.md"} holds the same '

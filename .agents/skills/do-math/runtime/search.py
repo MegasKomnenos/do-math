@@ -1710,8 +1710,9 @@ def request_texts(files):
 # shells, the launchers of the interpreter, and the programs that run another (listener).
 GO_BETWEENS = {'bash', 'sh', 'dash', 'zsh', 'pwsh', 'powershell', 'cmd', 'py', 'python', 'python3', 'pythonw',
                'env', 'xargs', 'timeout', 'nice', 'nohup', 'stdbuf', 'time', 'winpty'}
-# The programs of the CLIs that give a session's commands: the Claude CLI, as a program of its own or run by Node.
-CLIS = {'claude', 'node'}
+# The programs of the CLIs that give a session's commands: the Claude CLI, as a program of its own or run by Node,
+# and the Codex CLI, whose shell tool starts a command's shell itself (seen on CLI 0.173.0).
+CLIS = {'claude', 'node', 'codex'}
 
 
 def parent_and_name(pid):
@@ -1759,7 +1760,8 @@ def listener():
 
     A Claude session's shell moves a command that passes its time limit to the background, and a background
     command that runs ten minutes more is stopped by ending the shell the CLI started, which leaves this process
-    running (measured on CLI 2.1.332). Between the two can stand further shells, as Git Bash starts one to run a
+    running (measured on CLI 2.1.332). The shell tool of a Codex session goes on holding a command it has
+    stopped waiting for, and ends it when the turn ends. Between the two can stand further shells, as Git Bash starts one to run a
     command followed by another, and programs that wait for what they start, as `env` or `timeout`; each of these
     lives as long as this process does. So the processes are followed up from the parent of this one, through
     every such program (GO_BETWEENS), to the CLI (CLIS). A process whose parent has ended, or whose parent's
@@ -2072,9 +2074,8 @@ def notice(result, entry, answer, asked):
 def tell(folder, result):
     """Send each session that asked for it (ask_notice) the message that the search of `folder` has ended.
 
-    The message goes through the session's message folder, which the hook of a Claude session reads after
-    each batch of its tool calls (launch.send_message), so it reaches a session that is at work on something
-    else. In one research sessions that were told to come back for an answer came back up to 21 minutes after
+    The message goes through the session's message folder, which the session's hook reads after its tool
+    calls (launch.send_message), so it reaches a session that is at work on something else. In one research sessions that were told to come back for an answer came back up to 21 minutes after
     asking, while the answer had been there after four. A notice is taken back when the session's command
     gives it the answer (withdraw_notice), and no message is sent while a command of the session waits for the
     answer and so will print it (waiting_on). An incomplete result that a message announced counts as given, so

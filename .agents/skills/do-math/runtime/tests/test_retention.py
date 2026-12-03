@@ -10,7 +10,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from retention import capture, conversation, output_limit, refusal
+from message_hook import HELD
+from retention import capture, context_limit, conversation, output_limit, refusal
 from runtime_support import archive_raw, archive_subagents, archive_work
 
 
@@ -646,6 +647,66 @@ class RetentionTests(unittest.TestCase):
             self.assertIsNone(output_limit(folder, 'claude'))
             stream.unlink()
             self.assertIsNone(output_limit(folder, 'claude'))
+
+    def test_a_message_handed_to_a_codex_session_stands_in_its_readable_conversation(self):
+        # The Codex CLI records what a hook added to the conversation as a message of the developer, among the
+        # items of its own record of the conversation (seen on CLI 0.173.0).
+        text = 'Message from the operator of this research:\nThe user asks whether the bound is sharp.'
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            record = folder / 'transcript-01a23a63.jsonl'
+            record.write_text('\n'.join(json.dumps(line) for line in (
+                {'type': 'session_meta', 'payload': {'id': '01a23a63'}},
+                {'type': 'response_item', 'payload': {
+                    'type': 'message', 'role': 'developer', 'content': [{'type': 'input_text', 'text': text}],
+                    'internal_chat_message_metadata_passthrough': {'content_item_kinds': ['hooks.additional_context']}}},
+            )), encoding='utf-8')
+            self.assertEqual(conversation(record, folder / 'conversation.md', True), 1)
+            self.assertIn(text, (folder / 'conversation.md').read_text(encoding='utf-8'))
+
+    def test_the_limit_of_the_window_is_read_as_each_cli_shows_it(self):
+        full = ("Codex ran out of room in the model's context window. Start a new thread or clear earlier "
+                'history before retrying.')
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            stream = folder / 'cli.stdout.jsonl'
+
+            def wrote(*events):
+                stream.write_text('\n'.join(map(json.dumps, events)), encoding='utf-8')
+
+            # The Claude CLI names the ground in the result of the turn.
+            wrote({'type': 'result', 'is_error': True, 'terminal_reason': 'blocking_limit'})
+            self.assertTrue(context_limit(folder, 'claude'))
+            self.assertFalse(context_limit(folder, 'codex'))
+            # The Codex CLI reports the provider's refusal of a request that the window no longer holds, as an
+            # error and as the failure of the turn; either alone says it.
+            for events in (({'type': 'error', 'message': full},),
+                           ({'type': 'turn.failed', 'error': {'message': full}},),
+                           ({'type': 'thread.started', 'thread_id': 't'}, {'type': 'error', 'message': full},
+                            {'type': 'turn.failed', 'error': {'message': full}})):
+                wrote(*events)
+                self.assertTrue(context_limit(folder, 'codex'))
+                self.assertFalse(context_limit(folder, 'claude'))
+                # It is no refusal of the provider or of the model as such, which would keep sessions from them.
+                self.assertIsNone(refusal(folder, 'codex', 'codex/gpt-6.2-astra', None, 60))
+            # The words say it as the last error of the turn. An error with them that the turn went on from, and
+            # that another failure followed, is not what ended the turn.
+            wrote({'type': 'error', 'message': full}, {'type': 'item.completed', 'item': {'type': 'agent_message'}},
+                  {'type': 'turn.failed', 'error': {'message': 'stream disconnected before completion'}})
+            self.assertFalse(context_limit(folder, 'codex'))
+            # Another failure of a Codex turn is none, nor are the same words in what the session said.
+            wrote({'type': 'error', 'message': 'stream disconnected before completion'},
+                  {'type': 'turn.failed', 'error': {'message': 'stream disconnected before completion'}},
+                  {'type': 'item.completed', 'item': {'type': 'agent_message', 'text': full}},
+                  {'type': 'error', 'message': None})
+            self.assertFalse(context_limit(folder, 'codex'))
+            # A turn that the session's hook ended before a compaction shows nothing in its stream; the file
+            # the hook leaves in the folder of the turn says it, for a Codex turn alone.
+            stream.unlink()
+            self.assertFalse(context_limit(folder, 'codex'))
+            (folder / HELD).write_text('{"at": 1, "trigger": "auto"}', encoding='utf-8')
+            self.assertTrue(context_limit(folder, 'codex'))
+            self.assertFalse(context_limit(folder, 'claude'))
 
     def test_a_turn_that_ended_because_the_model_refused_is_a_refusal_of_that_model(self):
         # The Claude CLI's own stream when the model refuses a request and the CLI has no other model to give

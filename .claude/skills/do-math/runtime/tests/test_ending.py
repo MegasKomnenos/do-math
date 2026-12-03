@@ -11,12 +11,13 @@ sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).res
 from cli_adapter import Command
 from coordination import board, session_live
 from ending import context_message, request_prompt, run_turn
-from launch import CONTEXT_WINDOW, MAX_OUTPUT_TOKENS, open_messages, send_message, worker_command
+from launch import (CODEX_CONTEXT_MESSAGE_TOKENS, CODEX_MODELS, CODEX_WINDOW, CODEX_WINDOW_FACTOR, CONTEXT_WINDOW,
+                    MAX_OUTPUT_TOKENS, codex_model_list, open_messages, send_message, worker_command)
 from message_hook import WHOLE, deliver
 from runner import Runner, main
 from runtime_support import alive, process_identity, read_json, session_host, write_json
 from settings import defaults, validate
-from support import InstanceCase, take
+from support import CODEX_HOME, CODEX_LISTED, InstanceCase, codex_models, take
 
 RUNTIME = Path(__file__).resolve().parents[1]
 
@@ -69,17 +70,28 @@ if inp['role'] == 'review' and number >= config.get('assess_at', 0):
     (session / 'output/assessment.json').write_text(json.dumps({'feedback': 'feedback.md', 'findings': [],
                                                                 'concerns': []}))
 if number in config.get('context_at', []):
-    # A Claude turn in which a request of the session itself has reached the size at which the host sends its
-    # message. The CLI's hook would hand the message over with the next batch of tool calls; here the session
+    # A turn in which a request of the session itself has reached the size at which the host sends its
+    # message. The CLI's hook would hand the message over with the next tool calls; here the session
     # is taken to have it once it waits, and answers the request the host opened when the test says how.
+    # The Claude CLI gives the size of a request in its stream. The Codex CLI gives it in its own record of
+    # the conversation, a file in its folder that is named after the conversation; the record is taken away
+    # again when the session has its message, so that no later test finds it.
     (session / 'work/compaction-off').write_text(os.environ.get('DISABLE_AUTO_COMPACT', ''), encoding='utf-8')
-    print(json.dumps({'type': 'assistant', 'session_id': identity, 'parent_tool_use_id': None, 'message': {
-        'role': 'assistant', 'content': [], 'usage': {
-            'input_tokens': 5, 'cache_creation_input_tokens': 1000, 'cache_read_input_tokens': 851_340}}}),
-          flush=True)
+    record = Path(os.environ['CODEX_HOME']) / 'sessions/2026/12/03' / f'rollout-2026-12-03T09-00-00-{identity}.jsonl'
+    if config.get('claude_stream'):
+        print(json.dumps({'type': 'assistant', 'session_id': identity, 'parent_tool_use_id': None, 'message': {
+            'role': 'assistant', 'content': [], 'usage': {
+                'input_tokens': 5, 'cache_creation_input_tokens': 1000, 'cache_read_input_tokens': 851_340}}}),
+              flush=True)
+    else:
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(json.dumps({'type': 'event_msg', 'payload': {'type': 'token_count', 'info': {
+            'last_token_usage': {'input_tokens': 791_234, 'cached_input_tokens': 790_000},
+            'model_context_window': 1_656_800}}}) + '\n', encoding='utf-8')
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline and not list((session / 'messages').glob('*.json')):
         time.sleep(.02)
+    record.unlink(missing_ok=True)
     if config.get('context_basis'):
         asked = json.loads((session / 'end-request.json').read_text(encoding='utf-8'))
         (session / 'output/end-decision.json').write_text(json.dumps({
@@ -94,6 +106,19 @@ if number in config.get('context_limit_at', []):
     print(json.dumps({'type': 'result', 'subtype': 'success', 'is_error': True, 'session_id': identity,
                       'stop_reason': 'stop_sequence', 'terminal_reason': 'blocking_limit',
                       'result': 'Prompt is too long'}), flush=True)
+    raise SystemExit(1)
+if number in config.get('window_full_at', []):
+    # The Codex CLI's own stream when its provider refuses a request that the model's window no longer holds.
+    full = "Codex ran out of room in the model's context window. Start a new thread or clear earlier history before retrying."
+    print(json.dumps({'type': 'error', 'message': full}), flush=True)
+    print(json.dumps({'type': 'turn.failed', 'error': {'message': full}}), flush=True)
+    raise SystemExit(1)
+if number in config.get('compaction_held_at', []):
+    # A Codex turn that the session's hook ended where the CLI would have compacted the conversation: the hook
+    # leaves its file in the folder of the turn, and the CLI ends with an error code and writes nothing of it.
+    sys.path.insert(0, sys.argv[1])
+    import message_hook
+    message_hook.hold(str(session), {'trigger': 'auto'})
     raise SystemExit(1)
 if config.get('hold_at') == number:
     # A turn still running when the operator ends the session; only termination ends it early.
@@ -341,8 +366,8 @@ class EndingTests(InstanceCase):
         guidance = self.skill / 'resume'
         original_common = (guidance / 'common.md').read_bytes()
         original_role = (guidance / 'explore.md').read_bytes()
-        def update_after_turn(session, folder, command, state):
-            result = run_turn(session, folder, command, state)
+        def update_after_turn(session, folder, command, state, provider):
+            result = run_turn(session, folder, command, state, provider)
             if Path(folder) == directory:
                 (guidance / 'common.md').write_bytes(original_common + b'\nCommon update between turns.\n')
             else:
@@ -487,8 +512,8 @@ class EndingTests(InstanceCase):
     def test_output_limit_during_reconsideration_keeps_decision_error_and_counts_resumption(self):
         _, _, directory = self.prepare_claude(config={'output_limit_at': [1], 'end_after': 2})
 
-        def decided_before_the_limit(session, folder, command, state):
-            result = run_turn(session, folder, command, state)
+        def decided_before_the_limit(session, folder, command, state, provider):
+            result = run_turn(session, folder, command, state, provider)
             if Path(folder).name == '0001':
                 # What the session had written in the turn that then reached the limit: a decision nobody can read.
                 (directory / 'output/end-decision.json').write_text('{broken', encoding='utf-8')
@@ -579,8 +604,8 @@ class EndingTests(InstanceCase):
             with self.subTest(config=config):
                 engine, sid, directory = self.prepare(config=config)
 
-                def answered_before_the_end(session, folder, command, state):
-                    result = run_turn(session, folder, command, state)
+                def answered_before_the_end(session, folder, command, state, provider):
+                    result = run_turn(session, folder, command, state, provider)
                     if Path(folder).name == '0001':
                         write_json(directory / 'output/end-decision.json', {
                             'request_id': state['request']['id'], 'decision': 'end', 'basis': 'no_way_forward',
@@ -611,8 +636,8 @@ class EndingTests(InstanceCase):
         `claude` the session is one on Claude that receives messages, as the runner launches one (told)."""
         engine, sid, directory = self.told(config=config) if claude else self.prepare(config=config)
 
-        def left_the_outcome(session, folder, command, state):
-            result = run_turn(session, folder, command, state)
+        def left_the_outcome(session, folder, command, state, provider):
+            result = run_turn(session, folder, command, state, provider)
             if Path(folder) == directory and outcome is not None:
                 write_json(directory / 'output/outcome.json', outcome)
                 # Where the session then ends another whole turn, the runner compares the time of this file
@@ -675,10 +700,10 @@ class EndingTests(InstanceCase):
             with self.subTest(point=point):
                 engine, sid, directory = self.prepare()
 
-                def turn(session, folder, command, state):
+                def turn(session, folder, command, state, provider):
                     if Path(folder) != directory:
                         lost()
-                    result = run_turn(session, folder, command, state)
+                    result = run_turn(session, folder, command, state, provider)
                     write_json(directory / 'output/outcome.json', self.FINISHED)
                     return result
 
@@ -712,8 +737,8 @@ class EndingTests(InstanceCase):
         # that it had left under output/. No file there carries a later time than the request; the folder does.
         engine, sid, directory = self.prepare(config={'fail_at': 1, 'idle_at': [1]})
 
-        def turn(session, folder, command, state):
-            result = run_turn(session, folder, command, state)
+        def turn(session, folder, command, state, provider):
+            result = run_turn(session, folder, command, state, provider)
             if Path(folder) == directory:
                 write_json(directory / 'output/outcome.json', self.FINISHED)
                 (directory / 'output/notes.md').write_text('A note of the first turn.', encoding='utf-8')
@@ -804,8 +829,8 @@ class EndingTests(InstanceCase):
         write_json(successor / 'launch.json', launch)
         write_json(successor / 'work/ending-test.json', {'fail_at': 1, 'idle_at': [1]})
 
-        def left_the_outcome(session, folder, command, state):
-            result = run_turn(session, folder, command, state)
+        def left_the_outcome(session, folder, command, state, provider):
+            result = run_turn(session, folder, command, state, provider)
             if Path(folder) == successor:
                 write_json(successor / 'output/outcome.json', outcome)
             return result
@@ -1030,10 +1055,10 @@ class EndingTests(InstanceCase):
             with self.subTest(point=point):
                 engine, sid, directory = self.prepare(role='peer')
 
-                def turn(session, folder, command, state):
+                def turn(session, folder, command, state, provider):
                     if point == 'resumed turn' and Path(folder) != directory:
                         lost()
-                    result = run_turn(session, folder, command, state)
+                    result = run_turn(session, folder, command, state, provider)
                     if point == 'first turn':
                         lost()
                     return result
@@ -1069,10 +1094,9 @@ class EndingTests(InstanceCase):
         # (test_a_decision_written_before_the_turn_failed_or_was_refused_ends_the_session_on_it), and the runner
         # takes the same end: the output goes to the transport check and the candidate to review, no peer
         # replaces this one, and the refusal keeps its block on the provider. The scripted CLI speaks the Codex
-        # stream, so the folder of messages, which the runner makes for a session on Claude, is made here.
-        engine, sid, directory = self.prepare(role='peer', config={'context_at': [0], 'context_basis': 'task_completed',
-                                                                   'refuse_at': 0})
-        open_messages(directory)
+        # stream, and the session is one on Codex that receives messages.
+        engine, sid, directory = self.told_codex(role='peer', config={'context_at': [0], 'context_basis': 'task_completed',
+                                                                      'refuse_at': 0})
         state = self.run_host(directory)
         self.assertEqual((state['authorization']['source'], state['authorization']['basis'], state['resumptions']),
                          ('worker', 'task_completed', 0))
@@ -1111,8 +1135,8 @@ class EndingTests(InstanceCase):
         # report that the session wrote in that turn, and no exit.json.
         engine, sid, directory = self.prepare()
 
-        def turn(session, folder, command, state):
-            run_turn(session, folder, command, state)
+        def turn(session, folder, command, state, provider):
+            run_turn(session, folder, command, state, provider)
             raise RuntimeError('the host is lost')
 
         with patch('ending.run_turn', side_effect=turn), self.assertRaisesRegex(RuntimeError, 'the host is lost'):
@@ -1129,9 +1153,16 @@ class EndingTests(InstanceCase):
         self.assertEqual(engine.state['pipelines'][job['pipeline']]['stage'], 'producing')
 
     def told(self, role='attempt', config=None):
-        """A session on Claude that receives messages, as the runner launches one, with the scripted CLI."""
-        engine, sid, directory = self.prepare_claude(role=role, config=config)
-        open_messages(directory)
+        """A session on Claude that receives messages, as the runner launches every session, with the scripted
+        CLI."""
+        return self.prepare_claude(role=role, config=config)
+
+    def told_codex(self, role='attempt', config=None):
+        """A session on Codex that receives messages, with the scripted CLI, which speaks the Codex stream. The
+        runner's stand-in for the command at dispatch (prepare) leaves out what the real command writes into
+        the session folder for such a session, so the model list and the record of its window are written here."""
+        engine, sid, directory = self.prepare(role=role, config=config)
+        codex_model_list('codex', engine.state['sessions'][sid]['model'], directory)
         return engine, sid, directory
 
     def collected(self, engine, sid, directory):
@@ -1200,7 +1231,6 @@ class EndingTests(InstanceCase):
         write_json(successor / 'launch.json', launch)
         write_json(successor / 'work/ending-test.json',
                    {'claude_stream': True, 'context_at': [0], 'context_basis': 'handed_over'})
-        open_messages(successor)
         self.assertEqual(self.run_host(successor)['authorization']['basis'], 'handed_over')
         s, job = self.collected(engine, second, successor)
         self.assertEqual(job['task']['continues'], [str(directory), str(successor)])
@@ -1360,6 +1390,114 @@ class EndingTests(InstanceCase):
         pack = (engine.session_dir(job['session']) / 'pack.md').read_text(encoding='utf-8')
         self.assertIn(str(directory / 'work/report.md'), pack)
         self.assertNotIn('The last of them was cut off', pack)
+
+    def test_a_codex_session_is_sent_the_message_and_hands_its_task_over(self):
+        # The host reads the size of a Codex session's requests from the CLI's own record of the conversation,
+        # sends the message at the size set for such a session, and the task goes on as a Claude session's does.
+        engine, sid, directory = self.told_codex(config={'context_at': [0], 'context_basis': 'handed_over'})
+        with patch('ending.worker_command', side_effect=self.command) as resume:
+            self.assertEqual(session_host(directory), 0)
+        resume.assert_not_called()
+        state = read_json(directory / 'end-check.json')
+        self.assertEqual((state['authorization']['source'], state['authorization']['basis'], state['resumptions']),
+                         ('worker', 'handed_over', 0))
+        # The request carries the size and the window of the session's model, which is the one the provider's
+        # list gave it at the launch and not the one the runner asked the CLI for.
+        self.assertGreaterEqual(791_234, CODEX_CONTEXT_MESSAGE_TOKENS)
+        self.assertEqual((state['request']['context'], state['request']['window']), (791_234, CODEX_LISTED))
+        # The turn's result keeps the size of the latest request the host read.
+        self.assertEqual(read_json(directory / 'turn-termination.json')['result']['context_read'], 791_234)
+        (message,) = (directory / 'messages').glob('*.json')
+        text = read_json(message)['text']
+        self.assertIn('Its request ID is ' + state['request']['id'], text)
+        self.assertIn(f'about 791,234 tokens of context, and the window of your model holds {CODEX_LISTED:,}, by the '
+                      'list of its provider.', text)
+        s, job = self.collected(engine, sid, directory)
+        self.assertEqual((s['status'], job['status'], job['retries'], job['not_before']), ('ended', 'pending', 0, 0))
+        self.assertEqual(job['task']['continues'], [str(directory)])
+        self.assertEqual(engine.state['blocks'], {})
+        self.assertFalse(any(j['role'] == 'peer' for j in engine.state['jobs'].values()))
+
+    def test_a_codex_session_that_ended_its_turn_without_answering_is_given_the_same_text_again(self):
+        _, _, directory = self.told_codex(config={'context_at': [0], 'end_after': 1, 'basis': 'handed_over'})
+        state = self.run_host(directory)
+        self.assertEqual((state['authorization']['source'], state['authorization']['basis'], state['resumptions']),
+                         ('worker', 'handed_over', 1))
+        (message,) = (directory / 'messages').glob('*.json')
+        text = read_json(message)['text']
+        # The request of the resumed turn is the one the message opened, with its size and its window, and the
+        # prompt of that turn ends with the text in the words for a session on Codex.
+        request = read_json(directory / 'turns/0001/request.json')
+        self.assertEqual((request['context'], request['window'], request['round']), (791_234, CODEX_LISTED, 1))
+        self.assertIn('Its request ID is ' + request['id'], text)
+        self.assertTrue((directory / 'turns/0001/prompt.txt').read_text(encoding='utf-8').endswith(text + '\n'))
+        self.assertIn('by the list of its provider', text)
+
+    def codex_limit(self, ending):
+        """A Codex session whose first turn ends at the limit of its window in the way `ending` names, run and
+        collected: no refusal of the provider or the model as such, so nothing is blocked, and the task goes on
+        in a new session of the role."""
+        engine, sid, directory = self.told_codex(config={ending: [0]})
+        state = self.run_host(directory)
+        self.assertEqual((state['authorization']['source'], state['authorization']['basis'], state['resumptions']),
+                         ('runner', 'context_limit', 0))
+        self.assertIsNone(read_json(directory / 'turn-termination.json')['refusal'])
+        s, job = self.collected(engine, sid, directory)
+        self.assertEqual(s['exit_code'], 1)
+        self.assertEqual((s['status'], job['status'], job['retries']), ('ended', 'pending', 0))
+        self.assertEqual(job['task']['continues'], [str(directory)])
+        self.assertEqual(engine.state['blocks'], {})
+        self.assertTrue(self.relaunch(engine, lambda: engine.dispatch(job['id'])))
+        self.assertIn('The last of them was cut off.',
+                      (engine.session_dir(job['session']) / 'pack.md').read_text(encoding='utf-8'))
+        return directory
+
+    def test_a_codex_turn_in_which_the_provider_refused_a_request_the_window_no_longer_holds_is_continued(self):
+        directory = self.codex_limit('window_full_at')
+        self.assertFalse((directory / 'context-limit.json').exists())
+
+    def test_a_codex_turn_that_the_hook_ended_where_the_cli_would_have_compacted_is_continued(self):
+        # The CLI writes nothing of such an end to its stream. The file the hook leaves in the folder of the
+        # turn is what tells the host.
+        directory = self.codex_limit('compaction_held_at')
+        self.assertNotIn('error', (directory / 'cli.stdout.jsonl').read_text(encoding='utf-8'))
+        self.assertEqual(read_json(directory / 'context-limit.json')['trigger'], 'auto')
+
+    def test_a_resumed_codex_turn_that_the_hook_ended_leaves_the_hooks_file_in_the_folder_of_that_turn(self):
+        # The first turn ends without a decision, and the hook ends the resumed one. The file stands in the
+        # folder of the turn it ended, where the host looks for it, and the session folder holds none.
+        engine, sid, directory = self.told_codex(config={'compaction_held_at': [1]})
+        state = self.run_host(directory)
+        self.assertEqual((state['authorization']['source'], state['authorization']['basis'], state['resumptions']),
+                         ('runner', 'context_limit', 1))
+        self.assertTrue((directory / 'turns/0001/context-limit.json').is_file())
+        self.assertFalse((directory / 'context-limit.json').exists())
+        s, job = self.collected(engine, sid, directory)
+        self.assertEqual((s['status'], job['status'], job['task']['continues']), ('ended', 'pending', [str(directory)]))
+
+    def test_a_decision_written_before_a_codex_turn_met_the_limit_of_the_window_ends_the_session(self):
+        engine, sid, directory = self.told_codex(config={'context_at': [0], 'context_basis': 'task_completed',
+                                                         'window_full_at': [0]})
+        authorization = self.run_host(directory)['authorization']
+        self.assertEqual((authorization['source'], authorization['basis']), ('worker', 'task_completed'))
+        s, job = self.collected(engine, sid, directory)
+        self.assertEqual((s['exit_code'], s['status'], job['status']), (1, 'ended', 'done'))
+
+    def test_a_turn_whose_command_cannot_be_made_is_not_started_and_the_task_goes_on_in_a_new_session(self):
+        # The command of a Codex session is made anew for each turn from the CLI's model list. Where the list no
+        # longer gives what the runner reads from it, the turn is not started with an entry nobody chose: the
+        # host records why, and the runner continues the task as after a conversation that could not be resumed.
+        engine, sid, directory = self.told_codex()
+        refusal = 'the model list of the Codex CLI holds 0 entries for the model gpt-6.1-sol'
+        with patch('ending.worker_command', side_effect=ValueError(refusal)):
+            self.assertEqual(session_host(directory), 0)
+        state = read_json(directory / 'end-check.json')
+        self.assertEqual((state['authorization']['source'], state['authorization']['basis'],
+                          state['authorization']['explanation'], state['resumptions']),
+                         ('runner', 'resume_unavailable', refusal, 0))
+        self.assertFalse((directory / 'turns').exists())
+        s, job = self.collected(engine, sid, directory)
+        self.assertEqual((job['status'], job['task']['continues']), ('pending', [str(directory)]))
 
 
 class EndingConfigurationTests(unittest.TestCase):
@@ -1581,6 +1719,114 @@ while time.monotonic() < deadline and not list(Path('messages').glob('*.json')):
             self.assertEqual(state['request'], {'id': 'asked-at-the-resumption', 'round': 1,
                                                 'previous_error': None, 'context': 845_000})
 
+    # A stand-in for the Codex CLI during one turn. It announces its conversation, unless told that the turn is
+    # a resumed one, and writes into its own record of that conversation, in its folder, one line for each
+    # item it is given: a number is the size of a request of the session, and anything else is written as it
+    # stands. Then it stays until a message waits for the session or the seconds it was given have passed.
+    CODEX_CLI = r'''
+import json
+import os
+from pathlib import Path
+import sys
+import time
+
+identity, lines, seconds, announce = sys.argv[1], json.loads(sys.argv[2]), float(sys.argv[3]), sys.argv[4] == 'announce'
+if announce:
+    print(json.dumps({'type': 'thread.started', 'thread_id': identity}), flush=True)
+record = Path(os.environ['CODEX_HOME']) / 'sessions/2026/12/03' / f'rollout-2026-12-03T09-00-00-{identity}.jsonl'
+record.parent.mkdir(parents=True, exist_ok=True)
+with record.open('a', encoding='utf-8') if lines else open(os.devnull, 'w') as stream:
+    for line in lines:
+        if isinstance(line, int):
+            line = {'type': 'event_msg', 'payload': {'type': 'token_count', 'info': {
+                'last_token_usage': {'input_tokens': line, 'cached_input_tokens': line - 300, 'output_tokens': 900},
+                'model_context_window': 1656800}}}
+        stream.write(json.dumps(line) + '\n')
+        stream.flush()
+deadline = time.monotonic() + seconds
+while time.monotonic() < deadline and not list(Path('messages').glob('*.json')):
+    time.sleep(.02)
+'''
+
+    def test_the_host_reads_the_size_of_a_codex_session_from_the_clis_record_of_its_conversation(self):
+        import tempfile
+        identity = '0189abcd-ef01-7234-8567-89abcdef0123'
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {'CODEX_HOME': str(Path(tmp) / 'codex')}):
+            codex_models(Path(tmp) / 'codex', 'gpt-6.2-astra')
+            session = Path(tmp) / 'session'
+            (session / 'turns/0001').mkdir(parents=True)
+            open_messages(session)
+            codex_model_list('codex', 'codex/gpt-6.2-astra', session)
+
+            results = []
+
+            def turn(folder, lines, seconds, state, announce=True):
+                (session / 'pack.md' if folder == session else folder / 'prompt.txt').write_bytes(b'')
+                command = {'argv': [sys.executable, '-c', self.CODEX_CLI, identity, json.dumps(lines), str(seconds),
+                                    'announce' if announce else 'resumed'], 'cwd': str(session)}
+                results.append(run_turn(session, folder, command, state, 'codex'))
+                self.assertEqual(results[-1]['exit_code'], 0)
+                return sorted((session / 'messages').glob('*.json'))
+
+            state = {'request': None, 'resumptions': 0, 'conversation_id': None}
+            # Lines of the record that give no size of a request send nothing: a reading of the account's limits
+            # alone, a count of nothing, an item of the conversation, and a line that is no JSON object. Nor does
+            # a request just below the size. The message is sent for the first request at the size.
+            below = CODEX_CONTEXT_MESSAGE_TOKENS - 1
+            waiting = turn(session, [
+                {'type': 'event_msg', 'payload': {'type': 'token_count', 'info': None, 'rate_limits': {}}},
+                {'type': 'event_msg', 'payload': {'type': 'token_count', 'info': {'last_token_usage': {'input_tokens': 0}}}},
+                {'type': 'response_item', 'payload': {'type': 'message', 'content': 'A "token_count" in a text.'}},
+                'not an object', below, 791_234, 800_000], 30, state)
+            self.assertEqual(len(waiting), 1)
+            message = read_json(waiting[0])
+            self.assertEqual(message['from'], 'runner')
+            self.assertIn('about 791,234 tokens', message['text'])
+            self.assertIn(f'holds {CODEX_LISTED:,}, by the list of its provider', message['text'])
+            # The result of the turn keeps the size of the request at which the host stopped reading.
+            self.assertEqual(results[-1]['context_read'], 791_234)
+            # The runner sets no cap on a response of the Codex CLI, so the message names none. It says what
+            # happens at the limit of that CLI, and that a command its shell tool still runs ends with the turn.
+            self.assertNotIn('one response can hold', message['text'])
+            self.assertIn('Where it refuses a request, the turn ends at that point.', message['text'])
+            self.assertIn('because the CLI exits at once', message['text'])
+            self.assertNotIn('the process of the CLI stays', message['text'])
+            request = read_json(session / 'end-request.json')
+            self.assertEqual(request, state['request'])
+            self.assertEqual((request['context'], request['window']), (791_234, CODEX_LISTED))
+            self.assertIn('"request_id": "' + request['id'] + '", "decision": "end", "basis": "handed_over"',
+                          message['text'])
+            # Once in the life of the session, also in a later turn of the same conversation.
+            waiting[0].rename(session / 'messages/delivered' / waiting[0].name)
+            self.assertEqual(turn(session / 'turns/0001', [820_000], 1, state, announce=False), [])
+            # A turn whose record the host does not find, here because the CLI wrote none, is sent nothing, and
+            # its result says that no size was read, which is how a change of the CLI's record would show.
+            unread = Path(tmp) / 'unread'
+            unread.mkdir()
+            session = unread
+            open_messages(session)
+            codex_model_list('codex', 'codex/gpt-6.2-astra', session)
+            identity = '0189abcd-ef01-7234-8567-000000000000'
+            self.assertEqual(turn(session, [], 2, {'request': None, 'resumptions': 0, 'conversation_id': None}), [])
+            self.assertIsNone(results[-1]['context_read'])
+            # A resumed turn announces no conversation of its own before the host has to find the record: the
+            # host has the identity from the turn before. The record holds the earlier turns as well, which were
+            # below the size. The message carries the ID of the request the turn was started with.
+            resumed = Path(tmp) / 'resumed'
+            resumed.mkdir()
+            session = resumed
+            open_messages(session)
+            codex_model_list('codex', 'codex/gpt-6.2-astra', session)
+            identity = 'fedcba98-7654-7210-8edc-ba9876543210'
+            turn(session, [400_000], 0, {'request': None, 'resumptions': 0, 'conversation_id': None})
+            state = {'request': {'id': 'asked-at-the-resumption', 'round': 1, 'previous_error': None},
+                     'resumptions': 1, 'conversation_id': identity}
+            (session / 'turns/0001').mkdir(parents=True)
+            (waiting,) = turn(session / 'turns/0001', [785_000], 30, state, announce=False)
+            self.assertIn('Its request ID is asked-at-the-resumption.', read_json(waiting)['text'])
+            self.assertEqual(state['request'], {'id': 'asked-at-the-resumption', 'round': 1, 'previous_error': None,
+                                                'context': 785_000, 'window': CODEX_LISTED})
+
     def test_the_message_reaches_the_session_whole(self):
         # The CLI passes on what the hook returns whole only up to message_hook.WHOLE characters; of a longer
         # text the session receives the beginning. This message is the text by which a session closes its work,
@@ -1590,6 +1836,12 @@ while time.monotonic() < deadline and not list(Path('messages').glob('*.json')):
             session = Path(tmp) / 'session'
             open_messages(session)
             text = context_message({'id': 'f' * 32, 'context': CONTEXT_WINDOW})
+            send_message(session, 'runner', text)
+            handed = deliver(str(session))
+            self.assertTrue(handed.endswith(text))
+            self.assertLessEqual(len(handed), WHOLE)
+            # So does the text for a session on Codex, at the largest figures it can state.
+            text = context_message({'id': 'f' * 32, 'context': CONTEXT_WINDOW, 'window': CONTEXT_WINDOW}, 'codex')
             send_message(session, 'runner', text)
             handed = deliver(str(session))
             self.assertTrue(handed.endswith(text))

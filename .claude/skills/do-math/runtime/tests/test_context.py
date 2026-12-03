@@ -6,6 +6,7 @@ import os
 import json
 import shutil
 import subprocess
+import time
 import unittest
 from unittest.mock import patch
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
@@ -15,11 +16,14 @@ from context import assemble, rebase_links
 from coordination import updates
 from ending import authorize
 from knowledge import render, replay
-from launch import open_messages, send_message, worker_command, worker_environment
-from message_hook import HANDED, WHOLE
+from launch import (CODEX_CONTEXT_MESSAGE_TOKENS, CODEX_MODELS, CODEX_WINDOW, CODEX_WINDOW_FACTOR, HOOK, codex_window,
+                    open_messages, send_message, worker_command, worker_environment)
+from message_hook import HANDED, HELD, WHOLE
+from retention import context_limit
 from runner import Runner, main
 from runtime_support import process_identity, read_json, write_json
-from support import InstanceCase, comprehensive, finding, module_text, record_text, session_record, take
+from support import (CODEX_LISTED, CODEX_REFRESH, InstanceCase, codex_models, comprehensive, finding, module_text,
+                     record_text, session_record, take)
 
 INSTALLED = Path(__file__).resolve().parents[2]
 ROLES = ('attempt', 'explore', 'formalizer', 'peer', 'review', 'organizer')
@@ -682,7 +686,7 @@ class ContextTests(InstanceCase):
                          'Message from the operator of this research:\nTake the bound to be 7.\n\n'
                          'Message from the operator of this research:\nCorrection: the bound is 9.')
 
-    def test_dispatch_makes_the_messages_folder_for_a_claude_session_and_for_no_other(self):
+    def test_dispatch_makes_the_messages_folder_for_a_session_of_either_cli(self):
         engine = Runner(self.instance, self.skill)
         # The settings of the fixture give every role the first entry of `models`, a Codex model. The review
         # is given a Claude model here.
@@ -696,11 +700,284 @@ class ContextTests(InstanceCase):
                 self.assertTrue(engine.dispatch(key))
                 sid = engine.state['jobs'][key]['session']
                 self.assertEqual(engine.state['sessions'][sid]['provider'], provider)
+                self.assertNotIn('launch_error', engine.state['sessions'][sid])
                 folder = engine.session_dir(sid)
-                self.assertEqual((folder / 'messages/delivered').is_dir(), provider == 'claude')
+                self.assertTrue((folder / 'messages/delivered').is_dir())
+                # The command the host runs was built after the folder was made, so it holds the hook: in the
+                # settings file of a Claude worker, and among the options of a Codex worker, which is given
+                # the model list written into its folder as well.
                 if provider == 'claude':
-                    # The command the host runs was built after the folder was made, so its settings hold the hook.
                     self.assertIn('hooks', read_json(folder / 'worker-settings.json'))
+                else:
+                    argv = read_json(folder / 'launch.json')['command']['argv']
+                    self.assertIn('--dangerously-bypass-hook-trust', argv)
+                    self.assertTrue(any(option.startswith('hooks.PostToolUse=') for option in argv))
+                    self.assertIn('model_catalog_json=' + json.dumps((folder / CODEX_MODELS).as_posix()), argv)
+                    self.assertEqual(codex_window(folder), CODEX_LISTED)
+
+    def codex_hook(self, command, event, cwd):
+        """What the hook command of a Codex worker exits with and prints for one event, started as the CLI
+        starts it: by a shell, which is PowerShell on Windows."""
+        shell = ([shutil.which('pwsh') or shutil.which('powershell'), '-NoProfile', '-Command', command]
+                 if os.name == 'nt' else ['sh', '-c', command])
+        done = subprocess.run(shell, input=json.dumps(event).encode(), capture_output=True, cwd=cwd)
+        return done.returncode, done.stdout.decode()
+
+    def test_a_codex_worker_that_receives_messages_runs_the_hook_and_is_given_a_model_list_of_the_runners_own(self):
+        folder = self.root / "the operator's session"  # a space and a quotation mark in the path
+        folder.mkdir()
+        open_messages(folder)
+        home = self.root / 'codex-home'
+        listed = codex_models(home, 'gpt-6.2-astra', 'gpt-6.1-sol', shell_type='unified_exec')
+        server = {'explicit': {'command': sys.executable, 'args': ['server.py']}}
+        with patch.dict(os.environ, {'CODEX_HOME': str(home)}):
+            # The command of the first turn and the command of a resumed turn each write the list anew.
+            for resume_id in (None, '01234567-89ab-cdef-0123-456789abcdef'):
+                (folder / CODEX_MODELS).unlink(missing_ok=True)
+                command = worker_command('codex', 'codex/gpt-6.2-astra', 'xhigh', folder, server, resume_id=resume_id)
+                argv = command.argv
+                pairs = [argv[i:i + 2] for i in range(len(argv) - 1)]
+                # The hooks are on, and what the runner gives is all there is to run: the operator's own
+                # configuration stays out, and the hooks given here run without a recorded trust.
+                self.assertIn(['--enable', 'hooks'], pairs)
+                self.assertNotIn(['--disable', 'hooks'], pairs)
+                self.assertIn('--dangerously-bypass-hook-trust', argv)
+                self.assertIn('--ignore-user-config', argv)
+                for name in ('memories', 'plugins', 'apps', 'multi_agent'):
+                    self.assertIn(['--disable', name], pairs)
+                self.assertEqual(argv[-1:] if resume_id is None else argv[-3:],
+                                 ['-'] if resume_id is None else ['resume', resume_id, '-'])
+                config = tomllib.loads('\n'.join(argv[i + 1] for i, value in enumerate(argv[:-1]) if value == '-c'))
+                self.assertEqual(config['mcp_servers'], server)
+                # The list is the CLI's own as it stands, the entries of the other models and the provider's
+                # instructions among it, with the largest window of the session's model raised and nothing
+                # else changed. The CLI is asked for that window, and for no compaction limit, which could only
+                # lower the point.
+                raised = CODEX_LISTED * CODEX_WINDOW_FACTOR
+                self.assertEqual(Path(config['model_catalog_json']), folder / CODEX_MODELS)
+                self.assertEqual(config['model_context_window'], raised)
+                self.assertNotIn('model_auto_compact_token_limit', config)
+                source = read_json(listed)
+                self.assertEqual([entry['slug'] for entry in source['models']], ['gpt-6.2-astra', 'gpt-6.1-sol'])
+                self.assertEqual(read_json(folder / CODEX_MODELS), {'models': [
+                    {**source['models'][0], 'max_context_window': raised}, source['models'][1]]})
+                self.assertEqual(source['models'][0]['model_messages'],
+                                 {'instructions_template': 'The instructions of the provider.'})
+                # What was read and what was given stands beside it.
+                self.assertEqual(read_json(folder / CODEX_WINDOW), {
+                    'model': 'gpt-6.2-astra', 'source': str(listed), 'fetched_at': source['fetched_at'],
+                    'client_version': '0.173.0', 'window': CODEX_LISTED, 'given': raised})
+                self.assertEqual(codex_window(folder), CODEX_LISTED)
+                # One program at two events: after each tool call, with whatever it returns passed on whole,
+                # and before a compaction.
+                self.assertEqual(sorted(config['hooks']), ['PostToolUse', 'PreCompact'])
+                ((handing,),) = [group['hooks'] for group in config['hooks']['PostToolUse']]
+                ((holding,),) = [group['hooks'] for group in config['hooks']['PreCompact']]
+                self.assertEqual((handing['type'], handing['additionalContextLimit']), ('command', 0))
+                self.assertEqual(holding, {key: value for key, value in handing.items() if key != 'additionalContextLimit'})
+        if os.name == 'nt' and not (shutil.which('pwsh') or shutil.which('powershell')):
+            self.skipTest('no PowerShell to start the hook command with')
+        command = handing['command']
+        own = {'hook_event_name': 'PostToolUse', 'cwd': str(folder), 'tool_name': 'Bash', 'tool_response': 'out'}
+        self.assertEqual(self.codex_hook(command, own, folder), (0, ''))  # nothing waits
+        first = send_message(folder, 'runner', 'The context is filling.')
+        second = send_message(folder, 'operator', 'The user asks whether the bound is sharp.')
+        # Inside a sub-agent the event names the agent. The messages are the session's, and go on waiting.
+        self.assertEqual(self.codex_hook(command, {**own, 'agent_id': 'a1', 'agent_type': 'default'}, folder), (0, ''))
+        self.assertTrue(first.is_file() and second.is_file())
+        # With the program file missing, the command ends with 1, which the CLI passes over. An interpreter told
+        # to run the missing file itself would end with 2, and the CLI would put its complaint in the place of
+        # the result of the tool call.
+        self.assertIn(str(HOOK), command)
+        self.assertEqual(self.codex_hook(command.replace(str(HOOK), str(folder / 'no-such-hook.py')), own, folder)[0], 1)
+        self.assertTrue(first.is_file() and second.is_file())
+        # The session itself is handed both, under the name of the event that the CLI gave.
+        code, printed = self.codex_hook(command, own, folder)
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(printed), {'hookSpecificOutput': {
+            'hookEventName': 'PostToolUse',
+            'additionalContext': 'Message from the runner of this research:\nThe context is filling.\n\n'
+                                 'Message from the operator of this research:\n'
+                                 'The user asks whether the bound is sharp.'}})
+        self.assertEqual(self.codex_hook(command, own, folder), (0, ''))
+        # Before a compaction of a sub-agent's conversation the hook does nothing: that conversation is the
+        # CLI's to keep within its window. Before one of the session's own it ends the turn and leaves its
+        # file in the folder of the turn that is running, which is the session folder for the first turn.
+        compacting = {'hook_event_name': 'PreCompact', 'cwd': str(folder), 'trigger': 'auto'}
+        self.assertEqual(self.codex_hook(command, {**compacting, 'agent_id': 'a1'}, folder), (0, ''))
+        self.assertFalse(context_limit(folder, 'codex'))
+        waiting = send_message(folder, 'operator', 'A message that is not handed over at this event.')
+        code, printed = self.codex_hook(command, compacting, folder)
+        self.assertEqual((code, json.loads(printed)['continue']), (0, False))
+        self.assertEqual(read_json(folder / HELD)['trigger'], 'auto')
+        self.assertTrue(context_limit(folder, 'codex'))
+        self.assertTrue(waiting.is_file())
+        for number in (1, 2):
+            (folder / 'turns' / f'{number:04d}').mkdir(parents=True)
+        self.assertEqual(self.codex_hook(command, compacting, folder)[0], 0)
+        self.assertFalse(context_limit(folder / 'turns/0001', 'codex'))
+        self.assertTrue(context_limit(folder / 'turns/0002', 'codex'))
+        # The CLI gives the hook the identity of the session and the record of the conversation that is about
+        # to be compacted. Where the record is another conversation's, as a sub-agent's is, the turn goes on.
+        (folder / 'turns/0003').mkdir()
+        identity = '01a23a4f-28e1-7ed2-8a58-a0701bbd94c5'
+        named = {**compacting, 'session_id': identity}
+        other = 'C:/codex/sessions/2026/12/03/rollout-2026-12-03T14-10-08-01a23a4f-5998-71b3-9da4-ba2e0e7f5033.jsonl'
+        self.assertEqual(self.codex_hook(command, {**named, 'transcript_path': other}, folder), (0, ''))
+        self.assertFalse(context_limit(folder / 'turns/0003', 'codex'))
+        own_record = f'C:/codex/sessions/2026/12/03/rollout-2026-12-03T14-09-56-{identity}.jsonl'
+        self.assertEqual(self.codex_hook(command, {**named, 'transcript_path': own_record}, folder)[0], 0)
+        self.assertTrue(context_limit(folder / 'turns/0003', 'codex'))
+
+    def test_messages_are_handed_over_once_where_the_hook_is_started_several_times_at_once(self):
+        # Tool calls of a Codex session that end together start the program once for each of them.
+        folder = self.root / 'together'
+        folder.mkdir()
+        open_messages(folder)
+        texts = [f'Message number {number}.' for number in range(12)]
+        for text in texts:
+            send_message(folder, 'operator', text)
+        event = json.dumps({'hook_event_name': 'PostToolUse', 'cwd': str(folder), 'tool_name': 'Bash'}).encode()
+
+        def started():
+            return subprocess.Popen([sys.executable, '-I', str(HOOK), str(folder)], stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, cwd=folder)
+
+        handed = []
+        for _ in range(4):
+            together = [started() for _ in range(4)]
+            for process in together:
+                printed = process.communicate(event)[0].decode()
+                self.assertEqual(process.returncode, 0)
+                if printed:
+                    handed += json.loads(printed)['hookSpecificOutput']['additionalContext'].split('\n\n')
+        # Each message was handed over by one of them and by no other, and none is left waiting.
+        self.assertEqual(sorted(handed), sorted('Message from the operator of this research:\n' + text for text in texts))
+        self.assertEqual(list((folder / 'messages').glob('*.json')), [])
+
+    def test_a_codex_session_is_not_launched_with_an_entry_that_the_clis_model_list_does_not_give(self):
+        home = self.root / 'codex-home'
+        told, untold = self.root / 'told', self.root / 'untold'
+        for folder in (told, untold):
+            folder.mkdir()
+        open_messages(told)
+        entry = {'slug': 'gpt-6.2-astra', 'max_context_window': CODEX_LISTED}
+        home.mkdir()
+        fetched = time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime()) + '.5Z'
+
+        def listed(content):
+            """Put a list into the CLI's folder: text as it stands, and a list of models as one fetched now."""
+            if not isinstance(content, str):
+                content = json.dumps({'fetched_at': fetched, **content})
+            (home / 'models_cache.json').write_text(content, encoding='utf-8')
+
+        with patch.dict(os.environ, {'CODEX_HOME': str(home)}):
+            cases = [('no list', None), ('no JSON', '{"models": ['), ('no models', {'etag': 'W/"x"'}),
+                     ('models that are no list of entries', {'models': 5}),
+                     ('no time at which it was fetched', json.dumps({'models': [entry]})),
+                     ('a time that is none', {'models': [entry], 'fetched_at': 'this morning'}),
+                     ('a window that the conversation fills before the session is asked',
+                      {'models': [{**entry, 'max_context_window': CODEX_CONTEXT_MESSAGE_TOKENS}]}),
+                     ('no entry of the model', {'models': [{**entry, 'slug': 'gpt-6.1-sol'}, 'not an entry']}),
+                     ('two entries of the model', {'models': [entry, entry]}),
+                     *((f'a window that is {window!r}', {'models': [{**entry, 'max_context_window': window}]})
+                       for window in (None, '872000', 0, -1, True, 872000.0))]
+            for name, content in cases:
+                with self.subTest(case=name):
+                    if content is not None:
+                        listed(content)
+                    with self.assertRaises(ValueError) as refused:
+                        worker_command('codex', 'codex/gpt-6.2-astra', 'xhigh', told)
+                    self.assertIn('the model list of the Codex CLI, ' + str(home / 'models_cache.json'),
+                                  str(refused.exception))
+                    self.assertFalse((told / CODEX_MODELS).exists() or (told / CODEX_WINDOW).exists())
+            # The entry of an absent model is named in the refusal, and so is the value that is no window.
+            listed({'models': [{**entry, 'max_context_window': '872000'}]})
+            with self.assertRaises(ValueError) as refused:
+                worker_command('codex', 'codex/gpt-6.2-astra', 'xhigh', told)
+            self.assertIn("gives the model gpt-6.2-astra no largest window as a positive whole number "
+                          "(max_context_window: '872000')", str(refused.exception))
+            # A list that is old although the CLI was told to bring it up to date was not brought up to date.
+            # The age that is taken is the runtime's own here, where the tests otherwise take any.
+            (home / 'models_cache.json').unlink()
+            codex_models(home, 'gpt-6.2-astra', age=7200)
+            with patch('launch.CODEX_LIST_SECONDS', 3600), self.assertRaises(ValueError) as refused:
+                worker_command('codex', 'codex/gpt-6.2-astra', 'xhigh', told)
+            self.assertIn('120 minutes ago, although the CLI was told to bring it up to date', str(refused.exception))
+            self.assertFalse((told / CODEX_MODELS).exists())
+            # A try that fails is made again, as where the CLI was rewriting its list or its provider did not
+            # answer once; the launch is given up only when every try has failed.
+            listed({'models': [entry]})
+            failing = iter([ValueError('the provider did not answer'), None])
+
+            def once(executable):
+                answer = next(failing)
+                if answer:
+                    raise answer
+
+            with patch('launch.codex_refresh', side_effect=once) as asked:
+                worker_command('codex', 'codex/gpt-6.2-astra', 'xhigh', told)
+            self.assertEqual(asked.call_count, 2)
+            self.assertTrue((told / CODEX_MODELS).is_file())
+            (told / CODEX_MODELS).unlink()
+            (told / CODEX_WINDOW).unlink()
+            with patch('launch.codex_refresh', side_effect=ValueError('the provider did not answer')) as asked, \
+                    self.assertRaisesRegex(ValueError, 'the provider did not answer'):
+                worker_command('codex', 'codex/gpt-6.2-astra', 'xhigh', told)
+            self.assertEqual(asked.call_count, 3)
+            # Before the list is read the CLI is told to bring it up to date, by a command of its own. Where the
+            # CLI cannot be started or the command ends with an error, the session is not launched with whatever
+            # list is there. The command is run here as the runtime runs it, against a stand-in for the CLI.
+            listed({'models': [entry]})
+            calls = self.root / 'calls.txt'
+            program = self.root / 'cli.py'
+            program.write_text('import sys\nopen(sys.argv[1], "a").write(" ".join(sys.argv[3:]) + "\\n")\n'
+                               'sys.stderr.write("the provider did not answer")\nsys.exit(int(sys.argv[2]))\n',
+                               encoding='utf-8')
+
+            def cli(code):
+                """A stand-in for the CLI that ends with `code`: the interpreter with the program and its two
+                arguments, as one executable, which the command of the runtime is then given its own after."""
+                real = subprocess.run
+
+                def run(argv, **options):
+                    return real([sys.executable, str(program), str(calls), str(code), *argv[1:]], **options)
+                return patch('launch.subprocess.run', side_effect=run)
+
+            with patch('launch.codex_refresh', CODEX_REFRESH):
+                with cli(0):
+                    worker_command('codex', 'codex/gpt-6.2-astra', 'xhigh', told)
+                self.assertEqual(calls.read_text(), 'debug models\n')
+                self.assertTrue((told / CODEX_MODELS).is_file())
+                (told / CODEX_MODELS).unlink()
+                (told / CODEX_WINDOW).unlink()
+                calls.unlink()
+                with cli(3), self.assertRaises(ValueError) as refused:
+                    worker_command('codex', 'codex/gpt-6.2-astra', 'xhigh', told)
+                self.assertIn('did not bring its model list up to date (`codex debug models` ended with code 3: '
+                              'the provider did not answer)', str(refused.exception))
+                self.assertEqual(calls.read_text(), 'debug models\n' * 3)
+                with self.assertRaises(ValueError) as refused:
+                    worker_command(str(self.root / 'no-such-cli'), 'codex/gpt-6.2-astra', 'xhigh', told)
+                self.assertIn('did not bring its model list up to date', str(refused.exception))
+                self.assertFalse((told / CODEX_MODELS).exists() or (told / CODEX_WINDOW).exists())
+            # A session that receives no messages is given no entry, and needs no list.
+            command = worker_command('codex', 'codex/gpt-6.2-astra', 'xhigh', untold)
+            self.assertFalse(any(option.startswith('model_catalog_json=') for option in command.argv))
+            self.assertIn('model_context_window=1000000', command.argv)
+            # The runner records the refusal as that of a launch that failed, starts no host, and cancels the
+            # session, so that the job is tried again, on the next model of its list where it has one.
+            listed({'models': []})
+            engine = Runner(self.instance, self.skill)
+            key = engine.producer('attempt')
+            with patch('runner.subprocess.Popen') as host:
+                self.assertTrue(engine.dispatch(key))
+            host.assert_not_called()
+            sid = engine.state['jobs'][key]['session']
+            session = engine.state['sessions'][sid]
+            self.assertEqual(session['provider'], 'codex')
+            self.assertIn('holds 0 entries for the model gpt-6.1-sol', session['launch_error'])
+            self.assertTrue((engine.session_dir(sid) / 'CANCEL').exists())
 
     def test_the_operators_message_waits_for_a_running_session_that_receives_messages(self):
         engine = Runner(self.instance, self.skill)
@@ -720,6 +997,8 @@ class ContextTests(InstanceCase):
         self.assertEqual(code, 1)
         self.assertIn('receives no messages', answer['error'])
         open_messages(folder)
+        engine.state['sessions']['smessage']['provider'] = 'claude'
+        engine.save()
         code, answer = send()
         self.assertEqual(code, 0)
         waiting = Path(answer['message'])
@@ -728,11 +1007,15 @@ class ContextTests(InstanceCase):
         self.assertEqual((message['from'], message['text']),
                          ('operator', 'The user asks whether the bound is sharp.'))
         self.assertNotIn('shortened', answer)
-        # The CLI hands a session a message whole only up to message_hook.WHOLE characters, under the line that
-        # names its sender. A longer message is sent as it is, and the command says that the session receives the
-        # beginning of it; a message that just fits is not marked.
+        # The Claude CLI hands a session a message whole only up to message_hook.WHOLE characters, under the line
+        # that names its sender. A longer message is sent as it is, and the command says that the session
+        # receives the beginning of it; a message that just fits is not marked. The Codex CLI hands on whatever
+        # the hook returns, so a longer message to a session on it is not marked either.
         fits = WHOLE - len(HANDED % ('operator', ''))
-        for length, shortened in ((fits, False), (fits + 1, True)):
+        for provider, length, shortened in (('claude', fits, False), ('claude', fits + 1, True),
+                                            ('codex', fits + 1, False)):
+            engine.state['sessions']['smessage']['provider'] = provider
+            engine.save()
             note.write_text('x' * length, encoding='utf-8')
             code, answer = send()
             self.assertEqual(code, 0)
@@ -744,7 +1027,7 @@ class ContextTests(InstanceCase):
         code, answer = send()
         self.assertEqual(code, 1)
         self.assertEqual(answer['error'], 'session is no longer running')
-        self.assertEqual(len(list((folder / 'messages').glob('*.json'))), 3)
+        self.assertEqual(len(list((folder / 'messages').glob('*.json'))), 4)
 
     def test_context_request_applies_to_every_worker_model(self):
         folder = self.root / 'long-context'
@@ -775,7 +1058,7 @@ class ContextTests(InstanceCase):
                                      'DISABLE_AUTO_COMPACT': '1', 'DISABLE_COMPACT': '1'}):
             # A session that is sent no message keeps its compaction, whatever the operator's shell holds: a
             # session of the two commands, which gives no folder, and a session without the folder for
-            # messages, as a Codex worker is.
+            # messages.
             for environment in (worker_environment(), worker_environment(folder)):
                 self.assertNotIn('CLAUDE_CODE_DISABLE_1M_CONTEXT', environment)
                 self.assertNotIn('CLAUDE_AUTOCOMPACT_PCT_OVERRIDE', environment)
@@ -797,7 +1080,7 @@ class ContextTests(InstanceCase):
         folder, told = self.root / 'without-messages', self.root / 'with-messages'
         folder.mkdir()
         told.mkdir()
-        open_messages(told)  # as the runner makes the folder of messages for a session on Claude
+        open_messages(told)  # as the runner makes the folder of messages for a session it launches
         with patch.dict(os.environ, {'CLAUDE_CODE_MAX_OUTPUT_TOKENS': '32000'}):
             # The worker's output cap is explicit, not the operator's or the CLI default.
             self.assertEqual(worker_environment()['CLAUDE_CODE_MAX_OUTPUT_TOKENS'], '128000')

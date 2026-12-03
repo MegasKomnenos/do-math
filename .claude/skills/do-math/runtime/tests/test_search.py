@@ -3310,6 +3310,13 @@ class PiecesTests(unittest.TestCase):
             self.assertTrue(listening())
             living.discard(14)  # the CLI itself ends
             self.assertFalse(listening())
+            # The shell tool of the Codex CLI starts the shell of a command itself, and that CLI is known as well.
+            living.update({12, 13, 14})
+            processes[13], looked[:] = (14, 'pwsh'), []
+            processes[14] = (15, 'codex')
+            listening, reached = search.listener()
+            self.assertEqual((looked[1:], reached, listening()), ([12, 13, 14], True, True))
+            processes[13], processes[14] = (14, 'bash'), (15, 'claude')
             # Where not even the parent can be identified, the command is taken to be listened to while it waits.
             living.clear()
             listening, reached = search.listener()
