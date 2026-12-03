@@ -2441,6 +2441,18 @@ class Runner:
                     'mode': 'reassess', 'reported_by': None, 'snapshot': None,
                     'baseline': self.current_availability(), 'probe_session': probe,
                     'reason': 'operator_request'}
+            elif request['kind'] == 'unblock':
+                # The operator says that the account of the provider has usage again, for instance because
+                # another account was logged in. That ends the two blocks that a refusal sets for the account:
+                # the provider's after a usage limit, and a model's after the provider asked for usage credits
+                # for it (retention.refusal). A block with another reason stays, because the account did not
+                # set it. The runner does not check what the operator says: where the provider still refuses,
+                # the next session sets the block again, counted as a first refusal. The session hosts read the
+                # blocks from the saved state (ending.wait_to_resume), so the save below releases them as well.
+                for key in [key for key, block in self.state['blocks'].items()
+                            if block['reason'] in ('usage_limit', 'model_requires_usage_credits')
+                            and key.partition(':')[2].partition('/')[0] == request['provider']]:
+                    del self.state['blocks'][key]
             else:
                 raise ValueError('unknown operator request')
             self.state['seen_requests'].append(path.name)
@@ -2734,7 +2746,7 @@ def archive_finished(instance):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
-    for name in ('init', 'start', 'run', 'status', 'stop', 'resume', 'input', 'message', 'render', 'review', 'organize', 'reconsider-attempts', 'questions', 'describe', 'submit', 'restart-broker', 'cleanup', 'kill-session', '_session', '_archive'):
+    for name in ('init', 'start', 'run', 'status', 'stop', 'resume', 'input', 'message', 'render', 'review', 'organize', 'reconsider-attempts', 'unblock', 'questions', 'describe', 'submit', 'restart-broker', 'cleanup', 'kill-session', '_session', '_archive'):
         p = sub.add_parser(name)
         p.add_argument('instance', type=Path)
         if name == 'init':
@@ -2753,6 +2765,9 @@ def main(argv=None):
             p.add_argument('--element', action='append', default=[])
             p.add_argument('--concern', action='append', default=[])
             p.add_argument('--reason', default='Operator requested renewed examination.')
+        if name == 'unblock':
+            p.add_argument('--provider', required=True, choices=('codex', 'claude'),
+                           help='the provider whose account has usage again')
         if name == 'describe':
             p.add_argument('--folder', type=Path,
                            help='a folder with descriptions/modules/<Module path>.md and '
@@ -2862,8 +2877,10 @@ def main(argv=None):
                                        f'the CLI hands a session at most {message_hook.WHOLE} characters whole: the '
                                        'session receives the beginning of the message and the path of a file that '
                                        'holds all of it, and is not asked to read that file')
-        elif args.command in ('review', 'organize', 'reconsider-attempts'):
+        elif args.command in ('review', 'organize', 'reconsider-attempts', 'unblock'):
             request = {'kind': args.command}
+            if args.command == 'unblock':
+                request['provider'] = args.provider
             if args.command == 'review':
                 if not (args.element or args.concern):
                     raise ValueError('name the evidence to review with --element or --concern')

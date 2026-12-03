@@ -2099,6 +2099,38 @@ class RunnerTests(ScenarioCase):
         self.assertEqual([p.name for p in (canon.history / 'Small/sumTwo').glob('*-approaches/*.md')], ['induction.md'])
         self.assertEqual(elements['Small.sumTwo']['approaches'], [])
 
+    def test_unblock_lifts_the_blocks_that_the_usage_of_the_provider_s_account_set_and_no_other(self):
+        # The operator says that the account of one provider has usage again (the command `unblock`). The
+        # blocks that a refusal set for that account end: the provider's after a usage limit, and a model's
+        # after the provider asked for usage credits for it. A block that stands for another reason stays, and
+        # so does every block of the other provider. The saved state loses the blocks as well, since a session
+        # host that waits to resume reads them there (ending.wait_to_resume).
+        runner = self.runner()
+        later = time.time() + 600
+        runner.state['blocks'].update({
+            'provider:claude': {'key': 'provider:claude', 'until': later, 'reason': 'usage_limit',
+                                'source': 'fallback', 'attempts': 4},
+            'model:claude/opus': {'until': later, 'reason': 'model_requires_usage_credits', 'source': 'backoff'},
+            'model:claude/sonnet': {'until': later, 'reason': 'session ended without retained research material',
+                                    'source': 'retry'},
+            'provider:codex': {'until': later, 'reason': 'usage_limit', 'source': 'provider'},
+            'model:codex/gpt-6.1-sol': {'until': later, 'reason': 'model_capacity', 'source': 'backoff'}})
+        runner.save()
+        self.assertIsNone(runner.selection('review'))
+        with patch('builtins.print'):
+            self.assertEqual(main(['unblock', str(self.instance), '--provider', 'claude']), 0)
+        runner.ingest_inputs()
+        self.assertEqual(sorted(runner.state['blocks']),
+                         ['model:claude/sonnet', 'model:codex/gpt-6.1-sol', 'provider:codex'])
+        self.assertEqual(read_json(self.instance / 'runner/state.json')['blocks'], runner.state['blocks'])
+        self.assertEqual(runner.selection('review')['model'], 'claude/opus')
+        # The request is collected once, and a provider must be named.
+        runner.state['blocks']['provider:claude'] = {'until': later, 'reason': 'usage_limit'}
+        runner.ingest_inputs()
+        self.assertIn('provider:claude', runner.state['blocks'])
+        with patch('sys.stderr'), self.assertRaises(SystemExit):
+            main(['unblock', str(self.instance)])
+
     def test_a_job_passes_over_the_models_a_safeguard_stopped_it_on_and_then_takes_the_one_stopped_longest_ago(self):
         # A job passes over the models on which a safeguard stopped one of its sessions, and once it has been
         # stopped on every model of the list it takes the one on which it was last stopped longest ago
