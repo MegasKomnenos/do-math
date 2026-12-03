@@ -1225,7 +1225,8 @@ def registry_problems(lean_folder, licence):
         if not data.get('theorem_names'):
             problems.append('comparator.json names no theorem')
         if sorted(data.get('permitted_axioms', [])) != sorted(PERMITTED_AXIOMS):
-            problems.append('comparator.json permits other axioms than the three')
+            problems.append('comparator.json does not permit exactly ' + ', '.join(PERMITTED_AXIOMS)
+                            + ", the axioms that the registry's comparator permits")
     if (lean_folder / 'formalization.yaml').is_file():
         try:
             data = yaml.safe_load(read_text(lean_folder / 'formalization.yaml'))
@@ -1715,8 +1716,8 @@ def entry_problems(event, text, groups):
                            'a list that is not divided) and "items" (a nonempty array of texts)']
     long = [item for group in groups for item in group['items'] if len(item.split()) > HISTORY_ITEM_WORDS]
     if long:
-        problems.append(f'the list of the event {event} has {len(long)} items of more than {HISTORY_ITEM_WORDS} words; '
-                        'an item is the name of an element, a colon and one clause')
+        problems.append(f"the list of the event {event} has {counted(len(long), 'item')} of more than "
+                        f'{HISTORY_ITEM_WORDS} words; an item is the name of an element, a colon and one clause')
     return problems
 
 
@@ -1952,9 +1953,9 @@ def readme_text(facts, root_words, root_statement, main_statement, outline, obta
               '- `MANIFEST.sha256`: the SHA-256 of every other file of this folder.', '',
               '## The paper', '',
               'The paper proves the result for a mathematical reader and mentions no formal proof.'
-              + (' Each statement that it attributes to the literature, to the source that '
-                 '`paper/correspondence.json` names for it, the library proves formally: '
-                 + ', '.join(f'`{name}`' for name in cited_rows) + '.' if cited_rows else '')
+              + (' Each statement that the paper cites from the literature in the place of a proof is named here: '
+                 + ', '.join(f'`{name}`' for name in cited_rows) + '. `paper/correspondence.json` names the source '
+                 'for each, and the library proves each of them formally.' if cited_rows else '')
               + (' Each statement that the paper proves by specialising a general theorem of the literature, which it '
                  'cites, is named here: ' + ', '.join(f"`{entry['element']}`" for entry in instances)
                  + '. `paper/correspondence.json` names the theorem for each. The library does not rest on a cited '
@@ -1981,6 +1982,17 @@ def said(text, length=None):
     return text if length is None or len(text) <= length else text[:length].rsplit(' ', 1)[0] + ' ...'
 
 
+def sentence(text):
+    """A text on one line that ends as a sentence does: a full stop is added where it ends without one.
+
+    A line of decisions.md gives what a session wrote in a sentence, such as what a passage asserts, and goes on
+    with a sentence of the program (closed_lines). Nothing holds the session to a full stop at the end, and without
+    one the two sentences read as one. A text ends as a sentence when a full stop, a question mark or an
+    exclamation mark is its last character, or the last before a closing quotation mark or bracket."""
+    text = said(text)
+    return text if text.rstrip('"\')]').endswith(('.', '?', '!')) else text + '.'
+
+
 def finding_lines(findings):
     """What the reader of the package found, one line for each: the file, the passage, and the problem, each whole."""
     return [f"- {finding['file']}" + (f", at \"{said(finding['quote'])}\"" if finding['quote'].strip() else '')
@@ -1998,15 +2010,15 @@ def closed_lines(closed):
                          f"show. {said(entry.get('difference', ''))}")
         elif entry['kind'] == 'removed':
             lines.append(f"- Removed from {entry.get('where') or 'the manuscript'}: \"{said(entry['quote'])}\" It asserted: "
-                         f"{said(entry.get('asserts') or 'the comparison did not say.')} The declaration that came nearest is "
-                         f"`{entry.get('nearest')}`. {said(entry.get('difference', ''))}")
+                         f"{sentence(entry.get('asserts') or 'the comparison did not say.')} The declaration that came "
+                         f"nearest is `{entry.get('nearest')}`. {said(entry.get('difference', ''))}")
         elif entry['kind'] == 'restated':
             after = 'found the two the same.' if entry['verdict'] == 'same' else \
                 'still found a difference: ' + said(entry.get('difference_after', '')) if entry['verdict'] == 'differs' \
                 else 'was not made.'
             lines.append(f"- {entry['number']} (`{entry['label']}`) was restated as its declaration `{entry['element']}` "
                          f"says it. Before: \"{said(entry['before'])}\" The comparison had found: "
-                         f"{said(entry['difference'])} After: \"{said(entry['after'])}\" The comparison after the "
+                         f"{sentence(entry['difference'])} After: \"{said(entry['after'])}\" The comparison after the "
                          f'restatement {after}')
         elif entry['kind'] == 'differs':
             lines.append(f"- {entry['number']} (`{entry['label']}`) differs from its declaration `{entry['element']}` after "
@@ -2017,9 +2029,8 @@ def closed_lines(closed):
                          'the section, and no repair follows that comparison. '
                          + (f"The passage says of the cited work `{entry['source']}` something that the words copied "
                             'from that work do not show. ' if entry.get('source') else
-                            f"The passage asserts: {said(entry.get('asserts') or 'the comparison did not say.')} The "
-                            'declaration that came '
-                            f"nearest is `{entry.get('nearest')}`. ")
+                            f"The passage asserts: {sentence(entry.get('asserts') or 'the comparison did not say.')} "
+                            f"The declaration that came nearest is `{entry.get('nearest')}`. ")
                          + said(entry.get('difference', '')))
         else:
             lines.append(f"- A line of the typeset paper is wider than the text block: {said(entry.get('problem', ''))}")

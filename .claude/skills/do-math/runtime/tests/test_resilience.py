@@ -790,6 +790,30 @@ class LaunchFailureTests(InstanceCase):
         self.assertNotIn('previous_error', job['task'])
         self.assertEqual(recovered.state['blocks'], {})
 
+    def test_a_session_that_removes_go_after_its_gate_was_opened_is_not_cancelled(self):
+        # The cancellation of a session without GO is for a gate that was never opened. A host that has passed the
+        # gate does not read GO again, and it writes its record of the session, end-check.json, before the first
+        # turn (ending.supervise); the runner takes that record into its state. A session at work can remove GO
+        # from its own folder, as one did while it tidied the folder. It is not cancelled: its host and its CLI
+        # go on, and the runner collects it once they have ended.
+        engine = runtime.Runner(self.instance, self.skill)
+        key = engine.producer('attempt')
+        with patch('runner.subprocess.Popen') as host:
+            host.return_value.pid = engine.identity['pid']
+            self.assertTrue(engine.dispatch(key))
+        sid = engine.state['jobs'][key]['session']
+        session, folder = engine.state['sessions'][sid], engine.session_dir(sid)
+        # What the host writes when it begins to supervise the session. The recorded host is this test's own
+        # process, which is alive.
+        support.write_json(folder / 'end-check.json', {'status': 'running', 'maximum': 3, 'resumptions': 0,
+                                                       'conversation_id': None, 'request': None,
+                                                       'authorization': None})
+        (folder / 'GO').unlink()
+        engine.collect()
+        self.assertFalse((folder / 'CANCEL').exists())
+        self.assertEqual((session['status'], engine.state['jobs'][key]['status']), ('running', 'running'))
+        self.assertEqual(session['end_check']['status'], 'running')
+
     def test_a_producer_whose_host_ended_before_it_launched_a_cli_is_launched_again_and_blocks_no_model(self):
         # A host can end before its first turn, for instance while it loads its modules. The gate was open, so
         # the session is not cancelled, and its folder holds neither the host's record nor a stream nor an exit

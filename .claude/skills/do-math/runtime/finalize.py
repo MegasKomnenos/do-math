@@ -973,7 +973,8 @@ class Run:
                 # The build includes the extraction, whose index says whether an open proof is left.
                 found, taken = self.library_ok('take-' + output.parent.name, files=merged, extract=True, whole=False)
                 if found:
-                    raise Unusable(['the library does not build with what was put back and what was deleted:'] + found)
+                    raise Unusable(['the library does not pass its check with what was put back and what was '
+                                    'deleted:'] + found)
                 left = open_proofs(taken, taken['entries'])
                 if left:
                     raise Unusable(left)
@@ -2135,7 +2136,7 @@ class Run:
                      for name, found in axioms.items() if set(found) - set(self.allowed)]
         problems += package.definition_problems(lean, first, self.definitions)
         if entries[self.root]['statement_hash'] != self.statement_hash:
-            problems.append('the statement of the root is not the statement the instance fixed')
+            problems.append('the statement of the root is not the statement that was posed')
         problems += package.registry_problems(lean, self.config['licence'])
         if problems:
             raise Stop('the frozen library does not pass its check: ' + '; '.join(problems))
@@ -2554,7 +2555,7 @@ class Run:
             'byte those of the first commit, apart from the form of their line endings; the build of all modules '
             'through the run\'s compile service.',
             f"- The freeze: `lake build` ended with exit code 0; Lean reports for `{self.root}`: {facts['axioms_root']}; "
-            f"for `{self.state['main']}`: {facts['axioms_main']}; the root has the statement the instance fixed, by the "
+            f"for `{self.state['main']}`: {facts['axioms_main']}; the root has the statement that was posed, by the "
             f"term Lean elaborates; Challenge.lean states the compared theorems ({facts['compared']}) as the library does.",
             '- The records: each parses; each record that was written was compared by a session that did not write it; '
             'every cited source is in the bibliography and was verified by the sources session.',

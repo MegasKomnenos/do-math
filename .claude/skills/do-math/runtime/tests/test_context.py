@@ -13,6 +13,7 @@ from canon import read_index
 from canon_tool import view
 from context import assemble, rebase_links
 from coordination import updates
+from ending import authorize
 from knowledge import render, replay
 from launch import open_messages, send_message, worker_command, worker_environment
 from message_hook import HANDED, WHOLE
@@ -375,11 +376,13 @@ class ContextTests(InstanceCase):
         # directly after another, the pack says so, because the session after such a one was itself cut off and
         # may not have checked what that one left in its work/ and in its conversation
         # (reference/retained-work.md, "Checking the hand-over against the earlier sessions"). The folders are
-        # those of ended sessions as the host leaves them: the basis of the authorization in end-check.json, and
-        # the report where the session wrote or carried one.
+        # those of ended sessions as the host leaves them: the end that the host records in end-check.json, by the
+        # function with which it writes that record (ending.authorize), and the report where the session wrote or
+        # carried one.
         def ended(name, basis, report):
             folder = self.session(name)
-            write_json(folder / 'end-check.json', {'authorization': {'basis': basis}})
+            authorize(folder, {'maximum': 3, 'resumptions': 0, 'request': None},
+                      'worker' if basis == 'handed_over' else 'runner', basis, 'The end that the host recorded.')
             if report:
                 (folder / 'output/report.md').write_text('Where the task stands.', encoding='utf-8')
             return folder

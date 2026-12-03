@@ -838,7 +838,7 @@ class PlanTests(PaperCase):
         intro, tools, proof = (paper.render_brief(materials, plan, section) for section in plan['sections'])
         self.assertIn('## Displayed formulas that several sections use', tools)
         self.assertIn('- This section displays the formula below with `\\label{eq:tools-gain}`. The element '
-                      '`Small.oddSum_succ` states it, and the sections `proof` refer to it:\n\n  S_{n+1} = S_n + (2n + 1)\n', tools)
+                      '`Small.oddSum_succ` states it, and the section `proof` refers to it:\n\n  S_{n+1} = S_n + (2n + 1)\n', tools)
         self.assertIn('- The section `tools` displays the formula below, which the element `Small.oddSum_succ` states. This '
                       'section refers to it as `\\eqref{eq:tools-gain}`:', proof)
         self.assertNotIn('Displayed formulas that several sections use', intro)
@@ -859,7 +859,7 @@ class ManuscriptTests(PaperCase):
         display = {'label': 'eq:tools-gain', 'section': 'tools', 'element': 'Small.oddSum_succ',
                    'formula': 'S_{n+1} = S_n + (2n + 1)', 'used_in': ['proof']}
         plan = {**PLAN, 'displays': [display]}
-        self.assertIn('part tools: the plan has this section display a formula to which the sections proof refer, with '
+        self.assertIn('part tools: the plan has this section display a formula to which the section proof refers, with '
                       '\\label{eq:tools-gain}, and the part has no such label', self.problems(plan))
         labelled = TOOLS.replace('The sum $S_{n+1}$ exceeds $S_n$ by $2n + 1$.',
                                  'We have\n\\begin{equation}\\label{eq:tools-gain}\nS_{n+1} = S_n + (2n + 1).\n\\end{equation}')
@@ -913,11 +913,11 @@ class ManuscriptTests(PaperCase):
         self.assertEqual(self.problems(proof=PROOF + 'The root of the induction is the case $n = 0$; we expand $x_n$.\n'), '')
 
     def test_the_words_lean_and_mathlib_are_found_anywhere_in_a_part(self):
-        said = 'the paper does not mention Lean, and this text has the words '
+        said = 'the paper does not mention Lean, and this text has the word '
         where = ' (method, section "The implementation does not show")'
         self.assertIn('intro: ' + said + 'Lean' + where,
                       self.problems(intro=INTRO + 'Theorem~\\ref{thm:main} has been verified in Lean 4.\n'))
-        self.assertIn('proof: ' + said + 'Lean, Mathlib' + where,
+        self.assertIn('proof: ' + said.replace('the word ', 'the words ') + 'Lean, Mathlib' + where,
                       self.problems(proof=PROOF + 'We use \\texttt{Mathlib} and Lean4.\n'))
         # In a comment, in a label, in the abstract and in the title as well.
         self.assertIn('tools: ' + said + 'Mathlib', self.problems(tools=TOOLS + '% as in Mathlib\n'))
@@ -3150,7 +3150,7 @@ class SideBySideTests(PaperCase):
         said = shown.call_args.args[0]
         for words in ('Dry run: no session is launched and nothing is written.',
                       'Papers of the collection that are missing or differ from its manifest, which a run would fetch: gamma.',
-                      'The materials: 7 elements that the formal proof of the root rests on.',
+                      'The materials: 7 elements that the paper is written from.',
                       'The next session plans the paper. It would be given, in bytes:',
                       'materials-digest.md, which it reads in full',
                       'elements/, 7 records, which it opens as a decision needs them'):
@@ -5048,7 +5048,7 @@ class CoverageTests(PaperCase):
         # A reported passage is later found in the manuscript by the words quoted for it, so a report whose quotation
         # the text does not have word for word goes back, with the entry it names.
         self.assertIn('"quote" is copied exactly from the text of its entry', requoted['prompt'])
-        self.assertIn('it is not in the entries 2', requoted['prompt'])
+        self.assertIn('it is not in entry 2', requoted['prompt'])
         self.assertEqual(covering['given'], sorted(['paper-method.md', 'paper.tex', 'prompt.txt', 'records.md', 'session.json',
                                                     'text.json', 'elements.md'] + RECORD_FILES[3:]))
         # Of the method it has what every session has that is given the method as a file.
@@ -5060,7 +5060,7 @@ class CoverageTests(PaperCase):
         self.assertEqual(entries[1]['text'], SHARP)
         self.assertEqual([e['part'] for e in read_json(self.folder(again) / 'text.json')], ['abstract', 'intro', 'intro'])
         full, rest = (self.folder(covering) / 'records.md').read_text(encoding='utf-8').split(
-            '\n## Every other element that the proof of the root rests on, by what it says\n')
+            '\n## Every other element of the materials, by what it says\n')
         self.assertEqual([line for line in full.splitlines() if line.startswith('### ')],
                          ['### `Small.oddSum_succ`', '### `Small.oddSum_mono`', '### `Small.expand`', '### `Small.sq_step`'])
         self.assertIn('**Proof.**\n\nExpand $(k + 1)^2$ by `Small.expand`.', full)
@@ -5340,6 +5340,12 @@ class CoverageTests(PaperCase):
         launched = len(self.calls())
         state = read_json(self.out / 'state.json')
         self.assertEqual((state['narrow']['step'], self.part('tools')), ('done', TOOLS))
+        # A dry run of the continuation names the comparison of the section as the step at which the run stands.
+        code, said = self.said(['--resume', '--dry-run', '--tex', *TEX])
+        self.assertEqual(code, 0)
+        self.assertIn('The run was stopped in the last repair of 1 finding, at the step "compare" of repair, settle, read, '
+                      'undo and compare; it would be continued there, and the stages after it would run.', said)
+        self.assertEqual(len(self.calls()), launched)
         # The repair and the reading of its change are not made again: the section is compared, and the run ends.
         self.assertEqual(self.run_paper(again, resume=True), 0)
         self.assertEqual(self.kinds(launched), [('cover', 'tools'), *PLACED])
@@ -5647,7 +5653,7 @@ class SafeguardTests(PaperCase):
         whats = [entry['what'] for entry in self.events('end')[-1]['not_done']]
         self.assertEqual(whats, [
             'the reading of the manuscript as it then stood by a session that has the manuscript and nothing else',
-            'the reading of the passages (1) that the last repair changed for findings of the comparison of the running '
+            'the reading of the 1 passage that the last repair changed for findings of the comparison of the running '
             'text with the elements; the changes stay in the paper as the repair left them'])
         self.assertEqual(self.events('end')[-1]['status'], 'complete')
 

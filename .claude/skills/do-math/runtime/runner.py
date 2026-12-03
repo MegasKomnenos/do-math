@@ -214,7 +214,13 @@ def initialize(instance, root_file, canon_folder, root_declaration, settings_fil
     from lean_broker import Paths, end_brokers
     instance = Path(instance).resolve()
     root = Path(root_file).read_bytes()
-    if not root.decode('utf-8-sig').strip():
+    try:
+        stated = root.decode('utf-8-sig').strip()
+    except UnicodeDecodeError:
+        # A root file in another encoding is refused with the sentence of an empty one, which names both
+        # requirements. The error of the decoding names no file, and init reads several files.
+        stated = ''
+    if not stated:
         raise ValueError('the root statement must be nonempty UTF-8')
     source = Path(canon_folder).resolve()
     if not (source / 'lean').is_dir():
@@ -863,7 +869,7 @@ class Runner:
         errors = check_session(session, self.held_research()) if kept or not stopped else []
         if stopped and (errors or not kept):
             reason = (s.get('launch_error') or (s.get('refusal') or {}).get('reason') or
-                      (f"processing session ended without successful completion (exit_code={s.get('exit_code')!r})"
+                      (f"the {s['role']} session ended without successful completion (exit_code={s.get('exit_code')!r})"
                        if failed else authorization['explanation']))
             self.retry(job, s, reason,
                        availability=bool(refused or s.get('launch_error')), cut_off=True)
@@ -1837,7 +1843,15 @@ class Runner:
             if current is not None and s.get('end_check') != current:
                 s['end_check'] = current
                 self.save()
-            if not (session / 'GO').exists():
+            if not s.get('end_check') and not (session / 'GO').exists():
+                # The gate of this session was never opened: its host has left no record of it. dispatch starts
+                # the host, saves its identity and only then writes GO, and the host waits at the gate until GO
+                # or CANCEL is there, or until the runner that started it has ended (runtime_support.wait_for_go).
+                # The cancellation ends a host that still waits there, as after a pass that the runner gave up
+                # for lack of memory once it had started the host and before it wrote GO (run). A host that has
+                # passed the gate does not read GO again, and it writes its record of the session before the
+                # first turn (ending.supervise), which the lines above take into the state as `end_check`. A
+                # session that removes GO from its own folder after that is at work, and it is not cancelled.
                 (session / 'CANCEL').touch()
             data = read_json_cached(session / 'process.json')
             if data is not None and s.get('cli') != data['process']:

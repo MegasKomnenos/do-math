@@ -3935,11 +3935,15 @@ class InitializeTests(unittest.TestCase):
     def test_the_other_refusals_made_before_anything_is_created_leave_nothing_behind(self):
         # Before it creates the instance folder, init also refuses an empty root file, a canon folder without
         # lean/ or with more than one top-level module name, a settings file that is not valid, and a path that
-        # exists (reference/operations.md, Create and start). Each case differs in one thing from the input of
-        # the last case, which init accepts until it meets the existing path.
+        # exists (reference/operations.md, Create and start). A root file that is not UTF-8 it refuses with the
+        # sentence of the empty one. Each case differs in one thing from the input of the last case, which init
+        # accepts until it meets the existing path.
         goal, blank, settings, invalid = (self.root / name for name in ('goal.md', 'blank.md', 'settings.json', 'invalid.json'))
         goal.write_text('For every natural number n, the sum of the first n odd numbers is n * n.', encoding='utf-8')
         blank.write_text(' \n', encoding='utf-8')
+        # The sentence of goal.md in UTF-16, whose first bytes, the byte order mark, are no UTF-8.
+        encoded = self.root / 'utf16.md'
+        encoded.write_text(goal.read_text(encoding='utf-8'), encoding='utf-16')
         write_json(settings, fixture_settings())
         write_json(invalid, {**fixture_settings(), 'max_sessions': 0})
         whole, bare, two = (self.root / name for name in ('whole', 'bare', 'two'))
@@ -3949,6 +3953,7 @@ class InitializeTests(unittest.TestCase):
         (two / 'lean/Other.lean').write_text('module\n', encoding='utf-8')
         target = self.root / 'instance'
         cases = (('the root statement must be nonempty UTF-8', blank, whole, settings),
+                 ('the root statement must be nonempty UTF-8', encoded, whole, settings),
                  ('the canon folder needs lean/', goal, bare, settings),
                  ('share one top-level name, the library; found: Other, Small', goal, two, settings),
                  ('max_sessions must be a positive integer', goal, whole, invalid))

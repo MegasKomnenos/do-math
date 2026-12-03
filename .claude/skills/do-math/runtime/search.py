@@ -213,9 +213,11 @@ The form of your answer
 
 Answer with one JSON object and nothing else: no text before it or after it, and no code fence.
 
-{"unpublished": [{"session": "<the session ID, copied exactly>", "where": "<where in that session's work: the heading or the part of the report, or the name of the declaration>", "match": "<direct or related>", "why":"<one sentence: what stands there, and how that bears on the request>"}]}
+{"unpublished": [{"session": "<the session ID, copied exactly>", "where": "<where in that session's work: the heading or the part of the report, or the name of the declaration>", "match": "<direct or related>", "why":"<one sentence: what stands there, and how that bears on the request; for an approach that was tried, also where it stopped, with the kind of that stop where the report gives it>"}]}
 
 Give one row for each place that matches. With no match: {"unpublished": []}
+
+Take the kind of a stop from the report. A stop is one of two kinds, and a researcher does different things with them. Either the work shows something that stands in the approach's way, such as a counterexample or an argument that the step cannot be taken, and the researcher goes around it. Or the work ended at that step with nothing shown to stand in its way, and the researcher can go on from there. Where the report tells neither, say where the approach stopped and leave the kind out.
 
 Copy each session ID character for character. An ID that is not one of those given is discarded.
 ''',
@@ -244,7 +246,7 @@ For each request, find the approaches that the researcher should look at before 
 Judge by the mathematics and not by shared words. Say of every approach you name which of two kinds it is:
 
 - "direct": it tried what the request describes or asks for, whether on the same statement or on another: the same idea, the same method or the same construction, in these words or in others, or an attempt to establish, or to refute, the statement the request asks about.
-- "related": it bears on the request in another way: a neighbouring idea, a place where it stopped that the request is likely to reach as well, or something it established that the request would use.
+- "related": it bears on the request in another way: a neighbouring idea, a stop at a step that is also part of the work the request describes, or something it established that the request would use.
 
 Something that only belongs to the same broad topic does not match. When you are unsure whether an approach matches, include it as related: the researcher loses little by reading one approach too many and loses hours by repeating one that is recorded. Read the whole text to its end before you answer.
 
@@ -321,8 +323,8 @@ NOT_TESTED_OPERATOR = ('The command `describe` reads no receipt and records ever
 TRIED = (('direct', 'Direct: these tried what the request describes or asks for: the same idea, method or '
                     'construction, on the statement the request asks about or on another, or a proof or a '
                     'refutation of that statement.'),
-         ('related', 'Related: neighbouring ideas, places where an approach stopped that the request is likely to '
-                     'reach as well, and what an approach established that the request would use.'))
+         ('related', 'Related: neighbouring ideas, stops at a step that is also part of the work the request '
+                     'describes, and what an approach established that the request would use.'))
 # What an answer with a hit among the approaches says once, at its head (render). A hit names the entry of an
 # approach and gives the sentence of its reader, and the answer holds no text of the entry: the command prints
 # the entry (canon_tool.view with `approach`). The text is left to the command for two reasons. What bears on a
@@ -1376,8 +1378,9 @@ def render(request, corpus, outcomes, model, whole):
              f"{request['effort']} effort · {time.strftime('%Y-%m-%d %H:%M')}", '']
     if failed:
         first += [f"Incomplete: {failed} of the {plural(len(parts), 'part')} of this search "
-                  f"{'was' if failed == 1 else 'were'} not read; \"Not read\" below says which. Run the same command "
-                  'again to have them read.', '']
+                  f"{'was' if failed == 1 else 'were'} not read; \"Not read\" below says which, each with the "
+                  'reason. Run the same command again to have them read; a part that the provider refused is read '
+                  'only once the provider takes sessions again.', '']
 
     def in_canon(hit):
         element = elements[hit['name']]
@@ -2019,15 +2022,18 @@ def notice(result, entry, answer, asked):
     """The text of the message that tells a session that its search has ended. `asked` is the search's
     request.json, or an empty object where that file cannot be read (tell): the request files it names may
     hold other questions by now. For each question of the search
-    the hits of every section are counted, and every direct hit in the canon and in unpublished work is named."""
+    the hits of every section are counted, and every direct hit in the canon and in unpublished work is named.
+    A search that ended with an error has no answer; its message says so and gives the error."""
     files = asked.get('files') or [entry['file']]
+    if result.get('error'):
+        return '\n'.join([
+            'A search of the canon that was given from your session folder has ended without an answer. This message '
+            'only tells you why; it asks nothing else of you.',
+            'Request: ' + ', '.join(files),
+            f"The search ended with an error: {result['error']}. The same command, given again, starts it again."])
     lines = ['A search of the canon that was given from your session folder has ended. This message only tells you '
              'where its answer is; it asks nothing else of you.',
              'Request: ' + ', '.join(files)]
-    if result.get('error'):
-        lines.append(f"The search ended with an error: {result['error']}. The same command, given again, starts it "
-                     'again.')
-        return '\n'.join(lines)
     hits, read = result['hits'], result['read']
 
     def counted(rows):
@@ -2054,7 +2060,8 @@ def notice(result, entry, answer, asked):
     if not result.get('complete'):
         lines.append(f"Incomplete: {read['parts_not_read']} of its {plural(read['parts'], 'part')} "
                      f"{'was' if read['parts_not_read'] == 1 else 'were'} not read. The same "
-                     'command, given again, has them read.')
+                     'command, given again, has them read; a part that the provider refused is read only once the '
+                     'provider takes sessions again, and the answer gives the reason for each part.')
     lines.append(f'The same search command, given again, prints the answer, and {answer} holds it whole.')
     return '\n'.join(lines)
 
@@ -2503,7 +2510,11 @@ def work(folder):
                 result = descent_work(folder, request)
         except Exception as exc:  # the command is told, and the same command starts the work again
             traceback.print_exc()
-            result = {'complete': False, 'error': f'{type(exc).__name__}: {exc}'}
+            # A CanonError is a sentence written for whoever gave the command, and it is given as it stands. Any
+            # other exception is given with the name of its class: its own text can be no more than a name, as the
+            # key that a KeyError did not find.
+            said = str(exc) if isinstance(exc, CanonError) else f'{type(exc).__name__}: {exc}'
+            result = {'complete': False, 'error': said}
         write_json(folder / 'result.json', result)
         if request['kind'] == 'search':
             try:

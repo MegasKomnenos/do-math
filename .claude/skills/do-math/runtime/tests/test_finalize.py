@@ -1073,7 +1073,8 @@ class RegistryTests(FinalizeCase):
                   'Small/Step.lean does not begin with `module`'),
                  (edit_json('comparator.json', extra=1), 'keys the registry does not accept: extra'),
                  (edit_json('comparator.json', theorem_names=[]), 'names no theorem'),
-                 (edit_json('comparator.json', permitted_axioms=['propext', 'sorryAx']), 'other axioms than the three'),
+                 (edit_json('comparator.json', permitted_axioms=['propext', 'sorryAx']),
+                  'does not permit exactly propext, Quot.sound, Classical.choice'),
                  (lambda copy: write_json(copy / 'comparator.json', {key: value for key, value in read_json(
                      copy / 'comparator.json').items() if key != 'solution_module'}), 'comparator.json lacks solution_module'),
                  (edit_yaml(['project', 'name'], 'x' * 301), 'project.name'),
@@ -1304,7 +1305,8 @@ class ArchiveTests(FinalizeCase):
         # An entry beyond the form is refused: too long a text, too long an item, a list that is no list of groups.
         self.assertEqual(package.entry_problems(1, 'Short.', listed), [])
         self.assertIn('121 words', package.entry_problems(1, 'word ' * 121, [])[0])
-        self.assertIn('more than 30 words', package.entry_problems(1, 'Short.', [{'group': '', 'items': ['w ' * 31]}])[0])
+        self.assertIn('has 1 item of more than 30 words',
+                      package.entry_problems(1, 'Short.', [{'group': '', 'items': ['w ' * 31]}])[0])
         self.assertIn('array of groups', package.entry_problems(1, 'Short.', ['an item'])[0])
         # What was tried on a statement stands under the statement and the title of the approach, between the
         # publications and the questions.
@@ -1713,6 +1715,13 @@ class DocumentTests(FinalizeCase):
                                   'The declaration that came nearest is `Small.sq_step`. A difference.')
         self.assertTrue(stays.endswith('The passage asserts: the comparison did not say. The declaration that came '
                                        'nearest is `Small.sq_step`. A difference.'), stays)
+        # What the comparison wrote of a passage can end without a full stop, as a sentence that ends with a formula
+        # does. The sentence of the program that follows it begins after a full stop all the same.
+        removed, stays = package.closed_lines([{**unsaid, 'kind': kind, 'asserts': 'The sum is $n^2$'}
+                                               for kind in ('removed', 'uncovered')])
+        self.assertIn('It asserted: The sum is $n^2$. The declaration that came nearest is `Small.sq_step`.', removed)
+        self.assertIn('The passage asserts: The sum is $n^2$. The declaration that came nearest is `Small.sq_step`.',
+                      stays)
 
     def test_a_restated_statement_is_recorded_with_what_the_comparison_after_the_restatement_found(self):
         # The paper command compares a restated statement once more. The line of the decisions ends with what that
@@ -1728,6 +1737,9 @@ class DocumentTests(FinalizeCase):
         self.assertEqual(same, start + 'found the two the same.')
         self.assertEqual(differs, start + 'still found a difference: The range of n.')
         self.assertEqual(unmade, start + 'was not made.')
+        # The difference that the comparison had found is a sentence of a session as well, and a text follows it.
+        bare, = package.closed_lines([{**restated, 'verdict': 'same', 'difference': 'The element has every n'}])
+        self.assertEqual(bare, same)
 
     def test_the_readme_gives_each_count_with_its_noun_in_the_number_of_the_count(self):
         # A package can have one of a kind: one numbered statement in its paper, one entry in its timeline.
@@ -2450,7 +2462,8 @@ class RunTests(FinalizeCase):
                       'the result. It has the step in its first section.\n', readme)
         self.assertIn('The records of the research name no earlier formal proof of this result.\n\n## Outline of the proof',
                       readme)
-        self.assertIn('names for it, the library proves formally: `Small.sq_step`.', readme)
+        self.assertIn('in the place of a proof is named here: `Small.sq_step`. `paper/correspondence.json` names the '
+                      'source for each, and the library proves each of them formally.', readme)
         self.assertNotIn('names no author', readme)
         timeline = (self.solved / 'history' / 'timeline.md').read_text(encoding='utf-8')
         self.assertIn('The account of the root question was written.\n\nRecord: `canon/questions/q0.md`', timeline)  # the reader's text
@@ -3904,7 +3917,10 @@ class SelectionTests(FinalizeCase):
         # Four faults of the values given, and what this registry block lacks: the account of fidelity, the three
         # texts on where the result comes from, and the list of earlier formalisations.
         self.assertEqual(len(raised.exception.problems), 9, raised.exception.problems)
-        self.assertTrue(any('"registry.divergences"' in problem for problem in raised.exception.problems))
+        # Each of the nine has a sentence of its own, which names its key. Two are looked for here: the codes that
+        # were given, and the account of fidelity, which the block lacks.
+        for key in (faults[2][1], '"registry.divergences"'):
+            self.assertTrue(any(key in problem for problem in raised.exception.problems), key)
 
 
 class TakeStepTests(FinalizeCase):

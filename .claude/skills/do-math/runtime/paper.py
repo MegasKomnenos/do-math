@@ -833,7 +833,7 @@ def render_digest(materials):
     apart = [f"`{element['name']}`" for element in materials['elements']
              if element['kind'] == 'statement' and not (element['settled'] and element['formal'])]
     lines = ['# Digest of the materials for the paper', '', lean_names_note(materials), '',
-             'This digest gives every element that the proof of the root rests on by what it says: its name, its kind '
+             'This digest gives every element of the materials by what it says: its name, its kind '
              'and its weight, its short name, its Lean form, what it names and what names it, its description and its '
              'statement in words. It leaves out the explanation and the proof in words of each element and gives their '
              'lengths in characters instead, and it leaves out the standing of each proof, '
@@ -1360,7 +1360,7 @@ def drafted_lines(plan, section, draft):
         return []
     lines = ['## The statements and formulas of this section as they were drafted', '',
              'Before this paper was written, a session drafted the numbered statements of this section and the '
-             'displayed formulas that its later proofs refer to. Each was then compared with the element named with it, '
+             'displayed formulas that it uses as results. Each was then compared with the element named with it, '
              'and where the two differed the library or the draft was changed until they said the same. The library '
              'has not changed since, so each text below says exactly what its element says. It stands in the section '
              'as it is drafted here: the same objects, hypotheses, quantifiers, ranges and conclusion, and the same '
@@ -1398,9 +1398,11 @@ def display_lines(plan, section):
              'not display it again. These labels exist whoever writes the other sections, like the labels of the '
              'numbered statements.', '']
     for entry in own:
+        one = len(entry['used_in']) == 1
         lines += [f"- This section displays the formula below with `\\label{{{entry['label']}}}`. The element "
-                  f"`{entry['element']}` states it, and the sections " + ', '.join(f'`{user}`' for user in entry['used_in'])
-                  + ' refer to it:', '', *('  ' + line for line in entry['formula'].strip().splitlines()), '']
+                  f"`{entry['element']}` states it, and the " + ('section ' if one else 'sections ')
+                  + ', '.join(f'`{user}`' for user in entry['used_in']) + (' refers' if one else ' refer') + ' to it:', '',
+                  *('  ' + line for line in entry['formula'].strip().splitlines()), '']
     for entry in used:
         lines += [f"- The section `{entry['section']}` displays the formula below, which the element "
                   f"`{entry['element']}` states. This section refers to it as `\\eqref{{{entry['label']}}}`:", '',
@@ -1459,8 +1461,8 @@ def render_brief(materials, plan, section, layout=None, draft=None):
     sid, elements = section['id'], layout.elements
     full, cited = layout.full[sid], layout.cited[sid]
     lines = [f"# Brief for the section \"{section['title'].strip()}\"", '',
-             f"Made by script, for the section whose id in the plan is `{sid}`, from the plan of the paper and from what "
-             f"the proof of the root rests on, as the canon had it at revision {materials['revision']}. A name between "
+             f"Made by script, for the section whose id in the plan is `{sid}`, from the plan of the paper and from the "
+             f"materials of the paper, as the canon had them at revision {materials['revision']}. A name between "
              f"backquotes, such as `{materials['main']}`, is the name of a Lean declaration. It identifies an element here, "
              'in `plan.json` and in `elements/`, and it does not appear in the paper.', '',
              '## The paper', '', 'Title: ' + plan['title'].strip(), '',
@@ -1500,7 +1502,7 @@ def render_brief(materials, plan, section, layout=None, draft=None):
               *(drafted_lines(plan, section, draft)
                 + instance_lines(section, draft, layout, materials['bibliography_keys']) if draft else []),
               '## The records in full', '',
-              f'{len(full)} elements in dependence order: each comes after everything among them that it names. They are '
+              f"{counted(len(full), 'element')} in dependence order: each comes after everything among them that it names. They are "
               'the elements that the plan puts into this section and, where the first line under a name says so, elements '
               'of other sections whose record this section needs whole.', '']
     for name in full:
@@ -1511,7 +1513,8 @@ def render_brief(materials, plan, section, layout=None, draft=None):
                   '', *element_lines(elements[name], users=False)]
     lines += ['## Elements of other sections, by their statements', '']
     if cited:
-        lines += [f'The elements above name these {len(cited)} elements, which belong to other sections. Each is given by '
+        lines += [f"The elements above name {counted(len(cited), 'element')} that "
+                  f"{'belongs' if len(cited) == 1 else 'belong'} to other sections. Each is given by "
                   'what it says, with the place where the paper has it and, where the plan fixes one, the symbol or name '
                   'under which the paper knows it. A numbered one is referred to by its kind and its label. The full '
                   'record of each is in the file named with it.', '']
@@ -1529,7 +1532,8 @@ def render_records(materials, names, layout):
     mentioned = [name for name in elements
                  if name not in names and any(name in elements[other]['mentions'] for other in chosen)]
     lines = ['# The records of the elements whose statements are compared', '', lean_names_note(materials), '',
-             f'## The {len(chosen)} elements that the numbered statements of this section state, with their records in full', '']
+             f"## The {counted(len(chosen), 'element')} that the numbered statements of this section state, with "
+             + ('its record' if len(chosen) == 1 else 'their records') + ' in full', '']
     for name in chosen:
         lines += [f'### `{name}`', '', *layout.known_as(name), *([''] if name in layout.symbols else []),
                   *element_lines(elements[name])]
@@ -1549,13 +1553,14 @@ def render_section_records(materials, section, layout):
     record the writer of the section had in full, and every other element of the materials by what it says."""
     elements, full = layout.elements, layout.full[section['id']]
     lines = [f"# The records for the section \"{section['title'].strip()}\"", '', lean_names_note(materials), '',
-             f'## The {len(full)} elements whose records the writer of this section had in full', '',
+             f"## The {counted(len(full), 'element')} whose {'record' if len(full) == 1 else 'records'} the writer of this "
+             'section had in full', '',
              'The first line under a name says what the section does with the element.', '']
     for name in full:
         lines += [f'### `{name}`', '', ' '.join([layout.role(name, section['id'])] + layout.known_as(name)), '',
                   *element_lines(elements[name], users=False)]
     rest = [name for name in elements if name not in full]
-    lines += ['## Every other element that the proof of the root rests on, by what it says', '',
+    lines += ['## Every other element of the materials, by what it says', '',
               f"{counted(len(rest), 'element')}. Each is given with the place where the paper has it and, where the plan fixes "
               'one, the symbol or name under which the paper knows it. The full record of each is in the file named '
               'with it.', '']
@@ -1911,9 +1916,10 @@ def machine_findings(materials, plan, parts, instances=()):
     # A formula that several sections use is displayed by the section the plan names, under the plan's label.
     for entry in plan.get('displays') or []:
         if '\\label{' + entry['label'] + '}' not in uncommented(parts[entry['section']]):
+            one = len(entry['used_in']) == 1
             bad(entry['section'], f"part {entry['section']}: the plan has this section display a formula to which the "
-                'sections ' + ', '.join(entry['used_in']) + f" refer, with \\label{{{entry['label']}}}, and the part has "
-                'no such label: ' + shortened(entry['formula'], 200))
+                + ('section ' if one else 'sections ') + ', '.join(entry['used_in']) + (' refers' if one else ' refer')
+                + f", with \\label{{{entry['label']}}}, and the part has no such label: " + shortened(entry['formula'], 200))
     # A statement that the draft found to be an instance of a cited theorem is proved by that citation.
     for label, key, proof in instances:
         if key not in cited_keys(uncommented(parts[proof])):
@@ -1961,7 +1967,8 @@ def machine_findings(materials, plan, parts, instances=()):
                 'mathematical name' + where)
         words = sorted({m[0] for m in LEAN_WORDS.finditer(plain)})
         if words:
-            bad(name, f'{name}: the paper does not mention Lean, and this text has the words ' + ', '.join(words) + where)
+            bad(name, f'{name}: the paper does not mention Lean, and this text has the '
+                + ('word ' if len(words) == 1 else 'words ') + ', '.join(words) + where)
     return found_problems
 
 
@@ -2180,7 +2187,7 @@ each other's text, and the script holds the manuscript to the plan.
 
 In this folder:
 ''' + METHOD_BEFORE_CHECKS + '''
-- `materials-digest.md` is a digest of everything the proof of the root rests on. With the files of the next entry it is \
+- `materials-digest.md` is a digest of the materials of the paper. With the files of the next entry it is \
 the only source of the mathematics and of the literature. Read it in full.
 - `elements/` holds the full record of every element, one file each; the digest names the file at each element. The \
 digest leaves the explanations and the proofs to these files so that the whole proof can be planned in one reading, and \
@@ -2305,7 +2312,7 @@ the research. It is the source of the mathematics of this section. Read it in fu
 
 RESEARCH_FILES = '''- `root.md` holds the root in words and in Lean, the record of the root, and the account of the \
 problem as a whole that the research kept. {root}
-- `elements/` holds the full record of every element that the proof of the root rests on, one file each, and \
+- `elements/` holds the full record of every element of the materials, one file each, and \
 `elements.md` lists the elements with their files. {elements}
 - `references.bib` is the bibliography of the research. The paper cites works that are in it, by their keys, and no \
 others.'''
@@ -2564,8 +2571,8 @@ case an earlier repair took the finding up: it kept the text; or its change was 
 it found it unsound or because the manuscript failed its machine checks or its typesetting with the changes of that \
 repair, so that the text is again as it was; or it reported a change that the manuscript does not show; or its change \
 stayed in the text and was found not to answer the finding. In the other case \
-no repair has taken the finding up: a comparison reported it, and no repair followed that comparison. Decide about \
-such a finding anew, on the text as it stands, with that reason in view.'''
+no repair has taken the finding up: a comparison reported it, and no repair followed that comparison. In either case \
+decide about the finding anew, on the text as it stands, with that reason in view.'''
 NARROW_READ = ''' In every other case revise the passage that the finding names, so that a reader of the paper does not \
 meet the same difficulty there.'''
 NARROW_LIKE = '''At each of these places change the passage that the finding quotes, or add what the finding misses at the \
@@ -2716,7 +2723,7 @@ as the manuscript has it.
 - `records.md` holds the records in full of the elements that these statements state, and, by what they say, the \
 elements that their statements mention, each with the symbol or name under which the paper knows it where the plan fixes \
 one.
-- `elements/` holds the full record of every element that the proof of the root rests on, one file each, and \
+- `elements/` holds the full record of every element of the materials, one file each, and \
 `elements.md` lists the elements with their files. Open one when a statement speaks of an object whose definition you \
 need and `records.md` does not give it.
 - `paper.tex` is the manuscript, for the definitions and the notation in which its statements are read. {spans}
@@ -2945,7 +2952,7 @@ it holds what the sketching session said of the entry: that its text on purpose 
 with what the paper wants, what the element has, and why.
 - `records.md` holds the records in full of the elements that these entries state, and, by what they say, the elements \
 that their statements mention, each with the symbol or name under which the paper knows it where the plan fixes one.
-- `elements/` holds the full record of every element that the proof of the root rests on, one file each, and \
+- `elements/` holds the full record of every element of the materials, one file each, and \
 `elements.md` lists the elements with their files. Open one when an entry speaks of an object whose definition you need \
 and `records.md` does not give it.
 - `plan.json` is the plan of the paper. Its "notation" is the notation in which the sketched texts are written; no \
@@ -3156,7 +3163,7 @@ That section leans on two others: "The reader", which says what the reader of th
 other kind is a displayed formula inside a proof to which text outside that proof refers, by one of the labels under \
 "labels": the manuscript uses such a formula as a result, so it is held to the elements as the running text is.
 - `records.md` holds the records in full of the elements whose records the writer of this section had in full, and \
-every other element that the proof of the root rests on by what it says, each with the place where the paper has it \
+every other element of the materials by what it says, each with the place where the paper has it \
 and the symbol or name under which the paper knows it.
 - `elements/` holds the full record of every element, one file each, and `elements.md` lists the elements with their \
 files. Open one when the statement in `records.md` does not settle whether an element covers an assertion.
@@ -4297,7 +4304,7 @@ class Paper(Sessions):
             if answers:
                 response = self.load(output / 'response.json', list)
                 if not answered_each(response, len(items), actions):
-                    raise Unusable([f'output/response.json has one object for each of the {len(items)} findings, with an '
+                    raise Unusable([f'output/response.json has one object for each finding, {len(items)} in all, with an '
                                     '"action" of ' + ' or '.join(f'"{action}"' for action in actions) + ' and a "note"'])
                 faults = [fault for item, r in zip(items, response) if r['action'] == 'moved'
                           for fault in self.move_faults(item, {**self.parts, **changed}, spans)]
@@ -4799,7 +4806,7 @@ class Paper(Sessions):
         def read(output):
             response = self.load(output / 'response.json', list)
             if not answered_each(response, len(findings)):
-                raise Unusable([f'output/response.json has one object for each of the {len(findings)} findings, in their '
+                raise Unusable([f'output/response.json has one object for each finding, {len(findings)} in all, in their '
                                 'order, with an "action" of "revised" or "kept" and a "note"'])
             plan, problems = self.plan, []
             if (output / 'plan.json').is_file():
@@ -4937,7 +4944,8 @@ class Paper(Sessions):
             if loose:
                 raise Unusable(['output/coverage.json: "quote" is copied exactly from the text of its entry, without a word '
                                 'left out or changed, because the passage is later found in the manuscript by it; it is '
-                                'not in the entries ' + ', '.join(str(entry) for entry in loose)])
+                                'not in ' + ('entry ' if len(loose) == 1 else 'the entries ')
+                                + ', '.join(str(entry) for entry in loose)])
             return found
 
         files = {'paper-method.md': method_before_checks(),
@@ -5419,7 +5427,7 @@ class Paper(Sessions):
                     if findings else 'to correct the LaTeX, for no finding')
         return self.session('changes', CHANGES_PROMPT.format(reader=method_part(READER_SECTION)), files, read,
                             self.assessor,
-                            check={about: f'the reading of the passages ({len(changes)}) that the last repair changed '
+                            check={about: f"the reading of the {counted(len(changes), 'passage')} that the last repair changed "
                                           f'{made_for}; the changes stay in the paper as the repair left them'})
 
     def narrow_end(self, covered=None):
@@ -5829,7 +5837,7 @@ class Paper(Sessions):
                     ('exemplars.md, the list of the collection', lambda name: name == 'exemplars.md'),
                     (f"exemplars/, {sum(map(under('exemplars/'), files))} papers, of which it reads the {CHOSEN_PAPERS} it chooses",
                      under('exemplars/')),
-                    (f"elements/, {sum(map(under('elements/'), files))} records, which it opens as a decision needs them",
+                    (f"elements/, {counted(sum(map(under('elements/'), files)), 'record')}, which it opens as a decision needs them",
                      under('elements/'))):
                 say(f'  {size(files, wanted):9d}  {words}')
             say(f"The sections are {'sketched' if draft else 'written'} after the plan, and their briefs are made from it.")
@@ -5856,10 +5864,16 @@ class Paper(Sessions):
                                                                      if todo[0] == sections[0]['id'] and len(todo) > 1 else '')
                         + f'up to {self.parallel} at a time: ' + ', '.join(todo) + '.')
                 elif self.narrow is not None:
-                    step = 'compare' if self.narrow['step'] == 'done' else self.narrow['step']
+                    # A comparison follows the four steps in a pass over open findings (act) and in the repair of the
+                    # stage `coverage` (cover). The repairs after the last readings end with the step `undo`.
+                    compares = bool(self.narrow.get('pass')) or self.narrowing(COVERAGE)
+                    step = self.narrow['step']
+                    at = (f'at the step "{step}"' if step != 'done' else 'at the step "compare"' if compares
+                          else 'after the step "undo"')
                     say('Every section is written. The run was stopped in the last repair of '
-                        f"{counted(len(self.narrow['findings']), 'finding')}, at the step \"{step}\" of repair, settle, read, undo"
-                        + (' and compare; it would be continued there, and then end.' if self.narrow.get('pass')
+                        f"{counted(len(self.narrow['findings']), 'finding')}, {at} of repair, settle, read, undo"
+                        + (' and compare' if compares else '')
+                        + ('; it would be continued there, and then end.' if self.narrow.get('pass')
                            else '; it would be continued there, and the stages after it would run.'))
                 elif self.resolving is not None:
                     step = self.resolving['step']
@@ -6002,7 +6016,7 @@ def produce(instance, out, tex=None, choice=None, parallel=PARALLEL, resume=Fals
         run.event('resume', plan=run.plan is not None, parts=list(run.parts), done=dict(run.done), parallel=run.parallel)
     else:
         run.materials = materials
-        said.append(f"The materials: {counted(len(materials['elements']), 'element')} that the formal proof of the root rests on.")
+        said.append(f"The materials: {counted(len(materials['elements']), 'element')} that the paper is written from.")
         said += chosen_said(materials)
         lost = sorted({e['source'] for e in materials['elements'] if e['source']} - set(materials['bibliography_keys']))
         if not dry:

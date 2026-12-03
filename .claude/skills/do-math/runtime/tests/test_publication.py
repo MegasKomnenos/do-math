@@ -2441,6 +2441,14 @@ class TransportCheckTests(PublicationCase):
         self.assert_refused(self.peer_errors(records={'Small/ghost.md': record_text('A record of nothing.')}),
                             'prepare reported errors: records/Small/ghost.md belongs to no declaration of the canon')
 
+    def test_an_output_without_change_json_is_refused_in_words(self):
+        # The candidate passes the check, and then its manifest is taken away. The refusal says in words which file
+        # the folder lacks: reading the missing file would answer the session with the system's error text and a path.
+        self.assertEqual(self.peer_errors(approaches={'Small/root/induction.md': APPROACH}), [])
+        session = self.engine.session_dir('speer')
+        (session / 'output/change.json').unlink()
+        self.assert_refused(check_session(session), 'the output folder holds no change.json')
+
     def test_replacing_a_proof_requires_that_the_pipeline_holds_a_section_on_the_statement(self):
         options = {'replace': {'Small.root': SKETCH}, 'records': {'Small/root.md': ROOT_RECORD}}
         self.assert_refused(self.peer_errors(**options),
@@ -2909,7 +2917,7 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
             ('publish must be Boolean', {**good, 'publish': 'yes'}),
             ('assessment.reason', {**good, 'reason': ''}),
             ('assessment.contribution', {k: v for k, v in good.items() if k != 'contribution'}),
-            ('missing or escaping file: absent.md', {**good, 'feedback': 'absent.md'}),
+            ('absent.md is not a file inside the folder', {**good, 'feedback': 'absent.md'}),
             ('file must be a relative /-separated path: ../input.json', {**good, 'feedback': '../input.json'}),
         )
         for message, assessment in cases:

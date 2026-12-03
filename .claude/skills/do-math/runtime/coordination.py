@@ -382,7 +382,7 @@ def wait(session, name, timeout=None, kind=ELEMENT_LEASES):
             position = [w['session'] for w in table[name]['queue']].index(sid) + 1
         if deadline is not None and time.monotonic() >= deadline:
             return {'leased': False, 'waiting': True, 'position': position, 'timeout': True,
-                    'hint': f'Your place is kept; run {kind.wait_command} again, or take another {kind.noun}.',
+                    'hint': f'Your place is kept; run commands.{kind.wait_command} again, or take another {kind.noun}.',
                     **kind.view(name, table, rows)}
         time.sleep(WAIT_POLL_SECONDS)
 

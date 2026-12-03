@@ -28,7 +28,7 @@ Your research is a different one, and its options may differ from each other in 
 - `canon/lean/`: the library. `canon/records/`: the record of each element. `canon/questions/`: what the research came to understand about each of its questions, `q0.md` being the problem as a whole. `canon/approaches/`: what was tried on statements that are not settled. `canon/bibliography.bib`: the sources.
 - Only when this is the second decision: `reading.json` and `previous/`. The last section says what they are.
 
-The digest shows two kinds of candidate. For every declaration whose proof formally settles the root it gives what that proof rests on, with the number of elements, modules and lines, and the main results among them with their descriptions. And it lists every theorem that is settled by a formal proof, has the weight of a result one would name, and is not among the things the root's present proofs rest on, each with its statement and description. The second list is there because a research stops working on its root once the root is settled. A stronger theorem proved afterwards, or beside it, usually stands in the library without any proof of the root through it, and it is still a way to present the result.
+The digest shows two kinds of candidate. For every declaration whose proof formally settles the root it gives the number of elements, modules and lines, counted for the declaration together with everything it rests on, and the main results among those elements with their descriptions. And it lists every theorem that is settled by a formal proof, has the weight of a result one would name, and is not among the things the root's present proofs rest on, each with its statement and description. The second list is there because a research stops working on its root once the root is settled. A stronger theorem proved afterwards, or beside it, usually stands in the library without any proof of the root through it, and it is still a way to present the result.
 
 ## The options
 
@@ -78,7 +78,7 @@ For each option:
 - `route`: `"present"` when the proof of the root is the one `{{root}}` carries now, and `"derivation"` when you return a derivation for it.
 - `proves`: what the option proves, in words: the main theorem with its hypotheses and conclusion, and what it says beyond the root.
 - `rests_on`: what the proof rests on: the results it is built from, by name, and any result taken from the literature or established by computation.
-- `size`: the elements, modules and lines the proof rests on, as the digest or the index gives them, and for a derivation its own length.
+- `size`: the number of elements, modules and lines of the proof, counted as the digest counts them: the declaration that carries the proof together with everything it rests on. Take the numbers from the digest or count them from the index, and give for a derivation its own length as well.
 - `for` and `against`: what speaks for presenting the result this way and what speaks against it, by the user's standard. State facts as facts and judgments as judgments.
 
 Then, for the decision:

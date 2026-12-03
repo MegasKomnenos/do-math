@@ -228,6 +228,11 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
                       'work/ and in that record, '
                       'before you take up work of your own, and what they bring you shows where the task stands. '
                       'Search the canon for the mathematics it shows comes next before you take that up.' + also)
+        # retained-work.md is one of the guides of a producing role and of a peer (ROLE_REFERENCES). A review and an
+        # organizer have it only as the copy under context/reference/, so the paragraph sends them to that file.
+        unread = ('' if 'retained-work.md' in ROLE_REFERENCES[role] else
+                  ' That guide is not among the guides of this pack: read that section in the file before you '
+                  'take up the work.')
         parts += ['You continue a task on which sessions of your role worked before you. Each of them ended while '
                   'its work was not done: its conversation was nearly full, or it was cut off before it could hand '
                   'the task over. `continues` in the assignment above lists their session folders, oldest first; '
@@ -236,7 +241,8 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
                   + ' "Handing a task over to a new session" in context/reference/retained-work.md describes what '
                   'you are given and read, which folders that check covers and how it is made, why the canon '
                   'comes first here as well, and '
-                  'what your own report is to hold.', '']
+                  'what your own report is to hold.'
+                  + unread, '']
     for name in documents:
         source = context / name
         body = source.read_text(encoding='utf-8-sig')

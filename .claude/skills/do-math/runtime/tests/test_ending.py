@@ -1176,6 +1176,10 @@ class EndingTests(InstanceCase):
         # task over and was not cut off.
         self.assertIn(str(directory / 'output/report.md'), (successor / 'pack.md').read_text(encoding='utf-8'))
         self.assertNotIn('The last of them was cut off', (successor / 'pack.md').read_text(encoding='utf-8'))
+        # An attempt has the guide that describes the hand-over among the guides of its pack, and is not sent to
+        # the file for it.
+        self.assertNotIn('That guide is not among the guides of this pack',
+                         (successor / 'pack.md').read_text(encoding='utf-8'))
         # The task is handed over a second time. It then lists both folders, oldest first, and the session
         # that follows is pointed at the report of the second session and not at that of the first.
         second = job['session']
@@ -1318,8 +1322,12 @@ class EndingTests(InstanceCase):
         self.assertEqual((s['status'], job['status'], job['retries']), ('ended', 'pending', 0))
         self.assertEqual(job['task']['continues'], [str(directory)])
         self.assertTrue(self.relaunch(engine, lambda: engine.dispatch(job['id'])))
-        self.assertIn(str(directory / 'work/report.md'),
-                      (engine.session_dir(job['session']) / 'pack.md').read_text(encoding='utf-8'))
+        pack = (engine.session_dir(job['session']) / 'pack.md').read_text(encoding='utf-8')
+        self.assertIn(str(directory / 'work/report.md'), pack)
+        # The guide that describes the hand-over is not one of the guides of a review's pack
+        # (context.ROLE_REFERENCES). The pack says so and sends the review to the copy in its session folder.
+        self.assertIn('That guide is not among the guides of this pack', pack)
+        self.assertTrue((engine.session_dir(job['session']) / 'context/reference/retained-work.md').is_file())
         # A review that answers the message on another basis has not ended by that. This one left its assessment
         # in the same turn, so it ends as a review does, on the check of its output.
         _, _, directory = self.told(role='review', config={'context_at': [0], 'context_basis': 'task_completed'})

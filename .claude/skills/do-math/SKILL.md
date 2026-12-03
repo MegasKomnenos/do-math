@@ -47,7 +47,7 @@ The default allowed axioms are `propext`, `Classical.choice` and `Quot.sound`. `
 
 ## Create, confirm, start and hand the run over
 
-[Operations](reference/operations.md) gives, under "Create and start", the commands that create the instance on a path that does not exist, submit any initial conditions, start the runner and confirm that it is alive. It says there what a run does on the machine and draws from the user's accounts; tell the user this before `start`, because the permission for it is the user's to give. It also says what to tell the user before you end the operator conversation.
+[Operations](reference/operations.md) gives, under "Create and start", the commands that create the instance on a path that does not exist, give any initial conditions as an input, start the runner and confirm that it is alive. It says there what a run does on the machine and draws from the user's accounts; tell the user this before `start`, because the permission for it is the user's to give. It also says what to tell the user before you end the operator conversation.
 
 ## Read results in their mathematical scope
 
@@ -61,7 +61,7 @@ Two commands produce the dependency map and the paper from the canon; Operations
 
 Once the root is formally proved, one further command, the **finalize pipeline** `runtime/finalize.py`, turns the finished instance into a package for publication. [Operations](reference/operations.md) describes it under "Finalizing a finished research". Before the first start, ask the user for the author fields and the human review that its configuration records.
 
-## Convey the user's conditions, and judge from the text
+## Convey the user's conditions, place questions, publish descriptions, submit work, and judge from the text
 
 During a run the user may give you a condition for the research, and you deliver it with `input`. [Operations](reference/operations.md) explains, under "Convey the user's conditions", how to write an input so that the sessions receive what the user said and nothing that you added. You can also place questions of your own for explorers to take up, with `questions`; Operations gives, under "Place questions on the frontier", the standard to write them to and the form of the file. And you can publish descriptions of folders and modules yourself, with `describe`; Operations gives the layout, the test to take first and what the publication does under "Publish descriptions of the index". Mathematics that the canon should hold and no pipeline is carrying, such as things that sessions left in their reports or repairs of texts that reviews asked for, you do not write into the canon: you give it to a peer with `submit`, and a review judges what the peer makes of it. Operations describes this under "Submit work for a peer".
 

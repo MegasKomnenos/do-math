@@ -75,7 +75,7 @@ The folder you choose for a module is where the index of the canon files it. A s
 
 Lean rejects a second declaration of a name, and of two candidates that introduce the same name, or a module at the same path, only the first can be published as it is. Two sessions at work on the same part of the mathematics can each choose the same word for it, so give a declaration a name that says what it states, as Mathlib does, name the file of a module after what its declarations establish and not after the topic alone, and avoid names such as `aux` or `lemma1` that another session is likely to choose as well.
 
-A statement is a `theorem`, and its proof takes one of three forms.
+A statement is a `theorem`, and its body takes one of three forms.
 
 - A statement without a proof has the body `by sorry`.
 - An informal proof names in Lean what it rests on and ends in `sorry`, as in the example above. Each statement the argument uses is named in a line of the plain form `have h := name arguments`, with the arguments given where the argument applies the statement to particular objects. Lean rejects a name that does not exist and arguments that do not fit, and the structural index reads these names as what the proof rests on. Use this plain form and no tactic of your own that wraps it: a wrapper written for the purpose lost the references when Lean simplified the proof term. The argument itself is the `## Proof` part of the record.
@@ -135,7 +135,7 @@ A view that passes over many elements gives one line for each:
 Tri.two_mul_tri · theorem · unit · correct, held back — Twice the n-th triangular number equals n (n + 1).
 ```
 
-The line holds the name, the kind, the weight, the standing and the self-description. Where review has accepted the proof and the proof is not settled, as when it names a statement that is not settled, the standing reads `accepted, not settled`, on this line and on the one line a search prints for a related hit: the proof itself is finished and rests on something that is not settled yet, which the `rests on` line of its view gives. On those lines `accepted` alone is the standing of a settled proof. A definition has no standing, and its line goes from the weight to the self-description. A declaration that is another proof of a statement says so after its standing, with the name of that statement.
+The line holds the name, the kind, the weight, the standing and the self-description. An accepted proof is not settled exactly when it names a statement that is not settled, and its standing then reads `accepted, not settled`, on this line and on the one line a search prints for a related hit: the proof itself is finished and rests on something that is not settled yet, which the `rests on` line of its view gives. On those lines `accepted` alone is the standing of a settled proof. A definition has no standing, and its line goes from the weight to the self-description. A declaration that is another proof of a statement says so after its standing, with the name of that statement.
 
 The view of one element begins with that line and continues as follows. The values here are invented.
 
@@ -162,6 +162,7 @@ record parts  statement, explanation, proof, approaches (read one with --part, a
 |---|---|---|
 | `Lean` | The statement as Lean prints it. | The compiled library. |
 | `source` | The file and lines of the declaration. | The compiled library. |
+| `short name` | Shown when the header of the record has `short`: the short name it gives the element. | The record. |
 | `proof` | For a statement: `complete in Lean`, `written in the record; its Lean proof ends in sorry`, or `none`. | The compiled library and the record. |
 | `rests on` | The statements the proof names, with the current standing, settlement and formality of each named declaration. | The compiled library and the published judgments. |
 | `settled` | Whether this proof is settled. Where the proof is formal, the line adds that it is proved in Lean from the allowed axioms. | Computed. |
@@ -289,9 +290,9 @@ Direct: these tried what the request describes or asks for: the same idea, metho
   the entry, 2140 characters: view Tri.tri_le_half_sq --approach pairing
   why: It tried the comparison the request describes, by pairing terms, and stopped at odd n, where the middle term has no partner.
 
-Related: neighbouring ideas, places where an approach stopped that the request is likely to reach as well, and what an approach established that the request would use.
+Related: neighbouring ideas, stops at a step that is also part of the work the request describes, and what an approach established that the request would use.
 
-- approach telescoping on Tri.two_mul_tri · 1830 characters — It tried the closed form as a telescoping sum, and the work ended where the squares were not yet defined, a gap that a bound by a square would meet as well.
+- approach telescoping on Tri.two_mul_tri · 1830 characters — It tried the closed form as a telescoping sum, and the work ended at the definition of the squares, a step that a bound by a square needs as well.
 
 Hits in unpublished work (1), not reviewed: 0 direct, 1 related
 
@@ -337,7 +338,7 @@ A hit in the history names the element and adds the command that prints what the
 - for a narrowed search, the canon outside the named scope;
 - the history, which holds the replaced texts and the approaches that were set aside when their statement was settled, when `--history` was not given.
 
-When a part could not be read, the line `Incomplete: 1 of the 4 parts of this search was not read; "Not read" below says which. Run the same command again to have them read.` stands directly under the first line.
+When a part could not be read, the line `Incomplete: 1 of the 4 parts of this search was not read; "Not read" below says which, each with the reason. Run the same command again to have them read; a part that the provider refused is read only once the provider takes sessions again.` stands directly under the first line.
 
 ### How the answer reaches you
 
@@ -350,11 +351,11 @@ Until you have the answer, do not begin on the matter you asked about: the answe
 
 A command that the shell or an interruption ends before the answer leaves the search running. In a Claude session the runner then hands you a message when the search has ended. It arrives with the results of a batch of your tool calls, as [Tools and working files](tools.md) describes runner messages, and it comes into your own conversation, also for a search that a sub-agent of yours gave from your session folder. It names the request files, counts the hits of each section, names every direct hit in the canon and in unpublished work, and says where the whole answer is. It asks nothing else of you.
 
-No message comes while a command given from your session folder waits for the answer, since that command prints it, or after it has printed it. One kind of command is the exception: a command given through a program that the search knows neither as a shell nor as a wrapper such as `timeout` cannot tell whether it is still read, and the message then comes although the command prints the answer.
+No message comes while a command given from your session folder waits for the answer, since that command prints it, or after it has printed it. One kind of command is the exception. Where you give the command through a program that the search knows neither as a shell nor as a wrapper such as `timeout`, the command cannot tell whether anyone still reads what it prints, and the message then comes although the command prints the answer.
 
 The same command, given again, prints the answer whether or not that message has come; a session that receives no such messages, as one on Codex, comes back for the answer in that way.
 
-The same request files, holding the same questions, with the same `--folder` names and the same `--history`, asked again from your session, are the same search. While that search is at work, the command waits on it. When it has ended, the command prints its answer again without reading anything while nothing has been published since the search began. An incomplete answer is printed once, and the command given after that reads only the parts that were not read and prints the answer with them.
+The same request files, holding the same questions, with the same `--folder` names and the same `--history`, asked again from your session, are the same search. While that search is at work, the command waits on it. Once it has ended, and as long as nothing has been published since it began, the command prints its answer again and reads nothing. An incomplete answer is printed once, and the command given after that reads only the parts that were not read and prints the answer with them.
 
 After a publication the same request is a new search of the canon as it then stands, which reads from the provider's cache the parts that the publication left as they were. There is one exception: an answer that no command has printed yet, as when your command was ended before the answer came, is printed by the next command, and it then says under its first line when it was made and how many publications came since its search began. A request in other words is a new search at any time.
 

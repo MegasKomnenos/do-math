@@ -71,9 +71,11 @@ def no_research_outcome(session, role):
     declaration = Path(session) / 'declaration.json'
     held = read_json(declaration) if declaration.exists() else {}
     if held.get('sections'):
-        raise ValueError('no_research is incompatible with registered sections')
+        raise ValueError('no_research is incompatible with registered sections; omit the disposition from the '
+                         'outcome, as a session that undertook research does')
     if held.get('question'):
-        raise ValueError('no_research is incompatible with an occupied question')
+        raise ValueError('no_research is incompatible with an occupied question; omit the disposition from the '
+                         'outcome, as a session that undertook research does')
     if role == 'explore' and 'availability' in value:
         raise ValueError('only attempts report the availability of unresolved work')
     earlier = read_json(Path(session) / 'input.json')['task'].get('continues', [])
@@ -92,7 +94,8 @@ def reported_availability(session, outcome):
     if not isinstance(report, dict) or set(report) != {'status', 'snapshot'}:
         raise ValueError('availability needs exactly the fields status and snapshot, and no others')
     if report['status'] != 'all_unresolved_work_occupied':
-        raise ValueError('unknown availability status')
+        raise ValueError('unknown availability status; the one status is all_unresolved_work_occupied, and an '
+                         'outcome that does not report it leaves "availability" out')
     token = report['snapshot']
     well_formed = isinstance(token, str) and re.fullmatch(r'[0-9a-f]{64}', token)
     # A token of the right form that updates never retained for this session is equally not one of its tokens.

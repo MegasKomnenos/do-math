@@ -240,7 +240,9 @@ class AvailabilityTests(ScenarioCase):
         value = read_json(folder / 'output/outcome.json')
         # The report as updates gave it passes. Each refusal changes one thing of it, and the check names that thing.
         self.assertEqual(check_session(folder), [])
-        for message, changed in (('unknown availability status', {'status': 'some_work_is_free'}),
+        for message, changed in (('unknown availability status; the one status is all_unresolved_work_occupied, and '
+                                  'an outcome that does not report it leaves "availability" out',
+                                  {'status': 'some_work_is_free'}),
                                  ('availability needs exactly the fields status and snapshot, and no others',
                                   {'note': 'Nothing else was looked at.'})):
             with self.subTest(message=message):

@@ -434,6 +434,10 @@ def load_change(candidate):
     # Loaded here and not with this module: canon_index imports this module.
     from canon_index import REPORTS, candidate_descriptions, candidate_reports
     candidate = Path(candidate)
+    if not (candidate / 'change.json').is_file():
+        # Said in words: reading the missing file would answer the session with the system's error text and a path.
+        raise CanonError('the output folder holds no change.json; every change has this file, with its "title" and '
+                         '"description", and is prepared and checked from it')
     data = read_json(candidate / 'change.json')
     if not isinstance(data, dict):
         raise CanonError('change.json is an object')
@@ -454,8 +458,10 @@ def load_change(candidate):
         if not isinstance(item, dict) or set(item) - {'declaration', 'file', 'imports'}:
             raise CanonError('a replacement has "declaration", "file" and optionally "imports"')
         name = item.get('declaration')
-        if not isinstance(name, str) or name in seen:
-            raise CanonError(f'missing or repeated replacement declaration: {name!r}')
+        if not isinstance(name, str):
+            raise CanonError('a replacement needs "declaration", the full name of the declaration whose proof it replaces')
+        if name in seen:
+            raise CanonError(f'"replace" lists {name} twice; the proof of a declaration is replaced once in a candidate')
         seen.add(name)
         name_parts(name)
         relative_file(candidate, item.get('file'))
@@ -505,7 +511,7 @@ def relative_file(root, name):
         raise CanonError('file must be a relative /-separated path: ' + name)
     actual = (Path(root) / name).resolve()
     if not actual.is_relative_to(Path(root).resolve()) or not actual.is_file():
-        raise CanonError('missing or escaping file: ' + name)
+        raise CanonError(name + ' is not a file inside the folder of the file that names it')
     return actual
 
 
@@ -1396,20 +1402,30 @@ def check_applied(old, new, change, records_by_path, existing_record, allowed_ax
             continue
         if before['statement_hash'] != after['statement_hash'] or before['kind'] != after['kind']:
             if before['kind'] == after['kind'] and before['source_sha'] == after['source_sha']:
-                # The text is the one the canon has, and Lean turns it into another term now: the change
-                # enlarged what this declaration's module imports, directly or through a module it imports
-                # (with_importers). The check sees a different term and cannot say whether the meaning
-                # differs. In the one case met so far it did not: an added Mathlib import made `C ^ k` on
-                # natural numbers in the root's statement elaborate through `Monoid.npow`.
+                # The text is the one the canon has, and the extraction gives it another hash now, in one of two
+                # ways. The change enlarged what this declaration's module imports, directly or through a module
+                # it imports (with_importers), and Lean turns the text into another term: in the one case met so
+                # far the meaning did not differ, an added Mathlib import made `C ^ k` on natural numbers in the
+                # root's statement elaborate through `Monoid.npow`. Or the statement has a binder without a
+                # name: Lean names such a binder after the module and the place in the file, and the hash is
+                # taken of the type as it prints with its binder names (extraction_source, `text`), so it
+                # differs for a declaration that was moved, and the same text at two places of one file has
+                # two hashes. The check cannot tell the two ways apart and cannot say whether the meaning differs.
                 errors.append(f'the statement of {name} elaborates differently with this change although its text is '
-                              f'unchanged: the change enlarges what the module of {name} imports, directly or through '
-                              'a module it imports, and Lean then reads the same text as another term, for example '
-                              'through another instance (an added Mathlib import has made `^` on natural numbers '
-                              'elaborate through `Monoid.npow`). The meaning may be the same, but the statement is no '
-                              'longer the term the canon has. Leave the imports of that module as they are: put what '
-                              'the new proof needs into a new module and enter the proof there as a separate '
-                              'declaration whose record says which statement it proves, or keep an instance or a '
-                              'notation of your own `local` or `scoped`')
+                              'unchanged. This happens in two ways. The change enlarges what the module of '
+                              f'{name} imports, directly or through a module it imports, and Lean then reads the same '
+                              'text as another term, for example through another instance (an added Mathlib import '
+                              'has made `^` on natural numbers elaborate through `Monoid.npow`). Or the statement has '
+                              'a binder that its text leaves without a name, such as `[Field K]` or the `_` of '
+                              '`fun _ => 1`: Lean gives it a name made from the module and from the place of the '
+                              'declaration in its file, and this check takes the names of the binders as part of the '
+                              'statement, so the statement differs once the declaration stands in another module and '
+                              'can differ once the text before it in its file has changed. In both cases the meaning '
+                              'may be the same, but the check cannot confirm that the statement is the one the canon '
+                              'has. Leave the declaration in its module, with the text before it and the imports of '
+                              'the module as they are: put what a new proof needs into a new module and enter the '
+                              'proof there as a separate declaration whose record says which statement it proves, or '
+                              'keep an instance or a notation of your own `local` or `scoped`')
             else:
                 errors.append(f'the statement of {name} changed in place; a different statement enters under a new name')
         elif name not in replaced and not organizer and before['source_sha'] != after['source_sha']:
