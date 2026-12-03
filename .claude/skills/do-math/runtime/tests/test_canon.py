@@ -3056,6 +3056,15 @@ class CandidateToolTests(InstanceCase):
                                             'task': {'kind': 'comprehensive'}})
         self.assertEqual(check_session(session), ['filesystem links cannot be published: ' + str(link)])
 
+    def test_the_transport_check_says_in_words_that_a_review_or_an_organizer_has_not_written_its_file_yet(self):
+        # A review runs the check to see that its candidate is as it was assigned, before it has written its
+        # assessment, and an organizer can run it before organization.json is there. The fault names the file
+        # and carries neither the system's error text nor a path of this machine.
+        for role, task, name in (('review', {'kind': 'comprehensive'}, 'assessment.json'),
+                                 ('organizer', {'batch': []}, 'organization.json')):
+            with self.subTest(role):
+                self.assertEqual(check_session(self.session(role, task)), [f'the output folder holds no {name}'])
+
 
 if __name__ == '__main__':
     unittest.main()

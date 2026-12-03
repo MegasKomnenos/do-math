@@ -912,7 +912,8 @@ def read_turns(base, texts, parse, request, home, refused):
             for number in pending:
                 outcomes[number] = {'ok': False, 'unavailable': refused['reason'],
                                     'reason': 'not started: the provider had refused another light session of the same '
-                                              f"work ({refused['reason']})"}
+                                              f"work ({refused['reason']}); it may take sessions again from about "
+                                              f"{until_text(refused['until'])}"}
             return outcomes
         folder = base / f"run-{1 + sum(1 for path in base.iterdir() if path.name.startswith('run-'))}"
         answered, usage, _ = light.run_turns(folder, base / 'system.txt', [texts[number] for number in pending],
@@ -1624,12 +1625,12 @@ def current_research(instance, published, history=False):
                 behind = model['sequence']
         if not runner_at_work(instance):
             if behind is not None:
-                raise CanonError(f"the canon is being published to: publication {published} is recorded and its "
+                raise CanonError(f"publication {published} is recorded and its "
                                  f"index is not in place, so the canon read as revision {behind}, and no runner of "
                                  'the instance is at work to put it there. A search reads the canon as its latest '
                                  'publication leaves it, so it can read the canon once a runner of the instance is '
                                  'at work again')
-            raise CanonError('the canon is being published to: a publication is being put in place and no runner '
+            raise CanonError('a publication is being put in place and no runner '
                              'of the instance is at work to end it. A search reads the canon as its latest '
                              'publication leaves it, so it can read the canon once a runner of the instance is at '
                              'work again')
@@ -1687,9 +1688,12 @@ def search_work(folder, request):
 
 def request_texts(files):
     """The questions of the request files, one for each file, in their order; CanonError for a file that is
-    empty or longer than REQUEST_CHARS."""
+    not there, is empty or is longer than REQUEST_CHARS."""
     texts = []
     for file in files:
+        if not Path(file).is_file():
+            raise CanonError(f'no request file is at {Path(file).resolve()}. A relative path is taken from the '
+                             'current folder of the shell that gives the command')
         text = Path(file).read_text(encoding='utf-8-sig').replace('\r\n', '\n').strip()
         if not text:
             raise CanonError(f'{file} is empty; a request file holds one question, what you need, in your own '
@@ -2054,7 +2058,7 @@ def notice(result, entry, answer, asked):
             lines.append('Direct in the canon: ' + ', '.join(f'`{name}`' for name in direct) + '.')
         work = [row for row in mine['unpublished'] if row['match'] == 'direct']
         if work:
-            lines.append('Direct in work not yet published, which no review has judged unless its answer says so: '
+            lines.append('Direct in work not yet published, which no review has judged unless the answer says so: '
                          + '; '.join(f"session {row['session']} at {row['where'] or 'a place not said'}" for row in work)
                          + '.')
     if not result.get('complete'):
@@ -2295,7 +2299,8 @@ def descent_work(folder, request):
             lines += [f'{title} ({len(rows)})'] + ['- ' + row for row in rows] + ['']
     count = sum(len(level['purposes']) for level in levels)
     lines.append(f"{plural(count, 'purpose')}: {len(passed)} passed, {len(failed)} failed, {len(untested)} not tested."
-                 + (' Run the same command again to test those not tested.' if untested else ''))
+                 + (' Run the same command again to test those not tested; a level that the provider refused is '
+                    'tested only once the provider takes sessions again.' if untested else ''))
     if without:
         # The operator has no `prepare`, and no publication of its descriptions reads this receipt: `describe`
         # records every description it publishes as tested (Runner.publish, canon_index.apply_descriptions).

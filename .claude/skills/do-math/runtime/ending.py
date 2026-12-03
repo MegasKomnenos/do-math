@@ -455,7 +455,9 @@ def supervise(session, launch):
                 return result
             error = 'The transport check of your output found: ' + '; '.join(problems)
         if problem is not None:
-            error = problem if error is None else error + ' End decision check: ' + problem
+            # What stands before it is the refusal of an outcome or what the transport check found, a phrase that
+            # ends without a full stop.
+            error = problem if error is None else error.rstrip('.') + '. End decision check: ' + problem
         if limit is not None:
             notice = OUTPUT_LIMIT_NOTICE.format(message=limit)
             error = notice if error is None else notice + (' ' if output_role else ' End decision check: ') + error

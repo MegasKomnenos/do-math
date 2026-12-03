@@ -257,9 +257,9 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
     folders = instance / 'knowledge/folders.md'
     parts += view('Index of the canon at launch: the folder level', folders,
                   'This is the folder level of the index of the canon as it stood at your launch. Nothing below this '
-                  'level is in your context. "Building on what already exists" in context/reference/common.md says '
-                  'that a search of the canon comes before every piece of work, and "Reading the canon" there says '
-                  'what this level holds and how the search and the descent reach what lies beneath it.\n\n'
+                  'level is in your context. The common introduction above says under "Building on what already '
+                  'exists" that a search of the canon comes before every piece of work, and under "Reading the '
+                  'canon" what this level holds and how the search and the descent reach what lies beneath it.\n\n'
                   + folders.read_text(encoding='utf-8-sig'))
     parts += view('Board at launch', instance / 'knowledge/board.md')
     parts += ['# User conditions supplied at launch', '',

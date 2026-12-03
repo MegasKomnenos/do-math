@@ -793,10 +793,11 @@ class Run:
         lines = [f"The main theorem is `{option['main']}` (option {option['id']}"
                  + (', with the root derived from it by a module the program compiled' if derivation is not None else '')
                  + f"). {decision['reasons'].strip()}", '', 'The options compared:']
-        lines += [f"- {o['id']}: `{o['main']}`. For: {o['for'].strip()} Against: {o['against'].strip()}"
+        # What a session wrote stands before words of the program here, so it is ended as a sentence (package.sentence).
+        lines += [f"- {o['id']}: `{o['main']}`. For: {package.sentence(o['for'])} Against: {package.sentence(o['against'])}"
                   for o in decision['options']]
         lines += ['', 'The runner-up: ' + (decision.get('runner_up') or 'none, there was one option') + '.']
-        lines += [f"- The independent reading corrected a claim about option {c['option']}: {c['correction'].strip()}"
+        lines += [f"- The independent reading corrected a claim about option {c['option']}: {package.sentence(c['correction'])}"
                   + (' This changed a ground of the comparison, and the selection decided once more.'
                      if c['changes_comparison'] else
                      ' The claim stood in a text that later steps take as the decision has it, and the selection '
@@ -826,7 +827,7 @@ class Run:
             problems.append('"choice" names none of the options')
         runner = data.get('runner_up')
         if len(ids) > 1 and (runner not in ids or runner == data.get('choice')):
-            problems.append('"runner_up" names another option than the choice; it is absent only when there is one option')
+            problems.append('"runner_up" names another option than the choice; it is null only when there is one option')
         if len(ids) == 1 and runner is not None:
             problems.append('"runner_up" is null when there is one option')
         registry = data.get('registry')
@@ -1705,7 +1706,7 @@ class Run:
         draft = read_json(self.work / 'lib' / '6-sources' / 'draft.json')
         items = [{'id': gap['id'], 'from': 'source' if gap.get('source') else 'draft', 'declaration': gap['element'],
                   'kind': gap['kind'],
-                  'detail': f"{gap['reason']} What the library has: {gap['has']}", 'wanted': gap['wanted']}
+                  'detail': f"{package.sentence(gap['reason'])} What the library has: {gap['has']}", 'wanted': gap['wanted']}
                  for gap in draft['gaps']]
         # What the writers of the records found before this step: in step 5, and in the search for sources, where a
         # record that lost its header key `source` was written again from the Lean (bring_records).
@@ -1844,7 +1845,7 @@ class Run:
             else:
                 item = outcome.get(gap['id'], {})
                 said = (f"- `{name}`: {gap['source']} states a stronger or more general form ({gap['where']}): "
-                        f"{collapsed(gap['wanted'])}")
+                        f"{package.sentence(gap['wanted'])}")
                 if item.get('closed'):
                     new = item['declarations'][0]
                     checked = entered.get(new, {})
@@ -1856,12 +1857,12 @@ class Run:
                              + (f" {checked['note'].strip()}" if is_text(checked.get('note')) else '')))
                 elif instance:
                     lines.append(f'{said} The library could not be brought to that form, so it keeps its own. '
-                                 + (item.get('note', '').strip() or 'The fold-back did not take the gap up.')
+                                 + package.sentence(item.get('note', '').strip() or 'The fold-back did not take the gap up.')
                                  + specialised)
                 else:
                     lines.append(f'{said} The library could not be brought to that form, so it keeps its own, and the '
                                  f'paper proves `{name}`. '
-                                 + (item.get('note', '').strip() or 'The fold-back did not take the gap up.')
+                                 + package.sentence(item.get('note', '').strip() or 'The fold-back did not take the gap up.')
                                  + ' A reader who knows the source will ask why the paper does not cite it; this is '
                                    'the answer.')
         if lines:
@@ -2323,7 +2324,8 @@ class Run:
 
         if kept:
             self.decide('Stage 4: findings of the readings that the paper keeps', '\n'.join(
-                f"- {told(item.get('finding'))} Kept because: {collapsed(str(item.get('reason')))}" for item in kept))
+                f"- {package.sentence(told(item.get('finding')))} Kept because: {collapsed(str(item.get('reason')))}"
+                for item in kept))
 
     # -- stage 5: documents -----------------------------------------------------------------------------
 

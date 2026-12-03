@@ -230,7 +230,15 @@ def initialize(instance, root_file, canon_folder, root_declaration, settings_fil
     if len(tops) != 1:
         raise ValueError('the modules of the canon share one top-level name, the library; found: ' + ', '.join(tops))
     library = tops[0]
-    config = validate(read_json(settings_file)) if settings_file else defaults()
+    if settings_file:
+        try:
+            given = read_json(settings_file)
+        except ValueError as exc:
+            # A file that is not UTF-8 or not JSON. The error of the reading names no file, and init reads several.
+            raise ValueError(f'the settings file {settings_file} is not UTF-8 JSON: {exc}') from None
+        config = validate(given)
+    else:
+        config = defaults()
     # A session whose server does not start begins its turn without the tool and says nothing, so a
     # server that cannot be started is refused here. The default names the literature server.
     absent = [f'{name} ({server["command"]})' for name, server in config['mcp_servers'].items()
@@ -262,9 +270,15 @@ def initialize(instance, root_file, canon_folder, root_declaration, settings_fil
              'processed_concerns': [], 'processed_conflicts': [], 'publication': None, 'publish_queue': [],
              'seen_requests': [], 'last_error': None, 'finished': False}
     write_json(instance / 'runner/state.json', state)
-    records = {p.relative_to(canon.records).as_posix()[:-3]:
-               parse_record(p.read_text(encoding='utf-8-sig'), p.relative_to(canon.records).as_posix())
-               for p in sorted(canon.records.rglob('*.md'))} if canon.records.is_dir() else {}
+    records = {}
+    for p in (sorted(canon.records.rglob('*.md')) if canon.records.is_dir() else ()):
+        name = p.relative_to(canon.records).as_posix()
+        try:
+            text = p.read_text(encoding='utf-8-sig')
+        except UnicodeDecodeError:
+            # The error of the decoding names no file, and the canon folder holds a record for every declaration.
+            raise ValueError(f'{name}: the record is not UTF-8') from None
+        records[name[:-3]] = parse_record(text, name)
     stage = instance / 'runner/stage-genesis/lean'
     copy_tree(canon.lean, stage)
     modules = [module for module, _ in library_modules(stage, library)]
@@ -721,13 +735,15 @@ class Runner:
         if not ending.exists() and (session / 'launch.json').exists():
             policy = read_json(session / 'launch.json')['end_check']
             authorize(session, {'maximum': policy['maximum'], 'resumptions': 0, 'request': None},
-                      'runner', 'interrupted', 'Session host ended before starting end reconsideration.')
+                      'runner', 'interrupted',
+                      'The session host left no end-check.json, which it writes before the first turn: it ended '
+                      'before that turn or was never started.')
         if ending.exists():
             s['end_check'] = read_json(ending)
             if s['end_check']['authorization'] is None:
                 # Host loss is an interruption, never the worker deciding to end.
                 authorize(session, s['end_check'], 'runner', 'interrupted',
-                          'Session host ended before end reconsideration could finish.')
+                          'The session host ended without recording how the session ended.')
             self.save()
         if not s.get('retained'):
             # File errors leave this stage incomplete for restart recovery.
@@ -1327,6 +1343,13 @@ class Runner:
                 # check finds the changed candidate as it does when a review ends (finish).
                 session.update(status='running', record=None)
                 self.recover_candidate(job, session, CANDIDATE_CHANGED)
+                # A publication that comes back to this step has a stage from its earlier pass: after a build that
+                # ended early (below), after a change of the extraction (above), or in a runner that started after
+                # the stage was made and before its build was saved. Nothing names that stage once the publication
+                # is given up, so it is removed here, after recover_candidate has saved the state without the
+                # publication, as publication_failed removes it.
+                if stage.exists():
+                    remove_tree(stage)
                 return False
             if stage.exists():
                 remove_tree(stage)
@@ -2931,7 +2954,8 @@ def main(argv=None):
                 while alive(identity) and time.monotonic() < deadline:
                     time.sleep(.05)
                 if alive(identity):
-                    raise RuntimeError('broker termination not yet confirmed')
+                    raise RuntimeError('the Lean broker was told to end and is still alive after ten seconds, so no '
+                                       'broker was started in its place; run restart-broker again')
             result['broker'] = ensure_broker(paths)
         elif args.command == 'cleanup':
             result.update(cleanup.clean(instance, args.dry_run))

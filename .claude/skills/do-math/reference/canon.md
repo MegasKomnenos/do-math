@@ -117,7 +117,7 @@ An element is named by its declaration name as the canon shows it, as `Tri.two_m
 | `question <question>` | A question: its state, its statement and grounds, its understanding so far, and review's assessment of the work that wrote it. After these come review's judgment of each resolution that a change proposed for the question, accepted or not, with the reason review gave, and the reason an organizer gave for each question it merged into this one. With `--history` it adds the earlier texts of the understanding, each as its difference from the text that replaced it, and, whole, the text of a question that an organizer merged into this one when both had a text. |
 | `questions --resolved` | The resolved questions, each with its statement, its source and what resolved it. |
 | `questions --proposals` | The proposals of questions that review did not admit: for each its statement, review's verdict, which is `revise` or `declined`, the reason review gave and the change that proposed it. |
-| `log` | The most recent changes published through a review, twenty unless `--last <number>` says otherwise: for each its title and description, review's assessment of what it contributed, the elements it added and the proofs it replaced. |
+| `log` | The most recent changes published through a review, twenty unless `--last <number>` says otherwise: for each a line with its ID, its revision, the role of its producing session (`submission` for a submission) and its title, and then its description, review's assessment of what it contributed, the elements it added and the proofs it replaced. |
 
 A `list` takes at most one of the selectors `--module`, `--uses`, `--used-by`, `--about` and `--remaining`. With `--uses` or `--used-by`, the option `--deep` follows the use all the way, so `list --uses <element> --deep` returns everything the statement rests on within the canon, at any depth. The option `--units` restricts any list to the units.
 
@@ -212,7 +212,7 @@ Modules directly under Tri (2)
 2 folders and 2 modules at this level.
 ```
 
-The first line gives the revision, which is the number of the latest publication, the number of folders at this level, and the numbers of modules and of elements in the whole canon. Under the name of a folder stand its counts, the modules and the elements beneath it at any depth, and then its description, each paragraph on one line. A module shows its number of elements and its line. A folder without a description and a module without a line say so in the place of the text.
+The first line gives the revision, which is the number of the latest publication. After the name of the library it gives the number of folders at this level and the numbers of modules and of elements in the whole canon. Under the name of a folder stand its counts, the modules and the elements beneath it at any depth, and then its description, each paragraph on one line. A module shows its number of elements and its line. A folder without a description and a module without a line say so in the place of the text.
 
 `index <folder>` prints one folder: its name with its counts, the description as it was written, and then the folders and the modules directly inside it in the same form. `index <module>` prints one module: its name with its number of elements, its line, and each of its elements in the one-line form shown at the head of this section.
 
@@ -228,11 +228,11 @@ The search answers a question about the canon that you put in your own words. It
 
 ```text
 python <search tool> <session folder> --file work/need.txt
-python <search tool> <session folder> --file work/q1.txt --file work/q2.txt --file work/q3.txt
+python <search tool> <session folder> --file work/need1.txt --file work/need2.txt --file work/need3.txt
 python <search tool> <session folder> --file work/need.txt --folder Tri.Bounds --folder Tri.Closed
 ```
 
-Give the paths with forward slashes, as here. The shell of a Claude session is Git Bash, which takes a backslash as an escape and turns `work\q1.txt` into `workq1.txt`.
+Give the paths with forward slashes, as here. The shell of a Claude session is Git Bash, which takes a backslash as an escape and turns `work\need.txt` into `workneed.txt`.
 
 | Option | Meaning |
 |---|---|
@@ -250,7 +250,13 @@ Further light sessions read the approaches tried on the statements of the scope:
 
 Further light sessions read the unpublished work of other sessions, in a narrowed search as well: for every producing session that is still at work, its report as that session last wrote it; and for every pipeline whose work is with a peer, under review, or accepted by its review and waiting for its turn to be published, the report of its producing session and, once the work has reached review, the self-descriptions of the records of the frozen candidate.
 
-The work of your own pipeline is not read, since you have it before you. When you are a producing session, that is your own report, the reports of the sessions that worked on your task before you, and the parts that your task has submitted and that are with a peer or a review. When you are a peer, it is the work of your producer, and when you are a review, the candidate and the report of its producer. A submission has a pipeline of its own. When you are the peer or the review of a submission that a task made, the report of that task is therefore read as unpublished work, and a hit there on what the submission holds is the task's own account of it and no second finding of the result. When you are the peer or the review of a task, a part that the task submitted and that is still with a peer or a review is read in the same way.
+The work of your own pipeline is not read, since you have it before you. What that work is depends on your role:
+
+- when you are a producing session, your own report, the reports of the sessions that worked on your task before you, and the parts that your task has submitted and that are with a peer or a review;
+- when you are a peer, the work of your producer;
+- when you are a review, the candidate and the report of its producer.
+
+A submission has a pipeline of its own. When you are the peer or the review of a submission that a task made, the report of that task is therefore read as unpublished work, and a hit there on what the submission holds is the task's own account of it and no second finding of the result. When you are the peer or the review of a task, a part that the task submitted and that is still with a peer or a review is read in the same way.
 
 With `--history`, further light sessions read the history of the elements in the scope.
 
@@ -319,7 +325,11 @@ The printed form and the whole answer hold the same hits and differ in how they 
 
 Of a hit in the canon the program takes only the name from the light session, and only when it names an element that stood in the part that session read. A search narrowed with `--folder` therefore prints no hit from outside the named scope. The line of the element, with its kind, weight, standing and self-description, and its module come from the canon. The reader's sentence is its own account of how the element bears on your request, and whether a hit is direct or related is the reader's judgment as well; read the element before you rely on either. `view <element>` shows it, and `index <module>` with the module it is filed in shows what stands beside it.
 
-A hit among the approaches names an entry and holds no text of it. A direct hit gives the key and the title of the entry, the statement the approach was tried on, the number of characters of the entry with the command that prints it, and the reader's sentence; a related hit gives the key, the statement, that number and the reader's sentence on one line. The readers are asked to say in that sentence what the approach tried, where it stopped and how that bears on your question, and, where the entry says it, whether the stop was shown or is the place where the work ended. What bears on your question can stand in any part of the entry, review's assessment at its end included, so the sentence is what tells you which entries concern what you are about to do. It is its reader's account, as the sentence with an element is: what the approach established, where exactly it stops and whether that stop was shown you read in the entry. `view <statement> --approach <key>` prints the entry, and with the option given once for each key it prints several entries of one statement; the numbers of characters tell you beforehand how long that output will be. The program keeps such a hit only where the part that its reader read held that entry. Where a publication has settled the statement since the search read the entry, the entry is in the statement's history: the hit then says so in the place of the title and the number of characters, and gives `view <statement> --part history`, which prints it.
+A hit among the approaches names an entry and holds no text of it. A direct hit gives the key and the title of the entry, the statement the approach was tried on, the number of characters of the entry with the command that prints it, and the reader's sentence; a related hit gives the key, the statement, that number and the reader's sentence on one line.
+
+The readers are asked to say in that sentence what the approach tried, where it stopped and how that bears on your question, and, where the entry says it, whether the stop was shown or is the place where the work ended. What bears on your question can stand in any part of the entry, review's assessment at its end included, so the sentence is what tells you which entries concern what you are about to do. It is its reader's account, as the sentence with an element is: what the approach established, where exactly it stops and whether that stop was shown you read in the entry. `view <statement> --approach <key>` prints the entry, and with the option given once for each key it prints several entries of one statement; the numbers of characters tell you beforehand how long that output will be.
+
+The program keeps a hit among the approaches only where the part that its reader read held the entry it names. Where a publication has settled the statement since the search read the entry, the entry is in the statement's history: the hit then says so in the place of the title and the number of characters, and gives `view <statement> --part history`, which prints it.
 
 A hit in unpublished work names the producing session, its role and the stage of its work, and where in that work the reader found the match. A part that a task submitted while it goes on, or that the operator submitted, is named by the folder of the submission with the role `submission`, and its report is `output/report.md` in that folder. A report that is still being produced was read as it stood when the search began, and its session may have changed it since.
 
@@ -349,7 +359,7 @@ The command starts the search in a process of its own and waits until the answer
 
 Until you have the answer, do not begin on the matter you asked about: the answer is what tells you whether that work, or part of it, is already done.
 
-A command that the shell or an interruption ends before the answer leaves the search running. In a Claude session the runner then hands you a message when the search has ended. It arrives with the results of a batch of your tool calls, as [Tools and working files](tools.md) describes runner messages, and it comes into your own conversation, also for a search that a sub-agent of yours gave from your session folder. It names the request files, counts the hits of each section, names every direct hit in the canon and in unpublished work, and says where the whole answer is. It asks nothing else of you.
+A command that the shell or an interruption ends before the answer leaves the search running. In a Claude session the runner then hands you a message when the search has ended. It arrives with the results of a batch of your tool calls, as [Tools and working files](tools.md) describes runner messages, and it comes into your own conversation, also for a search that a sub-agent of yours gave from your session folder. It names the request files, counts the hits of each section, names every direct hit in the canon and in unpublished work, and says where the whole answer is. A search that ended with an error has no answer, and the message then names the request files and gives the error. It asks nothing else of you in either case.
 
 No message comes while a command given from your session folder waits for the answer, since that command prints it, or after it has printed it. One kind of command is the exception. Where you give the command through a program that the search knows neither as a shell nor as a wrapper such as `timeout`, the command cannot tell whether anyone still reads what it prints, and the message then comes although the command prints the answer.
 
@@ -367,7 +377,11 @@ The second says that the process doing the search ended without an answer. The s
 
 ### What a search costs
 
-A search costs little in money, as the common introduction says under "Reading the canon". What it adds to your conversation is its printed answer, which goes there as your shell gives it to you. The answer holds every hit with its reader's sentence, so its length follows from how much bears on your questions: an answer to one question often runs to tens of thousands of characters, and a command of several questions prints as much for each. A shell shows a long output only in part. The shell tool of a Claude session keeps the whole in a file and shows you its beginning with the path of that file. The shell tool of a Codex session shows the beginning and the end and keeps nothing of what stood between them, so there you send the answer to a file with the command that asks for it. `answer.txt` in the search's folder holds the whole answer as well, at the path that a line at the head of the printed answer names. Where you read a long answer through a filter of your own, such as the direct hits alone or the first line of each hit, the filter can hide what matters most to you: a related hit in unpublished work can be another session's refutation of a conjecture you are working on.
+A search costs little in money, as the common introduction says under "Reading the canon". What it adds to your conversation is its printed answer, which goes there as your shell gives it to you. The answer holds every hit with its reader's sentence, so its length follows from how much bears on your questions: an answer to one question often runs to tens of thousands of characters, and a command of several questions prints as much for each.
+
+A shell shows a long output only in part. The shell tool of a Claude session keeps the whole in a file and shows you its beginning with the path of that file. The shell tool of a Codex session shows the beginning and the end and keeps nothing of what stood between them, so there you send the answer to a file with the command that asks for it. `answer.txt` in the search's folder holds the whole answer as well, at the path that a line at the head of the printed answer names.
+
+Where you read a long answer through a filter of your own, such as the direct hits alone or the first line of each hit, the filter can hide what matters most to you: a related hit in unpublished work can be another session's refutation of a conjecture you are working on.
 
 ## Occasions for reading
 

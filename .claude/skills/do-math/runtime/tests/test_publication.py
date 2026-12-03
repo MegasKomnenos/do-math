@@ -3181,7 +3181,8 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
         self.assertEqual(self.review_errors(session, good), [])
         self.assertEqual(self.review_errors(session, {'feedback': 'feedback.md', 'findings': []}), [])
         cases = (
-            ('a file reference is a nonempty relative path', {k: v for k, v in good.items() if k != 'feedback'}),
+            ('assessment.feedback: a file reference is a nonempty relative path',
+             {k: v for k, v in good.items() if k != 'feedback'}),
             ('findings: array required', {k: v for k, v in good.items() if k != 'findings'}),
             ('finding.status is one of cleared, confirmed, undetermined', {**good, 'findings': [{**finding, 'status': 'open'}]}),
             ('finding.concerns: array required', {**good, 'findings': [{k: v for k, v in finding.items() if k != 'concerns'}]}),

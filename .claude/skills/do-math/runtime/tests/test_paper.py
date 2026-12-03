@@ -2443,11 +2443,11 @@ class BriefTests(PaperCase):
         self.assertNotIn('Expand $(k + 1)^2$ by `Small.expand`.', digest)
         self.assertEqual(digest.count('**Proof.**'), 1)
         settles = digest[digest.index('## The declaration that settles the root, with its record in full'):
-                         digest.index('## The elements the proof rests on')]
+                         digest.index('## The elements of the materials')]
         self.assertIn('**Proof.**\n\nBy induction on $n$; the step is `Small.sq_step`.', settles)
         # The root, the account of the problem with its review, and the bibliography are there as in the materials.
         whole = paper.render_materials(self.found)
-        head = whole[whole.index('## The root'):whole.index('## The elements the proof rests on')]
+        head = whole[whole.index('## The root'):whole.index('## The elements of the materials')]
         self.assertIn(head, digest)
         self.assertIn(UNDERSTANDING.strip(), head)
         self.assertIn('@book{euclid', digest)

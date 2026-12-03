@@ -382,7 +382,7 @@ def wait(session, name, timeout=None, kind=ELEMENT_LEASES):
             position = [w['session'] for w in table[name]['queue']].index(sid) + 1
         if deadline is not None and time.monotonic() >= deadline:
             return {'leased': False, 'waiting': True, 'position': position, 'timeout': True,
-                    'hint': f'Your place is kept; run commands.{kind.wait_command} again, or take another {kind.noun}.',
+                    'hint': f'Your place is kept; run commands.{kind.wait_command} again, or choose another {kind.noun}.',
                     **kind.view(name, table, rows)}
         time.sleep(WAIT_POLL_SECONDS)
 
@@ -413,7 +413,11 @@ def section(session, element, request_file):
     itself is the registering session's judgement, recorded with its reasons."""
     inp, instance = context(session)
     sid = inp['session']
-    request = read_json(request_file)
+    source = Path(request_file).resolve()
+    if not source.is_file():
+        raise ValueError(f'{source} is not a file; write the section request in a file and name that file after '
+                         '--file. A relative path is read from the folder in which the command is run')
+    request = read_json(source)
     if not isinstance(request, dict):
         raise ValueError('a section request is an object')
     whole = request.get('whole', False)
@@ -658,7 +662,11 @@ def message(session, target, message_file):
                     and pipeline['stage'] in ('peer', 'review') for pipeline in state['pipelines'].values())
     if target not in state['sessions'] and not submitted:
         raise ValueError('unknown recipient session')
-    text = Path(message_file).read_text(encoding='utf-8-sig')
+    source = Path(message_file).resolve()
+    if not source.is_file():
+        raise ValueError(f'{source} is not a file; write the message in a file and name that file after --file. A '
+                         'relative path is read from the folder in which the command is run')
+    text = source.read_text(encoding='utf-8-sig')
     if not text.strip():
         raise ValueError('empty coordination message')
     directory = instance / 'sessions' / target / 'inbox'

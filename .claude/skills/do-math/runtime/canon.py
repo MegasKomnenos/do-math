@@ -464,7 +464,7 @@ def load_change(candidate):
             raise CanonError(f'"replace" lists {name} twice; the proof of a declaration is replaced once in a candidate')
         seen.add(name)
         name_parts(name)
-        relative_file(candidate, item.get('file'))
+        relative_file(candidate, item.get('file'), f'"file" of the replacement of {name}')
         imports = item.setdefault('imports', [])
         if not isinstance(imports, list) or not all(isinstance(i, str) and i for i in imports):
             raise CanonError('"imports" lists module names')
@@ -503,9 +503,11 @@ def load_change(candidate):
     return data
 
 
-def relative_file(root, name):
+def relative_file(root, name, key):
+    """The file under `root` that a JSON file names by a relative path. `key` is what a refusal calls the key
+    of that JSON file which holds the path."""
     if not isinstance(name, str) or not name.strip():
-        raise CanonError('a file reference is a nonempty relative path')
+        raise CanonError(f'{key}: a file reference is a nonempty relative path')
     path = PurePosixPath(name)
     if path.is_absolute() or '..' in path.parts or any(c in name for c in ('\\', ':', '\0')):
         raise CanonError('file must be a relative /-separated path: ' + name)

@@ -66,9 +66,9 @@ def array(value, name):
     return value
 
 
-def file(root, name):
+def file(root, name, key):
     try:
-        return relative_file(root, name)
+        return relative_file(root, name, key)
     except CanonError as exc:
         raise Invalid(str(exc)) from None
 
@@ -487,7 +487,7 @@ def assessment_check(data, root, candidate, model, instance, sid):
     need(type(data.get('publish')) is bool, 'publish must be Boolean')
     text(data.get('reason'), 'assessment.reason')
     text(data.get('contribution'), 'assessment.contribution')
-    file(root, data.get('feedback'))
+    file(root, data.get('feedback'), 'assessment.feedback')
     try:
         change = load_change(candidate)
     except CanonError as exc:
@@ -627,7 +627,7 @@ def index_reports_check(data, modules, known, where):
 
 
 def comprehensive_check(data, root, model):
-    file(root, data.get('feedback'))
+    file(root, data.get('feedback'), 'assessment.feedback')
     findings_check(data.get('findings'), model, set(model['elements']))
     concerns_check(data.get('concerns', []), set(model['elements']))
     # A comprehensive review assesses no candidate, so its reports name descriptions and elements of the canon.
@@ -724,6 +724,15 @@ def pipeline_sections(instance, state, pipeline, model, session):
             for s in section_entries(instance, sid, model)}
 
 
+def output_json(output, name):
+    """The JSON file in which a review or an organizer writes what it decided, read from its output folder.
+
+    Where the file is not there yet, the fault says so in words: reading the missing file would answer the
+    session with the system's error text and a path of this machine."""
+    need((output / name).is_file(), f'the output folder holds no {name}')
+    return read_json(output / name)
+
+
 def check_session(session, model=None):
     """The faults found in the output of a session, as a list of texts; an empty list where the output passes.
 
@@ -759,12 +768,12 @@ def check_session(session, model=None):
             # kind that the candidate was frozen with, and every file that is then there is compared.
             remove_derived(candidate, task['candidate_hashes'])
             need(tree_hashes(candidate) == task['candidate_hashes'], CANDIDATE_CHANGED)
-            assessment_check(read_json(output / 'assessment.json'), output, candidate, model,
+            assessment_check(output_json(output, 'assessment.json'), output, candidate, model,
                              instance, inp['session'])
         elif role == 'review':
-            comprehensive_check(read_json(output / 'assessment.json'), output, model)
+            comprehensive_check(output_json(output, 'assessment.json'), output, model)
         elif role == 'organizer':
-            organization_check(read_json(output / 'organization.json'), output, model, task['batch'])
+            organization_check(output_json(output, 'organization.json'), output, model, task['batch'])
         else:
             raise Invalid('unknown role')
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:

@@ -245,9 +245,9 @@ class ContextTests(InstanceCase):
                 # section under each of the two titles.
                 self.assertIn((knowledge / 'folders.md').read_text(encoding='utf-8'), section[VIEWS[2]])
                 self.assertIn('Nothing below this level is in your context.', section[VIEWS[2]])
-                self.assertIn('"Building on what already exists" in context/reference/common.md says',
+                self.assertIn('The common introduction above says under "Building on what already exists" that',
                               section[VIEWS[2]])
-                self.assertIn('"Reading the canon" there says what this level holds', section[VIEWS[2]])
+                self.assertIn('and under "Reading the canon" what this level holds', section[VIEWS[2]])
                 common = (folder / 'context/reference/common.md').read_text(encoding='utf-8')
                 self.assertIn('\n### Building on what already exists\n', common)
                 self.assertIn('\n## Reading the canon\n', common)
@@ -792,6 +792,12 @@ class ContextTests(InstanceCase):
             self.assertEqual(environment['DISABLE_AUTO_COMPACT'], '1')
             self.assertNotIn('CLAUDE_CODE_AUTO_COMPACT_WINDOW', environment)
             self.assertNotIn('DISABLE_COMPACT', environment)
+
+    def test_the_limits_in_a_workers_environment_are_the_runtimes_own_whatever_the_operators_shell_holds(self):
+        folder, told = self.root / 'without-messages', self.root / 'with-messages'
+        folder.mkdir()
+        told.mkdir()
+        open_messages(told)  # as the runner makes the folder of messages for a session on Claude
         with patch.dict(os.environ, {'CLAUDE_CODE_MAX_OUTPUT_TOKENS': '32000'}):
             # The worker's output cap is explicit, not the operator's or the CLI default.
             self.assertEqual(worker_environment()['CLAUDE_CODE_MAX_OUTPUT_TOKENS'], '128000')

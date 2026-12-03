@@ -767,7 +767,7 @@ def render_materials(materials):
     session the brief of its section (render_brief), and both have the record of every element as a
     file of its own (record_files)."""
     lines = ['# Materials for the paper', '', lean_names_note(materials), '', *head_lines(materials),
-             '## The elements the proof rests on', '',
+             '## The elements of the materials', '',
              order_note(materials), '']
     for number, element in enumerate(materials['elements'], 1):
         lines += [f"### {number}. `{element['name']}`", '', *element_lines(element)]
@@ -798,7 +798,7 @@ def record_files(materials):
     whole. `elements/` holds the full record of every element, one file each, and `elements.md` lists
     them with their files."""
     files, note = element_files(materials), lean_names_note(materials)
-    listed = ['# The elements the proof rests on', '', note, '',
+    listed = ['# The elements of the materials', '', note, '',
               order_note(materials) + ' Each line gives the name, the kind, the weight, the short '
               'name where the record has one, and the file that holds the full record.', '']
     found = {'root.md': '\n'.join(['# The root and the account of the problem', '', note, '',
@@ -849,7 +849,7 @@ def render_digest(materials):
                 *element_lines(by_name[materials['main']])] if chosen else []),
              '## The declaration that settles the root, with its record in full', '',
              f"### `{main['name']}`", '', *element_lines(main),
-             '## The elements the proof rests on', '',
+             '## The elements of the materials', '',
              order_note(materials), '']
     for number, element in enumerate(materials['elements'], 1):
         lengths =[f'{title} in words: {len(element[key])} characters' if element[key] else f'no {title} in words'
@@ -1532,7 +1532,7 @@ def render_records(materials, names, layout):
     mentioned = [name for name in elements
                  if name not in names and any(name in elements[other]['mentions'] for other in chosen)]
     lines = ['# The records of the elements whose statements are compared', '', lean_names_note(materials), '',
-             f"## The {counted(len(chosen), 'element')} that the numbered statements of this section state, with "
+             f"## The {counted(len(chosen), 'element')} that `statements.json` names, with "
              + ('its record' if len(chosen) == 1 else 'their records') + ' in full', '']
     for name in chosen:
         lines += [f'### `{name}`', '', *layout.known_as(name), *([''] if name in layout.symbols else []),
@@ -3385,8 +3385,8 @@ def same_canon(out, stored, fresh, lost):
     `lost` says, as a clause of the message, what cannot be done for that reason."""
     differing = changed_materials(stored, fresh)
     if differing:
-        raise Stop(f'what the proof of the root rests on is no longer what {out / "materials.json"} holds, so the canon '
-                   f'has changed since the run began, and {lost}; start a new run in a new folder. They differ in '
+        raise Stop(f'the materials that the canon gives now are not those that {out / "materials.json"} holds, so the '
+                   f'canon has changed since the run began, and {lost}; start a new run in a new folder. They differ in '
                    + '; '.join(differing))
 
 

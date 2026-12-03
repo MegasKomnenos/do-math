@@ -815,8 +815,10 @@ class LightTests(SearchCase):
         self.assertEqual((outcomes[1]['ok'], outcomes[1]['unavailable']), (False, 'usage_limit'))
         self.assertRegex(outcomes[1]['reason'], r'^the provider refused the light session \(usage_limit\); it may take '
                                                 r'sessions again from about \d{4}-\d\d-\d\d \d\d:\d\d$')
+        # The question that was not asked names the same time as the one that was refused.
         self.assertEqual(outcomes[2], {'ok': False, 'unavailable': 'usage_limit', 'reason': (
-            'not started: the provider had refused another light session of the same work (usage_limit)')})
+            'not started: the provider had refused another light session of the same work (usage_limit); '
+            + outcomes[1]['reason'].split('; ')[1])})
         self.assertEqual(refused['reason'], 'usage_limit')
         self.assertEqual([call['request'] for call in self.calls()], ['Question one.', 'Question two.'])
         # Another part of the same work starts no session either.
@@ -1088,8 +1090,8 @@ Read:
         with waits, patch.object(search, 'replay', side_effect=behind):
             code, text = self.command(*arguments)
         self.assertEqual(code, 1, text)
-        self.assertRegex(json.loads(text)['error'], r'^the search ended with an error: the canon is being '
-                                                     r'published to: publication 1 is recorded and its index is not in '
+        self.assertRegex(json.loads(text)['error'], r'^the search ended with an error: '
+                                                     r'publication 1 is recorded and its index is not in '
                                                      r'place, so the canon read as revision 0, and no runner of the '
                                                      r'instance is at work to put it there\. .* The same command, '
                                                      r'given again, starts the search again$')
@@ -1187,7 +1189,7 @@ Read:
         # publication leaves.
         self.assertEqual((installed, still, code, calls), (True, True, 1, 0), text)
         self.assertEqual(json.loads(text)['error'], (
-            'the search ended with an error: the canon is being published to: a publication is being put '
+            'the search ended with an error: a publication is being put '
             'in place and no runner of the instance is at work to end it. A search reads the canon as its latest '
             'publication leaves it, so it can read the canon once a runner of the instance is at work again. '
             'The same command, given again, starts the search again'))
@@ -1291,7 +1293,7 @@ Read:
         # Nothing was read and nothing kept: the approaches were not yet where this publication leaves them.
         self.assertEqual((installed, code, calls), (True, 1, 0), text)
         self.assertEqual(json.loads(text)['error'], (
-            'the search ended with an error: the canon is being published to: a publication is being put '
+            'the search ended with an error: a publication is being put '
             'in place and no runner of the instance is at work to end it. A search reads the canon as its latest '
             'publication leaves it, so it can read the canon once a runner of the instance is at work again. '
             'The same command, given again, starts the search again'))
@@ -1365,7 +1367,7 @@ Read:
         (code, text), = during
         # Nothing was read and nothing kept: the canon was neither the one before the publication nor the one after.
         self.assertEqual((code, json.loads(text)['error']), (1, (
-            'the search ended with an error: the canon is being published to: a publication is being put '
+            'the search ended with an error: a publication is being put '
             'in place and no runner of the instance is at work to end it. A search reads the canon as its latest '
             'publication leaves it, so it can read the canon once a runner of the instance is at work again. '
             'The same command, given again, starts the search again')))
@@ -1729,9 +1731,10 @@ Read:
         self.assertIn('Read:\n- 0 of 6 elements in 0 of 5 modules: the whole canon\n', text)
         self.assertRegex(text, r'Not read:\n- module Small\.Defs; module Small\.Root \(2 elements of 2 modules\): the provider '
                                r'refused the light session \(usage_limit\); it may take sessions again from about '
-                               r'\d{4}-\d\d-\d\d \d\d:\d\d\n'
+                               r'(\d{4}-\d\d-\d\d \d\d:\d\d)\n'
                                r'- Small\.Steps \(1 element of 1 module\): not started: the provider had refused '
-                               r'another light session of the same work \(usage_limit\)\n')
+                               r'another light session of the same work \(usage_limit\); it may take sessions again '
+                               r'from about \1\n')
         # A safeguard of the model that stops a session is tried once more, and then the part is not read either.
         self.script([{'refuse': 'model_refusal'}])
         code, text = self.command(self.searcher(), '--file', self.request('Another request.', 'other.md'))
@@ -1894,6 +1897,13 @@ Read:
         code, text = self.command(self.searcher(), '--file', one, '--file', self.request(' \n', 'empty.md'))
         self.assertEqual(code, 1, text)
         self.assertIn('empty.md is empty', json.loads(text)['error'])
+        # A file that is not there is refused under the path that was read, with the folder from which a
+        # relative path is taken.
+        absent = self.root / 'absent.md'
+        code, text = self.command(self.searcher(), '--file', one, '--file', absent)
+        self.assertEqual((code, json.loads(text)), (1, {'error': (
+            f'no request file is at {absent.resolve()}. A relative path is taken from the current folder of the '
+            'shell that gives the command')}))
         code, text = self.command(self.searcher(), '--file', self.request('x' * (search.REQUEST_CHARS + 1), 'long.md'),
                                   '--file', one)
         self.assertEqual(code, 1, text)
@@ -3249,7 +3259,7 @@ class PiecesTests(unittest.TestCase):
                       'Direct in the canon: ' + ', '.join(f'`Small.direct{number}`' for number in range(15)) + '.\n'
                       'Question 2, /second.md: In the canon: 0 direct and 1 related. Among the approaches tried: 0 direct '
                       'and 0 related. In work not yet published: 8 direct and 0 related.\n'
-                      'Direct in work not yet published, which no review has judged unless its answer says so: '
+                      'Direct in work not yet published, which no review has judged unless the answer says so: '
                       + '; '.join(f'session s{number} at Part {number}' for number in range(8)) + '.\n', text)
         self.assertNotIn('more', text)
         # A search of one question has no heading for it.
@@ -3728,7 +3738,8 @@ END LEVEL
         self.assertEqual(code, 0, text)
         self.assertRegex(text, r'Not tested, recorded as unavailable \(1\)\n- Small\.Sums\.Four at the level Small\.Sums — purpose: '
                                r'what the first four odd numbers add up to — the provider refused the light session \(usage_limit\)')
-        self.assertIn('1 purpose: 0 passed, 0 failed, 1 not tested. Run the same command again to test those not tested.\n'
+        self.assertIn('1 purpose: 0 passed, 0 failed, 1 not tested. Run the same command again to test those not tested; '
+                      'a level that the provider refused is tested only once the provider takes sessions again.\n'
                       'The reader of the level Small.Sums could not be had. `prepare` takes these results as they stand: '
                       'a description on which no test could be taken is published as not tested, and `index --due` '
                       'lists it for the organizers.\n', text)
@@ -3786,7 +3797,8 @@ END LEVEL
         said = 'the light session did not answer in the form it was asked for'
         self.assertIn('Not tested, recorded as unavailable (1)\n- Small.Sums.Four at the level Small.Sums — purpose: what '
                       f'the first four odd numbers add up to — {said}\n\n'
-                      '1 purpose: 0 passed, 0 failed, 1 not tested. Run the same command again to test those not tested.\n'
+                      '1 purpose: 0 passed, 0 failed, 1 not tested. Run the same command again to test those not tested; '
+                      'a level that the provider refused is tested only once the provider takes sessions again.\n'
                       'The reader of the level Small.Sums could not be had. `prepare` takes these results as they stand: '
                       'a description on which no test could be taken is published as not tested, and `index --due` '
                       'lists it for the organizers.\n', text)
@@ -4057,7 +4069,8 @@ END LEVEL
         self.assertEqual((code, len(self.calls())), (0, 2), text)
         # The operator has no `prepare`, and `describe` records what it publishes as tested: the command says
         # that, and not what it says to a session.
-        self.assertIn('1 purpose: 0 passed, 0 failed, 1 not tested. Run the same command again to test those not tested.\n'
+        self.assertIn('1 purpose: 0 passed, 0 failed, 1 not tested. Run the same command again to test those not tested; '
+                      'a level that the provider refused is tested only once the provider takes sessions again.\n'
                       'The reader of the level Small could not be had. The command `describe` reads no receipt and '
                       'records every description it publishes as tested, so a description of such a level that is '
                       'published now is recorded as tested without a test. Have the level tested, by this command '

@@ -644,7 +644,8 @@ def follow_renames(records_root, renames, removed):
         header = lambda match: match[1] + renames.get(match[2], match[2])
         for path in files_under(records_root).values():
             text = read_text(path)
-            changed = re.sub(r'^((?:proves|refutes):\s*)(\S+)[ \t]*$', header, with_new_names(text, renames), flags=re.M)
+            changed = re.sub(r'^((?:proves|refutes):[ \t]*)(\S+)[ \t]*$', header, with_new_names(text, renames),
+                             flags=re.M)
             if changed != text:
                 write_text(path, changed)
     for folder in sorted((p for p in records_root.rglob('*') if p.is_dir()), reverse=True):
@@ -1161,13 +1162,15 @@ def formalization(title, decision, bibliography, config, licence, models, librar
                 for source in registry['sources'] if source['key'] in entered]
     key = ((root_record or {}).get('meta') or {}).get('source')
     if registry['origin'] != 'original' and key and key not in [s['key'] for s in registry['sources']]:
+        # The README prints this note after its own sentence for the relationship, which says that the proof in the
+        # library does not come from the work (provenance_lines). The note says the rest, in words that read in the
+        # registry's file and in the README alike.
         sources.append(source_entry(bibliography, key, 'independently-proves',
                                     'The record of ' + (f'`{compared[0]}`, `records/{name_path(compared[0])}.md`,'
                                                         if compared else 'the proposition')
                                     + ' names this work as the place where that statement is found in '
-                                    'the literature. The relationship says that the library proves the statement by a '
-                                    'proof of its own, which does not come from this work. It does not say that this '
-                                    'work proves it.'))
+                                    'the literature. Whether this work proves the statement or states it without a '
+                                    'proof is not said here.'))
     review = config['human_review']
     if review['status'] == 'none':
         status = {'status': 'agent-reviewed', 'reviewers': [],
@@ -1836,9 +1839,14 @@ def provenance_lines(given):
              f"result is recorded as {recorded[given['origin']]}. " + given['novelty'].strip(), '']
     works = [source for source in given['sources'] if source.get('type') != 'original-proof']
     if works:
-        lines += ['The works that `lean/formalization.yaml` lists as sources:', '']
+        lines += ['The works that `lean/formalization.yaml` lists as sources follow. The parentheses after a work hold '
+                  'its DOI, its arXiv number or its web address, or, where `records/bibliography.bib` gives none of '
+                  'these for it, its key in that file.', '']
         for source in works:
-            head = source['title'] + (', ' + ', '.join(source['authors']) if source.get('authors') else '')
+            # A name can hold a comma itself, as `Gauss, Carl Friedrich` does. Such names are parted by semicolons.
+            names = source.get('authors') or []
+            head = source['title'] + (', ' + ('; ' if any(',' in name for name in names) else ', ').join(names)
+                                      if names else '')
             parts = [head + (f" ({source['id']})" if source.get('id') else '') + '.',
                      relation.get(source.get('relationship'), ''), (source.get('note') or '').strip()]
             lines.append('- ' + ' '.join(part for part in parts if part))

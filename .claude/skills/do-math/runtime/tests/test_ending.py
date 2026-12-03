@@ -429,8 +429,9 @@ class EndingTests(InstanceCase):
                       read_json(directory / 'turns/0001/request.json')['previous_error'])
         told = read_json(directory / 'turns/0002/request.json')['previous_error']
         self.assertIn('no_research is incompatible with registered sections', told)
-        self.assertIn('End decision check: ', told)
-        self.assertIn('another request', told)
+        # The two problems stand as two sentences.
+        self.assertIn('as a session that undertook research does. End decision check: End decision belongs to '
+                      'another request.', told)
 
     def test_a_defect_of_the_program_met_while_an_opt_out_is_read_ends_the_host_and_is_not_told_to_the_session(self):
         # What a session wrote wrongly in outcome.json fails with a ValueError, and a file that cannot be read
@@ -503,7 +504,7 @@ class EndingTests(InstanceCase):
         self.assertIn('End decision check: ', told)
         self.assertIn('not valid JSON', told)
 
-    def test_output_limit_at_the_last_allowed_turn_hands_off_with_the_reason(self):
+    def test_output_limit_at_the_last_allowed_turn_ends_the_session_with_the_reason_and_sends_its_work_to_a_peer(self):
         engine, sid, directory = self.prepare_claude(maximum=1, config={'output_limit_at': [0, 1]})
         state = self.run_host(directory)
         self.assertEqual(state['resumptions'], 1)
@@ -1104,13 +1105,23 @@ class EndingTests(InstanceCase):
 
     def test_host_loss_is_recorded_as_interruption_and_the_task_goes_on_in_a_new_session(self):
         # The loss of the host is no decision of the session, so its task goes on from its files in a new
-        # session of the role, and nothing goes to a peer.
+        # session of the role, and nothing goes to a peer. The host is lost here by an error once the CLI of the
+        # first turn has ended and before the host records how that turn ended, so the session folder holds what
+        # a host that is lost there leaves: its first record of the session, in which no end is authorized, the
+        # report that the session wrote in that turn, and no exit.json.
         engine, sid, directory = self.prepare()
-        write_json(directory / 'end-check.json', {'maximum': 3, 'resumptions': 0,
-                   'status': 'running', 'request': None, 'authorization': None})
-        (directory / 'output/report.md').write_text('Retained interrupted mathematics.')
+
+        def turn(session, folder, command, state):
+            run_turn(session, folder, command, state)
+            raise RuntimeError('the host is lost')
+
+        with patch('ending.run_turn', side_effect=turn), self.assertRaisesRegex(RuntimeError, 'the host is lost'):
+            session_host(directory)
+        self.assertIsNone(read_json(directory / 'end-check.json')['authorization'])
+        self.assertEqual((directory / 'output/report.md').read_text(), 'Research through turn 0.')
+        self.assertFalse((directory / 'exit.json').exists())
         s = engine.state['sessions'][sid]
-        s.update(host=None, cli=None, exit_code=None)
+        s.update(host=None, cli=None)
         engine.finish(sid, s)
         self.assertEqual(s['end_check']['authorization']['basis'], 'interrupted')
         job = engine.state['jobs'][s['job']]

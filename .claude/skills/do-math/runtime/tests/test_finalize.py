@@ -305,7 +305,8 @@ class FinalizeCase(InstanceCase):
             return 2
         (out / 'paper.pdf').write_bytes(b'%PDF-1.4 stand-in\n')
         write_json(out / 'log.json', [session, {'event': 'end', 'status': 'complete', 'open': [],
-                                                'kept': [{'check': 'reading', 'finding': 'The title is long.',
+                                                # The first finding ends without a full stop, as a session can leave it.
+                                                'kept': [{'check': 'reading', 'finding': 'The title is long',
                                                           'reason': 'It names the result.'},
                                                          {'check': 'reading', 'finding': KEPT,
                                                           'reason': 'The paper is short.'}],
@@ -976,10 +977,21 @@ class RegistryTests(FinalizeCase):
         self.assertEqual((data['status']['axioms'], package.formalization(
             'T', known, BIBLIOGRAPHY, config, *arguments, named, {}, 't', None, ['Quot.sound', 'propext'])['status']['axioms']),
             ([], ['Quot.sound', 'propext']))
-        self.assertIn('It does not say that this work proves it.', data['sources'][0]['note'])
+        self.assertIn('Whether this work proves the statement or states it without a proof is not said here.',
+                      data['sources'][0]['note'])
         rooted = package.formalization('T', known, BIBLIOGRAPHY, config, 'CC-BY-4.0', [], 'Small', ['Small.root'], named,
                                        {'Small.root': 'Small.Root'}, 't')
         self.assertIn('The record of `Small.root`, `records/Small/root.md`, names this work', rooted['sources'][0]['note'])
+        # The README gives the work with its own sentence for the relationship and then with this note, which says
+        # nothing of that sentence a second time and names no field of the registry's file.
+        path = self.root / 'formalization.yaml'
+        package.write_text(path, package.yaml_text(rooted) + '\n')
+        listed = package.provenance_lines(package.provenance(known['registry'], path))
+        self.assertTrue(any(line.endswith(
+            'This work has the result, and the proof in the library does not come from it. The record of `Small.root`, '
+            '`records/Small/root.md`, names this work as the place where that statement is found in the literature. '
+            'Whether this work proves the statement or states it without a proof is not said here.')
+            for line in listed), listed)
         # A compared theorem is aligned with the statement of its own record.
         both = package.formalization('T', known, BIBLIOGRAPHY, config, 'CC-BY-4.0', [], 'Small', ['Small.root', 'Small.a'],
                                      named, {'Small.root': 'Small.Root', 'Small.a': 'Small.A'}, 't', {'Small.a': 'The step.'})
@@ -1035,6 +1047,17 @@ class RegistryTests(FinalizeCase):
                          ('On $\\mathbb{F}_q^n$ and a theorem of Erd\u0151s and Tur\u00e1n',
                           ['Erd\u0151s, Paul', 'S\u00f8rensen, J\u00fcrgen', '\u0141uczak, Tomasz'],
                           'http://example.org/\\~rado/a'))
+        # The bibliography names these authors with the family name first. A name then holds a comma, so the README
+        # parts the names by semicolons. The work goes there as the freeze writes it into the registry's file.
+        chosen = json.loads(decision())
+        chosen['registry']['sources'] = [{'key': 'er1960', 'relationship': 'background', 'note': 'It poses the problem.'}]
+        path = self.root / 'formalization.yaml'
+        package.write_text(path, package.yaml_text(package.formalization(
+            'T', chosen, bibliography, finalize.default_config(), 'CC-BY-4.0', [], 'Small', [], None, {}, 't')) + '\n')
+        self.assertIn('- On $\\mathbb{F}_q^n$ and a theorem of Erd\u0151s and Tur\u00e1n, Erd\u0151s, Paul; '
+                      'S\u00f8rensen, J\u00fcrgen; \u0141uczak, Tomasz (http://example.org/\\~rado/a). This work gives '
+                      'context and not the result. It poses the problem.',
+                      package.provenance_lines(package.provenance(chosen['registry'], path)))
         data = package.formalization('Sums after Erd\\H{o}s and Szemer\\\'edi', json.loads(decision()), BIBLIOGRAPHY,
                                      finalize.default_config(), 'CC-BY-4.0', [], 'Small', [], None, {}, 't')
         self.assertEqual(data['project']['name'], 'Sums after Erd\u0151s and Szemer\u00e9di')
@@ -2458,7 +2481,10 @@ class RunTests(FinalizeCase):
                       'In `lean/formalization.yaml`, the file that describes the package for a formal-proof registry, the '
                       'result is recorded as original, which there means a result that the formalisation presents first. '
                       'The records name no proof of it and report no search for one.\n', readme)
-        self.assertIn('- Disquisitiones Arithmeticae, Gauss, Carl Friedrich (gauss1801). This work gives context and not '
+        # The bibliography gives no DOI, arXiv number or web address for this work, so it stands with its key, and
+        # the sentence before the list says what the parentheses hold.
+        self.assertIn('or, where `records/bibliography.bib` gives none of these for it, its key in that file.\n\n'
+                      '- Disquisitiones Arithmeticae, Gauss, Carl Friedrich (gauss1801). This work gives context and not '
                       'the result. It has the step in its first section.\n', readme)
         self.assertIn('The records of the research name no earlier formal proof of this result.\n\n## Outline of the proof',
                       readme)
@@ -3286,7 +3312,8 @@ class RunTests(FinalizeCase):
 
     def test_a_source_whose_form_the_library_cannot_be_given_is_recorded_and_the_paper_proves_the_result(self):
         self.from_the_records()
-        plan = self.not_closed(self.asking_to_cite(), 'The general form needs a lemma on products that does not compile.')
+        # The session's note ends without a full stop; the decisions end it as a sentence before they go on.
+        plan = self.not_closed(self.asking_to_cite(), 'The general form needs a lemma on products that does not compile')
         self.halted_after_the_freeze(plan)
         # Nothing has the source's form, so nothing is entered and no source is checked a second time.
         self.assertEqual([call['section'] for call in self.calls('sources')], ['5', '6-search'])
@@ -3832,6 +3859,8 @@ class SelectionTests(FinalizeCase):
         self.assertIn('derivations/b.lean', calls[1]['given'])
         self.assertIn('The independent reading corrected a claim about option b: It is not shorter. This changed a ground',
                       self.decisions())
+        # What the session wrote for and against an option ends as a sentence before the words that follow it.
+        self.assertIn('- b: `Small.named_four`. For: f. Against: a.\n', self.decisions())
 
     def test_a_corrected_claim_in_a_text_the_package_prints_sends_the_decision_back(self):
         reading = {'claims': [{'option': 'a', 'claim': 'It settles a conjecture.', 'holds': False,

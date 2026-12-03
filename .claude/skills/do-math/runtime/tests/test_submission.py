@@ -385,6 +385,13 @@ class SubmissionTests(SubmissionCase):
         self.assertEqual(Path(answer['delivered']).parent, source / 'inbox')
         self.assertEqual([(m['to'], m['from'], m['text']) for m in updates(peer)['messages']],
                          [(source.name, 'ssender', 'The bound for n = 3 is in my report.')])
+        # A file that is not there is refused in the command's own words, with the path as the command read it,
+        # and nothing more is delivered.
+        absent = self.root / 'absent.md'
+        code, answer = self.coordination('message', sender, source.name, '--file', absent)
+        self.assertEqual(code, 1, answer)
+        self.assertIn(f'{absent.resolve()} is not a file; write the message in a file', answer['error'])
+        self.assertEqual(len(list((source / 'inbox').iterdir())), 1)
         # Once the pipeline is done, and for any other ID that names no session, the message is refused.
         engine.state['pipelines'][pid]['stage'] = 'done'
         engine.save()

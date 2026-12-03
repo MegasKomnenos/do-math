@@ -2576,6 +2576,31 @@ class RunnerTests(ScenarioCase):
                          ('integrated', 'done', 'done'))
         self.assertFalse(left.parent.exists())
 
+    def test_the_stage_of_a_publication_that_is_given_up_for_a_changed_candidate_is_removed(self):
+        # A publication can come to its staging step a second time: after a build that ended early, after a change
+        # of the extraction, or in a runner that started after the stage was made and before its build was saved
+        # (Runner.advance_build). The copy of the canon's modules that the earlier pass made then stands under
+        # runner/stage-<event>. Where the candidate is found changed at that step, the publication is given up and
+        # its work goes to a new peer, so nothing names that stage again, and the runner removes it. The runner
+        # that ended is stood in for by an error where the candidate is first read after the stage was made, as
+        # the tests above stand in for one at a write. The candidate is then changed by a file written into it.
+        runner = self.runner()
+        candidate = self.candidate(understanding={'q0.md': 'The sum grows by one odd number at a time.\n'})
+        with patch.object(self, 'drain'):  # the candidate is queued and carried no further
+            self.publish(candidate, role='explore', question='q0', engine=runner, expect=False)
+        job = runner.state['jobs'][runner.state['publish_queue'][-1]['job']]
+        with patch.object(runner, 'effective_change', side_effect=RuntimeError('simulated end of the runner')), \
+                self.assertRaisesRegex(RuntimeError, 'simulated'):
+            runner.publish()
+        [stage] = (self.instance / 'runner').glob('stage-*')
+        self.assertTrue((stage / 'lean').is_dir())
+        (candidate / 'late.md').write_text('Written after the candidate was frozen.', encoding='utf-8')
+        runner.publish()
+        # The publication was given up for the changed candidate, and its stage went with it.
+        self.assertIsNone(runner.state['publication'])
+        self.assertEqual((job['status'], runner.state['pipelines'][job['pipeline']]['stage']), ('cancelled', 'peer'))
+        self.assertFalse(stage.exists())
+
     # -- launch spacing, exploration requests and priority ----------------------------------------------
 
     def test_attempts_and_explorations_share_one_spacing_and_a_queued_element_launches_none(self):
@@ -3946,6 +3971,9 @@ class InitializeTests(unittest.TestCase):
         encoded.write_text(goal.read_text(encoding='utf-8'), encoding='utf-16')
         write_json(settings, fixture_settings())
         write_json(invalid, {**fixture_settings(), 'max_sessions': 0})
+        # A settings file that is no JSON. Its refusal names the file: the error of the parsing names none.
+        garbled = self.root / 'garbled.json'
+        garbled.write_text('{not json', encoding='utf-8')
         whole, bare, two = (self.root / name for name in ('whole', 'bare', 'two'))
         write_canon(whole)
         (bare / 'records').mkdir(parents=True)
@@ -3956,7 +3984,8 @@ class InitializeTests(unittest.TestCase):
                  ('the root statement must be nonempty UTF-8', encoded, whole, settings),
                  ('the canon folder needs lean/', goal, bare, settings),
                  ('share one top-level name, the library; found: Other, Small', goal, two, settings),
-                 ('max_sessions must be a positive integer', goal, whole, invalid))
+                 ('max_sessions must be a positive integer', goal, whole, invalid),
+                 (r'the settings file .*garbled\.json is not UTF-8 JSON', goal, whole, garbled))
         for message, root, canon, config in cases:
             with self.subTest(message), self.assertRaisesRegex(ValueError, message):
                 initialize(target, root, canon, 'Small.root', config)
@@ -3965,6 +3994,21 @@ class InitializeTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             initialize(target, goal, whole, 'Small.root', settings)
         self.assertEqual(list(target.iterdir()), [])
+
+    def test_a_record_that_is_not_utf8_is_refused_by_its_path(self):
+        # init reads a record for every declaration of the canon folder, so its refusal of one that is not UTF-8
+        # names the record, as its refusal of a malformed record does: the error of the decoding names no file.
+        # The record of the root is written here in UTF-16, whose first bytes, the byte order mark, are no UTF-8.
+        # The refusal comes after the folder was created and before anything is compiled, so no broker is
+        # started and the folder is no instance.
+        canon, goal, settings = (self.root / name for name in ('canon', 'goal.md', 'settings.json'))
+        write_canon(canon)
+        (canon / 'records/Small/root.md').write_text(RECORDS['Small/root.md'], encoding='utf-16')
+        goal.write_text('For every natural number n, the sum of the first n odd numbers is n * n.', encoding='utf-8')
+        write_json(settings, fixture_settings())
+        with self.assertRaisesRegex(ValueError, r'^Small/root\.md: the record is not UTF-8$'):
+            initialize(self.root / 'instance', goal, canon, 'Small.root', settings)
+        self.assertFalse((self.root / 'instance/instance.json').exists())
 
     def test_a_file_that_an_ignore_rule_names_is_in_the_first_commit(self):
         # The first commit holds the instance as it began: the lock on the definition modules and the check of a
