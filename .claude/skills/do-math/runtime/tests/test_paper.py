@@ -4345,6 +4345,11 @@ class FromDraftTests(PaperCase):
         self.assertEqual([element['name'] for element in materials['elements'] if element.get('outside')], ['Small.unused'])
         self.assertIn(paper.OUTSIDE, paper.render_digest(materials))
         self.assertIn('except those marked as added for the draft of the paper', paper.record_files(materials)['elements.md'])
+        # Around a chosen main result the note names it as well: what is not marked is what the proof of the root
+        # and the main result rest on.
+        chosen = paper.extract(self.read_from, model, ['Small.unused'], main='Small.sq_step')
+        self.assertIn('The proof of the root and the main result rest, between the two, on all of them except those '
+                      'marked as added for the draft of the paper', paper.record_files(chosen)['elements.md'])
         # Without further declarations the materials are what they were: no key and no mark is added.
         self.assertEqual(paper.extract(self.read_from, model, []), plain)
         self.assertNotIn('further', plain)

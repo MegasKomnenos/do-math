@@ -436,6 +436,16 @@ def settling(materials):
     return materials.get('settles', materials['main'])
 
 
+def settled_words(materials):
+    """Two phrases for a text that speaks of the declaration that settles the root beside another main result: what
+    that declaration states, and what its statement in the paper does. They name the root when it was proved and
+    its negation when it was refuted, as head_lines does and as the method has it in "Every numbered statement
+    says what its element says"."""
+    if materials['root']['state'] == 'formal_proved':
+        return 'the root', 'says what the root says in words'
+    return 'the negation of the root', 'says the negation of what the root says in words'
+
+
 def reached(elements, name, first=('uses', 'mentions'), through=lambda n: True):
     """What an element of the materials rests on, through what the proofs name and the statements mention.
 
@@ -481,8 +491,9 @@ def extract(instance, model, further=(), main=None):
     when its own proof is settled and formal. A declaration that a proof names can be unsettled all the
     same, when another declaration settles its statement (render_digest). They are
     reached before the settling proof, so the main result is still the last element, unless one of
-    them rests on the main result and has to come after it. An element that the proof of the root
-    does not rest on carries "outside", and the materials then name the further declarations under
+    them rests on the main result and has to come after it. An element that neither the proof of the
+    root nor the main result rests on carries "outside", and the materials then name the further
+    declarations under
     "further". Without `further` the materials are exactly what they are without this parameter."""
     instance = Path(instance)
     canon = Canon(instance)
@@ -594,16 +605,17 @@ def main_lines(materials):
         return []
     main, settles = materials['main'], materials['settles']
     elements = {element['name']: element for element in materials['elements']}
-    follows = (f'The proof of `{settles}` rests on it, so the root follows from the main result.'
+    stated, says = settled_words(materials)
+    follows = (f'The proof of `{settles}` rests on it, so {stated} follows from the main result.'
                if main in reached(elements, settles) else
                f'The proof of `{settles}` does not rest on it: the two stand beside each other.')
     return ['## The main result of the paper', '',
             f'The main result of this paper is `{main}`, and not the declaration that settles the root. This theorem '
             'was chosen, before the paper was planned, as the one the paper is built around. ' + follows + ' The paper states '
             f'`{main}` as its main theorem, first in the introduction, and it states `{settles}` as a numbered '
-            'statement as well, a corollary of the main theorem or a theorem beside it, so that the root stands in the '
-            f'paper with its exact statement. The statement of `{settles}` is the one that says what the root says in '
-            'words; the main theorem says what its own element says.', '']
+            f'statement as well, a corollary of the main theorem or a theorem beside it, so that {stated} stands in the '
+            f'paper with its exact statement. The statement of `{settles}` is the one that {says}; the main theorem '
+            'says what its own element says.', '']
 
 
 def main_note(materials):
@@ -612,12 +624,13 @@ def main_note(materials):
     if 'settles' not in materials:
         return ''
     main, settles = materials['main'], materials['settles']
+    stated, says = settled_words(materials)
     return (f'\n\nIn this paper the main result is `{main}`, and the declaration that settles the root is another '
             f'element, `{settles}`; the head of the materials says so under "The main result of the paper". The main '
             f'theorem that the plan states first is therefore `{main}`. The script also requires that `{settles}` is a '
-            'numbered statement, so that the paper states the root with its exact statement: a corollary where it '
+            f'numbered statement, so that the paper states {stated} with its exact statement: a corollary where it '
             'follows from the main theorem in a few lines, and otherwise a theorem beside it. That statement, and not '
-            'the main theorem, is the one that says what the root says in words (method, section "Every numbered '
+            f'the main theorem, is the one that {says} (method, section "Every numbered '
             'statement says what its element says").')
 
 
@@ -649,7 +662,7 @@ def head_lines(materials):
 
 RECORD = (('Description', 'description'), ('Statement', 'statement'), ('Explanation', 'explanation'), ('Proof', 'proof'),
           ('Literature', 'literature'))
-# How a text marks an element that the proof of the root does not rest on (extract, `further`).
+# How a text marks an element that neither the proof of the root nor the main result rests on (extract, `further`).
 OUTSIDE = ' · added for the draft of the paper'
 
 
@@ -667,10 +680,13 @@ def order_note(materials):
     if 'settles' in materials:
         note += f" The declaration that settles the root is `{materials['settles']}`."
     if any(element.get('outside') for element in elements):
-        note += (' The proof of the root rests on all of them except those marked as added for the draft of the paper. '
-                 'These are declarations that the library received so that the paper can state what its draft asked '
-                 'for, and what only they rest on; they are proved as everything else here is, and the paper may state '
-                 'them.')
+        # With a main result that is not the settling declaration, an element without the mark can be one that
+        # the main result alone rests on (extract, `rested`).
+        rests = 'and the main result rest, between the two,' if 'settles' in materials else 'rests'
+        note += (f' The proof of the root {rests} on all of them except those marked as added for the draft of the '
+                 'paper. These are declarations that the library received so that the paper can state what its draft '
+                 'asked for, and what only they rest on; they are proved as everything else here is, and the paper may '
+                 'state them.')
     return note
 
 
@@ -1101,11 +1117,12 @@ def check_plan(materials, plan, keys):
             or statements[numbered[main]].get('section') != sections[0]['id'] or leading != numbered[main]:
         bad(f'the main result {main} is a theorem stated in the first section, before every other theorem, '
             'proposition, lemma and corollary')
-    # When the paper is built around another theorem than the one that settles the root, the root still stands in
-    # the paper with its exact statement.
+    # When the paper is built around another theorem than the one that settles the root, what that one states still
+    # stands in the paper with its exact statement: the root, or its negation when the root was refuted.
     if 'settles' in materials and materials['settles'] not in numbered:
         bad(f"the declaration that settles the root, {materials['settles']}, is a numbered statement: the paper states "
-            f'the root with its exact statement, as a corollary of the main theorem {main} or as a theorem beside it')
+            f'{settled_words(materials)[0]} with its exact statement, as a corollary of the main theorem {main} or as a '
+            'theorem beside it')
     if problems:
         return problems
     passes = lambda name: name not in numbered
@@ -1469,7 +1486,7 @@ def render_brief(materials, plan, section, layout=None, draft=None):
              *([f"The main theorem of the paper is {layout.called(materials['main'])}, which states "
                 f"`{materials['main']}`. The root of the research is settled by another element, "
                 f"`{materials['settles']}`, which the paper states as {layout.called(materials['settles'])}. That "
-                'statement is the one that says what the root says in words, in the conventions of the root as '
+                f'statement is the one that {settled_words(materials)[1]}, in the conventions of the root as '
                 '`root.md` gives it; the main theorem says what its own element says.', '']
                if 'settles' in materials else []),
              'How the proof goes and at which step its difficulty lies, in the words of the plan:', '',
@@ -1560,10 +1577,13 @@ def render_section_records(materials, section, layout):
         lines += [f'### `{name}`', '', ' '.join([layout.role(name, section['id'])] + layout.known_as(name)), '',
                   *element_lines(elements[name], users=False)]
     rest = [name for name in elements if name not in full]
-    lines += ['## Every other element of the materials, by what it says', '',
-              f"{counted(len(rest), 'element')}. Each is given with the place where the paper has it and, where the plan fixes "
-              'one, the symbol or name under which the paper knows it. The full record of each is in the file named '
-              'with it.', '']
+    lines += ['## Every other element of the materials, by what it says', '']
+    if rest:
+        lines += [f"{counted(len(rest), 'element')}. Each is given with the place where the paper has it and, where the plan fixes "
+                  'one, the symbol or name under which the paper knows it. The full record of each is in the file named '
+                  'with it.', '']
+    else:
+        lines += ['There is none: the writer of this section had the record of every element in full.', '']
     for name in rest:
         lines += layout.by_statement(name)
     return '\n'.join(lines).rstrip('\n') + '\n'
@@ -3019,9 +3039,10 @@ In this folder:
 - `draft.json` holds the drafted statements, under "statements", and the drafted formulas, under "formulas", by their \
 labels, each with the element that states it now. An entry with "cut" is not used.
 - `materials-digest.md` is a digest of the materials as the frozen library has them: everything the proof of the root \
-rests on, and the declarations that closed a gap of the draft with what they rest on, which the digest marks as added \
-for the draft where the proof of the root does not use them. `elements/` holds the full record of every element, one \
-file each; the digest names the file at each element.
+rests on, with what the main result rests on when that is another theorem, and the declarations that closed a gap of \
+the draft with what they rest on. The digest marks as added for the draft the elements that are there for such a \
+declaration alone. `elements/` holds the full record of every element, one file each; the digest names the file at \
+each element.
 - `study.md` is the account that the planning session wrote of how the papers it chose are written. The papers \
 themselves are not in this folder and are not read again. The plan keeps its "exemplars" as they are, and so does every \
 section; a section that you add names ''' + str(SECTION_PAPERS) + ''' of the plan's papers.
@@ -3149,7 +3170,8 @@ with the element they state. The text around them has not: the sentences that in
 consequence after a proof, that say what a bound gives in a special case or that a result cannot be improved. Such a \
 sentence can assert more than was proved, and nothing in the paper would show it. The paper is written from the \
 research as it stands, and nothing is added to the library for the sake of a sentence. What this session reports is \
-therefore cut from the paper, or reworded, by a repair session.
+therefore cut from the paper or reworded by a repair session, or, where no repair follows this comparison, listed \
+beside the paper with what this session says of it.
 
 In this folder:
 - `paper-method.md` is the method the manuscript was written by, here without its last two sections, which other \
@@ -6089,8 +6111,8 @@ def ended_run(instance, out, tex, choice, parallel, dry, gate):
     ended = last_end(run.log)
     if ended is None:
         raise Stop(f'the run in {out} has not come to its end, so it has no list of open findings to act on: the last '
-                   'event of its log.json is not the end of a run. A run that is going comes to its end by itself; '
-                   'a run that was stopped is continued with --resume')
+                   'event of its log.json is not an `end` event, or is an `end` whose status is `failed`. A run that is '
+                   'going comes to its end by itself; a run that was stopped or that failed is continued with --resume')
     left = json.loads(json.dumps(ended['open']))
     if left_failing(ended) and left_failing(written_end(run.log)):
         raise Stop(f'the run in {out} ended before its readings and its comparison were made, because the machine checks '

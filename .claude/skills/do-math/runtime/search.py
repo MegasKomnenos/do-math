@@ -1628,12 +1628,12 @@ def current_research(instance, published, history=False):
                 raise CanonError(f"publication {published} is recorded and its "
                                  f"index is not in place, so the canon read as revision {behind}, and no runner of "
                                  'the instance is at work to put it there. A search reads the canon as its latest '
-                                 'publication leaves it, so it can read the canon once a runner of the instance is '
-                                 'at work again')
+                                 'publication leaves it, so the same command ends with this error until a runner of '
+                                 'the instance is at work again')
             raise CanonError('a publication is being put in place and no runner '
                              'of the instance is at work to end it. A search reads the canon as its latest '
-                             'publication leaves it, so it can read the canon once a runner of the instance is at '
-                             'work again')
+                             'publication leaves it, so the same command ends with this error until a runner of the '
+                             'instance is at work again')
         time.sleep(INDEX_POLL_SECONDS)
 
 
@@ -1871,8 +1871,7 @@ def search_command(session, files, folders=(), history=False, model=None, effort
         print(json.dumps({'waiting': True, 'hint': 'the search continues; nobody reads this command any more'}))
         return 124
     if result.get('error'):
-        raise CanonError(f"the search ended with an error: {result['error']}. The same command, given again, starts "
-                         'the search again')
+        raise CanonError(f"the search ended with an error: {result['error']}")
     first, _, rest = result['text'].partition('\n')
     note = reused(folder, published)
     sys.stdout.buffer.write((first + ('\n\n' + note if note else '') + '\n' + rest + '\n').encode('utf-8'))
@@ -2034,7 +2033,7 @@ def notice(result, entry, answer, asked):
             'A search of the canon that was given from your session folder has ended without an answer. This message '
             'only tells you why; it asks nothing else of you.',
             'Request: ' + ', '.join(files),
-            f"The search ended with an error: {result['error']}. The same command, given again, starts it again."])
+            f"The search ended with an error: {result['error']}."])
     lines = ['A search of the canon that was given from your session folder has ended. This message only tells you '
              'where its answer is; it asks nothing else of you.',
              'Request: ' + ', '.join(files)]
@@ -2243,7 +2242,7 @@ def levels_of(instance, candidate, model):
 
 def descent_work(folder, request):
     """Take a blind descent test, or go on with one: one light session for each level. Returns what
-    result.json holds: the receipt `tests`, the number of purposes that failed, and the text to print.
+    result.json holds: the receipt `tests`, the number of results that failed, and the text to print.
 
     A description passes for a purpose when the reader named its own item among those it would open: for a
     folder and a module of one name, the item with that kind after the name (shown_names).
@@ -2298,13 +2297,20 @@ def descent_work(folder, request):
         if rows:
             lines += [f'{title} ({len(rows)})'] + ['- ' + row for row in rows] + ['']
     count = sum(len(level['purposes']) for level in levels)
-    lines.append(f"{plural(count, 'purpose')}: {len(passed)} passed, {len(failed)} failed, {len(untested)} not tested."
+    # The three numbers count results, one for each description that a purpose tested. A purpose whose bare target
+    # names both a folder and a module can be tested on both descriptions (levels_of), and the line then gives the
+    # number of results beside that of the purposes.
+    twice = ('' if len(results) == count else
+             f', {len(results)} results, since a purpose whose target names both a folder and a module was tested on '
+             'both descriptions')
+    lines.append(f"{plural(count, 'purpose')}{twice}: {len(passed)} passed, {len(failed)} failed, "
+                 f"{len(untested)} not tested."
                  + (' Run the same command again to test those not tested; a level that the provider refused is '
                     'tested only once the provider takes sessions again.' if untested else ''))
     if without:
         # The operator has no `prepare`, and no publication of its descriptions reads this receipt: `describe`
         # records every description it publishes as tested (Runner.publish, canon_index.apply_descriptions).
-        lines.append(f"The reader of the level{'' if len(without) == 1 else 's'} {listed(without)} could not be had. "
+        lines.append(f"No test could be taken at the level{'' if len(without) == 1 else 's'} {listed(without)}. "
                      + (NOT_TESTED_OPERATOR if request['caller'] == 'operator' else NOT_TESTED_SESSION))
     read = {'revision': request['revision'], 'levels': len(levels), 'purposes': count, 'levels_not_read': len(without)}
     if ran:
@@ -2355,8 +2361,7 @@ def descent_test_command(session, folder=None, model=None, effort=None, out=None
     # The command waits for the result, as a search's does (search_command).
     result = submit(home_of(instance, out) / request['key'], request)
     if result.get('error'):
-        raise CanonError(f"the test ended with an error: {result['error']}. The same command, given again, starts the "
-                         'test again and keeps the levels that were read')
+        raise CanonError(f"the test ended with an error: {result['error']}")
     # Written here, by the command the session gave, and not by the process that took the test: that process
     # may end after the session has, when the session's output is no longer the session's to change.
     receipt = candidate / 'descriptions' / 'tests.json'
@@ -2513,12 +2518,19 @@ def work(folder):
                 result = search_work(folder, request)  # it takes its turn itself, for reading the research
             else:
                 result = descent_work(folder, request)
-        except Exception as exc:  # the command is told, and the same command starts the work again
+        except Exception as exc:  # the command is told what ended the work
             traceback.print_exc()
-            # A CanonError is a sentence written for whoever gave the command, and it is given as it stands. Any
-            # other exception is given with the name of its class: its own text can be no more than a name, as the
-            # key that a KeyError did not find.
-            said = str(exc) if isinstance(exc, CanonError) else f'{type(exc).__name__}: {exc}'
+            # A CanonError is a sentence written for whoever gave the command, and it is given as it stands: it
+            # tells of a state in which the same command ends in the same way, as a publication that no runner of
+            # the instance is at work to end (current_research). Any other exception is given with the name of its
+            # class, since its own text can be no more than a name, as the key that a KeyError did not find, and
+            # with what the same command does then.
+            if isinstance(exc, CanonError):
+                said = str(exc)
+            else:
+                again = ('starts the search again' if request['kind'] == 'search' else
+                         'starts the test again and keeps the levels that were read')
+                said = f'{type(exc).__name__}: {exc}. The same command, given again, {again}'
             result = {'complete': False, 'error': said}
         write_json(folder / 'result.json', result)
         if request['kind'] == 'search':

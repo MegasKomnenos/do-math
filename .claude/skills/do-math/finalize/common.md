@@ -20,7 +20,7 @@ The **user** is the person who runs these researches, who decided what a package
 
 You were started in a folder of your own inside the work folder. The program has put there the files that your instruction lists, and every path in the instruction is relative to that folder. Two conventions hold for those files wherever they occur. A folder `lean/` is a module root that holds `.lean` files only, so `lean/A/B.lean` is the module `A.B`. The record of the declaration `A.B.c` is the file `records/A/B/c.md`.
 
-Work from the files in your folder. Your instruction says which of them to read in full. Two things outside your folder may be read by any session that works with Lean: the source of the imported library and the first form of the definition modules, both of which this text locates below. Where a step uses anything further, such as a literature server, its instruction says so. Do not search the web or the machine for other material.
+Work from the files in your folder. Your instruction says which of them to read in full. Two things outside your folder may be read by any session that works with Lean: the source of the imported library and the first form of the definition modules. The sections of this text on Lean say where each is. Where a step uses anything further, such as a literature server, its instruction says so. Do not search the web or the machine for other material.
 
 Write only inside your folder. Nothing outside it is yours to change: not the work folder, not the research, not the installed skill. What you return goes under `output/`, under exactly the names your instruction gives; a file there under another name is not read. Notes, copies and trial files can lie anywhere else in your folder.
 

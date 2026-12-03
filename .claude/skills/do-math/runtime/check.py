@@ -416,7 +416,7 @@ def change_check(root, model, owner, held=()):
         target = resolution.get('question')
         need(target in model['questions'] or target in model['question_aliases'],
              f"resolution {resolution['id']}: \"question\" must name an existing question, and {target!r} names none")
-        need(canonical_question(model, target) != ROOT_QUESTION, 'the root question is not resolved by an explanation')
+        need(canonical_question(model, target) != ROOT_QUESTION, 'question q0 is not resolved by an explanation')
         need(any(canonical_question(model, relative[:-3]) == canonical_question(model, target)
                  for relative in change['understanding']),
              f'a resolution of {target} comes with the text that settles it, as questions/{target}.md')
@@ -508,7 +508,7 @@ def assessment_check(data, root, candidate, model, instance, sid):
             need(row['correct'] != 'not_applicable', f"{row['element']} has a proof; judge whether it is correct")
         else:
             need(row['correct'] == 'not_applicable' and not row['accepted'],
-                 f"{row['element']} has no proof to judge; use correct: not_applicable")
+                 f"{row['element']} has no proof to judge; use \"correct\": \"not_applicable\" and \"accepted\": false")
         need(not row['accepted'] or row['correct'] == 'confirmed',
              f"{row['element']}: only a proof confirmed as correct can be accepted")
         if row['element'] in receipt['replaced']:
@@ -684,7 +684,7 @@ def organization_check(data, root, model, batch):
             need(merge.get(key) in model['questions'],
                  f'question merge needs existing questions: "{key}" is {merge.get(key)!r}, which names no question')
         need(ROOT_QUESTION not in (canonical_question(model, merge['from']), canonical_question(model, merge['into'])),
-             'the root question keeps its identity: it neither merges into another question nor absorbs one')
+             'question q0 keeps its identity: it is not merged into another question, and no question is merged into it')
         text(merge.get('reason'), 'question merge reason')
     if not (Path(root) / 'change.json').exists():
         need(not (Path(root) / 'rewrite').exists() and not (Path(root) / 'lean').exists() and not data.get('delete'),

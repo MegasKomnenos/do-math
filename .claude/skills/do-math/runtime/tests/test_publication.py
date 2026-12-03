@@ -2903,10 +2903,11 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
              self.judged(good, 'Small.root', correct='not_applicable', accepted=False)),
             ('Small.oddSum_succ has a proof; judge whether it is correct',
              self.judged(good, 'Small.oddSum_succ', correct='not_applicable')),
-            ('Small.evenSum has no proof to judge; use correct: not_applicable',
+            ('Small.evenSum has no proof to judge; use "correct": "not_applicable" and "accepted": false',
              self.judged(good, 'Small.evenSum', correct='confirmed')),
             ('Small.lead has no proof to judge', self.judged(good, 'Small.lead', correct='not_confirmed')),
-            ('Small.lead has no proof to judge', self.judged(good, 'Small.lead', accepted=True)),
+            ('Small.lead has no proof to judge; use "correct": "not_applicable" and "accepted": false',
+             self.judged(good, 'Small.lead', accepted=True)),
             ('Small.root: only a proof confirmed as correct can be accepted',
              self.judged(good, 'Small.root', correct='undetermined')),
             ('Small.root: only a proof confirmed as correct can be accepted',
@@ -2918,7 +2919,8 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
             ('assessment.reason', {**good, 'reason': ''}),
             ('assessment.contribution', {k: v for k, v in good.items() if k != 'contribution'}),
             ('absent.md is not a file inside the folder', {**good, 'feedback': 'absent.md'}),
-            ('file must be a relative /-separated path: ../input.json', {**good, 'feedback': '../input.json'}),
+            ('assessment.feedback: a file reference is a relative path written with "/" and without "..": ../input.json',
+             {**good, 'feedback': '../input.json'}),
         )
         for message, assessment in cases:
             with self.subTest(message=message):

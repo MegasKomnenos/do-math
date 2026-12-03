@@ -1803,7 +1803,7 @@ def package_facts(package, name, library, root, main, index, freeze, archive, ti
             'records': sum(relative.endswith('.md') for relative in files_under(package / 'records')),
             'sources': len(bibliography_keys(read_text(package / 'records' / 'bibliography.bib'))),
             'registry_sources': registry_sources(package / 'lean' / 'formalization.yaml'),
-            'compared': ', '.join(freeze['compared']),
+            'compared': ', '.join(f'`{name}`' for name in freeze['compared']),
             'axioms_root': ', '.join(freeze['axioms'][root]) or 'none',
             'axioms_main': ', '.join(freeze['axioms'][main]) or 'none',
             'timeline_entries': len(timeline_entries),
@@ -1830,7 +1830,7 @@ def provenance_lines(given):
     """The part of the README that says whose question the result settles, what was known, and from which works."""
     recorded = {'original': 'original, which there means a result that the formalisation presents first',
                 'source-based': 'source-based, which there means a result that was presented elsewhere before'}
-    relation = {'formalizes': 'The library formalises the result of this work.',
+    relation = {'formalizes': 'The library formalises the proof that this work gives.',
                 'adapts': 'The library changes or extends the result of this work.',
                 'independently-proves': 'This work has the result, and the proof in the library does not come from it.',
                 'background': 'This work gives context and not the result.'}

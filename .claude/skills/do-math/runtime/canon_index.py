@@ -146,8 +146,15 @@ def candidate_descriptions(candidate):
     well."""
     found = {}
     for kind, key in KINDS.items():
-        found[key] = {name: parse_description(path.read_text(encoding='utf-8-sig'), kind, description_path(kind, name))
-                      for name, path in described_files(candidate, kind)}
+        found[key] = {}
+        for name, path in described_files(candidate, kind):
+            what = description_path(kind, name)
+            try:
+                text = path.read_text(encoding='utf-8-sig')
+            except UnicodeDecodeError:
+                # The decoder's own sentence names no file, and a candidate holds many.
+                raise CanonError(f'{what} is not UTF-8; write the description as UTF-8 text') from None
+            found[key][name] = parse_description(text, kind, what)
     return found
 
 

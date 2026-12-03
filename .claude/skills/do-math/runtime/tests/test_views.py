@@ -144,7 +144,10 @@ class ViewTests(ScenarioCase):
         self.ways()
         view = self.view('frontier.md')
         self.assertTrue(view.startswith('# Frontier\n\nRevision: 2 · Root: `Small.root` · State: unresolved\n'))
-        self.assertIn('A statement that is settled is not opened.', view)
+        # The head says which lines are work that remains, in the words that the standings have on the lines.
+        self.assertIn('A statement that is settled is not opened. The work that remains is every line whose standing '
+                      'is "no proof", "proof not confirmed" or "correct, held back", and every line whose proof names '
+                      'a statement that has since been refuted. A refuted statement is not among them.\n\n', view)
         self.assertEqual(view.split('\n\n')[3] + '\n', FRONTIER)
         # Nothing the frontier passes over is listed: the settled unit, the accepted step, the unused statement.
         for name in ('unitG', 'stepE', 'strayS'):

@@ -1726,7 +1726,7 @@ class Broker:
                 raise OSError(f"source does not exist: {job['source']}")
             data = Path(job["source"]).read_bytes()
             if job.get('source_sha256') and hashlib.sha256(data).hexdigest() != job['source_sha256']:
-                raise OSError('source changed after submission; submit the completed source again')
+                raise OSError('source changed after submission; compile the current source again')
             if job.get("olean"):
                 Path(job["olean"]).parent.mkdir(parents=True, exist_ok=True)
                 # Lean writes its output into the file that stands at the path. A file left there can be a
@@ -2090,8 +2090,9 @@ def wait(paths, job_id, timeout=None):
     """Relay the finished job's output and exit code; 124 if the timeout passed first."""
     job_id, record, ended = await_record(paths, job_id, timeout, broker_first=True)
     if not ended:
-        print(json.dumps({"job": job_id, "status": record["status"], "timeout": True,
-                          "hint": f"the job continues; run wait {job_id} again"}), file=sys.stderr, flush=True)
+        kind = "build" if BUILD_ID.match(job_id) else "job"
+        print(json.dumps({kind: job_id, "status": record["status"], "timeout": True,
+                          "hint": f"the {kind} continues; run wait {job_id} again"}), file=sys.stderr, flush=True)
         return 124
     if BUILD_ID.match(job_id):
         return report_build(paths, record)

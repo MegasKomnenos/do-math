@@ -510,7 +510,7 @@ def relative_file(root, name, key):
         raise CanonError(f'{key}: a file reference is a nonempty relative path')
     path = PurePosixPath(name)
     if path.is_absolute() or '..' in path.parts or any(c in name for c in ('\\', ':', '\0')):
-        raise CanonError('file must be a relative /-separated path: ' + name)
+        raise CanonError(f'{key}: a file reference is a relative path written with "/" and without "..": {name}')
     actual = (Path(root) / name).resolve()
     if not actual.is_relative_to(Path(root).resolve()) or not actual.is_file():
         raise CanonError(name + ' is not a file inside the folder of the file that names it')

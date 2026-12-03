@@ -777,6 +777,18 @@ class LightTests(SearchCase):
         self.assertEqual(answered, [{'text': None, 'refused': None,
                                      'error': 'the light session had not taken the request after 1 seconds and was ended'}])
 
+    def test_a_cli_that_ends_before_it_reads_a_long_request_leaves_the_request_not_taken(self):
+        # The stand-in ends as it starts, with the exit code 3, and reads nothing of its input (the rule `gone` of
+        # tests/light_cli.py). The request is longer than a pipe holds, so writing it waits for a reader and fails
+        # once the CLI has ended. The request after it is not asked.
+        self.script([{'gone': 3}])
+        long = 'A request longer than a pipe holds. ' * 32000
+        self.assertGreater(len(long), 1 << 20)
+        _, (answered, usage, code) = self.run_turns([long, 'Request two.'])
+        self.assertEqual(answered, [{'text': None, 'refused': None,
+                                     'error': 'the light session ended before it took the request'}])
+        self.assertEqual((code, self.calls()), (3, []))
+
     def read_turns(self, texts, refused):
         """search.read_turns on a part of its own, with the use of each session in the ledger of self.root / 'home'."""
         base, home = self.root / 'part', self.root / 'home'
@@ -1093,8 +1105,9 @@ Read:
         self.assertRegex(json.loads(text)['error'], r'^the search ended with an error: '
                                                      r'publication 1 is recorded and its index is not in '
                                                      r'place, so the canon read as revision 0, and no runner of the '
-                                                     r'instance is at work to put it there\. .* The same command, '
-                                                     r'given again, starts the search again$')
+                                                     r'instance is at work to put it there\. .* so the same command '
+                                                     r'ends with this error until a runner of the instance is at '
+                                                     r'work again$')
         self.assertEqual(self.calls(), [])
         folder, = (path for path in self.folders())
         self.assertFalse((folder / 'parts.json').exists())
@@ -1191,8 +1204,8 @@ Read:
         self.assertEqual(json.loads(text)['error'], (
             'the search ended with an error: a publication is being put '
             'in place and no runner of the instance is at work to end it. A search reads the canon as its latest '
-            'publication leaves it, so it can read the canon once a runner of the instance is at work again. '
-            'The same command, given again, starts the search again'))
+            'publication leaves it, so the same command ends with this error until a runner of the instance is '
+            'at work again'))
         folder, = (path for path in self.folders() if not (path / 'parts.json').exists())
         # The search that does not read the history was answered at that moment, as it was before.
         self.assertEqual(plain_code, 0, plain_text)
@@ -1295,8 +1308,8 @@ Read:
         self.assertEqual(json.loads(text)['error'], (
             'the search ended with an error: a publication is being put '
             'in place and no runner of the instance is at work to end it. A search reads the canon as its latest '
-            'publication leaves it, so it can read the canon once a runner of the instance is at work again. '
-            'The same command, given again, starts the search again'))
+            'publication leaves it, so the same command ends with this error until a runner of the instance is '
+            'at work again'))
         # The same command after the publication has ended reads the entry that came back.
         self.assertTrue((self.instance / 'canon' / 'approaches' / 'Small' / 'sumTwo' / 'pairing.md').is_file())
         code, text = self.command(*arguments)
@@ -1369,8 +1382,8 @@ Read:
         self.assertEqual((code, json.loads(text)['error']), (1, (
             'the search ended with an error: a publication is being put '
             'in place and no runner of the instance is at work to end it. A search reads the canon as its latest '
-            'publication leaves it, so it can read the canon once a runner of the instance is at work again. '
-            'The same command, given again, starts the search again')))
+            'publication leaves it, so the same command ends with this error until a runner of the instance is '
+            'at work again')))
         self.assertEqual(self.calls(), [])
         folder, = (path for path in self.folders())
         self.assertFalse((folder / 'parts.json').exists())
@@ -3015,7 +3028,7 @@ class NoticeTests(SearchCase):
             'A search of the canon that was given from your session folder has ended without an answer. This message '
             'only tells you why; it asks nothing else of you.\n'
             f'Request: {request.resolve()}\n'
-            "The search ended with an error: KeyError: 'pipelines'. The same command, given again, starts it again."))
+            "The search ended with an error: KeyError: 'pipelines'. The same command, given again, starts the search again."))
         self.assertFalse((folder / 'answer.txt').exists())
 
     def test_the_notice_is_taken_back_while_the_command_still_holds_the_lock_by_which_it_waits(self):
@@ -3740,7 +3753,7 @@ END LEVEL
                                r'what the first four odd numbers add up to — the provider refused the light session \(usage_limit\)')
         self.assertIn('1 purpose: 0 passed, 0 failed, 1 not tested. Run the same command again to test those not tested; '
                       'a level that the provider refused is tested only once the provider takes sessions again.\n'
-                      'The reader of the level Small.Sums could not be had. `prepare` takes these results as they stand: '
+                      'No test could be taken at the level Small.Sums. `prepare` takes these results as they stand: '
                       'a description on which no test could be taken is published as not tested, and `index --due` '
                       'lists it for the organizers.\n', text)
         result, = read_json(output / 'descriptions' / 'tests.json')['results']
@@ -3799,7 +3812,7 @@ END LEVEL
                       f'the first four odd numbers add up to — {said}\n\n'
                       '1 purpose: 0 passed, 0 failed, 1 not tested. Run the same command again to test those not tested; '
                       'a level that the provider refused is tested only once the provider takes sessions again.\n'
-                      'The reader of the level Small.Sums could not be had. `prepare` takes these results as they stand: '
+                      'No test could be taken at the level Small.Sums. `prepare` takes these results as they stand: '
                       'a description on which no test could be taken is published as not tested, and `index --due` '
                       'lists it for the organizers.\n', text)
         self.assertEqual(read_json(output / 'descriptions' / 'tests.json')['results'], [{**row, 'unavailable': said}])
@@ -3966,6 +3979,27 @@ END LEVEL
         self.assertEqual((code, json.loads(text)['error']), (1, 'descriptions/purposes.json, entry 1: Small.Steps is no '
                                                                'module of the canon or of this change'))
 
+    def test_a_bare_target_that_is_both_a_folder_and_a_module_gives_two_results_and_the_counts_say_so(self):
+        # An organizer's change brings the module Small.Sums beside the folder of that name and describes both, so
+        # the bare name means both (search.levels_of): the one purpose is tested on the two descriptions.
+        session, output = self.writer('organizer', 'sorganizer')
+        (output / 'rewrite' / 'lean' / 'Small').mkdir(parents=True)
+        (output / 'rewrite' / 'lean' / 'Small' / 'Sums.lean').write_text(
+            module_text(theorem('sumAll', '(n : Nat) : oddSum n = n * n')), encoding='utf-8')
+        self.describe(output, 'module', 'Small.Sums', 'The closed form of the sum, for every number of terms.\n')
+        self.describe(output, 'folder', 'Small.Sums', 'Particular values of the sum, each computed outright.\n')
+        self.purposes(output, ('Small.Sums', 'the closed form'))
+        # The reader names the module alone: the line of the module passes and the description of the folder fails.
+        self.script([{'answer': self.opens(['Small.Sums (module)'])}])
+        code, text = self.command('descent-test', session, main=canon_tool_main)
+        self.assertEqual(code, 1, text)
+        results = read_json(output / 'descriptions' / 'tests.json')['results']
+        self.assertEqual([(result['target'], result['kind'], result['passed']) for result in results],
+                         [('Small.Sums', 'module', True), ('Small.Sums', 'folder', False)])
+        # The three numbers count the results, and the line says how many they are beside the one purpose.
+        self.assertIn('1 purpose, 2 results, since a purpose whose target names both a folder and a module was tested '
+                      'on both descriptions: 1 passed, 1 failed, 0 not tested.\n', text)
+
     def test_a_folder_description_whose_paragraphs_were_joined_is_another_text_and_is_tested_anew(self):
         session, output = self.writer('organizer', 'sorganizer')
         apart, joined = 'Base cases of the sum.\n\nA stock for inductions.\n', 'Base cases of the sum.\nA stock for inductions.\n'
@@ -4029,8 +4063,8 @@ END LEVEL
 
     def test_what_cannot_be_tested_is_refused_in_plain_words(self):
         session, output = self.peer()
-        def refused(said, arguments=None):
-            code, text = self.command(*(arguments or ('descent-test', session)), main=canon_tool_main)
+        def refused(said, arguments=None, main=canon_tool_main):
+            code, text = self.command(*(arguments or ('descent-test', session)), main=main)
             self.assertEqual(code, 1, text)
             self.assertIn(said, json.loads(text)['error'])
 
@@ -4042,10 +4076,16 @@ END LEVEL
         refused('entry 1: an entry has exactly "target" and "purpose"')
         write_json(output / 'descriptions' / 'purposes.json', [])
         refused('descriptions/purposes.json holds an array of')
+        (output / 'descriptions' / 'purposes.json').write_text('[{"target": ', encoding='utf-8')
+        refused('descriptions/purposes.json is not JSON (')
         (output / 'descriptions' / 'purposes.json').unlink()
         refused('purposes.json is not there')
         refused('a peer or an organizer', arguments=('descent-test', self.searcher()))
         refused('works in the session folder of a peer or an organizer', arguments=('descent-test', self.instance))
+        # The operator's own command takes none of the options of a search beside it.
+        for more in (('--file', self.request()), ('--folder', 'Small.Sums'), ('--history',)):
+            refused('--descent-test takes --model, --effort and --out only',
+                    arguments=(self.instance, '--descent-test', output, *more), main=search.main)
         self.assertEqual(self.calls(), [])
 
     def test_the_operator_tests_the_descriptions_of_a_folder_outside_the_instance(self):
@@ -4071,7 +4111,7 @@ END LEVEL
         # that, and not what it says to a session.
         self.assertIn('1 purpose: 0 passed, 0 failed, 1 not tested. Run the same command again to test those not tested; '
                       'a level that the provider refused is tested only once the provider takes sessions again.\n'
-                      'The reader of the level Small could not be had. The command `describe` reads no receipt and '
+                      'No test could be taken at the level Small. The command `describe` reads no receipt and '
                       'records every description it publishes as tested, so a description of such a level that is '
                       'published now is recorded as tested without a test. Have the level tested, by this command '
                       'given again, before you publish its descriptions.\n'

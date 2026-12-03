@@ -471,6 +471,10 @@ class PeerDescriptionTests(IndexCase):
         output = self.fill(peer / 'output', {**STEP, 'descriptions/modules/Small/Step.md': 'One.\n\nTwo.\n'}, replace=[])
         self.assertIn('descriptions/modules/Small/Step.md: a module line is one paragraph',
                       self.prepare_command(peer)[1]['errors'][0])
+        # A file that is not UTF-8 is refused by its path, where the decoder's own sentence names no file.
+        (output / 'descriptions/modules/Small/Step.md').write_bytes('Le pas de la récurrence.\n'.encode('latin-1'))
+        self.assertEqual(self.prepare_command(peer)[1]['errors'],
+                         ['descriptions/modules/Small/Step.md is not UTF-8; write the description as UTF-8 text'])
         (output / 'descriptions/modules/Small/Step.md').write_text(STEP_LINE, encoding='utf-8')
         report = {'description': 'Small.Defs', 'element': 'Small.root', 'purpose': 'the definition of the sum'}
         for written, said in (

@@ -417,7 +417,11 @@ def section(session, element, request_file):
     if not source.is_file():
         raise ValueError(f'{source} is not a file; write the section request in a file and name that file after '
                          '--file. A relative path is read from the folder in which the command is run')
-    request = read_json(source)
+    try:
+        request = read_json(source)
+    except ValueError as exc:
+        # The parser's own sentence names no file, and the command reads several.
+        raise ValueError(f'{source} is not UTF-8 JSON: {exc}') from None
     if not isinstance(request, dict):
         raise ValueError('a section request is an object')
     whole = request.get('whole', False)
@@ -666,7 +670,11 @@ def message(session, target, message_file):
     if not source.is_file():
         raise ValueError(f'{source} is not a file; write the message in a file and name that file after --file. A '
                          'relative path is read from the folder in which the command is run')
-    text = source.read_text(encoding='utf-8-sig')
+    try:
+        text = source.read_text(encoding='utf-8-sig')
+    except UnicodeDecodeError:
+        # The decoder's own sentence names no file.
+        raise ValueError(f'{source} is not UTF-8; write the message as UTF-8 text') from None
     if not text.strip():
         raise ValueError('empty coordination message')
     directory = instance / 'sessions' / target / 'inbox'

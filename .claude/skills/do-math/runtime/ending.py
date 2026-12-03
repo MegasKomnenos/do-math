@@ -464,7 +464,8 @@ def supervise(session, launch):
         if number >= state['maximum']:
             explanation = ('The configured maximum of resumptions has been reached, and the output still does not pass '
                            'the transport check.' if output_role else
-                           'The configured maximum of end-reconsideration resumptions has been reached.')
+                           'The configured maximum of resumptions has been reached without a valid end decision of '
+                           'the session.')
             if limit is not None:
                 explanation += ' The last turn ended at the output-token limit: ' + limit
             authorize(session, state, 'runner', 'resumption_limit', explanation)

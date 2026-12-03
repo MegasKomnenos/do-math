@@ -16,7 +16,7 @@ When only some groups of records were compared in this way, wrong remarks were f
   - `names a declaration that is gone`: its earlier record named a declaration that the library no longer has.
   - `claims what Lean did not confirm`: its earlier record claimed under `proves` or `refutes` what Lean did not confirm for the library as it now stands.
   - `its statement in words says something that its Lean statement does not`: a comparison of the paper's draft with the library found this, and the entry gives what it found under `disagreement`.
-  - `the source that its header named was taken out`: the session that checks the cited sources took the header key `source` out of its earlier record, so that the paper proves the result from the record's proof where it had cited the work.
+  - `the source that its header named was taken out`: the session that checks the cited sources took the header key `source` out of its earlier record, so that the paper proves the result from the record's proof where it would have cited the work.
 
 ```json
 [{"declaration": "Lib.count_le", "file": "Lib/Count/Basic.lean", "why": "changed", "record": "records/Lib/count_le.md"}]

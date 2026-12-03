@@ -352,7 +352,7 @@ class Run:
         except Unmade as error:
             if error.died:
                 raise
-            self.decide(what, f'Discarded; that part of the library keeps the form it had. {error}')
+            self.decide(what, f'Discarded; that part of the library keeps the form it had. The reason: {error}')
             return None
 
     def paper_main(self):
@@ -1139,8 +1139,8 @@ class Run:
                 found = found or self.main_changed(before, added) + self.root_changed(before, added)
                 if found:
                     discarded.append(pid)
-                    self.decide(what, f'The part {pid} was discarded: the library does not pass its check with it '
-                                'added. ' + '; '.join(found))
+                    self.decide(what, f'The part {pid} was discarded. The library does not pass its check with it '
+                                'added: ' + '; '.join(found))
                 else:
                     merged.append(pid)
                     replace.update(files)
@@ -1315,6 +1315,9 @@ class Run:
         the result from the record's proof in words, for which a record of the research can have the
         reference alone. So a record that loses the key is written from the Lean and compared after
         the check of the sources (UNSOURCED), unless it was written in this call and has such a proof."""
+        # decisions.md heads what it records of a step with the number of the step. The search for sources is a part
+        # of step 6; its tag, `6-search`, tells its sessions from those that write the records after the fold-back.
+        step = tag.split('-')[0]
         records, bibliography = target / 'records', target / 'bibliography.bib'
         canon.copy_tree(records_in, records)
         shutil.copyfile(bibliography_in, bibliography)
@@ -1563,7 +1566,7 @@ class Run:
                                       for number, group in package.batches(again, package.WRITER_BATCH)])
             if lost:
                 rewritten = {item['declaration'] for item in again}
-                self.decide(f'Step {tag}: records that no longer name a source', '\n'.join([
+                self.decide(f'Step {step}: records that no longer name a source', '\n'.join([
                     'The session that checked the sources took the header key `source` out of these records: the work '
                     'that the key named was not found, could not be opened, or does not state the result in the form '
                     'the library has. The paper does not cite a work in the place of a proof of these results. It '
@@ -1574,7 +1577,7 @@ class Run:
             if gone:
                 # The session says in `note` where it searched for a work that it did not find. The work folder goes at
                 # the end, so its words are kept here.
-                self.decide(f'Step {tag}: the sources', '\n'.join([
+                self.decide(f'Step {step}: the sources', '\n'.join([
                     'Removed from the bibliography, because the session that checks the sources did not find the work '
                     'in a registry of publications. Where it searched, in its own words:', '',
                     *[f"- {row['key']}" + (f": {collapsed(row['note'])}" if is_text(row.get('note')) else '')
@@ -1597,14 +1600,14 @@ class Run:
         if problems:
             raise Stop('the records do not pass their check: ' + '; '.join(problems))
         if dropped:
-            self.decide(f'Step {tag}: the records', 'The records of declarations the library no longer has were deleted: '
+            self.decide(f'Step {step}: the records', 'The records of declarations the library no longer has were deleted: '
                         + ', '.join(f'`{name}`' for name in dropped) + '.')
         # What a comparer says of a record that it corrected is kept in the decisions, since the work folder goes at
         # the end; its instruction has it say there as well which part of a record it could not compare.
         corrected = [verdict for verdict in verdicts
                      if verdict['verdict'] == 'corrected' and is_text(verdict.get('difference'))]
         if corrected:
-            self.decide(f'Step {tag}: what the comparison of the records corrected', '\n'.join(
+            self.decide(f'Step {step}: what the comparison of the records corrected', '\n'.join(
                 f"- `{verdict['declaration']}`: {collapsed(verdict['difference'])}" for verdict in corrected))
         return findings
 
@@ -1720,8 +1723,8 @@ class Run:
             entry = entries.get(item['declaration'])
             if entry is None or entry['module'] in self.definitions:
                 outcome.append({**item, 'part': None, 'closed': False, 'declarations': [],
-                                'note': 'the declaration it concerns is in no part: it is not in the library, or it '
-                                        'stands in a definition module, which stays as it was posed'})
+                                'note': 'The declaration it concerns is in no part: it is not in the library, or it '
+                                        'stands in a definition module, which stays as it was posed.'})
             else:
                 by_part.setdefault(depmap.folder_of(entry['module']), []).append(item)
         modules = [module for module, _ in canon.library_modules(arranged / 'lean', self.library)]
@@ -1791,7 +1794,7 @@ class Run:
                 closed = bool(part in merged and answer.get('closed') and (closes or item['from'] == 'records'))
                 outcome.append({**item, 'part': part, 'closed': closed, 'declarations': closes if closed else [],
                                 'note': str(answer.get('note') or '') if part in merged else
-                                'the part was discarded, so the library keeps the form it had'})
+                                'The part was discarded, so the library keeps the form it had.'})
         write_json(folded / 'index.json', new)
         write_json(folded / 'foldback.json', {'items': outcome, 'merged': merged, 'discarded': discarded})
         lines = [f"- {item['id']} ({item['from']}, `{item['declaration']}`): "
@@ -1894,7 +1897,7 @@ class Run:
                 'not write it. A remark that is true and worth keeping stands in the explanation of the record.', '',
                 *[f'- `{name}`: {collapsed(text)}' for name, text in sorted(disagreeing.items())]]))
         if late:
-            self.decide('Step 6: the records', '\n'.join([
+            self.decide('Step 6: what the writers of the records found after the fold-back', '\n'.join([
                 'The writers of the records of what the fold-back changed reported '
                 f"{package.counted(len(late), 'further finding')}. The fold-back is one pass, so the library was not "
                 'changed for what they reported:', '',
@@ -2660,17 +2663,21 @@ class Run:
                 'program held them when the run came to its end. Delete them by hand.', '', *left, '']))
 
     def stopped(self, halt):
-        """report.md of a run that stops: the step, what the check found, and what the user does."""
+        """report.md of a run that stops: the step, what the check found, and what the user does.
+
+        `halt.step` is None where every step had passed and the end of the run could not be made (end)."""
         todo = halt.todo or ('What the check found says what is in the way. Where it names something outside the run, '
                              'such as a tool, a file that was changed, or the memory of the machine, put that right '
                              'first. Where it names only what sessions wrote, nothing is to be repaired by hand.')
+        where = (f'at the step `{halt.step}`, which could not meet its exit condition' if halt.step
+                 else 'at its end, after every step had passed')
         write_text(self.work / 'report.md', '\n'.join([
             f'# Report of the run: {self.name}', '',
-            f'The run stopped at the step `{halt.step}`, which could not meet its exit condition.', '',
+            f'The run stopped {where}.', '',
             '## What the check found', '', halt.message.strip(), '',
             '## What to do', '', todo, '',
-            'The work folder is whole. The same command with the same arguments continues at the step '
-            f'`{halt.step}`; the steps that passed are not made again.', '',
+            'The work folder is whole. The same command with the same arguments continues at '
+            + (f'the step `{halt.step}`' if halt.step else 'the end') + '; the steps that passed are not made again.', '',
             'The steps that passed: ' + ', '.join(f'`{sid}`' for sid in self.state['steps']) + '.', '']))
 
     def end(self):
@@ -2682,7 +2689,7 @@ class Run:
         try:
             self.finish()
         except OSError as error:
-            self.stopped(Halt('the end of the run', f'the run could not be brought to its end: {error}'))
+            self.stopped(Halt(None, f'the run could not be brought to its end: {error}'))
             return 2
         return 0
 

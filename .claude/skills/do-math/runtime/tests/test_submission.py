@@ -392,6 +392,13 @@ class SubmissionTests(SubmissionCase):
         self.assertEqual(code, 1, answer)
         self.assertIn(f'{absent.resolve()} is not a file; write the message in a file', answer['error'])
         self.assertEqual(len(list((source / 'inbox').iterdir())), 1)
+        # So is a file that is not UTF-8, where the decoder's own sentence names no file.
+        latin = self.root / 'latin.md'
+        latin.write_bytes('La borne est établie.'.encode('latin-1'))
+        code, answer = self.coordination('message', sender, source.name, '--file', latin)
+        self.assertEqual((code, answer),
+                         (1, {'error': f'{latin.resolve()} is not UTF-8; write the message as UTF-8 text'}))
+        self.assertEqual(len(list((source / 'inbox').iterdir())), 1)
         # Once the pipeline is done, and for any other ID that names no session, the message is refused.
         engine.state['pipelines'][pid]['stage'] = 'done'
         engine.save()

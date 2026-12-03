@@ -1286,6 +1286,10 @@ class CoordinationTests(ScenarioCase):
             write_json(request, wrong)
             with self.subTest(wrong=wrong), self.assertRaisesRegex(ValueError, message):
                 section(c, 'Small.sumSucc', request)
+        # A file that is not JSON is refused by its path, where the parser's own sentence names no file.
+        request.write_text('{"whole": tru', encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, r'malformed\.json is not UTF-8 JSON: Expecting'):
+            section(c, 'Small.sumSucc', request)
         # The peer's assignment and the availability report carry the section like any other.
         self.assertEqual(runner.producer_sections('sa'), [{'id': entry['id'], 'element': 'Small.sumSucc', 'whole': False,
                                                           'statement': bridge['lean'], 'new': bridge}])
@@ -1478,7 +1482,7 @@ class RunnerTests(ScenarioCase):
         (folder / 'cli.stderr.log').write_text('', encoding='utf-8')
         (folder / 'work/notes.md').write_text('An unfinished mathematical argument.', encoding='utf-8')
         authorize(folder, {'maximum': 0, 'resumptions': 0, 'request': None}, 'runner', 'resumption_limit',
-                  'The configured maximum of end-reconsideration resumptions has been reached.')
+                  'The configured maximum of resumptions has been reached without a valid end decision of the session.')
         session = runner.state['sessions'][sid]
         session.update(started_at=1, exit_code=exit_code)
         runner.save()
@@ -3576,11 +3580,12 @@ class RunnerTests(ScenarioCase):
         self.assertIn('questions request request-a.json refused', runner.state['last_error']['error'])
 
     def test_a_request_made_after_the_instance_finished_is_taken_up_and_the_runner_goes_on(self):
-        # Once the root is formally settled and the remaining work has ended, the instance is finished and the
-        # runner exits. A review requested after that takes effect at the next start, whose runner goes on until
-        # that work has ended (reference/operations.md, Commands). So the pass that collects the request takes
-        # `finished` back: the runner does not exit while the requested session works, and it keeps a broker
-        # alive for that session again, which a session cannot start for itself (Runner.ensure_broker).
+        # Once the root is formally settled and the runner has finished the work it still had, the instance is
+        # finished and the runner exits. A review requested after that takes effect at the next start, whose
+        # runner goes on until the work of that request has ended (reference/operations.md, Commands). So the pass
+        # that collects the request takes `finished` back: the runner does not exit while the requested session
+        # works, and it keeps a broker alive for that session again, which a session cannot start for itself
+        # (Runner.ensure_broker).
         self.formal()
         runner = self.runner()
         runner.check_root()  # an earlier pass compared the settled root with the first commit; no process starts below
@@ -3933,7 +3938,10 @@ class InitializeTests(unittest.TestCase):
         complete = ROOT.replace('  sorry', '  rfl')
         written = RECORDS['Small/root.md'] + '\n## Proof\n\nBy induction on $n$, comparing consecutive squares.\n'
         proved = ('the root declaration Small.root already has a proof',)
-        cases = (('broken', ('the canon does not compile', 'Small.Root', 'unknown constant Small.gone'), {'root': broken}),
+        # The refusal of a module gives the exit code of its compile, which alone tells a compile that Lean rejected
+        # from one that the system ended (reference/lean.md); the stand-in compiler rejects with code 1.
+        cases = (('broken', ('the canon does not compile', 'Small.Root: finished (exit code 1)',
+                             'unknown constant Small.gone'), {'root': broken}),
                  ('cycle', ('the canon does not compile', 'build: failed', 'import cycle'), {'root': cyclic}),
                  ('definition', ('the root declaration Small.oddSum is not a theorem of the canon',),
                   {'declaration': 'Small.oddSum'}),
@@ -3959,10 +3967,10 @@ class InitializeTests(unittest.TestCase):
 
     def test_the_other_refusals_made_before_anything_is_created_leave_nothing_behind(self):
         # Before it creates the instance folder, init also refuses an empty root file, a canon folder without
-        # lean/ or with more than one top-level module name, a settings file that is not valid, and a path that
-        # exists (reference/operations.md, Create and start). A root file that is not UTF-8 it refuses with the
-        # sentence of the empty one. Each case differs in one thing from the input of the last case, which init
-        # accepts until it meets the existing path.
+        # lean/, with a lean/ that holds no Lean file or with more than one top-level module name, a settings file
+        # that is not valid, and a path that exists (reference/operations.md, Create and start). A root file that
+        # is not UTF-8 it refuses with the sentence of the empty one. Each case differs in one thing from the input
+        # of the last case, which init accepts until it meets the existing path.
         goal, blank, settings, invalid = (self.root / name for name in ('goal.md', 'blank.md', 'settings.json', 'invalid.json'))
         goal.write_text('For every natural number n, the sum of the first n odd numbers is n * n.', encoding='utf-8')
         blank.write_text(' \n', encoding='utf-8')
@@ -3974,15 +3982,17 @@ class InitializeTests(unittest.TestCase):
         # A settings file that is no JSON. Its refusal names the file: the error of the parsing names none.
         garbled = self.root / 'garbled.json'
         garbled.write_text('{not json', encoding='utf-8')
-        whole, bare, two = (self.root / name for name in ('whole', 'bare', 'two'))
+        whole, bare, hollow, two = (self.root / name for name in ('whole', 'bare', 'hollow', 'two'))
         write_canon(whole)
         (bare / 'records').mkdir(parents=True)
+        (hollow / 'lean').mkdir(parents=True)
         write_canon(two)
         (two / 'lean/Other.lean').write_text('module\n', encoding='utf-8')
         target = self.root / 'instance'
         cases = (('the root statement must be nonempty UTF-8', blank, whole, settings),
                  ('the root statement must be nonempty UTF-8', encoded, whole, settings),
                  ('the canon folder needs lean/', goal, bare, settings),
+                 ('the lean/ of the canon folder holds no .lean file', goal, hollow, settings),
                  ('share one top-level name, the library; found: Other, Small', goal, two, settings),
                  ('max_sessions must be a positive integer', goal, whole, invalid),
                  (r'the settings file .*garbled\.json is not UTF-8 JSON', goal, whole, garbled))

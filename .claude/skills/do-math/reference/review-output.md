@@ -101,7 +101,7 @@ An entry of `resolutions` has `proposal`, the ID of the proposed resolution, `re
 
 An entry of `index_reports` says that a description in the index of the canon does not lead a session to an element. It has exactly three fields, each nonempty text: `description`, the name of the folder or the module whose description falls short; `element`, the name of the element that a session would not be led to; and `purpose`, what such a session is looking for, in plain words. Your role guide names the two occasions under "What you judge of each element". One is the line of a module that the candidate adds, which you have judged against the module: `description` is then that module and `element` one of its elements. The other is a description the canon already holds, where your own reading of the canon came to an element that the description had not led you to: `description` is then a folder or a module of the canon, and `element` an element of the canon or one the candidate adds. The transport check refuses a name that is none of these.
 
-The reports reach the organizers whether you publish the candidate or exclude it. At publication they go with the change. When you exclude the candidate nothing is published, and the runner keeps the reports of your assessment apart from the canon. It keeps them in the same way when you decide to publish and the runner then cannot publish the candidate on the canon as the canon has become. In each of these cases the canon command `index --due` lists each report whose description the canon holds. The organizer reads a report as a finding about the level of the index at which a session was not led on, and rewrites the description there. A report about the line of a module that the candidate adds names, when the candidate is not published, a module the canon does not have, and it is not listed as long as the canon has no module of that name.
+The reports reach the organizers whether you publish the candidate or exclude it. At publication they go with the change. When you exclude the candidate nothing is published, and the runner keeps the reports of your assessment apart from the canon. It keeps them in the same way when you decide to publish and the runner then cannot publish the candidate on the canon as the canon has become. In each of these cases the canon command `index --due` lists each report whose description the canon holds. The organizer reads a report as a finding about the level of the index at which a session was not led on, and rewrites the description there. When the candidate is not published, a report about the line of one of its new modules names a module the canon does not have, and the report is not listed as long as the canon has no module of that name.
 
 ## Evidence for a proof that is complete in Lean
 
@@ -121,7 +121,17 @@ If the compile cannot be completed, do not confirm a proof on the strength of it
 
 ## Excluding a candidate
 
-`publish: false` is for a candidate with nothing worth keeping, and for one whose Lean text the canon's modules do not take in whatever the candidate's value, as your role guide explains under "Publication". If `publish` is false, nothing of the candidate enters the canon. The assessment may then admit no question, accept no resolution, and report no concern and no finding, because an excluded candidate cannot change shared state; the transport check rejects an exclusion that contains any of these. In every other respect an exclusion is checked like any assessment, so it is as complete as one: `reason`, `contribution` and `feedback`; one entry for each element, with `replaces` for each replaced one that already has a proof in the canon, although these entries then change nothing; one entry for each proposed question, with the verdict `declined` or `revise`; one entry for each proposed resolution, with `resolved: false`; and `formal_check` if an entry confirms a proof that is complete in Lean. Preserve your grounds in the feedback.
+`publish: false` is for a candidate with nothing worth keeping, and for one whose Lean text the canon's modules do not take in whatever the candidate's value, as your role guide explains under "Publication". If `publish` is false, nothing of the candidate enters the canon. The assessment may then admit no question, accept no resolution, and report no concern and no finding, because an excluded candidate cannot change shared state; the transport check rejects an exclusion that contains any of these.
+
+In every other respect an exclusion is checked like any assessment, so it is as complete as one. It holds:
+
+- `reason`, `contribution` and `feedback`;
+- one entry for each element, with `replaces` for each replaced one that already has a proof in the canon, although these entries then change nothing;
+- one entry for each proposed question, with the verdict `declined` or `revise`;
+- one entry for each proposed resolution, with `resolved: false`;
+- `formal_check` if an entry confirms a proof that is complete in Lean.
+
+Preserve your grounds in the feedback.
 
 At publication the runner adds `change.json`, `applied.json`, `provenance.json` and `verify.json` beside your output files, and `index_reports.json` where the candidate carried reports about descriptions. Do not use those names at the top level of your output: the transport check rejects the first four, and a file of yours with the fifth name is replaced or removed at publication.
 

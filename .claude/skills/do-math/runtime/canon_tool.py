@@ -764,7 +764,7 @@ def main(argv=None):
             p.add_argument('target', type=Path)
         if name in ('prepare', 'verify'):
             p.add_argument('--expect-mb', type=int, default=None,
-                           help='your probable peak private memory of one module compile in MiB (reference/lean.md)')
+                           help='your probable peak private memory of one module compile in MiB (context/reference/lean.md)')
             # Without it the command waits until the build has ended, as a search waits for its answer
             # (reference/change-format.md, "Preparing the candidate").
             p.add_argument('--timeout', type=float, default=None,

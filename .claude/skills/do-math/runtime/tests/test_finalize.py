@@ -1030,7 +1030,7 @@ class RegistryTests(FinalizeCase):
                                      'formal-proof registry, the result is recorded as source-based, which there means a '
                                      'result that was presented elsewhere before. The records name no proof of it and '
                                      'report no search for one.'])
-        self.assertIn('- One (doi:10.1000/1). The library formalises the result of this work. Theorem 1.', lines)
+        self.assertIn('- One (doi:10.1000/1). The library formalises the proof that this work gives. Theorem 1.', lines)
         self.assertIn('- Three (https://example.org/three). A table of values.', lines)
         self.assertIn('- https://example.org/formal. In another prover.', lines)
 
@@ -1160,7 +1160,7 @@ class RegistryTests(FinalizeCase):
 
 
 class ArchiveTests(FinalizeCase):
-    def test_the_archive_is_the_commit_with_the_account_name_replaced_and_the_ledger_points_into_it(self):
+    def test_the_archive_is_the_commit_with_the_account_name_replaced(self):
         # The research wrote paths of its machine into a text of the canon: the home folder of the account `pat` with
         # either separator, with the doubled backslash of a JSON string, and as another system writes it; the home
         # folder of another account, whose name begins with that name; and a folder that is no home folder. The
@@ -1219,6 +1219,13 @@ class ArchiveTests(FinalizeCase):
         self.assertEqual(names, ['pat', 'pat.STUDY'])
         kept = package.archive_members(self.root / 'renamed' / 'odd-knowledge.tar.xz')['canon/questions/q0.md']
         self.assertTrue(kept.endswith(b'Kept in C:\\Users\\<account>\\notes, and before that in C:/Users/<account>/notes.\n'))
+
+    def test_the_ledger_points_into_the_archive_and_the_timeline_has_a_heading_for_each_of_its_lines(self):
+        # The ledger is made from the members of the archive. This archive is of the research as its last commit
+        # has it, and it is made under an account whose name stands in none of its files.
+        package.knowledge_archive(self.instance, package.head_commit(self.instance), self.root / 'knowledge', 'odd',
+                                  ['nobody-of-this-name'])
+        members = package.archive_members(self.root / 'knowledge' / 'odd-knowledge.tar.xz')
         rows = package.ledger({path: data for path, data in members.items()
                                if path.startswith(('knowledge/', 'canon/approaches/', 'canon/questions/'))})
         self.assertEqual([(row['event'], row['kind']) for row in rows], [(1, 'change'), (2, 'question')])
@@ -1768,7 +1775,7 @@ class DocumentTests(FinalizeCase):
         # A package can have one of a kind: one numbered statement in its paper, one entry in its timeline.
         facts = {'title': 'Odd numbers sum to squares', 'library': 'Small', 'root': 'Small.root', 'main': 'Small.root',
                  'toolchain': 'leanprover/lean4:v4.99.0', 'requires': '', 'axioms_root': 'none', 'axioms_main': 'none',
-                 'models': 'codex/m', 'archive': 'odd-knowledge.tar.xz', 'compared': 'Small.root'}
+                 'models': 'codex/m', 'archive': 'odd-knowledge.tar.xz', 'compared': '`Small.root`'}
         counts = ('modules', 'lines', 'declarations', 'records', 'statements', 'statements_differing',
                   'timeline_entries', 'archive_files')
         origin = {'settles': 'It settles a question.', 'novelty': 'It is new.', 'origin': 'original', 'sources': [],
@@ -2466,7 +2473,7 @@ class RunTests(FinalizeCase):
                       '`canon/evidence/`.', readme)
         # The models are those of the sessions that made the package; nothing is said of the models of the research.
         self.assertIn('The sessions that made this package from the research ran on ', readme)
-        self.assertIn('It compares: Small.root, Small.sq_step.', readme)
+        self.assertIn('It compares: `Small.root`, `Small.sq_step`.', readme)
         # The README says which proofs of a research are published without a review. The configuration of this run
         # states a review by a person, and the README states it after that as it was given, where the README of a
         # run without one says that no person reviewed the proof.
@@ -2505,8 +2512,8 @@ class RunTests(FinalizeCase):
         self.assertEqual(sorted(path.name for path in self.work.iterdir()), ['decisions.md', 'log.json', 'report.md'])
         decisions = self.decisions()
         self.assertIn('The main theorem is `Small.sq_step` (option a)', decisions)
-        self.assertIn('## Step 3: the simplification of the part aux\n\nDiscarded; that part of the library keeps the form it had.',
-                      decisions)
+        self.assertIn('## Step 3: the simplification of the part aux\n\nDiscarded; that part of the library keeps the form it had. '
+                      'The reason: no simplify session left output the script can use, in 2 attempts', decisions)
         self.assertIn('g1 (draft, `Small.sq_step`): closed by `Small.sq_step_strict`', decisions)
         self.assertIn('r1 (records, `Small.added_six`): not closed. The lemma is wanted by the cross-part item.', decisions)
         self.assertIn('Restated as the declaration says it: g1', decisions)
@@ -2516,6 +2523,8 @@ class RunTests(FinalizeCase):
                       + ' Kept because: The paper is short.', decisions)
         # What the writers of the records found after the fold-back is kept in the decisions, since the work folder goes.
         self.assertIn('- `Small.sq_step_strict` (other): Its doc comment says less than it states.', decisions)
+        self.assertIn('## Step 6: what the writers of the records found after the fold-back\n\nThe writers of the records of '
+                      'what the fold-back changed reported', decisions)
         # So is what the comparer of a record says of its correction, where it also says what it could not compare.
         self.assertIn('## Step 6: what the comparison of the records corrected\n\n- `Small.sq_step_strict`: A word.\n',
                       decisions)
@@ -2776,7 +2785,7 @@ class RunTests(FinalizeCase):
         # that check: the part that brought the open proof is discarded, and the run goes on with the other.
         self.assertEqual(read_json(self.work / 'lib' / '4-merged' / 'merge.json'), {'merged': ['core'], 'discarded': ['aux']})
         # Every problem of that check is in the decisions, and not the first of them alone.
-        self.assertIn('The part aux was discarded: the library does not pass its check with it added. Small.open_eight is '
+        self.assertIn('The part aux was discarded. The library does not pass its check with it added: Small.open_eight is '
                       'not proved from the allowed axioms: sorryAx; Small.open_seven is not proved from the allowed axioms: '
                       'sorryAx', self.decisions())
         merged = self.work / 'lib' / '4-merged' / 'lean' / 'Small'
@@ -2804,7 +2813,7 @@ class RunTests(FinalizeCase):
         changed = ('the main theorem Small.sq_step does not state what it stated before this step, and the package describes '
                    'it in the words that the selection wrote of it as it stood: the statement of Small.sq_step is not the '
                    'statement the library before this step has')
-        self.assertIn('The part aux was discarded: the library does not pass its check with it added. ' + changed,
+        self.assertIn('The part aux was discarded. The library does not pass its check with it added: ' + changed,
                       self.decisions())
         # The first arrangement went back to a second session, which was told what the comparison found.
         first, second = self.calls('arrange')
@@ -2832,7 +2841,7 @@ class RunTests(FinalizeCase):
         self.assertEqual(read_json(self.work / 'lib' / '4-merged' / 'merge.json'), {'merged': [], 'discarded': ['core']})
         without = ('the proof of the root Small.root does not rest on the main theorem Small.sq_step after this step, and '
                    'the package presents the root as proved from that theorem')
-        self.assertIn('The part core was discarded: the library does not pass its check with it added. ' + without,
+        self.assertIn('The part core was discarded. The library does not pass its check with it added: ' + without,
                       self.decisions())
         # The first arrangement went back to a second session, which was told what the program found.
         first, second = self.calls('arrange')
@@ -2853,9 +2862,9 @@ class RunTests(FinalizeCase):
         self.assertEqual((outcome['merged'], outcome['discarded']), ([], ['Small']))
         self.assertEqual((folded / 'lean' / 'Small' / 'Step.lean').read_text(encoding='utf-8'), STEP)
         decisions = self.decisions()
-        self.assertIn('The part Small was discarded: the library does not pass its check with it added. the main theorem '
+        self.assertIn('The part Small was discarded. The library does not pass its check with it added: the main theorem '
                       'Small.sq_step does not state what it stated before this step', decisions)
-        self.assertIn('g1 (draft, `Small.sq_step`): not closed. the part was discarded, so the library keeps the form it had',
+        self.assertIn('g1 (draft, `Small.sq_step`): not closed. The part was discarded, so the library keeps the form it had.',
                       decisions)
 
     def test_a_manuscript_that_fails_its_typesetting_as_it_is_written_stops_the_run_and_the_next_start_writes_it_anew(self):
@@ -2950,7 +2959,7 @@ class RunTests(FinalizeCase):
 
         def stopped_at_the_end():
             report = (self.work / 'report.md').read_text(encoding='utf-8')
-            self.assertIn('The run stopped at the step `the end of the run`', report)
+            self.assertIn('The run stopped at its end, after every step had passed.', report)
             self.assertIn('It is in use by another program', report)
 
         # The first start cannot move the package, because another program holds its folder. The run stops there as
@@ -3378,6 +3387,8 @@ class RunTests(FinalizeCase):
             encoding='utf-8')
         self.assertIn('Both sides unfold to the same sum.', given)
         self.assertNotIn('source: gauss1801', given)
+        # The search is a part of step 6, and decisions.md heads what it recorded with the number of that step.
+        self.assertIn('## Step 6: records that no longer name a source', self.decisions())
 
     def test_a_report_of_a_stronger_form_names_a_verified_entry_and_what_the_source_states(self):
         self.from_the_records()

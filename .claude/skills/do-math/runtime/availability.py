@@ -101,7 +101,7 @@ def reported_availability(session, outcome):
     # A token of the right form that updates never retained for this session is equally not one of its tokens.
     path = Path(session) / 'availability' / (token + '.json') if well_formed else None
     if path is None or not path.exists():
-        raise ValueError('availability.snapshot must be a token returned by updates')
+        raise ValueError('availability.snapshot must be a token returned by commands.updates')
     observed = read_json(path)
     # retain_snapshot named the file by the token of its content, so content with that token is the view updates saved.
     if snapshot_token(observed) != token:

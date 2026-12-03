@@ -73,7 +73,7 @@ You may give the reading of single routes to sub-agents of your own, one route e
 
 For each option:
 
-- `id`: a lowercase letter or short lowercase word; it names the derivation file.
+- `id`: a lowercase letter, or a short lowercase word of letters, digits and hyphens, beginning with a letter; it names the derivation file.
 - `main`: the full name of the main theorem. The `main` of the chosen option becomes the main theorem of the package.
 - `route`: `"present"` when the proof of the root is the one `{{root}}` carries now, and `"derivation"` when you return a derivation for it.
 - `proves`: what the option proves, in words: the main theorem with its hypotheses and conclusion, and what it says beyond the root.

@@ -227,6 +227,8 @@ def initialize(instance, root_file, canon_folder, root_declaration, settings_fil
         raise ValueError('the canon folder needs lean/ with the modules that state the root')
     tops = sorted({p.relative_to(source / 'lean').parts[0].removesuffix('.lean')
                    for p in (source / 'lean').rglob('*.lean')})
+    if not tops:
+        raise ValueError('the lean/ of the canon folder holds no .lean file; it needs the modules that state the root')
     if len(tops) != 1:
         raise ValueError('the modules of the canon share one top-level name, the library; found: ' + ', '.join(tops))
     library = tops[0]
@@ -288,8 +290,12 @@ def initialize(instance, root_file, canon_folder, root_declaration, settings_fil
                             modules, required_pairs(records))
         outcome = wait_build(instance, build)
         if not outcome['ok']:
+            # The exit code stands in the refusal, as in the reason of a publication that failed (advance_build):
+            # it alone tells a compile that the system ended from one that Lean rejected (reference/lean.md).
             raise ValueError('the canon does not compile: ' + '; '.join(
-                f"{e['module'] or 'build'}: {e['status']} {e.get('reason') or ''} {e['output']}" for e in outcome['errors']))
+                f"{e['module'] or 'build'}: {e['status']}"
+                + (f" (exit code {e['exit_code']})" if e.get('exit_code') is not None else '')
+                + f" {e.get('reason') or ''} {e['output']}" for e in outcome['errors']))
         index = update_index(empty_index(), outcome['rows'], outcome['pairs'], stage, 0)
         checked = check_applied(empty_index(), index, {'replace': [], 'retire': []}, records, lambda name: False,
                                 config['lean']['allowed_axioms'])
@@ -884,9 +890,15 @@ class Runner:
         # beside it and take the seconds of a replay each time a peer, a review or an organizer is collected.
         errors = check_session(session, self.held_research()) if kept or not stopped else []
         if stopped and (errors or not kept):
+            # The job's error, which `status` shows to the operator: the error of the launch, the name of the
+            # refusal, or what the host or the runner recorded of the interruption, with the exit code, as for a
+            # producing session above. That record alone tells the loss of a host from a turn that failed. A
+            # session without one has no launch.json: the runner ended, or gave its pass up, between saving the
+            # session and writing that file (dispatch).
+            code = f" (exit_code={s.get('exit_code')!r})"
             reason = (s.get('launch_error') or (s.get('refusal') or {}).get('reason') or
-                      (f"the {s['role']} session ended without successful completion (exit_code={s.get('exit_code')!r})"
-                       if failed else authorization['explanation']))
+                      (authorization['explanation'] if interrupted
+                       else f"the {s['role']} session ended without successful completion") + code)
             self.retry(job, s, reason,
                        availability=bool(refused or s.get('launch_error')), cut_off=True)
             return

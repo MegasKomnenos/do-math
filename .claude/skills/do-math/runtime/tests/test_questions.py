@@ -105,13 +105,13 @@ class QuestionCase(InstanceCase):
 
     def assert_root_question_is_closed_to_explanations_and_merges(self, model, other):
         folder = self.candidate(understanding={'q0.md': ACCOUNT}, resolutions=[resolution('r', 'q0')])
-        with self.assertRaisesRegex(Invalid, 'root question'):
+        with self.assertRaisesRegex(Invalid, 'question q0'):
             change_check(folder, model, 'speer')
         # The same text without the resolution is an ordinary replacement of q0's understanding.
         change_check(self.candidate(understanding={'q0.md': ACCOUNT}), model, 'speer')
         output = self.empty_output()
         for merge in ({'from': 'q0', 'into': other}, {'from': other, 'into': 'q0'}):
-            with self.subTest(merge=merge), self.assertRaisesRegex(Invalid, 'root question'):
+            with self.subTest(merge=merge), self.assertRaisesRegex(Invalid, 'question q0'):
                 organization_check({'batch': [], 'merge_questions': [{**merge, 'reason': 'No.'}]}, output, model, [])
 
     def assert_settlement(self, state, proofs):

@@ -837,6 +837,28 @@ class LaunchFailureTests(InstanceCase):
         self.assertEqual(session['end_check']['authorization']['basis'], 'interrupted')
         self.assertEqual(engine.state['blocks'], {})
 
+    def test_the_job_of_a_processing_session_whose_host_ended_before_its_first_turn_keeps_the_runners_record(self):
+        # The host of an organizer ends before its first turn and writes nothing. The runner records the end as an
+        # interruption, the job is launched again after the delay of a failed job, and no block falls on the model.
+        # `status` shows the operator the job's error, so that error is what the runner recorded of the end, with
+        # the exit code, which is None because no CLI is known to have ended. The organizer that takes its place
+        # is told only that the session before it was cut off.
+        engine = runtime.Runner(self.instance, self.skill)
+        key = engine.enqueue('organizer', {})
+        with patch('runner.subprocess.Popen') as host:
+            host.return_value.pid = engine.identity['pid']
+            self.assertTrue(engine.dispatch(key))
+        sid = engine.state['jobs'][key]['session']
+        session = engine.state['sessions'][sid]
+        session['host'] = None  # the host has ended and has written nothing
+        engine.collect()
+        job = engine.state['jobs'][key]
+        recorded = session['end_check']['authorization']
+        self.assertEqual((session['status'], job['status'], recorded['basis']), ('failed', 'pending', 'interrupted'))
+        self.assertEqual(job['last_error'], recorded['explanation'] + ' (exit_code=None)')
+        self.assertEqual(job['task']['previous_error'], 'the earlier session was cut off before it finished')
+        self.assertEqual(engine.state['blocks'], {})
+
 
 class HeldCanonFileTests(InstanceCase):
     @unittest.skipUnless(os.name == 'nt', 'Windows sharing semantics')

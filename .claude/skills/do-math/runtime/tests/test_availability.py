@@ -250,7 +250,7 @@ class AvailabilityTests(ScenarioCase):
                 self.assertEqual(check_session(folder), [message])
         value['availability']['snapshot'] = '../not-a-token'
         write_json(folder / 'output/outcome.json', value)
-        self.assertEqual(check_session(folder), ['availability.snapshot must be a token returned by updates'])
+        self.assertEqual(check_session(folder), ['availability.snapshot must be a token returned by commands.updates'])
         self.runner.finish(sid, session)
         self.assertEqual(job['status'], 'done')
         self.assertEqual(session['availability_report']['status'], 'invalid')
@@ -289,7 +289,8 @@ class AvailabilityTests(ScenarioCase):
                     # The last turn ended at the output cap with no resumption left, and the host recorded the
                     # limit and no interruption: the exit code alone keeps the opt-out from being taken.
                     authorize(folder, {'maximum': 0, 'resumptions': 0, 'request': None}, 'runner', 'resumption_limit',
-                              'The configured maximum of end-reconsideration resumptions has been reached.')
+                              'The configured maximum of resumptions has been reached without a valid end decision of '
+                              'the session.')
                 elif kind == 'refused_after_a_decision':
                     # The session had answered with a decision of its own before the provider refused a request,
                     # and the host ended it on that decision: the refusal alone keeps the opt-out from being taken.
@@ -348,7 +349,7 @@ class AvailabilityTests(ScenarioCase):
         # The session ends with the outcome as it was, at the limit of its resumptions. The runner does not
         # take the opt-out either, and what the task holds goes to a peer.
         authorize(folder, {'maximum': 0, 'resumptions': 0, 'request': None}, 'runner', 'resumption_limit',
-                  'The configured maximum of end-reconsideration resumptions has been reached.')
+                  'The configured maximum of resumptions has been reached without a valid end decision of the session.')
         self.runner.finish(sid, session)
         self.assertEqual(session['no_research_error'], refusal)
         self.assertNotIn('disposition', session)
@@ -482,7 +483,7 @@ class AvailabilityTests(ScenarioCase):
                 write_json(folder / 'output/outcome.json', value)
                 code, report = check()
                 self.assertEqual((code, report['ok']), (1, False))
-                self.assertIn('token returned by updates', report['errors'][0])
+                self.assertIn('token returned by commands.updates', report['errors'][0])
 
 
 class OpeningTests(unittest.TestCase):
