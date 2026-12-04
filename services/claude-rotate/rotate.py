@@ -14,7 +14,9 @@ How it works
     active account.
   * A usage check is one tiny Haiku request made with the `claude` CLI under one token. Its output carries
     the account-wide usage of every limit window and when each resets. The same request is what starts
-    an account's next 5-hour window, so a check is scheduled just after each window's reset.
+    an account's next 5-hour window, so a check is scheduled just after each window's reset. The windows
+    of an account are the ones it reports: an account of a plan without a 5-hour limit reports the week
+    alone, and only the week decides when it is left and entered.
   * When the active account reaches a threshold, the token of an account with room is written into the
     live login. Only the `claudeAiOauth` part of that file is replaced; everything else in it is kept.
   * A live login that is not one of the tokens (an ordinary /login) is watched like an account and is
@@ -318,7 +320,8 @@ def describe(reading, now):
         return 'not checked yet'
     if not reading.get('ok'):
         return 'error: ' + str(reading.get('error'))
-    parts = []
+    # An account of a plan without a 5-hour limit reports no such window, and the week alone limits it.
+    parts = [] if any(key.startswith('five_hour') for key in reading['windows']) else ['no 5-hour limit']
     for key, value in sorted(open_windows(reading, now).items()):
         text = f'{key} {value["utilization"] * 100:.0f}%'
         if value.get('status') == 'rejected':
@@ -557,9 +560,8 @@ class Rotator:
             return min(600, 30 * 2 ** min(self.failures.get(account.key, 1) - 1, 5))
         if not is_active:
             # Next check at the first reset, which starts the account's next window, or after the idle wait.
-            # The CLI does not report every window with every answer: an account near its weekly limit has
-            # been seen to report the week alone for hours. A report without a 5-hour window is therefore
-            # no reason to look again sooner.
+            # An account without a 5-hour limit reports the week alone. It has no window to start, so it is
+            # checked at the idle wait, and just after its week resets.
             resets = [value['resets_at'] for value in open_windows(reading, now).values() if value.get('resets_at')]
             wait = config['idle_poll_seconds']
             if resets:
@@ -589,6 +591,8 @@ class Rotator:
     def candidates(self, accounts, active, now, blocked):
         """Accounts to move to, best first. Those below enter_below come first, emptiest 5-hour window
         first and, among equals, the one whose week resets soonest (room that would otherwise be lost).
+        An account without a 5-hour limit has no such window and counts as empty there, so while its week
+        has room it comes before the accounts that a 5-hour window can stop.
         When the active account cannot go on, any account that is not full follows, emptiest first.
         Only a token can be moved to."""
         config, first, second = self.config, [], []

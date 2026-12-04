@@ -29,6 +29,15 @@ def report(five, week, five_reset=NOW + 9000, week_reset=NOW + 300000, refused=N
     return {'info': info}
 
 
+def week_only(week, week_reset=NOW + 300000, refused=False):
+    """What the CLI reports for an account of a plan without a 5-hour limit: the week alone."""
+    status = 'rejected' if refused else 'allowed_warning' if week >= 0.75 else 'allowed'
+    window = {'utilization': week, 'resetsAt': week_reset, 'status': status}
+    info = {'status': status, 'resetsAt': week_reset, 'rateLimitType': 'seven_day', 'utilization': week,
+            'unifiedWindows': {'seven_day': window}}
+    return {'refused': True, 'info': info} if refused else {'info': info}
+
+
 class Case(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -120,6 +129,29 @@ class Switching(Case):
     def test_the_weekly_threshold_switches_too(self):
         self.scenario(A=report(0.10, 0.99), B=report(0.10, 0.1), C=report(0.50, 0.1))
         self.rotator().tick()
+        self.assertEqual(self.live_account(), 'B')
+
+    def test_an_account_without_a_five_hour_limit_is_entered_first_and_left_by_its_week_alone(self):
+        # No 5-hour window can stop it, so while its week has room it comes before an account with a nearly
+        # empty 5-hour window.
+        self.scenario(A=report(0.91, 0.2), B=report(0.05, 0.1), C=week_only(0.60))
+        rotator = self.rotator()
+        rotator.tick()
+        self.assertEqual(self.live_account(), 'C')
+        # In use, it stays below the weekly threshold however long it works, and is left when it reaches it.
+        self.now += 20000
+        later = self.now + 9000           # when the 5-hour windows of the other two accounts reset
+        self.scenario(A=report(0.0, 0.2, later), B=report(0.05, 0.1, later), C=week_only(0.97))
+        rotator.tick()
+        self.assertEqual(self.live_account(), 'C')
+        self.scenario(A=report(0.0, 0.2, later), B=report(0.05, 0.1, later), C=week_only(0.98))
+        self.now += 200
+        rotator.tick()
+        self.assertEqual(self.live_account(), 'A')
+        # With its week nearly used, it is not entered while another account has room.
+        self.scenario(A=report(0.92, 0.2, later), B=report(0.30, 0.1, later), C=week_only(0.97))
+        self.now += 200
+        rotator.tick()
         self.assertEqual(self.live_account(), 'B')
 
     def test_with_no_room_elsewhere_it_stays_until_the_account_is_refused(self):
@@ -298,19 +330,22 @@ class Schedule(Case):
         due = {account.name: rotator.next_probe[account.key] for account in rotator.accounts()[0]}
         self.assertEqual(due['B'], NOW + 320)
 
-    def test_an_account_that_reports_the_week_alone_is_read_and_checked_at_the_idle_interval(self):
-        # The form in which an account at 95% of its week reported: no 5-hour window at all.
-        week_only = {'info': {'status': 'allowed_warning', 'resetsAt': NOW + 11000, 'rateLimitType': 'seven_day',
-                              'utilization': 0.95, 'surpassedThreshold': 0.75, 'unifiedWindows': {
-                                  'seven_day': {'utilization': 0.95, 'resetsAt': NOW + 11000, 'status': 'allowed_warning',
-                                                'surpassedThreshold': 0.75}}}}
-        self.scenario(A=report(0.1, 0.1), B=week_only, C=report(0.1, 0.1))
+    def test_an_account_without_a_five_hour_limit_is_read_and_checked_at_the_idle_interval(self):
+        # An account of a plan without a 5-hour limit reports the week alone. This is the form of a real report.
+        self.scenario(A=report(0.1, 0.1), B=week_only(0.95, NOW + 11000), C=report(0.1, 0.1))
         rotator = self.rotator()
         rotator.tick()
         account = next(account for account in rotator.accounts()[0] if account.name == 'B')
-        self.assertEqual(rotator.readings[account.key]['windows'],
+        reading = rotator.readings[account.key]
+        self.assertEqual(reading['windows'],
                          {'seven_day': {'utilization': 0.95, 'resets_at': NOW + 11000, 'status': 'allowed_warning'}})
         self.assertEqual(rotator.next_probe[account.key], NOW + 900)
+        self.assertEqual(rotate.describe(reading, NOW), 'no 5-hour limit, seven_day 95% (resets in 3h03m)')
+        # Its next check after the idle wait is the one just after its week resets.
+        self.scenario(A=report(0.1, 0.1), B=week_only(0.95, NOW + 1000), C=report(0.1, 0.1))
+        self.now = NOW + 900
+        rotator.tick()
+        self.assertEqual(rotator.next_probe[account.key], NOW + 1020)
 
     def test_the_active_account_is_checked_sooner_the_faster_it_fills(self):
         self.scenario(A=report(0.30, 0.1), B=report(0.1, 0.1), C=report(0.1, 0.1))
