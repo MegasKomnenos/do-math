@@ -1,0 +1,358 @@
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import rotate
+
+FAKE = str(Path(__file__).resolve().parent / 'fake_claude.py')
+NOW = 1_800_000_000.0
+TOKENS = {name: f'sk-ant-oat01-{name * 40}' for name in 'ABCD'}
+ORDINARY = {'accessToken': 'sk-ant-oat01-' + 'L' * 40, 'refreshToken': 'sk-ant-ort01-' + 'R' * 40,
+            'expiresAt': 1, 'scopes': ['user:inference', 'user:profile'], 'subscriptionType': 'max'}
+
+
+def report(five, week, five_reset=NOW + 9000, week_reset=NOW + 300000, refused=None):
+    """What the CLI reports for an account: the used share of its two windows, and optionally a refusal."""
+    info = {'status': 'allowed', 'rateLimitType': 'five_hour', 'resetsAt': five_reset, 'unifiedWindows': {
+        'five_hour': {'utilization': five, 'resetsAt': five_reset, 'status': 'allowed'},
+        'seven_day': {'utilization': week, 'resetsAt': week_reset, 'status': 'allowed'}}}
+    if refused:
+        info.update(status='rejected', rateLimitType=refused, resetsAt=five_reset if refused == 'five_hour' else week_reset)
+        info['unifiedWindows'][refused]['status'] = 'rejected'
+        return {'refused': True, 'info': info}
+    return {'info': info}
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.live = self.root / 'live' / '.credentials.json'
+        self.now = NOW
+        os.environ['FAKE_SCENARIO'] = str(self.root / 'scenario.json')
+        os.environ['FAKE_CALLS'] = str(self.root / 'calls.jsonl')
+        self.tokens('A', 'B', 'C')
+        self.install('A')
+
+    def tokens(self, *names):
+        (self.root / 'tokens.txt').write_text('# the accounts\n' + ''.join(f'{name} = {TOKENS[name]}\n' for name in names),
+                                              encoding='utf-8')
+
+    def install(self, name):
+        rotate.write_json(self.live, {'mcpOAuth': {'server': {'token': 'keep-me'}},
+                                      'claudeAiOauth': rotate.token_login(TOKENS[name])})
+
+    def scenario(self, **accounts):
+        rotate.write_json(self.root / 'scenario.json',
+                          {TOKENS.get(name, ORDINARY['accessToken']): value for name, value in accounts.items()})
+
+    def rotator(self, **overrides):
+        # No test may reach the do-math runners of this computer: telling them is off unless a test patches it.
+        settings = {'live_dir': str(self.root / 'live'), 'claude': [sys.executable, FAKE], 'unblock_do_math': False}
+        settings.update(overrides)
+        dry_run = settings.pop('dry_run', False)
+        return rotate.Rotator(self.root, settings, clock=lambda: self.now, dry_run=dry_run)
+
+    def live_account(self):
+        token = json.loads(self.live.read_text(encoding='utf-8'))['claudeAiOauth']['accessToken']
+        return next((name for name, value in TOKENS.items() if value == token), 'login')
+
+    def calls(self):
+        path = self.root / 'calls.jsonl'
+        if not path.exists():
+            return []
+        names = {value: name for name, value in TOKENS.items()}
+        return [(names.get(row['token'], 'login'), row['via'])
+                for row in map(json.loads, path.read_text(encoding='utf-8').splitlines())]
+
+
+class TokenFile(Case):
+    def test_every_form_of_line_is_read_and_a_token_is_never_quoted(self):
+        (self.root / 'tokens.txt').write_text(
+            f'# note\n\nwork = {TOKENS["A"]}\n{TOKENS["B"]}\nexport CLAUDE_CODE_OAUTH_TOKEN="{TOKENS["C"]}"\n'
+            f'work = {TOKENS["D"]}\n{TOKENS["A"]}\nsk-ant-api03-notasubscriptiontoken\nrubbish\n', encoding='utf-8')
+        accounts, problems = rotate.read_tokens(self.root / 'tokens.txt')
+        self.assertEqual([account.token for account in accounts], [TOKENS[name] for name in 'ABCD'])
+        self.assertEqual(accounts[0].name, 'work')
+        self.assertTrue(all(account.name == 'acct-' + account.key[:4] for account in accounts[1:]))
+        self.assertEqual(len(problems), 5)       # two unusable names, a repeat, an API key, a line with no token
+        self.assertFalse(any(token in problem for token in TOKENS.values() for problem in problems))
+
+    def test_a_token_added_to_the_file_is_watched_from_the_next_pass(self):
+        self.scenario(A=report(0.1, 0.1), B=report(0.1, 0.1), C=report(0.1, 0.1), D=report(0.2, 0.1))
+        rotator = self.rotator()
+        rotator.tick()
+        self.tokens('A', 'B', 'C', 'D')
+        self.now += 5
+        rotator.tick()
+        self.assertEqual(self.calls().count(('D', 'token')), 1)
+        state = json.loads((self.root / 'state.json').read_text(encoding='utf-8'))
+        self.assertEqual(sorted(entry['name'] for entry in state['accounts'].values()), ['A', 'B', 'C', 'D'])
+        self.assertNotIn('sk-ant', json.dumps(state))
+
+    def test_a_missing_file_is_created_with_instructions(self):
+        (self.root / 'tokens.txt').unlink()
+        self.rotator()
+        self.assertIn('claude setup-token', (self.root / 'tokens.txt').read_text(encoding='utf-8'))
+
+
+class Switching(Case):
+    def test_below_the_threshold_nothing_changes(self):
+        self.scenario(A=report(0.5, 0.2), B=report(0.1, 0.1), C=report(0.1, 0.1))
+        self.rotator().tick()
+        self.assertEqual(self.live_account(), 'A')
+
+    def test_at_the_five_hour_threshold_the_emptiest_account_becomes_live(self):
+        self.scenario(A=report(0.91, 0.2), B=report(0.40, 0.1), C=report(0.10, 0.1))
+        self.rotator().tick()
+        document = json.loads(self.live.read_text(encoding='utf-8'))
+        self.assertEqual(document['claudeAiOauth'], rotate.token_login(TOKENS['C']))
+        self.assertEqual(document['mcpOAuth'], {'server': {'token': 'keep-me'}})     # the rest of the file is kept
+        self.assertEqual(self.calls()[-1], ('C', 'live'))                           # and the new login is tried
+
+    def test_the_weekly_threshold_switches_too(self):
+        self.scenario(A=report(0.10, 0.99), B=report(0.10, 0.1), C=report(0.50, 0.1))
+        self.rotator().tick()
+        self.assertEqual(self.live_account(), 'B')
+
+    def test_with_no_room_elsewhere_it_stays_until_the_account_is_refused(self):
+        self.scenario(A=report(0.92, 0.2), B=report(0.80, 0.1), C=report(0.85, 0.1))
+        rotator = self.rotator()
+        rotator.tick()
+        self.assertEqual(self.live_account(), 'A')
+        self.assertIn('no other account has room', rotator.note)
+        self.scenario(A=report(1.0, 0.2, refused='five_hour'), B=report(0.80, 0.1), C=report(0.85, 0.1))
+        self.now += 200
+        rotator.tick()
+        self.assertEqual(self.live_account(), 'B')
+
+    def test_when_every_account_is_refused_it_stays_then_moves_at_the_first_reset(self):
+        full = report(1.0, 0.5, refused='five_hour')
+        self.scenario(A=full, B=full, C=report(0.2, 1.0, refused='seven_day'))
+        rotator = self.rotator()
+        rotator.tick()
+        self.assertEqual(self.live_account(), 'A')
+        self.assertIn('no token in tokens.txt has room', rotator.note)
+        # The condition is logged when it begins and not again on a later pass, though its countdown has changed.
+        self.now += 100
+        with self.assertNoLogs('claude-rotate', level='ERROR'):
+            rotator.tick()
+        self.now += 8921
+        self.scenario(A=report(1.0, 0.5, five_reset=self.now + 5000, refused='five_hour'),
+                      B=report(0.0, 0.5, five_reset=self.now + 18000), C=report(0.2, 1.0, refused='seven_day'))
+        rotator.tick()
+        self.assertEqual(self.live_account(), 'B')
+
+    def test_a_token_that_no_longer_works_is_passed_over(self):
+        self.scenario(A=report(0.95, 0.2), B={'error': 'Failed to authenticate. API Error: 401 OAuth access token is invalid.'},
+                      C=report(0.3, 0.1))
+        rotator = self.rotator()
+        rotator.tick()
+        self.assertEqual(self.live_account(), 'C')
+        self.assertTrue(next(reading for reading in rotator.readings.values() if not reading['ok'])['needs_login'])
+
+    def test_a_failing_network_does_not_cause_a_switch(self):
+        self.scenario(A=report(0.5, 0.2), B=report(0.1, 0.1), C=report(0.1, 0.1))
+        rotator = self.rotator()
+        rotator.tick()
+        self.scenario(A={'error': 'fetch failed'}, B=report(0.1, 0.1), C=report(0.1, 0.1))
+        self.now += 200
+        rotator.tick()
+        self.assertEqual(self.live_account(), 'A')
+
+    def test_an_ordinary_login_stays_until_its_threshold_and_is_saved_when_replaced(self):
+        rotate.write_json(self.live, {'claudeAiOauth': ORDINARY})
+        self.scenario(login=report(0.5, 0.1), A=report(0.1, 0.1), B=report(0.2, 0.1), C=report(0.3, 0.1))
+        rotator = self.rotator()
+        rotator.tick()
+        self.assertEqual(self.live_account(), 'login')
+        self.assertIn(('login', 'live'), self.calls())
+        self.scenario(login=report(0.93, 0.1), A=report(0.1, 0.1), B=report(0.2, 0.1), C=report(0.3, 0.1))
+        self.now += 200
+        rotator.tick()
+        self.assertEqual(self.live_account(), 'A')
+        self.assertEqual(json.loads((self.root / 'saved-login.json').read_text(encoding='utf-8'))['claudeAiOauth'], ORDINARY)
+
+    def test_with_nothing_logged_in_a_token_is_installed(self):
+        self.live.unlink()
+        self.scenario(A=report(0.5, 0.1), B=report(0.2, 0.1), C=report(0.3, 0.1))
+        self.rotator().tick()
+        self.assertEqual(self.live_account(), 'B')
+
+    def test_a_switch_made_by_hand_is_followed(self):
+        self.scenario(A=report(0.1, 0.1), B=report(0.1, 0.1), C=report(0.1, 0.1))
+        rotator = self.rotator()
+        rotator.tick()
+        self.install('B')
+        self.now += 10
+        rotator.tick()
+        self.assertEqual(self.calls()[-1], ('B', 'token'))
+        self.assertEqual(json.loads((self.root / 'state.json').read_text(encoding='utf-8'))['active'], 'B')
+
+    def test_a_dry_run_changes_nothing(self):
+        self.scenario(A=report(0.95, 0.2), B=report(0.1, 0.1), C=report(0.1, 0.1))
+        before = self.live.read_text(encoding='utf-8')
+        self.rotator(dry_run=True).tick()
+        self.assertEqual(self.live.read_text(encoding='utf-8'), before)
+
+    def test_a_check_never_goes_through_the_live_login_of_a_token(self):
+        self.scenario(A=report(0.5, 0.2), B=report(0.1, 0.1), C=report(0.1, 0.1))
+        self.rotator().tick()
+        self.assertEqual(sorted(self.calls()), [('A', 'token'), ('B', 'token'), ('C', 'token')])
+
+
+class DoMath(Case):
+    def test_after_a_switch_the_runners_are_told(self):
+        self.scenario(A=report(0.91, 0.2), B=report(0.40, 0.1), C=report(0.10, 0.1))
+        with patch('rotate.unblock_do_math') as told:
+            self.rotator(unblock_do_math=True).tick()
+        self.assertEqual(self.live_account(), 'C')
+        told.assert_called_once_with()
+
+    def test_while_nothing_changes_and_in_a_dry_run_nobody_is_told(self):
+        self.scenario(A=report(0.5, 0.2), B=report(0.1, 0.1), C=report(0.1, 0.1))
+        with patch('rotate.unblock_do_math') as told:
+            self.rotator(unblock_do_math=True).tick()
+            self.scenario(A=report(0.95, 0.2), B=report(0.1, 0.1), C=report(0.1, 0.1))
+            self.rotator(unblock_do_math=True, dry_run=True).tick()
+        told.assert_not_called()
+
+    def test_when_the_account_in_use_resets_in_place_the_runners_are_told_once(self):
+        full = report(1.0, 0.5, refused='five_hour')
+        self.scenario(A=full, B=full, C=full)
+        with patch('rotate.unblock_do_math') as told:
+            rotator = self.rotator(unblock_do_math=True)
+            rotator.tick()
+            told.assert_not_called()
+            self.now += 9021
+            self.scenario(A=report(0.0, 0.5, five_reset=self.now + 18000),
+                          B=report(1.0, 0.5, five_reset=self.now + 600, refused='five_hour'),
+                          C=report(1.0, 0.5, five_reset=self.now + 600, refused='five_hour'))
+            rotator.tick()
+            self.assertEqual(self.live_account(), 'A')
+            told.assert_called_once_with()
+            self.now += 130
+            rotator.tick()
+            told.assert_called_once_with()
+
+    def test_a_failure_to_tell_the_runners_does_not_stop_the_watch(self):
+        self.scenario(A=report(0.91, 0.2), B=report(0.40, 0.1), C=report(0.10, 0.1))
+        with patch('rotate.unblock_do_math', side_effect=OSError('no process list')), self.assertLogs('claude-rotate'):
+            self.rotator(unblock_do_math=True).tick()
+        self.assertEqual(self.live_account(), 'C')
+
+    def test_only_a_runner_that_has_read_the_command_is_told(self):
+        # Three runners: one whose runner.py has no such command, one that started before its runner.py was last
+        # changed, and one that started after. A runner ends on a request it does not know, so only the last is told.
+        with_command = ("import json, sys\nCOMMANDS = ('run', 'unblock')\n"
+                        "open(__file__ + '.calls', 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n")
+        runners = []
+        for name, text, started in (('old', 'COMMANDS = ("run",)\n', 60), ('stale', with_command, -60),
+                                    ('current', with_command, 60)):
+            script = self.root / name / 'runner.py'
+            script.parent.mkdir()
+            script.write_text(text, encoding='utf-8')
+            runners.append({'python': sys.executable, 'script': str(script), 'instance': str(self.root / name / 'inst'),
+                            'started': script.stat().st_mtime + started})
+        with patch('rotate.do_math_runners', return_value=runners), self.assertLogs('claude-rotate') as logged:
+            told = rotate.unblock_do_math()
+        self.assertEqual(told, [runners[2]['instance']])
+        self.assertEqual([path.parent.name for path in self.root.glob('*/runner.py.calls')], ['current'])
+        self.assertEqual(json.loads((self.root / 'current' / 'runner.py.calls').read_text(encoding='utf-8')),
+                         ['unblock', runners[2]['instance'], '--provider', 'claude'])
+        self.assertEqual(sum('was not told' in line or 'waits out' in line for line in logged.output), 2)
+
+    def test_a_command_line_is_split_as_windows_splits_it(self):
+        line = r'"C:\Program Files\Py\python.exe" -B "C:\my math\runtime\runner.py" run C:\work\inst --token abc'
+        self.assertEqual(rotate.command_line(line), [r'C:\Program Files\Py\python.exe', '-B',
+                                                    r'C:\my math\runtime\runner.py', 'run', r'C:\work\inst',
+                                                    '--token', 'abc'])
+
+
+class Schedule(Case):
+    def test_an_idle_account_is_checked_again_just_after_its_window_resets(self):
+        self.scenario(A=report(0.1, 0.1), B=report(0.3, 0.1, five_reset=NOW + 400), C=report(0.3, 0.1, five_reset=NOW + 9000))
+        rotator = self.rotator()
+        rotator.tick()
+        due = {account.name: rotator.next_probe[account.key] for account in rotator.accounts()[0]}
+        self.assertEqual(due['B'], NOW + 420)
+        self.assertEqual(due['C'], NOW + 900)
+        # The check after the reset is the request that opens the next window.
+        self.scenario(A=report(0.1, 0.1), B=report(0.0, 0.1, five_reset=NOW + 18421), C=report(0.3, 0.1))
+        self.now = NOW + 421
+        rotator.tick()
+        self.assertEqual(self.calls().count(('B', 'token')), 2)
+        self.assertEqual(self.calls().count(('C', 'token')), 1)
+
+    def test_a_refused_idle_account_is_checked_when_its_limit_resets(self):
+        self.scenario(A=report(0.1, 0.1), B=report(1.0, 0.1, five_reset=NOW + 300, refused='five_hour'), C=report(0.1, 0.1))
+        rotator = self.rotator()
+        rotator.tick()
+        due = {account.name: rotator.next_probe[account.key] for account in rotator.accounts()[0]}
+        self.assertEqual(due['B'], NOW + 320)
+
+    def test_an_account_that_reports_the_week_alone_is_read_and_checked_at_the_idle_interval(self):
+        # The form in which an account at 95% of its week reported: no 5-hour window at all.
+        week_only = {'info': {'status': 'allowed_warning', 'resetsAt': NOW + 11000, 'rateLimitType': 'seven_day',
+                              'utilization': 0.95, 'surpassedThreshold': 0.75, 'unifiedWindows': {
+                                  'seven_day': {'utilization': 0.95, 'resetsAt': NOW + 11000, 'status': 'allowed_warning',
+                                                'surpassedThreshold': 0.75}}}}
+        self.scenario(A=report(0.1, 0.1), B=week_only, C=report(0.1, 0.1))
+        rotator = self.rotator()
+        rotator.tick()
+        account = next(account for account in rotator.accounts()[0] if account.name == 'B')
+        self.assertEqual(rotator.readings[account.key]['windows'],
+                         {'seven_day': {'utilization': 0.95, 'resets_at': NOW + 11000, 'status': 'allowed_warning'}})
+        self.assertEqual(rotator.next_probe[account.key], NOW + 900)
+
+    def test_the_active_account_is_checked_sooner_the_faster_it_fills(self):
+        self.scenario(A=report(0.30, 0.1), B=report(0.1, 0.1), C=report(0.1, 0.1))
+        rotator = self.rotator()
+        rotator.tick()
+        key = rotator.accounts()[1].key
+        self.assertEqual(rotator.next_probe[key], NOW + 60)
+        self.now = NOW + 60
+        self.scenario(A=report(0.60, 0.1), B=report(0.1, 0.1), C=report(0.1, 0.1))
+        rotator.tick()                    # 30 points a minute: the threshold is a minute away
+        self.assertAlmostEqual(rotator.next_probe[key], self.now + 20)
+        self.now += 20
+        rotator.tick()                    # no growth since: the longest wait
+        self.assertEqual(rotator.next_probe[key], self.now + 120)
+
+    def test_a_window_past_its_reset_counts_as_empty(self):
+        reading = rotate.parse_probe(json.dumps({'type': 'rate_limit_event', 'rate_limit_info': report(0.99, 0.2)['info']}),
+                                     '', 0, NOW)
+        table = rotate.DEFAULTS['switch_at']
+        self.assertGreaterEqual(rotate.level(reading, NOW, table), 1)
+        self.assertLess(rotate.level(reading, NOW + 9001, table), 1)
+
+    def test_a_refusal_whose_reset_time_has_passed_still_counts(self):
+        info = report(1.0, 0.2, five_reset=NOW - 5, refused='five_hour')['info']
+        reading = rotate.parse_probe(json.dumps({'type': 'rate_limit_event', 'rate_limit_info': info}), '', 1, NOW)
+        self.assertTrue(rotate.refused(reading, NOW))
+
+    def test_the_real_report_format_is_read(self):
+        line = ('{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1796332200,'
+                '"rateLimitType":"five_hour","overageStatus":"rejected","overageDisabledReason":"org_level_disabled",'
+                '"isUsingOverage":false,"unifiedWindows":{"five_hour":{"utilization":0.51,"resetsAt":1796332200,'
+                '"status":"allowed"},"seven_day":{"utilization":0.12,"resetsAt":1796374800,"status":"allowed"}}}}')
+        reading = rotate.parse_probe(line, '', 0, NOW)
+        self.assertTrue(reading['ok'])
+        self.assertEqual(reading['windows']['five_hour'], {'utilization': 0.51, 'resets_at': 1796332200.0, 'status': 'allowed'})
+        self.assertEqual(reading['windows']['seven_day']['utilization'], 0.12)
+
+    def test_a_success_without_usage_data_is_an_error_but_not_a_login_error(self):
+        reading = rotate.parse_probe(json.dumps({'type': 'result', 'is_error': False, 'result': 'ok'}), '', 0, NOW)
+        self.assertFalse(reading['ok'])
+        self.assertFalse(reading['needs_login'])
+
+
+if __name__ == '__main__':
+    unittest.main()
