@@ -14,11 +14,11 @@ The program is one file, `rotate.py`. The rest of this section describes what it
 
 **The live login.** The CLI reads its login from `.credentials.json` in its configuration folder, `~/.claude` unless `CLAUDE_CONFIG_DIR` names another. A session that is running reads that file again when it changes, so a login written there serves the sessions already started as well as new ones. The account whose token stands in that file is the account in use.
 
-**A usage check.** To learn how much an account has used, the program makes one small request to the Haiku model with the CLI, under that account's token. The CLI reports with every answer how much of each window the whole account has used, as a share between 0 and 1, and when each window resets. The windows of an account are the ones it reports: an account of a plan without a five-hour limit reports the week alone, and `status` shows it with the words `no 5-hour limit`. A check uses about 640 tokens. The account in use is checked every 15 to 120 seconds, more often the faster it fills; an account that is not in use is checked every 15 minutes.
+**A usage check.** To learn how much an account has used, the program makes one small request to the Haiku model with the CLI, under that account's token. The CLI reports with every answer how much of each window the whole account has used, as a share between 0 and 1, and when each window resets. The windows of an account are the ones it reports: an account of a plan without a five-hour limit reports the week alone, and `status` shows it with the words `no 5-hour limit`. A check uses about 640 tokens. The account in use is checked every 5 to 30 seconds, more often the faster it fills, and at least every 10 seconds once a window is within five points of its threshold; an account that is not in use is checked every 5 minutes.
 
-**The five-hour window.** An account's window of five hours begins with the first request after the one before it has ended. An account that is not in use would therefore start its next window only when it is switched to, and that window would end five hours after that. The program checks each account 20 seconds after its window resets, and that check is the request that starts the next window. Every account's windows then follow one another without a gap, whether the account is in use or not. An account without a five-hour limit has no window to start; while it is not in use the program checks it every 15 minutes and just after its week resets.
+**The five-hour window.** An account's window of five hours begins with the first request after the one before it has ended. An account that is not in use would therefore start its next window only when it is switched to, and that window would end five hours after that. The program checks each account 20 seconds after its window resets, and that check is the request that starts the next window. Every account's windows then follow one another without a gap, whether the account is in use or not. An account without a five-hour limit has no window to start; while it is not in use the program checks it every 5 minutes and just after its week resets.
 
-**A switch.** When a window of the account in use reaches its threshold, 90% of the five-hour window or 98% of the week, the program looks for an account every window of which is below the entry threshold, 75% and 96%. Among those it takes the one whose five-hour window is emptiest. An account without a five-hour limit counts as empty in that comparison, because no such window can stop it: while its week has room it is taken before the others, and once in use it is left only when its week reaches the threshold. Unless that account was checked within the last 20 seconds, the program checks it once more, so that it moves only to a token that works and still has the room. It then writes the token into the live login. Only the part of `.credentials.json` that holds the Claude login is replaced; the logins of MCP servers in the same file stay. The entry thresholds lie below the thresholds for leaving so that the program does not move to an account it would have to leave again at once.
+**A switch.** When a window of the account in use reaches its threshold, 97% of the five-hour window or 98% of the week, the program looks for an account every window of which is below the entry threshold, 85% and 96%. Among those it takes the one whose five-hour window is emptiest. An account without a five-hour limit counts as empty in that comparison, because no such window can stop it: while its week has room it is taken before the others, and once in use it is left only when its week reaches the threshold. Unless that account was checked within the last 20 seconds, the program checks it once more, so that it moves only to a token that works and still has the room. It then writes the token into the live login. Only the part of `.credentials.json` that holds the Claude login is replaced; the logins of MCP servers in the same file stay. The entry thresholds lie below the thresholds for leaving so that the program does not move to an account it would have to leave again at once.
 
 **When no account has room.** Where no other account is below the entry threshold, the account in use stays until it is refused or 98.5% full, and the program then moves to whichever account is least full. Where every account is refused, the live login stays as it is and sessions are refused, as they would be with one account. Each account is checked again just after its limit resets, and the first that has room becomes the live login.
 
@@ -45,6 +45,8 @@ A login made in the ordinary way, with `/login` or `claude auth login`, needs no
 | `... rotate.py restore-login` | Puts back the ordinary login that a switch replaced. The program goes on running and treats it as before. |
 | `... rotate.py install` / `uninstall` | Registers and starts the scheduled task, or stops and removes it. |
 
+The same reading is kept in a file, `services/claude-rotate/data/status.txt`, for looking at without a command. The program rewrites it on every pass, at least every 10 seconds. It shows each account's usage as last checked, with the account in use marked `*`, and the last eight switches the program made. Its times are clock times, so a copy that has been open for a while still reads true, and its second line says when it was written: a time that is not recent means that the program is not running.
+
 `data/rotate.log` records every check, every switch and every command given to a do-math runner.
 
 ## Settings
@@ -53,11 +55,11 @@ The values below are the defaults. To change one, write it in `services/claude-r
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `switch_at` | `{"five_hour": 0.90, "seven_day": 0.98}` | The used share of a window at which the account in use is left. |
-| `enter_below` | `{"five_hour": 0.75, "seven_day": 0.96}` | An account is moved to only while every window of it is below this. |
+| `switch_at` | `{"five_hour": 0.97, "seven_day": 0.98}` | The used share of a window at which the account in use is left. |
+| `enter_below` | `{"five_hour": 0.85, "seven_day": 0.96}` | An account is moved to only while every window of it is below this. |
 | `hard_limit` | `0.985` | Where no account is below `enter_below`, the account in use stays until it is this full. |
-| `active_poll_seconds` | `[15, 120]` | The shortest and the longest wait between checks of the account in use. |
-| `idle_poll_seconds` | `900` | The wait between checks of an account that is not in use. |
+| `active_poll_seconds` | `[5, 30]` | The shortest and the longest wait between checks of the account in use. Within five points of a threshold the longest wait is 10 seconds. |
+| `idle_poll_seconds` | `300` | The wait between checks of an account that is not in use. |
 | `reset_margin_seconds` | `20` | How long after a window's reset the next check is made. |
 | `min_dwell_seconds` | `120` | The shortest stay on an account that is not refused. |
 | `model` | `"haiku"` | The model of the usage checks. |
@@ -75,6 +77,7 @@ Everything the program keeps is in `services/claude-rotate/data/`, and the repos
 | `saved-login.json` | The ordinary login that a switch replaced, with what the CLI needs to renew it. |
 | `config.json` | The settings, where the operator has written any. |
 | `state.json` | What the program knows of each account: its usage as last checked and when it is checked next. An account stands there under an ID made from its token, and no token is written to it. |
+| `status.txt` | The usage of each account and the last switches, in words, rewritten on every pass. No token is written to it. |
 | `rotate.log` | The log. No token is written to it. |
 | `probe-home/`, `probe-cwd/` | The folders in which the CLI runs for a usage check. |
 

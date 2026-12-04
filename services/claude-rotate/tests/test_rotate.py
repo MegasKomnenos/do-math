@@ -64,7 +64,12 @@ class Case(unittest.TestCase):
 
     def rotator(self, **overrides):
         # No test may reach the do-math runners of this computer: telling them is off unless a test patches it.
-        settings = {'live_dir': str(self.root / 'live'), 'claude': [sys.executable, FAKE], 'unblock_do_math': False}
+        # The thresholds and waits that the tests reason with are fixed here, so that a change of the
+        # defaults does not change what a test shows.
+        settings = {'live_dir': str(self.root / 'live'), 'claude': [sys.executable, FAKE], 'unblock_do_math': False,
+                    'switch_at': {'five_hour': 0.90, 'seven_day': 0.98},
+                    'enter_below': {'five_hour': 0.75, 'seven_day': 0.96},
+                    'active_poll_seconds': [15, 120], 'idle_poll_seconds': 900}
         settings.update(overrides)
         dry_run = settings.pop('dry_run', False)
         return rotate.Rotator(self.root, settings, clock=lambda: self.now, dry_run=dry_run)
@@ -110,6 +115,41 @@ class TokenFile(Case):
         (self.root / 'tokens.txt').unlink()
         self.rotator()
         self.assertIn('claude setup-token', (self.root / 'tokens.txt').read_text(encoding='utf-8'))
+
+
+class StatusFile(Case):
+    def test_every_pass_writes_the_usage_and_the_last_switches_in_words(self):
+        self.scenario(A=report(0.91, 0.2), B=report(0.40, 0.1), C=week_only(0.60))
+        rotator = self.rotator()
+        rotator.tick()
+        text = (self.root / 'status.txt').read_text(encoding='utf-8')
+        self.assertIn('* C              no 5-hour limit, seven_day 60% (resets ', text)
+        self.assertIn('  A              five_hour 91% (resets ', text)
+        self.assertRegex(text, r'\n  \w{3} \d\d:\d\d:\d\d  A -> C\n')
+        self.assertNotIn('resets in', text)       # clock times, since the file is read later than it is written
+        self.assertNotIn('sk-ant', text)
+        # A watcher that is started again still shows the switch, and a later pass gives the new time.
+        self.now += 60
+        self.rotator().tick()
+        later = (self.root / 'status.txt').read_text(encoding='utf-8')
+        self.assertIn('  A -> C\n', later)
+        self.assertNotEqual(later.splitlines()[1], text.splitlines()[1])
+
+    def test_a_reset_a_week_ahead_is_shown_with_its_date(self):
+        line = json.dumps({'type': 'rate_limit_event', 'rate_limit_info': report(0.2, 0.0, week_reset=NOW + 7 * 86400 - 60)['info']})
+        text = rotate.describe(rotate.parse_probe(line, '', 0, NOW), NOW, absolute=True)
+        self.assertRegex(text, r'^five_hour 20% \(resets \w{3} \d\d:\d\d\), seven_day 0% \(resets \w{3} \d\d \w{3} \d\d:\d\d\)$')
+
+    def test_a_status_file_that_cannot_be_replaced_does_not_stop_the_pass(self):
+        (self.root / 'status.txt').mkdir()        # stands for a file that another program holds
+        self.scenario(A=report(0.91, 0.2), B=report(0.40, 0.1), C=report(0.10, 0.1))
+        with self.assertLogs('claude-rotate') as logged:
+            rotator = self.rotator()
+            rotator.tick()
+            self.now += 5
+            rotator.tick()
+        self.assertEqual(self.live_account(), 'C')
+        self.assertEqual(sum('status.txt could not be written' in line for line in logged.output), 1)
 
 
 class Switching(Case):
@@ -360,6 +400,20 @@ class Schedule(Case):
         self.now += 20
         rotator.tick()                    # no growth since: the longest wait
         self.assertEqual(rotator.next_probe[key], self.now + 120)
+        self.now += 120
+        self.scenario(A=report(0.86, 0.1), B=report(0.8, 0.1), C=report(0.8, 0.1))
+        rotator.tick()                    # within five points of the threshold: the short wait, whatever the rate
+        self.assertEqual(rotator.next_probe[key], self.now + 15)
+        self.now += 15
+        rotator.tick()
+        self.assertEqual(rotator.next_probe[key], self.now + 15)
+
+    def test_the_defaults_leave_an_account_before_it_is_refused_and_enter_below_that(self):
+        defaults = rotate.DEFAULTS
+        for window in ('five_hour', 'seven_day'):
+            self.assertLess(defaults['enter_below'][window], defaults['switch_at'][window])
+            self.assertLess(defaults['switch_at'][window], defaults['hard_limit'])
+        self.assertLessEqual(defaults['active_poll_seconds'][0], defaults['active_poll_seconds'][1])
 
     def test_a_window_past_its_reset_counts_as_empty(self):
         reading = rotate.parse_probe(json.dumps({'type': 'rate_limit_event', 'rate_limit_info': report(0.99, 0.2)['info']}),

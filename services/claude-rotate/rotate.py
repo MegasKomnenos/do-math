@@ -29,7 +29,8 @@ How it works
     block that a refused session left. This is the one thing here that knows of do-math.
 
 Everything known about each token is kept in state.json, under a short id made from the token. Tokens
-are never written to the state or the log.
+are never written to the state or the log. data/status.txt shows the same in words, for the operator to
+open: each account's usage as last checked and the last switches. It is rewritten on every pass.
 
 Commands: run, status, switch <name>, check <name>, restore-login, install, uninstall.
 """
@@ -74,14 +75,14 @@ DEFAULTS = {
     'claude': None,                       # path of the CLI, or a list (command and leading arguments)
     'model': 'haiku',
     # Leave the active account when a window's used share reaches this.
-    'switch_at': {'five_hour': 0.90, 'seven_day': 0.98},
+    'switch_at': {'five_hour': 0.97, 'seven_day': 0.98},
     # Move only to an account whose every window is below this.
-    'enter_below': {'five_hour': 0.75, 'seven_day': 0.96},
+    'enter_below': {'five_hour': 0.85, 'seven_day': 0.96},
     # When no account is below enter_below, stay until the active one is this full (or refused), then
     # move to whichever account still has the most room.
     'hard_limit': 0.985,
-    'active_poll_seconds': [15, 120],     # shortest and longest wait between checks of the active account
-    'idle_poll_seconds': 900,             # wait between checks of an account that is not in use
+    'active_poll_seconds': [5, 30],       # shortest and longest wait between checks of the active account
+    'idle_poll_seconds': 300,             # wait between checks of an account that is not in use
     'reset_margin_seconds': 20,           # how long after a window's reset the next check is sent
     'min_dwell_seconds': 120,             # shortest stay on an account that is not refused
     'probe_timeout_seconds': 90,
@@ -108,17 +109,18 @@ def read_json(path):
     raise OSError(f'cannot read {path}: {last}')
 
 
-def write_json(path, value):
-    """Replace a file with a JSON value in one step, so no reader ever sees half of it."""
+def write_text(path, text, tries=60):
+    """Replace a file with a text in one step, so no reader ever sees half of it. While another process
+    has the file open the replacement is tried again, `tries` times, a twentieth of a second apart."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, temp = tempfile.mkstemp(dir=path.parent, prefix=path.name + '.', suffix='.tmp')
     try:
         with os.fdopen(handle, 'w', encoding='utf-8') as out:
-            json.dump(value, out, indent=2)
+            out.write(text)
             out.flush()
             os.fsync(out.fileno())
-        for attempt in range(60):
+        for attempt in range(tries):
             try:
                 os.replace(temp, path)
                 return
@@ -128,6 +130,10 @@ def write_json(path, value):
     finally:
         with contextlib.suppress(OSError):
             os.unlink(temp)
+
+
+def write_json(path, value):
+    write_text(path, json.dumps(value, indent=2))
 
 
 class FileLock:
@@ -315,7 +321,13 @@ def span(seconds):
     return f'{minutes}m' if minutes else f'{seconds}s'
 
 
-def describe(reading, now):
+def clock_time(stamp, form='%a %H:%M'):
+    return time.strftime(form, time.localtime(stamp))
+
+
+def describe(reading, now, absolute=False):
+    """A reading in words. With `absolute`, a reset is given as a clock time and not as a time from now,
+    for a text that is read later than it is written."""
     if not reading:
         return 'not checked yet'
     if not reading.get('ok'):
@@ -327,9 +339,29 @@ def describe(reading, now):
         if value.get('status') == 'rejected':
             text += ' REFUSED'
         if value.get('resets_at'):
-            text += f' (resets in {span(value["resets_at"] - now)})'
+            # A reset six days or more ahead is given with its date: the weekday alone could be read as today.
+            far = value['resets_at'] - now >= 6 * 86400
+            text += (f' (resets {clock_time(value["resets_at"], "%a %d %b %H:%M" if far else "%a %H:%M")})' if absolute
+                     else f' (resets in {span(value["resets_at"] - now)})')
         parts.append(text)
     return ', '.join(parts) or 'no window open'
+
+
+def account_lines(accounts, active, entries, now, absolute=False):
+    """One line for each account: its usage as last checked, with `*` before the account in use. `entries`
+    maps an account's key to its reading and to the error of its last check."""
+    lines = []
+    for account in accounts:
+        entry = entries.get(account.key) or {}
+        reading = entry.get('reading')
+        line = f'{"*" if account == active else " "} {account.name:<14} {describe(reading, now, absolute)}'
+        if reading:
+            line += (f'  [checked {clock_time(reading["at"], "%H:%M:%S")}]' if absolute
+                     else f'  [checked {span(now - reading["at"])} ago]')
+        if entry.get('error') and reading and reading.get('ok'):
+            line += f'  [last check failed: {entry["error"]}]'
+        lines.append(line)
+    return lines
 
 
 def token_login(token):
@@ -450,6 +482,8 @@ class Rotator:
         self.readings = {key: entry['reading'] for key, entry in (saved.get('accounts') or {}).items()
                          if isinstance(entry, dict) and entry.get('reading')}
         self.last_switch = number(saved.get('last_switch')) or 0.0
+        self.switches = [entry for entry in saved.get('switches') or []
+                         if isinstance(entry, dict) and number(entry.get('at')) is not None][-8:]
         self.next_probe, self.failures, self.errors = {}, {}, {}
         self.note, self.seen_active, self.hold_until, self.told = '', None, 0.0, set()
 
@@ -568,8 +602,11 @@ class Rotator:
                 wait = min(wait, max(1.0, min(resets) - now + config['reset_margin_seconds']))
             return wait
         shortest, longest = config['active_poll_seconds']
-        if level(reading, now, config['switch_at']) >= 0.8:
-            longest = min(longest, 30)
+        if any(limit(config['switch_at'], key) - value['utilization'] <= 0.05
+               for key, value in open_windows(reading, now).items()):
+            # Within five points of a threshold the wait is short whatever the rate just seen: usage comes
+            # in bursts, and the room between the threshold and a refusal is a few points.
+            longest = min(longest, max(shortest, 10))
         if not previous or not previous.get('ok') or reading['at'] <= previous['at']:
             return min(longest, 60)
         # A third of the time that the fullest window needs to reach its threshold at the rate just seen.
@@ -689,6 +726,8 @@ class Rotator:
                 log.error('the live file does not hold the token of "%s" after the write', new.name)
                 return False
             self.last_switch = self.clock()
+            self.switches = (self.switches + [{'at': self.last_switch, 'from': old.name if old else None,
+                                               'to': new.name}])[-8:]
             log.warning('SWITCHED the live login from "%s" to "%s"', old.name if old else None, new.name)
             return True
         log.warning('the live login kept changing; the switch was not made')
@@ -744,12 +783,36 @@ class Rotator:
             seen.setdefault(mark, account.name)
 
     def save(self, accounts, active):
+        entries = {account.key: {'name': account.name, 'reading': self.readings.get(account.key),
+                                 'next_check': self.next_probe.get(account.key),
+                                 'error': self.errors.get(account.key)} for account in accounts}
         write_json(self.root / 'state.json', {
             'updated': self.clock(), 'active': active.name if active else None, 'last_switch': self.last_switch,
-            'note': self.note,
-            'accounts': {account.key: {'name': account.name, 'reading': self.readings.get(account.key),
-                                       'next_check': self.next_probe.get(account.key),
-                                       'error': self.errors.get(account.key)} for account in accounts}})
+            'note': self.note, 'switches': self.switches, 'accounts': entries})
+        self.write_status(accounts, active, entries)
+
+    def write_status(self, accounts, active, entries):
+        """status.txt: the usage of the accounts in words, for the operator to open. It is written on every
+        pass, and it gives clock times, so that a copy that was open for a while still reads true. An editor
+        that holds the file open can keep it from being replaced; the watch goes on without it then."""
+        now = self.clock()
+        lines = ['Claude accounts: usage as the watcher last checked it',
+                 f'Written {clock_time(now, "%a %Y-%m-%d %H:%M:%S")}. The watcher rewrites this file on every pass, '
+                 'at least every 10 seconds, so an older time means that it is not running.',
+                 '* marks the account in use.', '']
+        lines += account_lines(accounts, active, entries, now, absolute=True) or ['no token in tokens.txt and no live login']
+        if active is None:
+            lines.append('nothing is logged in')
+        if self.note:
+            lines += ['', 'note: ' + self.note]
+        if self.switches:
+            lines += ['', 'Last switches made by the watcher, newest first']
+            lines += [f'  {clock_time(entry["at"], "%a %H:%M:%S")}  {entry.get("from") or "no login"} -> {entry.get("to")}'
+                      for entry in reversed(self.switches)]
+        try:
+            write_text(self.root / 'status.txt', '\n'.join(lines) + '\n', tries=3)
+        except OSError as error:
+            self.once(f'status.txt could not be written ({type(error).__name__}); the watch goes on without it')
 
 
 # ---------------------------------------------------------------- commands
@@ -803,14 +866,7 @@ def command_status(arguments):
           + (f', last pass {span(age)} ago' if age is not None else ''))
     if not accounts:
         print(f'no token in {rotator.token_file} and no live login')
-    for account in accounts:
-        entry = (state.get('accounts') or {}).get(account.key) or {}
-        reading = entry.get('reading')
-        line = f'{"*" if account == active else " "} {account.name:<14} {describe(reading, now)}'
-        if reading:
-            line += f'  [checked {span(now - reading["at"])} ago]'
-        if entry.get('error') and reading and reading.get('ok'):
-            line += f'  [last check failed: {entry["error"]}]'
+    for line in account_lines(accounts, active, state.get('accounts') or {}, now):
         print(line)
     if active is None:
         print('nothing is logged in')
