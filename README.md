@@ -335,13 +335,14 @@ These tests show that the runtime does what it should with the outputs it is giv
 
 ## Standalone tools and supporting skills
 
-The repository also holds five programs that do not depend on do-math. The READMEs of the first four are in Korean.
+The repository also holds six programs that do not depend on do-math. The READMEs of the first four are in Korean.
 
 - [services/scholarly-mcp](services/scholarly-mcp/README.md): a local MCP server (a tool server that AI CLIs can call) that searches 48 academic sources and saves bibliographic data, abstracts, full text and supplements. The public sources need no login; some others go through one university library's login. do-math attaches it to every instance by default, started with an option under which it serves only the sources that need no login, about twenty of them, so that the many sessions of a run do not each log in to that library.
 - [services/continuous-development](services/continuous-development/README.md): a multi-agent system for software development in which a Python runner dispatches Codex sessions in phases, with a manager session reading each phase's reports and writing the next.
 - [services/async-development](services/async-development/README.md): a system of the same kind in which workers each get their own copy of the code and a manager merges accepted results as they arrive.
 - [services/jev-cli](services/jev-cli/README.md): a command-line client for Jev, a hosted model from TypeSafe.
 - [services/claude-rotate](services/claude-rotate/README.md): a background program for an operator with several Claude accounts. It reads how much of its usage limits each account has used and, before the account in use reaches a limit, changes the login that the Claude Code CLI reads to an account that has room, so that sessions on the computer go on. After a change it tells running do-math runners that Claude has usage again.
+- [services/process-janitor](services/process-janitor/README.md): a cleanup program for a Windows computer on which many Claude Code and do-math sessions run. Every 30 minutes it reads the system's table of processes and ends the leftover processes that one of six rules names, such as a console helper of Git Bash whose shell has ended or a stand-in that a stopped do-math test left behind. A process that no rule names is left alone, and what the program ends and what it only observes is written to a log.
 
 The repository's other skills support its development.
 

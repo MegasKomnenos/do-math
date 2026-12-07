@@ -13,6 +13,9 @@ __pycache__/
 # Claude 계정 전환 감시기(services/claude-rotate)가 두는 계정 토큰, 보관한 로그인, 설정, 상태, 로그. 계정의 비밀이므로 싣지 않는다.
 /services/claude-rotate/data/
 
+# 프로세스 청소기(services/process-janitor)가 두는 로그, 앞 패스의 기록, 설정. 이 컴퓨터의 산출물이고 로그에 명령줄의 끝부분이 실리므로 싣지 않는다.
+/services/process-janitor/data/
+
 # Claude Code가 남기는 API 요청·응답 로그. 머신별 산출물이므로 추적하지 않는다.
 /logs/
 
