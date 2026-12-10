@@ -10,11 +10,11 @@ from unittest.mock import patch
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
 from check import Invalid, organization_check
 from coordination import updates
-from knowledge import replay
+from knowledge import question_lines, replay, settle_questions
 from runner import Runner, main, status
 from runtime_support import read_json, write_json
 from settings import defaults, validate
-from support import PASS, ScenarioCase
+from support import PASS, SUM_ZERO, ScenarioCase, comprehensive, finding, theorem
 
 ZERO, SUCC = 'Small.sumZero', 'Small.sumSucc'  # the two open statements beneath the root (ScenarioCase.split)
 QUESTION = 'goal-Small-sumZero'
@@ -282,6 +282,40 @@ class GoalTests(SubinstanceCase):
         write_json(session / 'input.json', {**read_json(session / 'input.json'), 'task': {'goal': ZERO}})
         with patch('canon_tool.replay', return_value=engine.model):
             self.assertIn(f'Root: {SUCC} ', self.command_line('frontier', session)[1])
+
+
+class QuestionTests(SubinstanceCase):
+    def test_the_question_about_a_goal_is_resolved_while_the_goal_is_settled(self):
+        engine = self.launch(ZERO)
+        self.assertIn(QUESTION, engine.question_view()['free'])
+        self.replace_proof(ZERO, theorem('sumZero', SUM_ZERO), 'A sum without terms is zero.',
+                           description='The empty sum is zero.', engine=engine)
+        engine.oversee()
+        self.assertEqual(self.statuses(engine), {ZERO: 'settled'})
+        question = engine.model['questions'][QUESTION]
+        self.assertEqual((question['state'], question['resolutions']), ('resolved', []))
+        self.assertNotIn(QUESTION, engine.question_view()['free'])  # no explorer is launched for it
+        self.assertIn(f'\n- {QUESTION} — resolved by the settlement of `{ZERO}`\n',
+                      (self.instance / 'knowledge/frontier.md').read_text(encoding='utf-8'))
+        # A review withdraws the proof: the question is open again, and the subinstance goes on.
+        self.event('v1', 'review', comprehensive([finding('The empty sum is miscounted.', invalidates=[ZERO])]))
+        engine.read_research()
+        engine.oversee()
+        self.assertEqual(self.statuses(engine), {ZERO: 'running'})
+        self.assertIn(QUESTION, engine.question_view()['free'])
+
+    def test_a_question_about_two_goals_is_resolved_once_both_have_ended(self):
+        engine = self.launch(ZERO, SUCC)
+        self.organize(merge_questions=[{'from': 'goal-Small-sumSucc', 'into': QUESTION, 'reason': 'One obstacle.'}],
+                      engine=engine)
+        model = engine.model
+        for goal, key, value, state in ((ZERO, 'statement_settled', True, 'open'),
+                                        (SUCC, 'refuted_by', ['Small.notSucc'], 'resolved')):
+            model['elements'][goal][key] = value
+            settle_questions(model)
+            self.assertEqual(model['questions'][QUESTION]['state'], state)
+        self.assertIn(f'resolved by the settlement of `{ZERO}`, the refutation of `{SUCC}`',
+                      '\n'.join(question_lines(model)))
 
 
 class ViewTests(SubinstanceCase):

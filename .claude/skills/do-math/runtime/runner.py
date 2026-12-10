@@ -30,8 +30,8 @@ from coordination import (ACTIVE_STATUSES, board, claims_lock, copy_submission, 
 from availability import (availability_view, no_research_outcome, opening_since,
                           reported_availability)
 from knowledge import (ROOT_QUESTION, canonical_question, carry_events, frontier_text,
-                       instance_metadata, look_from, record_summary, refuting_proofs, render, replay, replay_stamp,
-                       root_settlement, root_solved, settled_statements, statement_now)
+                       goal_ending, instance_metadata, look_from, record_summary, refuting_proofs, render,
+                       replay, replay_stamp, root_settlement, root_solved, settled_statements, statement_now)
 from retention import capture, model_blocked, refusal, usage
 from ending import CONTEXT_LIMIT, HANDED_OVER, authorize, turn_directory
 from runtime_support import (EmergencyMemory, InstanceLock, alive, append_lines, appended_objects, archive_raw,
@@ -2400,9 +2400,9 @@ class Runner:
                                     'sessions': None, 'attempts': 0, 'explore_requested': False, 'idle_since': None,
                                     'stopped': False})
         for goal, one in known.items():
-            element = self.model['elements'][statement_now(self.model, goal)]
-            if element['statement_settled'] or element['refuted_by']:
-                one['status'] = 'settled' if element['statement_settled'] else 'refuted'
+            ending = goal_ending(self.model, goal)
+            if ending:
+                one['status'] = ending
             elif one['stopped']:
                 one['status'] = 'stopped'
             elif one['status'] != 'running':

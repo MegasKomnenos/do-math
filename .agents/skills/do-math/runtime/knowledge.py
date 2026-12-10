@@ -669,6 +669,15 @@ def statement_now(model, name):
     return model['elements'][name]['statement_of']
 
 
+def goal_ending(model, goal):
+    """'settled' or 'refuted' where the goal of a subinstance is, and None while it is open.
+
+    The subinstance ends on it (Runner.oversee) and the question about the goal is resolved by it
+    (settle_questions), so one rule decides both."""
+    element = model['elements'][statement_now(model, goal)]
+    return 'settled' if element['statement_settled'] else 'refuted' if element['refuted_by'] else None
+
+
 def look_from(model, name):
     """Compute the root's state, the frontier and the work that remains, with the statement `name` as the root.
 
@@ -741,6 +750,9 @@ def root_settlement(model):
 def settle_questions(model):
     """A question is resolved while review's acceptance of a resolving account stands.
 
+    The question about the goal of a subinstance is resolved as well while the goal is settled or refuted.
+    Where an organizer merged the questions about several goals, each of those goals has to be.
+
     The root question is never resolved by an explanation. It asks the root problem itself, so it is
     resolved while the root is formally proved or refuted, and that is derived on every replay."""
     settlement = root_settlement(model)
@@ -753,12 +765,20 @@ def settle_questions(model):
     withdrawn = {proof for statement in reached for proof in elements[statement]['proofs']
                  if (elements[proof]['verdict'] or {}).get('later_review')
                  and elements[proof]['verdict'].get('correct') != 'confirmed'}
+    # The goals each question asks about, with how each of them has ended.
+    goals = {}
+    for one in model['subinstances'].values():
+        goals.setdefault(canonical_question(model, one['question']), {})[
+            statement_now(model, one['goal'])] = goal_ending(model, one['goal'])
     for qid, question in model['questions'].items():
         representative = canonical_question(model, qid)
         question['canonical'] = representative
         root = representative == ROOT_QUESTION
         question['root_settlement'] = deepcopy(settlement) if root else None
-        question['state'] = 'resolved' if (settlement if root else question['resolutions']) else 'open'
+        ended = goals.get(representative, {})
+        question['goals_ended'] = ended if all(ended.values()) else {}
+        question['state'] = 'resolved' if (
+            settlement if root else question['resolutions'] or question['goals_ended']) else 'open'
         # A later review stays beside the question it reopened, under whatever name it used for it, and
         # beside the root question when it withdrew a confirmation the root's settlement rested on. A finding
         # says nothing of a proof that came in after it, so the elements under its `earlier` are left out
@@ -972,6 +992,16 @@ def questions_in_state(model, state):
             if question['canonical'] == qid and question['state'] == state]
 
 
+def resolved_by(question):
+    """What resolved a question, as the views say it after "resolved by"."""
+    settlement = question['root_settlement']
+    return (question['resolutions']
+            + (["the root's formal settlement, not by an explanation: "
+                + ', '.join('`' + p + '`' for p in settlement['proofs'])] if settlement else [])
+            + [f"the {'settlement' if ending == 'settled' else 'refutation'} of `{goal}`"
+               for goal, ending in question['goals_ended'].items()])
+
+
 def question_entry(model, qid):
     """One question with its statement: its state, where it came from, what resolved it and what was found later."""
     question = model['questions'][qid]
@@ -982,11 +1012,7 @@ def question_entry(model, qid):
         lines.append('Source: the root statement')
     else:
         lines.append(f"Source: {question['origin']} publication {question['source']}")
-    for key in question['resolutions']:
-        lines.append(f'- Resolved by {key}')
-    if question['root_settlement']:
-        lines.append("- Resolved by the root's formal settlement, not by an explanation: "
-                     + ', '.join('`' + p + '`' for p in question['root_settlement']['proofs']))
+    lines += ['- Resolved by ' + ground for ground in resolved_by(question)]
     for number in question['annotations']:
         finding = model['findings'][number]
         lines.append(f"- Later review ({finding['status']}): {finding['reason']} — {finding['source']}")
@@ -1015,12 +1041,7 @@ def question_lines(model):
     if resolved:
         lines += ['## Resolved questions', '']
         for qid in resolved:
-            question = model['questions'][qid]
-            if question['root_settlement']:
-                by = ("the root's formal settlement, not by an explanation: "
-                      + ', '.join('`' + p + '`' for p in question['root_settlement']['proofs']))
-            else:
-                by = ', '.join(question['resolutions'])
+            by = ', '.join(resolved_by(model['questions'][qid]))
             aliases = question_aliases(model, qid)
             lines.append(f'- {qid} — resolved by {by}' + (' · aliases: ' + ', '.join(aliases) if aliases else ''))
         lines.append('')
