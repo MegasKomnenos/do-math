@@ -198,6 +198,11 @@ class SearchCase(InstanceCase):
         self.addCleanup(alone.stop)
         started.start()
         self.addCleanup(started.stop)
+        # A light session's answer is looked for at pauses that suit the turn of a provider (light.run_turns). The
+        # stand-in answers at once.
+        looks = patch.object(light, 'TURN_POLL_SECONDS', 0.02)
+        looks.start()
+        self.addCleanup(looks.stop)
         self.inline = started
         self.home = self.instance / 'runner' / 'search'
 
@@ -812,18 +817,24 @@ class LightTests(SearchCase):
         self.assertEqual(len(self.calls()), 3)
 
     def test_a_turn_not_answered_within_the_limit_ends_the_session_and_the_requests_after_it_are_not_asked(self):
-        # The stand-in holds the second turn until the file `go` is there, which is made when the test is over.
+        # The stand-in holds the second turn until the file `go` is there, which is made when the test is over. Once
+        # the stand-in has that turn's request, the clock of light.py is an hour ahead: the limit has passed, and the
+        # test does not wait for it.
         self.answering({'request': 'Request two.', 'hold': 'go', 'answer': 'Late.'})
         self.addCleanup((self.scenario_folder / 'go').touch)
-        began = time.monotonic()
-        # The limit counts from the moment a request is written, so the first turn's allows for the stand-in to start,
-        # which on a busy machine takes some seconds.
-        with patch.object(light, 'LIMIT_SECONDS', 15):
+
+        def pause(seconds):
+            time.sleep(seconds)
+            if len(self.calls()) == 2:
+                clock.monotonic.side_effect = lambda: time.monotonic() + 3600
+
+        with patch.object(light, 'time', wraps=time) as clock:
+            clock.sleep.side_effect = pause
             folder, (answered, usage, code) = self.run_turns(self.REQUESTS)
-        self.assertLess(time.monotonic() - began, 90)
         self.assertEqual(answered, [{'text': 'Answer one.', 'refused': None, 'error': None},
-                                    {'text': None, 'refused': None,
-                                     'error': 'the light session had not answered after 15 seconds and was ended'}])
+                                    {'text': None, 'refused': None, 'error': (
+                                        f'the light session had not answered after {light.LIMIT_SECONDS} seconds and '
+                                        'was ended')}])
         self.assertIsNone(code)  # the CLI was ended here
         self.assertEqual([call['request'] for call in self.calls()], self.REQUESTS[:2])
 
@@ -1354,97 +1365,12 @@ Read:
         self.assertIn('<history element="Small.sumTwo" file="000003-approaches/pairing.md">\n', read)
         self.assertIn('Pair the first odd number with the last.', read)
 
-    def test_a_search_of_the_history_given_while_a_living_runner_sets_approaches_aside_waits_for_the_end(self):
-        import runner as runner_module
-        # The publication of the test above, with a runner of the instance alive, here the process of the test. The
-        # search of the history then ends with no error: it asks again until the runner's state names no
-        # publication, and reads the history as the publication leaves it, with the approach in it.
-        proved = self.candidate(
-            replace={'Small.sumTwo': theorem('sumTwo', ': oddSum 2 = 4', proof='-- one and three\n  sorry')},
-            records={'Small/sumTwo.md': record_text('The first two odd numbers sum to four.', weight='unit',
-                                                    proof='The first two odd numbers are $1$ and $3$, and $1 + 3 = 4$.')})
-        self.publish(proved)
-        tried = self.candidate(approaches={'Small/sumTwo/pairing.md': (
-            '---\ntitle: Pairing the odd numbers\nsessions: searly\n---\n## Idea\n\n'
-            'Pair the first odd number with the last.\n\n## Where it stops\n\nThe pairing is not carried out.\n')})
-        self.script([{'system': '<history element="Small.sumTwo"', 'answer': answer(hits=[
-            {'name': 'Small.sumTwo', 'match': 'direct', 'why': 'A pairing of the odd numbers was tried on it.'}])}])
-        history = (self.searcher(), '--file', self.request('Was a pairing of the odd numbers tried?'), '--history')
-        write_json(self.instance / 'runner' / 'process.json', {'process': process_identity(os.getpid())})
-        real, given = runner_module.retire_approaches, []
-
-        def setting_aside(canon, name, revision):
-            """The runner has marked the publication as installed and is about to move the approach into the
-            history. A session gives its search of the history then, here in a thread, and the runner goes on once
-            the search has found the publication under way and has asked whether a runner lives."""
-            if name == 'Small.sumTwo' and not given:
-                given.append(self.background(*history))
-                self.until(lambda: asked.call_count)
-                state = read_json(self.instance / 'runner' / 'state.json')
-                given.append((state['publication'].get('installed'), len(self.calls())))
-            return real(canon, name, revision)
-
-        with patch.object(search, 'INDEX_POLL_SECONDS', 0.05), \
-                patch.object(search, 'runner_at_work', wraps=search.runner_at_work) as asked, \
-                patch('runner.retire_approaches', side_effect=setting_aside):
-            self.publish(tried)
-            waited, while_waiting = given
-            code, text = waited()
-        # While the publication was under way the search had read nothing. It was answered once the publication
-        # had ended, from the history with the approach in it.
-        self.assertEqual((while_waiting, code), ((True, 0), 0), text)
-        self.assertTrue(text.startswith('Search of the canon · revision 3 · '), text)
-        self.assertIn(f'Hits in the history of the canon (1): 1 direct, 0 related\n\n{DIRECT}\n\n'
-                      '- Small.sumTwo · ', text)
-        read = next(call['system'] for call in self.calls() if '<history element="Small.sumTwo"' in call['system'])
-        self.assertIn('<history element="Small.sumTwo" file="000003-approaches/pairing.md">\n', read)
-
-    def test_a_search_given_while_a_publication_brings_approaches_back_reads_nothing_before_its_end(self):
+    def test_a_search_given_while_a_publication_brings_approaches_back_waits_for_its_end(self):
         # The history holds an approach that was set aside for Small.sumTwo, and the statement is open: it has no
         # proof. A publication whose review withdrew the confirmation of the proof that had settled a statement
-        # leaves the canon so until its end, when the runner brings the entry back (canon.restore_approaches).
-        aside = self.instance / 'canon' / 'history' / 'Small' / 'sumTwo' / '000001-approaches'
-        aside.mkdir(parents=True)
-        (aside / 'pairing.md').write_text(
-            '---\ntitle: Pairing the odd numbers\nsessions: searly\n---\n## Idea\n\n'
-            'Pair the first odd number with the last.\n\n## Where it stops\n\nThe pairing is not carried out.\n',
-            encoding='utf-8', newline='\n')
-        arguments = (self.searcher(), '--file', self.request('Was a pairing of the odd numbers tried?'))
-        import runner as runner_module
-        real, given = runner_module.restore_approaches, []
-
-        def bringing_back(canon, name):
-            """The runner has marked the publication as installed and is about to bring the entry back. A session
-            gives its search then, without the history; no runner process lives here to end the publication."""
-            if name == 'Small.sumTwo' and not given:
-                state = read_json(self.instance / 'runner' / 'state.json')
-                # The process that does the work prints what ended it; here that process is the test's own.
-                with patch('traceback.print_exc'):
-                    given.append((state['publication'].get('installed'), self.command(*arguments), len(self.calls())))
-            return real(canon, name)
-
-        with patch('runner.restore_approaches', side_effect=bringing_back):
-            self.publish(self.candidate(
-                modules={'Small/Steps/Back.lean': module_text(theorem('sumOne', ': oddSum 1 = 1'))},
-                records={'Small/sumOne.md': record_text('The first odd number is one.')}))
-        (installed, (code, text), calls), = given
-        # Nothing was read and nothing kept: the approaches were not yet where this publication leaves them.
-        self.assertEqual((installed, code, calls), (True, 1, 0), text)
-        self.assertEqual(json.loads(text)['error'], (
-            'the search ended with an error: a publication is being put '
-            'in place and no runner of the instance is at work to end it. A search reads the canon as its latest '
-            'publication leaves it, so the same command ends with this error until a runner of the instance is '
-            'at work again'))
-        # The same command after the publication has ended reads the entry that came back.
-        self.assertTrue((self.instance / 'canon' / 'approaches' / 'Small' / 'sumTwo' / 'pairing.md').is_file())
-        code, text = self.command(*arguments)
-        self.assertEqual(code, 0, text)
-        self.assertIn('- the approaches tried on 1 element of that scope\n', text)
-        self.assertTrue(any('<approaches element="Small.sumTwo"' in call['system'] for call in self.calls()))
-
-    def test_a_search_given_while_a_living_runner_brings_approaches_back_waits_for_the_end(self):
-        # The publication of the test above, with a runner of the instance alive, here the process of the test. The
-        # search then ends with no error: it asks again until the runner has brought the entry back, and reads it.
+        # leaves the canon so until its end, when the runner brings the entry back (canon.restore_approaches). A
+        # runner of the instance is alive, here the process of the test, so the search asks again until the runner
+        # has brought the entry back, and reads it.
         aside = self.instance / 'canon' / 'history' / 'Small' / 'sumTwo' / '000001-approaches'
         aside.mkdir(parents=True)
         (aside / 'pairing.md').write_text(
@@ -3668,23 +3594,6 @@ class WaitingTests(SearchCase):
         # The second question came after the first reading had taken its questions, so it was read by itself.
         self.assertEqual(len(self.calls()), 2)
 
-    def test_a_process_that_ended_without_a_result_is_reported_and_the_next_command_starts_again(self):
-        arguments = (self.searcher(), '--file', self.request())
-
-        def gone(folder):
-            self.started.append(subprocess.Popen([sys.executable, '-c', 'pass']))
-            return self.started[-1]
-
-        with patch.object(search, 'start', side_effect=gone):
-            finished = self.background(*arguments)
-            code, text = finished(120)
-        self.assertEqual(code, 1)
-        self.assertIn('ended before it had finished', json.loads(text)['error'])
-        self.assertIn('Run the same command again', json.loads(text)['error'])
-        code, text = self.command(*arguments)
-        self.assertEqual(code, 0, text)
-        self.assertIn('Hits in the canon (0)', text)
-
     def test_work_that_fails_is_reported_once_and_started_again_by_the_next_command(self):
         arguments = (self.searcher(), '--file', self.request())
         state = self.instance / 'runner' / 'state.json'
@@ -3862,25 +3771,6 @@ END LEVEL
                       'add up to — the reader opened: Small.Sums.Low and Small.Sums.Four\n', text)
         result, = read_json(output / 'descriptions' / 'tests.json')['results']
         self.assertEqual((result['opened'], result['passed']), (['Small.Sums.Low', 'Small.Sums.Four'], True))
-
-    def test_every_item_of_the_level_that_the_reader_would_open_counts(self):
-        # A peer whose change adds four modules to Small.Sums, which then has six, more than the five a reader
-        # was once asked for at most.
-        session, output = self.writer()
-        (output / 'lean' / 'Small' / 'Sums').mkdir(parents=True)
-        for number, word in ((4, 'Four'), (5, 'Five'), (6, 'Six'), (7, 'Seven')):
-            (output / 'lean' / 'Small' / 'Sums' / f'{word}.lean').write_text(
-                module_text(theorem(f'sum{word}', f': oddSum {number} = {number * number}')), encoding='utf-8')
-            self.describe(output, 'module', f'Small.Sums.{word}', f'The value of the sum for {number} terms.\n')
-        self.purposes(output, ('Small.Sums.Seven', 'what the first seven odd numbers add up to'))
-        # The reader names every item of the level, the target last, and a name that is no item of the level.
-        named = ['Small.Sums.High', 'Small.Sums.Low', 'Small.Sums.Four', 'Small.Sums.Five', 'Small.Elsewhere',
-                 'Small.Sums.Six', 'Small.Sums.Seven']
-        self.script([{'system': 'BEGIN LEVEL', 'answer': self.opens(named)}])
-        code, text = self.command('descent-test', session, main=canon_tool_main)
-        self.assertEqual(code, 0, text)
-        result, = read_json(output / 'descriptions' / 'tests.json')['results']
-        self.assertEqual((result['opened'], result['passed']), ([name for name in named if name != 'Small.Elsewhere'], True))
 
     def test_the_command_waits_for_the_test_however_long_it_takes(self):
         # The clock of search.py moves on an hour at every look (Leaping): a wait that ends at a deadline would

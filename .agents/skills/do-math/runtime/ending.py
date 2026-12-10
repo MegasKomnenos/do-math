@@ -502,33 +502,23 @@ def supervise(session, launch):
         # Only the output-token cap is resumable: the conversation and files survive it.
         failed = not cancelled and not signal and result['exit_code'] not in (0, None)
         limit = output_limit(folder, policy['provider']) if failed else None
-        if failed and limit is None and context_limit(folder, policy['provider']):
-            # The conversation is full. The CLI shortens nothing for a session that receives messages, so no
-            # further turn of this conversation can do anything. The session may have written its decision before the request
-            # that was refused, and the decision is then its answer all the same, read as at the end of a turn
-            # below: the refused request took nothing from its files. A review and an organizer end on a
-            # decision only where it hands the task over. Their task goes on in a new session with or without
-            # one, but the pack of that session tells a hand-over from a cut-off by the basis written here
-            # (context.assemble), and has the work/ and the conversation of a session that was cut off checked.
-            # Without a valid decision the files are as the session left them, and the runner starts a new
-            # session of the role from them.
-            decision = own_ending(submitted, state, policy['role'])[0]
-            if decision is not None:
-                authorize(session, state, 'worker', decision['basis'], decision['explanation'])
-            else:
-                authorize(session, state, 'runner', CONTEXT_LIMIT,
-                          'The conversation reached the limit of its context window.')
-            return result
         if cancelled or signal or (result['exit_code'] != 0 and limit is None):
-            # A turn can fail, or its provider or model refuse a request, after the session has answered the
-            # request of the turn: the decision is written, and the request for what the session says after it
-            # fails. That request took nothing from the session's files, so the decision is its answer all the
-            # same, read as at the end of a turn below and as at the limit of the window above. Without such an
-            # answer the session ended without a decision of its own, which is an interruption (Runner.finish);
-            # so is the operator's cancellation, whatever the session wrote.
+            # The turn was cut off: by the operator, by a failure, by a refusal of its provider or model, or at
+            # the limit of the window, past which no turn of this conversation can do anything, because the CLI
+            # shortens nothing for a session that receives messages. The session may have answered the request of
+            # the turn before that. What was refused or failed then took nothing from its files, so the decision
+            # is its answer all the same, read as at the end of a turn below, unless the operator cancelled the
+            # session. A review and an organizer end on a decision only where it hands the task over. Without a
+            # decision the end is an interruption (Runner.finish) or, at the limit of the window, CONTEXT_LIMIT,
+            # on which the runner starts a new session of the role from the files. The pack of a session that
+            # continues the task tells a hand-over from a cut-off by the basis written here (context.assemble),
+            # and has the work/ and the conversation of a session that was cut off checked.
             decision = None if cancelled else own_ending(submitted, state, policy['role'])[0]
             if decision is not None:
                 authorize(session, state, 'worker', decision['basis'], decision['explanation'])
+            elif failed and context_limit(folder, policy['provider']):
+                authorize(session, state, 'runner', CONTEXT_LIMIT,
+                          'The conversation reached the limit of its context window.')
             else:
                 authorize(session, state, 'runner', 'interrupted',
                           'Execution ended by cancellation, failure or provider/model refusal.')

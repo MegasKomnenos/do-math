@@ -111,7 +111,7 @@ The parts are `## Idea` and `## Where it stops`, both required, and `## Establis
 
 The understanding so far of a question is one file, `questions/<question>.md`, named by the question's identifier. It is free Markdown without a header. At publication the runner adds a part `## Review` at the end of a text that a peer wrote, as it does for an approach entry; the text a session writes therefore has no heading `## Review` of its own.
 
-The text is replaced as a whole, by the peer of each exploration of the question and, for `q0`, by the organizer. The text that was replaced is kept in the question's history, as its difference from the new text, and `question <question> --history` prints it.
+The text is replaced as a whole. The text that was replaced is kept in the question's history, as its difference from the new text, and `question <question> --history` prints it.
 
 ## The module line and the folder description
 

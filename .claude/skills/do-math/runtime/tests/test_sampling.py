@@ -17,7 +17,7 @@ from broker_fixture import BrokerFixture
 
 
 class SamplingOfARunningCompile(BrokerFixture):
-    def running_job(self, sleep=4):
+    def running_job(self, sleep=1):
         self.start_broker()
         job_id = self.submit(self.session_file("s1", sleep=sleep), expect_mb=40)
         self.until(lambda: self.broker.state["jobs"][job_id].get("pid")

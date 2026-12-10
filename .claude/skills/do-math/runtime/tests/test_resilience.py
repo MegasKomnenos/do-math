@@ -231,7 +231,6 @@ class InstanceLockTests(unittest.TestCase):
         # only that is waited on or told as a refusal. A volume that keeps no locks answers with another error.
         # Taken for a holder, it would be waited on without an end where the wait has none (append_lines), and a
         # command would report a running process that does not exist. Only the system's lock call is stood in for.
-        import errno
         call = 'msvcrt.locking' if os.name == 'nt' else 'fcntl.flock'
         refused = OSError(errno.ENOLCK, 'injected: the volume keeps no locks')
         with tempfile.TemporaryDirectory() as temp:
@@ -625,9 +624,9 @@ class MemoryReserveTests(InstanceCase):
                 raise MemoryError
             return True
 
-        def reading(instance, index=None):
+        def reading(instance, index=None, axioms=None):
             models.append(engine.model)  # what the runner still holds when it begins to read the research
-            return replay(instance, index)
+            return replay(instance, index, axioms)
 
         with patch.object(engine, 'tick', side_effect=tick), \
                 patch('runner.available_memory', side_effect=lambda: next(free)), \
@@ -657,6 +656,14 @@ class MemoryReserveTests(InstanceCase):
             engine.run()
         written.assert_called_once_with(2, b'Runner memory reserve released; dispatch will wait for recovery.\n')
         self.assertIsNone(support.read_json(engine.state_path)['last_error'])
+        # The error of a session host that finds none goes up to that loop, and is no failed launch, which would
+        # count against the model.
+        key = engine.enqueue('organizer', {})
+        with patch('runner.subprocess.Popen', side_effect=OSError(errno.ENOMEM, 'Cannot allocate memory')), \
+                self.assertRaises(OSError):
+            engine.dispatch(key)
+        [session] = engine.state['sessions'].values()
+        self.assertNotIn('launch_error', session)
 
     def test_a_save_that_fails_for_lack_of_memory_is_made_again_once_the_reserve_is_released(self):
         # Runner.save writes once more after it has released the reserve (runtime_support.EmergencyMemory), so

@@ -224,19 +224,24 @@ class FinalizeCase(InstanceCase):
         shutil.copytree(INSTALLED / 'finalize' / 'licences', folder / 'finalize' / 'licences')
         return folder
 
+    def prove_root(self, helper=HELPER, records=RECORDS):
+        """Publish into the instance, through the real path, a change that proves the root, with `helper` as the module
+        of its lemmas and with these records, and after it an organizer's account of q0."""
+        folder = self.candidate(
+            modules={'Small/Step.lean': STEP, 'Small/Helper.lean': helper, 'Small/Extra.lean': EXTRA},
+            replace={'Small.root': ROOT_PROOF}, imports={'Small.root': ['Small.Step', 'Small.Helper']},
+            records=records, prepare=False)
+        (folder / 'bibliography.bib').write_text(BIBLIOGRAPHY, encoding='utf-8')
+        self.prepare(folder)
+        self.publish(folder)
+        self.organize(account='The step from n to n + 1 is the whole proof.\n')
+        self.configure(lean={'version_command': [sys.executable, '-B', str(CLI), 'version']})
+
     def setUp(self):
         global _SETTLED
         super().setUp()
         if _SETTLED is None:
-            folder = self.candidate(
-                modules={'Small/Step.lean': STEP, 'Small/Helper.lean': HELPER, 'Small/Extra.lean': EXTRA},
-                replace={'Small.root': ROOT_PROOF}, imports={'Small.root': ['Small.Step', 'Small.Helper']},
-                records=RECORDS, prepare=False)
-            (folder / 'bibliography.bib').write_text(BIBLIOGRAPHY, encoding='utf-8')
-            self.prepare(folder)
-            self.publish(folder)
-            self.organize(account='The step from n to n + 1 is the whole proof.\n')
-            self.configure(lean={'version_command': [sys.executable, '-B', str(CLI), 'version']})
+            self.prove_root()
             _SETTLED = kept_copy(self.instance, 'do-math-finalize-')
         if self.reads_the_instance:
             # The kept instance itself and no copy of it: the tests of such a class write nothing into it.
@@ -4103,17 +4108,8 @@ class TakeStepTests(FinalizeCase):
         self.instance = self.root / 'removed'
         shutil.copytree(template(), self.instance)
         self.addCleanup(stop_broker, self.instance)
-        folder = self.candidate(
-            modules={'Small/Step.lean': STEP, 'Small/Helper.lean': helper, 'Small/Extra.lean': EXTRA},
-            replace={'Small.root': ROOT_PROOF}, imports={'Small.root': ['Small.Step', 'Small.Helper']},
-            records={**RECORDS, 'Small/open_nine.md': record_text('The first nine odd numbers sum to eighty-one.',
-                                                                  weight='unit')},
-            prepare=False)
-        (folder / 'bibliography.bib').write_text(BIBLIOGRAPHY, encoding='utf-8')
-        self.prepare(folder)
-        self.publish(folder)
-        self.organize(account='The step from n to n + 1 is the whole proof.\n')
-        self.configure(lean={'version_command': [sys.executable, '-B', str(CLI), 'version']})
+        self.prove_root(helper, {**RECORDS, 'Small/open_nine.md': record_text(
+            'The first nine odd numbers sum to eighty-one.', weight='unit')})
         index = read_json(self.instance / 'canon' / 'index.json')
         self.assertEqual(index['entries']['Small.open_nine']['lean_proof'], 'sorry')
         self.assertEqual([item for item in index['hidden'].values() if item['user'] == 'Small.open_nine.first'], [])
@@ -4147,17 +4143,8 @@ class TakeStepTests(FinalizeCase):
         self.instance = self.root / 'under'
         shutil.copytree(template(), self.instance)
         self.addCleanup(stop_broker, self.instance)
-        folder = self.candidate(
-            modules={'Small/Step.lean': STEP, 'Small/Helper.lean': helper, 'Small/Extra.lean': EXTRA},
-            replace={'Small.root': ROOT_PROOF}, imports={'Small.root': ['Small.Step', 'Small.Helper']},
-            records={**RECORDS, 'Small/helper_zero.md': record_text('The empty sum is zero.',
-                                                                    proof='Both sides are the empty sum.')},
-            prepare=False)
-        (folder / 'bibliography.bib').write_text(BIBLIOGRAPHY, encoding='utf-8')
-        self.prepare(folder)
-        self.publish(folder)
-        self.organize(account='The step from n to n + 1 is the whole proof.\n')
-        self.configure(lean={'version_command': [sys.executable, '-B', str(CLI), 'version']})
+        self.prove_root(helper, {**RECORDS, 'Small/helper_zero.md': record_text(
+            'The empty sum is zero.', proof='Both sides are the empty sum.')})
         entry = read_json(self.instance / 'canon' / 'index.json')['entries']['Small.helper_zero']
         self.assertEqual((entry['lean_proof'], entry['axioms']), ('sorry', []))
         self.assertEqual(replay(self.instance)['root_state'], 'formal_proved')

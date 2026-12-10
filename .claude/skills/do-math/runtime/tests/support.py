@@ -260,10 +260,12 @@ class InstanceCase(unittest.TestCase):
 
     def setUp(self):
         # A client that waits for a build looks for its result at pauses that grow to a second
-        # (lean_broker.await_record), which suits a compile of minutes. A build of the stand-in compiler ends within
-        # seconds, and at those pauses a test waits half a second longer on average than its build takes. The
-        # pauses themselves are tested on a stand-in clock in test_waiting.py.
-        pauses = patch.multiple('lean_broker', WAIT_FIRST=0.05, WAIT_CAP=0.05)
+        # (lean_broker.await_record), and the broker looks four times a second for what it has to do and starts one
+        # compile at a look. That suits a compile of minutes. A build of the stand-in compiler ends within seconds,
+        # and much of what a test waits for it would be those pauses, so both are shortened here: the broker is
+        # started through canon_lean.py, which runs the real one with a shorter pause. The pauses of a client are
+        # tested on a stand-in clock in test_waiting.py.
+        pauses = patch.multiple('lean_broker', WAIT_FIRST=0.05, WAIT_CAP=0.05, SCRIPT=HERE / 'canon_lean.py')
         pauses.start()
         self.addCleanup(pauses.stop)
         # The folder is removed by remove_tree, as the folders this fixture keeps are. The host of a compile holds

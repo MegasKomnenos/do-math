@@ -23,8 +23,8 @@ anything for it, until that file is there under the scenario folder (up to a min
 record of a request that is being held. A rule with "deaf": <file name> instead is read once, when the CLI
 starts: where its `system` occurs in the system prompt, the CLI reads nothing of its input until that file is
 there (up to a minute), as a CLI that hangs before it reads, and then goes on as without the rule. A rule with
-"linger": <file name> is read once as well, at the end of the input: where its `system` occurs in the system
-prompt, the CLI does not end until that file is there (up to a minute), as a CLI that hangs after it has
+"linger": <file name> is read once as well: where its `system` occurs in the system prompt, the CLI does not end
+at the end of its input until that file is there (up to a minute), as a CLI that hangs after it has
 answered. A rule with "gone": <code> is read once, when the CLI starts: where its `system` occurs in the
 system prompt, the CLI ends at once with that exit code, reads nothing of its input and records no request,
 as a CLI that fails before it reads. A request that no rule applies to is answered with an empty list of
@@ -61,6 +61,13 @@ def result(text, turns=1, error=False, **more):
                                                'costUSD': COST * turns}}, **more}
 
 
+def wait_for(path):
+    """Wait until the file `path` is there, up to a minute."""
+    deadline = time.time() + 60
+    while not path.exists() and time.time() < deadline:
+        time.sleep(0.02)
+
+
 def message_text(line):
     """The text of a user message of stream-json input, or None for a line that is none."""
     try:
@@ -95,9 +102,7 @@ def answer(scenario, argv, system, request, beside, number):
         encoding='utf-8')
     record.with_suffix('.part').replace(record)
     if 'hold' in rule:
-        deadline = time.time() + 60
-        while not (scenario / rule['hold']).exists() and time.time() < deadline:
-            time.sleep(0.02)
+        wait_for(scenario / rule['hold'])
     if number == 1:
         emit({'type': 'system', 'subtype': 'init', 'tools': [], 'mcp_servers': [], 'model': 'claude-stand-in'})
     if 'exit' in rule:
@@ -141,27 +146,16 @@ def main(scenario, argv):
     mark.touch()
     beside = len(list((scenario / 'running').iterdir()))
     try:
-        for rule in json.loads((scenario / 'script.json').read_text(encoding='utf-8')):
-            if 'gone' in rule and rule.get('system', '') in system:
-                return rule['gone']  # before anything of the input is read
-        for rule in json.loads((scenario / 'script.json').read_text(encoding='utf-8')):
-            if 'deaf' in rule and rule.get('system', '') in system:
-                deadline = time.time() + 60
-                while not (scenario / rule['deaf']).exists() and time.time() < deadline:
-                    time.sleep(0.02)
-                break
+        rules = [rule for rule in json.loads((scenario / 'script.json').read_text(encoding='utf-8'))
+                 if rule.get('system', '') in system]
+        gone, deaf, linger = (next((rule[name] for rule in rules if name in rule), None)
+                              for name in ('gone', 'deaf', 'linger'))
+        if gone is not None:
+            return gone  # before anything of the input is read
+        if deaf:
+            wait_for(scenario / deaf)
         number, code = 0, 0
-        while True:
-            line = sys.stdin.readline()
-            if not line:
-                # The end of the input ends the conversation, at once unless a rule has the CLI linger.
-                for rule in json.loads((scenario / 'script.json').read_text(encoding='utf-8')):
-                    if 'linger' in rule and rule.get('system', '') in system:
-                        deadline = time.time() + 60
-                        while not (scenario / rule['linger']).exists() and time.time() < deadline:
-                            time.sleep(0.02)
-                        break
-                return code
+        for line in iter(sys.stdin.readline, ''):
             request = message_text(line)
             if request is None:
                 continue
@@ -169,6 +163,9 @@ def main(scenario, argv):
             ends, code = answer(scenario, argv, system, request, beside, number)
             if ends:
                 return code
+        if linger:  # the end of the input ends the conversation, at once unless a rule has the CLI linger
+            wait_for(scenario / linger)
+        return code
     finally:
         mark.unlink()
 

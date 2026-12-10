@@ -10,9 +10,7 @@ If there is still a meaningful mathematical direction you can pursue within your
 
 When such a direction is one you have not yet worked on, search the canon for it before you work it out, as at the start of any piece of work: the canon, or another session's work that is not yet published, may already hold the direction or the place where it stops. What the canon holds of a direction is what you start from, and a direction that was tried before is not closed by that alone. Where a direction, or a step of it, is a computation, do before you run it what the common introduction asks under "Weighing a computation before you run it".
 
-End with unfinished work only when you genuinely judge, after that effort and under the role guide, that you cannot carry the investigation further. A completed role assignment may end under the role guide even when the root remains unresolved.
-
-Continue without submitting an end decision while you are pursuing the research. When ending is justified, use the exact `output/end-decision.json` format in `context/reference/retained-work.md`. The current request ID is {{request_id}}. Use the basis `task_completed` only if the work you took on is complete; the basis `no_way_forward` requires the judgment described above.
+Continue without submitting an end decision while you are pursuing the research. When ending is justified, use the exact `output/end-decision.json` format in `context/reference/retained-work.md`. The current request ID is {{request_id}}. Use the basis `task_completed` only if the work you took on is complete, which it can be while the root remains unresolved; the basis `no_way_forward` requires the judgment described above.
 
 The third basis of that format, `handed_over`, is what passes the task to a new session of your role, and it is open only where a message of the runner, or the end of this text, says that your conversation is nearly full. The runner sends that message itself, when it measures the conversation as nearly full, so a conversation about which no such message has come still has room for the research.
 

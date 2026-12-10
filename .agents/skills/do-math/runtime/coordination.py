@@ -18,7 +18,8 @@ import shutil
 import time
 import uuid
 from availability import availability_view, retain_snapshot
-from knowledge import ROOT_QUESTION, canonical_question, is_statement, look_from, replay, replay_stamp
+from knowledge import (ROOT_QUESTION, canonical_question, is_statement, look_from, replay, replay_stamp,
+                       resolved_by)
 from runtime_support import (InstanceLock, alive, copy_to_disk, file_stamp, read_bytes, read_json, read_json_cached,
                              remove_tree, rename_directory, write_json)
 from settings import PRODUCERS
@@ -508,7 +509,8 @@ def question_blocked(model, rows, table, question, pipeline, sid):
         if question == ROOT_QUESTION:
             return ('Question ' + ROOT_QUESTION + ' is resolved: the root is formally settled, as the frontier shows. '
                     'It is no longer taken up.')
-        return 'This question is resolved; read its resolution instead of occupying it.'
+        return ('This question is resolved by ' + ', '.join(resolved_by(model['questions'][question]))
+                + '; read what resolved it instead of occupying it.')
     holders = [r['session'] or r['pipeline'] for r in rows
                if r['role'] == 'explore' and r['pipeline'] != pipeline and r['question'] == question]
     if len(holders) == 1:

@@ -20,8 +20,6 @@ Working paths can be absolute when invoking tools. What a later reader needs has
 
 Nor does a path into a session's `work/` last: once the work of a session that has ended has finished processing, the runner packs that folder into `work.tar.xz` in the session folder and removes it. What your own work goes on using from there, such as a script or its data, is safe as a copy in your own `work/`.
 
-A script published as evidence is run again long after its session's `work/` is gone, by a later review that examines its element and by sessions that build on its computation. A path into a session folder that such a script names, for data it reads or for a library it imports, no longer exists then: publish the data beside the script, and have the record name the library and its version in place of the path.
-
 ## Current research and coordination
 
 `commands.updates` returns the current revision and the state of the root; the live board, with each pipeline's sections and the question each exploration holds; the element and question leases; the current questions with their state and holder; the concerns; the comprehensive review assignments; and your `messages`, which "Messages" below describes. The user inputs it returns are your original launch snapshot. Publications, sections, questions and leases remain live.

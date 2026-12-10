@@ -256,6 +256,11 @@ def method_before_checks():
     return text[:match.start()]
 
 
+def method_sections(*titles):
+    """These sections of the method document, for a session that judges by them and writes no text of the paper."""
+    return '# How the paper is written\n\n' + '\n\n'.join(f'## {title}\n\n{method_part(title)}' for title in titles) + '\n'
+
+
 # ----------------------------------------------------------------------------- the collection of real papers
 
 KEY_FORM = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.+-]*')
@@ -1415,12 +1420,9 @@ def display_lines(plan, section):
     if not own and not used:
         return []
     lines = ['## Displayed formulas that several sections use', '',
-             'The sections are written side by side, so a formula that two sections need would be displayed twice, '
-             'under two numbers, and the reader would meet the same formula as two. The plan therefore gives each '
-             'such formula one place and one label. The section that the plan names displays the formula once, in '
-             '`equation` or `align`, with exactly that label. Every other section refers to it with `\\eqref` and does '
-             'not display it again. These labels exist whoever writes the other sections, like the labels of the '
-             'numbered statements.', '']
+             'The plan gives each formula below one section, which displays it once, in `equation` or `align`, with '
+             'exactly the label given here. Every other section refers to it with `\\eqref` and does not display it '
+             'again. These labels exist whoever writes the other sections, like the labels of the numbered statements.', '']
     for entry in own:
         one = len(entry['used_in']) == 1
         lines += [f"- This section displays the formula below with `\\label{{{entry['label']}}}`. The element "
@@ -2275,10 +2277,8 @@ the entry denotes. It names several where the canon spreads one mathematical obj
 empty for an entry that denotes no element, and a definition is named in one entry only. The method's section "What \
 holds the sections together" says which objects receive an entry, and why.
 - "displays": the displayed formulas that more than one section needs, each {"label", "section", "element", "formula", \
-"used_in"}; an empty array when there is none. The sections are written side by side, and a writer cannot refer to a \
-formula that another writer numbers, because nothing tells the first that it will be there. A formula that two \
-sections need is then displayed twice, under two numbers, which happens often. \
-The plan prevents this by giving the formula one place. "section" is the id of the section that displays it: the first \
+"used_in"}; an empty array when there is none. The method's section "What holds the sections together" says why the plan \
+gives such a formula one place. "section" is the id of the section that displays it: the first \
 of the sections that need it, in the order of the paper. "label" is the label under which every section refers to it; \
 it begins with `eq:`, the id of that section and a hyphen, as in "eq:tools-recursion". "element" is the name of the \
 element that states the formula, which may be a step that the plan absorbs there or a definition; a formula that no \
@@ -2740,10 +2740,10 @@ from; other sessions do the same for the other sections. The paper is of use onl
 says exactly what was proved.
 
 In this folder:
-- `paper-method.md` is the method the manuscript was written by, here without its last two sections, which other \
-sections name and which say what each session is given and how a manuscript is checked. Its sections "What of the canon \
-the paper leaves out" and "Every numbered statement says what its element says" say what a numbered statement has to \
-say and which differences from the record are permitted.
+- `paper-method.md` holds two sections of the method the manuscript was written by, "What of the canon the paper leaves \
+out" and "Every numbered statement says what its element says". They say what a numbered statement has to say and which \
+differences from the record are permitted. Other sections that they name are not here, and this comparison needs none \
+of them.
 - `statements.json` lists {listed}: for each its label, its number, the element it \
 states, the statement of that element in words as its record gives it, the element's Lean statement, and the statement \
 as the manuscript has it.
@@ -3181,11 +3181,10 @@ therefore cut from the paper or reworded by a repair session, or, where no repai
 beside the paper with what this session says of it.
 
 In this folder:
-- `paper-method.md` is the method the manuscript was written by, here without its last two sections, which other \
-sections name and which say what each session is given and how a manuscript is checked. Its section "What the running \
-text asserts" says what the paper may assert outside its numbered statements and when an element covers an assertion. \
-That section leans on two others: "The reader", which says what the reader of the paper knows from the textbooks, and \
-"Results from the literature".
+- `paper-method.md` holds three sections of the method the manuscript was written by. "What the running text asserts" \
+says what the paper may assert outside its numbered statements and when an element covers an assertion. It leans on the \
+two others: "The reader", which says what the reader of the paper knows from the textbooks, and "Results from the \
+literature". Other sections that these three name are not here, and this comparison needs none of them.
 - `text.json` lists what this session compares, each entry with its number ("entry"), its kind, the part it stands in \
 ("part", the id of this section{abstract}), the lines of `paper.tex` it occupies and its text. An entry of the kind \
 "running text" is a passage of the section outside the numbered statements and outside the proofs. An entry of the \
@@ -4650,7 +4649,8 @@ class Paper(Sessions):
 
         entries = [{key: row[key] for key in ('label', 'number', 'element', 'record_statement', 'lean_statement',
                                               'paper_statement')} for row in rows]
-        files = {'paper-method.md': method_before_checks(),
+        files = {'paper-method.md': method_sections('What of the canon the paper leaves out',
+                                                    'Every numbered statement says what its element says'),
                  'paper.tex': tex,
                  'statements.json': json.dumps(entries, ensure_ascii=False, indent=2) + '\n',
                  'records.md': render_records(self.materials, {row['element'] for row in rows}, self.layout),
@@ -4977,7 +4977,8 @@ class Paper(Sessions):
                                 + ', '.join(str(entry) for entry in loose)])
             return found
 
-        files = {'paper-method.md': method_before_checks(),
+        files = {'paper-method.md': method_sections('The reader', 'What the running text asserts',
+                                                    'Results from the literature'),
                  'paper.tex': tex,
                  'text.json': json.dumps(entries, ensure_ascii=False, indent=2) + '\n',
                  'records.md': render_section_records(self.materials, section, self.layout),

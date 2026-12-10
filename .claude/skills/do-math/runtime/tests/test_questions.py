@@ -282,6 +282,8 @@ class QuestionKnowledgeTests(QuestionCase):
         # The finding stays visible beside the reopened question.
         self.assertIn('assumes the conclusion', section)
         self.assertIn('v1', section)
+        self.assertIn('\n- Later review (confirmed): The account assumes the conclusion. — v1\n',
+                      question_view(self.instance, model, 'op-scale'))
         # A later account that review accepts resolves it again.
         again = self.account('op-scale', LATER_ACCOUNT, resolution_id='res')
         model = replay(self.instance)

@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
 from check import Invalid, organization_check
-from coordination import updates
+from coordination import question_lease, updates
 from knowledge import question_lines, replay, settle_questions
 from runner import Runner, main, status
 from runtime_support import read_json, write_json
@@ -30,7 +30,6 @@ class SubinstanceCase(ScenarioCase):
 
         self.scenario(' '.join(['launched', *goals]), build)
         engine = Runner(self.instance, self.skill)
-        engine.settings.update(launch_interval=0)
         engine.oversee()
         return engine
 
@@ -77,7 +76,13 @@ class LaunchTests(SubinstanceCase):
         self.assertIn(f'`{ZERO}`', question['statement'])
         self.assertIn('stops at', question['grounds'])
         self.assertIn('Every line of work stops at', self.command_line('question', self.reader(), QUESTION)[1])
+        # The pass that follows the publication takes the subinstance up and launches a session of it. The other
+        # tests call the steps of a pass themselves.
+        engine.state['subinstances'].clear()
+        self.hosts(engine)
+        engine.tick()
         self.assertEqual(self.statuses(engine), {ZERO: 'running'})
+        self.assertEqual(self.sessions(engine, ZERO), ['attempt'])
 
     def test_the_queue_moves_when_one_ends_the_operator_stops_one_or_the_limit_is_raised(self):
         engine = self.launch(ZERO, SUCC)
@@ -177,6 +182,12 @@ class SlotTests(SubinstanceCase):
         self.assertEqual(held, QUESTION)
         self.assertFalse(engine.state['subinstances'][ZERO]['explore_requested'])
         self.assertIn('q0', engine.question_view()['free'])
+        # Where a session holds the question by the time of the launch, no explorer is launched without it.
+        later = engine.producer('explore', subinstance=ZERO)
+        folders = sorted((self.instance / 'sessions').iterdir())
+        self.assertFalse(engine.dispatch(later))
+        self.assertEqual(engine.state['jobs'][later]['status'], 'pending')
+        self.assertEqual(sorted((self.instance / 'sessions').iterdir()), folders)
 
     def test_an_attempt_that_found_no_work_is_followed_by_another_once_something_is_published(self):
         engine = self.launch(ZERO)
@@ -297,6 +308,11 @@ class QuestionTests(SubinstanceCase):
         self.assertNotIn(QUESTION, engine.question_view()['free'])  # no explorer is launched for it
         self.assertIn(f'\n- {QUESTION} — resolved by the settlement of `{ZERO}`\n',
                       (self.instance / 'knowledge/frontier.md').read_text(encoding='utf-8'))
+        # A session that reads the question, and an explorer that asks for it, are told that the goal resolved it.
+        self.assertIn(f'\n- Resolved by the settlement of `{ZERO}`\n',
+                      self.command_line('question', self.reader(), QUESTION)[1])
+        asking = self.session(engine, 'sasking', 'explore')
+        self.assertIn(f'the settlement of `{ZERO}`', question_lease(asking, QUESTION)['reason'])
         # A review withdraws the proof: the question is open again, and the subinstance goes on.
         self.event('v1', 'review', comprehensive([finding('The empty sum is miscounted.', invalidates=[ZERO])]))
         engine.read_research()

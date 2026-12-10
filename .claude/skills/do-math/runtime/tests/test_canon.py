@@ -668,6 +668,10 @@ class LoadChangeTests(TempCase):
         write_json(folder / 'change.json', [{'title': 'A', 'description': 'B'}])
         with self.assertRaisesRegex(CanonError, 'change.json is an object'):
             load_change(folder)
+        # One backslash before a formula's command makes the file no JSON, and the parser's sentence names no file.
+        write(folder / 'change.json', '{"title": "$n \\log n$"}')
+        with self.assertRaisesRegex(CanonError, r'^change\.json is not JSON \('):
+            load_change(folder)
 
     def test_a_malformed_record_is_refused_with_its_path(self):
         folder = self.candidate()
@@ -2917,6 +2921,11 @@ class CandidateToolTests(InstanceCase):
         self.assertEqual(code, 1, answer)
         self.assertIn('organization.json is not in the output folder yet', answer['error'])
         self.assertFalse((output / 'prepared.json').exists())
+        # A file that is there and is not JSON is refused by its name.
+        write(output / 'organization.json', '{not json')
+        code, summary = self.tool('prepare', session)
+        self.assertEqual(code, 1, summary)
+        self.assertRegex(summary['errors'][0], r'^organization\.json is not JSON \(')
 
     def test_verify_compiles_the_changed_modules_afresh(self):
         folder = self.candidate(**self.induction())  # the peer's own preparation compiled the modules once
@@ -3058,7 +3067,12 @@ class CandidateToolTests(InstanceCase):
         for role, task, name in (('review', {'kind': 'comprehensive'}, 'assessment.json'),
                                  ('organizer', {'batch': []}, 'organization.json')):
             with self.subTest(role):
-                self.assertEqual(check_session(self.session(role, task)), [f'the output folder holds no {name}'])
+                session = self.session(role, task)
+                self.assertEqual(check_session(session), [f'the output folder holds no {name}'])
+                # Nor does it leave the name out where the file is there and is not JSON.
+                write(session / 'output' / name, '{"reason": "$n \\log n$"}')
+                [fault] = check_session(session)
+                self.assertTrue(fault.startswith(name + ' is not JSON ('), fault)
 
 
 if __name__ == '__main__':

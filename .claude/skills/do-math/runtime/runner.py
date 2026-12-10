@@ -53,10 +53,8 @@ import lean_broker
 SCRIPT = Path(__file__).resolve()
 RUNTIME = SCRIPT.parent
 SKILL = RUNTIME.parent
-# The order in which waiting jobs are offered a slot (dispatch_pending), which sorts every job of the state. The
-# producing job of a submission's pipeline is done from the moment it is made and is never offered one
-# (Runner.take_submission); it stands here so that the sort finds its role.
-PRIORITY = {'review': 0, 'peer': 1, 'formalizer': 2, 'organizer': 3, 'explore': 4, 'attempt': 5, 'submission': 6}
+# The order in which waiting jobs are offered a slot (dispatch_pending).
+PRIORITY = {'review': 0, 'peer': 1, 'formalizer': 2, 'organizer': 3, 'explore': 4, 'attempt': 5}
 
 
 def uid(prefix):
@@ -365,24 +363,29 @@ class Runner:
 
         The model from before is let go first: held through the reading, the runner would carry two models of
         the research at once. Before the reading begins, the runner notes the value by which it is told later
-        whether anything that a replay reads has changed since (knowledge.replay_stamp). For as long as a value
-        taken later equals it, the model is the one a replay would return (held_research). Where the value
-        cannot be taken it is None, which no value taken later equals."""
+        whether anything that a replay reads has changed since (knowledge.replay_stamp). Where the value cannot
+        be taken it is None, which no value taken later equals (held_research).
+
+        The allowed axioms are those of the settings in force. So an edit of settings.json that the runner
+        rejects (reload_settings) does not change which statements are formal, and one that cannot be parsed
+        does not end the runner here."""
         self.model = None
         try:
             self.read_at = replay_stamp(self.instance)
         except OSError:
             self.read_at = None
-        self.model = replay(self.instance, index)
+        self.model = replay(self.instance, index, self.settings['lean']['allowed_axioms'])
 
     def held_research(self):
-        """The model this runner holds, where it is still what a replay would return. None otherwise: where
-        something that a replay reads has changed since the reading of that model began (read_research), or
-        where that cannot be told."""
+        """The model this runner holds, read anew first where something that a replay reads has changed since
+        the reading of that model began (read_research), or where that cannot be told."""
         try:
-            return self.model if replay_stamp(self.instance) == self.read_at else None
+            stands = replay_stamp(self.instance) == self.read_at
         except OSError:
-            return None
+            stands = False
+        if not stands:
+            self.read_research()
+        return self.model
 
     def save(self):
         # Without indentation (write_json_compact): the state holds every session the instance has had, so in
@@ -582,6 +585,11 @@ class Runner:
                         now = time.time()
                         write_json(session / 'declaration.json',
                                    {'question': {'id': given, 'at': now, 'by': 'runner'}, 'at': now})
+                    elif pool is not None:
+                        # A session took the question after the runner found it free (goal_question_free). An
+                        # explorer of a subinstance explores no other, so the job waits until it is free again.
+                        remove_tree(session)
+                        return False
                     # Other sessions' question commands read the saved state, so the assignment is saved
                     # before the lock is released.
                     self.save()
@@ -906,9 +914,9 @@ class Runner:
         # that turn ended.
         asked = (s.get('end_check', {}).get('request') or {}).get('round', 0) > 0
         kept = stopped and s['role'] == 'peer' and asked and not (session / 'CANCEL').exists()
-        # The check reads the research. Where the model this runner holds is still what a replay would return,
-        # the check takes it (held_research): a second model, built for the check, would stand in memory
-        # beside it and take the seconds of a replay each time a peer, a review or an organizer is collected.
+        # The check reads the research, and takes the model this runner holds (held_research): a second model,
+        # built for the check, would stand in memory beside it and take the seconds of a replay each time a
+        # peer, a review or an organizer is collected.
         errors = check_session(session, self.held_research()) if kept or not stopped else []
         if stopped and (errors or not kept):
             # The job's error, which `status` shows to the operator: the error of the launch, the name of the
@@ -1077,13 +1085,9 @@ class Runner:
     def recover_candidate(self, job, session, reason):
         """Keep the damaged evidence; restore verified bytes or have a fresh peer develop a candidate.
 
-        Either way the review that judged the candidate is given to nobody: the restored candidate goes to
-        another review, and a new peer's candidate to a review of its own. What that review reported of the
-        index in its assessment is therefore kept for the organizers first (keep_reports), and not what the
-        candidate reports, whose files are not the ones that were frozen. A review that the runner collects
-        with a changed candidate may have ended without an assessment (finish); there is then nothing to
-        keep. A runner that ends before the state below is saved comes here again and keeps the same lines
-        once more, which are read once."""
+        Either way no session is given the review that judged the candidate, so what its assessment reports of
+        the index is kept for the organizers first (keep_reports). A review that the runner collects with a
+        changed candidate may have ended without an assessment (finish); there is then nothing to keep."""
         if (self.session_dir(session['id']) / 'output/assessment.json').is_file():
             self.keep_reports(None, session['id'], job, candidate=False)
         task = job['task']
@@ -1314,9 +1318,7 @@ class Runner:
         job = self.state['jobs'][publication['job']]
         session = self.state['sessions'][publication['session']]
         if publication['event']['kind'] == 'change':
-            # The review accepted the candidate, and its work now goes to a new peer: what the candidate and the
-            # review reported of the index is kept for the organizers, as at an exclusion, before the save
-            # below. An organizer's change carries no report.
+            # Before the save below, as at an exclusion (finish). An organizer's change carries no report.
             self.keep_reports('publication_failed', publication['session'], job)
         # As where a changed candidate is found (advance_build), the session is left as running until its work has
         # been handed over. If the handover fails, the runner ends and saves this state (run); a session left as
@@ -2325,16 +2327,14 @@ class Runner:
 
         The order says who is offered a slot first. A job that cannot launch now for want of a model or
         behind another of its kind reserves nothing: it is passed by, and the slot goes to the next job that
-        can. A job that only waits out the delay of a failure keeps a slot until its `not_before` from the
-        jobs after it in this order: for each of them it is counted with the active sessions (delayed), so
-        none of them is launched into that slot. A job before it is not held back, since it would be offered
-        the slot first when the delay is over as well."""
+        can. A job that only waits out the delay of a failure keeps a slot from the jobs after it in this
+        order (delayed)."""
         changed = False
-        ordered = sorted(self.state['jobs'].values(),
+        ordered = sorted((job for job in self.state['jobs'].values() if job['status'] == 'pending'),
                          key=lambda j: (not j['task'].get('continues'), PRIORITY[j['role']]))
         for place, job in enumerate(ordered):
             pool = self.pool(job)
-            if job['status'] != 'pending' or self.room(pool, ordered[:place + 1]) <= 0:
+            if self.room(pool, ordered[:place + 1]) <= 0:
                 continue
             # A job whose last session handed its task over continues work that is under way (hand_over).
             # What cancels or holds back a new attempt, exploration or formalizer does not apply to it.
@@ -2471,11 +2471,9 @@ class Runner:
                     # The queued exploration launches from dispatch_pending() on a later pass.
                     break
                 continue
-            # dispatch_pending() above has already filled free capacity in its order, so a slot that opened
-            # went to a task that was handed over, or to waiting review or peer work, before any new attempt.
-            # Work still pending that waits for a model or for another of its kind does not wait for capacity
-            # and holds no attempt back. A job that waits out its retry delay keeps its slot, which the
-            # condition of this loop counts as in use (delayed).
+            # The waiting jobs were offered the free slots first (dispatch_pending). One that still waits for a
+            # model or for another of its kind holds no attempt back, and one that waits out its retry delay
+            # keeps its slot, which the condition of this loop counts as in use (delayed).
             if (not available or not self.launch_due()
                     or not self.attempt_dispatch_ready() or not self.selection('attempt')):
                 break
@@ -2628,8 +2626,8 @@ class Runner:
     def reload_settings(self):
         """Apply settings.json when it changes; keep the last valid settings if an edit is rejected.
 
-        Which statements are formal is computed when the research is read, from `lean.allowed_axioms` as the
-        file holds it then (knowledge.settle), and the runner holds one model from one publication to the
+        Which statements are formal is computed when the research is read, from the `lean.allowed_axioms` of the
+        settings in force then (read_research), and the runner holds one model from one publication to the
         next. So where an accepted edit has changed that list, the research is read again here. Otherwise the
         runner would go on deciding by the earlier list whether the root is solved and which proofs go to a
         formalizer (tick, populate, dispatch_pending) until something is published, while `status` and every
@@ -2707,8 +2705,7 @@ class Runner:
             # `at` would be later than such an error.
             started = time.time()
             self.carry_events()
-            if self.held_research() is None:
-                self.read_research()
+            self.held_research()
             self.reserve = EmergencyMemory()
             self.archive_due = True
             write_json(self.instance / 'runner/process.json', {'process': self.identity, 'token': token, 'at': started})

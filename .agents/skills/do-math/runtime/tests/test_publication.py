@@ -148,6 +148,14 @@ class PublicationCase(InstanceCase):
         return next(job for job in engine.state['jobs'].values()
                     if job['role'] == 'review' and job['task'].get('candidate') == str(folder))
 
+    def replacement_peer(self, engine, folder):
+        """The task of the one peer that waits in the pipeline of a candidate whose review was cancelled."""
+        job = self.review_job(engine, folder)
+        self.assertEqual(job['status'], 'cancelled')
+        [peer] = [j for j in engine.state['jobs'].values()
+                  if j['role'] == 'peer' and j['pipeline'] == job['pipeline'] and j['status'] == 'pending']
+        return peer['task']
+
     def assert_sent_to_a_replacement_peer(self, engine, folder, reason, canon_before, events_before):
         """The candidate was not published: the canon is as it was, and a new peer receives the original
         work, the earlier peer's work and the reason (design record, section 10.4)."""
@@ -156,10 +164,7 @@ class PublicationCase(InstanceCase):
         self.assertEqual((job['status'], pipeline['stage'], pipeline['record']), ('cancelled', 'peer', None))
         review = engine.state['sessions'][pipeline['review']]
         self.assertEqual((review['status'], review['record']), ('failed', None))
-        peers = [j for j in engine.state['jobs'].values()
-                 if j['role'] == 'peer' and j['pipeline'] == pipeline['id'] and j['status'] == 'pending']
-        self.assertEqual(len(peers), 1)
-        task = peers[0]['task']
+        task = self.replacement_peer(engine, folder)
         self.assertIn('could not be published on the current canon', task['previous_error'])
         self.assertIn(reason, task['previous_error'])
         self.assertEqual(task['source'], job['task']['source'])
@@ -2695,12 +2700,8 @@ class TransportCheckTests(PublicationCase):
         self.assertEqual(check_session(self.install('speer', 'peer', {'source_role': 'attempt'}, folder)), [])
         record, engine = self.publish(folder, engine=self.engine, expect=False)
         self.assertIsNone(record)
-        job = self.review_job(engine, folder)
-        peers = [j for j in engine.state['jobs'].values()
-                 if j['role'] == 'peer' and j['pipeline'] == job['pipeline'] and j['status'] == 'pending']
-        self.assertEqual((job['status'], len(peers)), ('cancelled', 1))
         self.assertIn('Small.twin would no longer be settled with the new proofs of this candidate in place',
-                      peers[0]['task']['previous_error'])
+                      self.replacement_peer(engine, folder)['previous_error'])
         elements = replay(self.instance)['elements']
         self.assertEqual((elements['Small.pair']['uses'], elements['Small.twin']['uses'],
                           elements['Small.twinAlt']['uses'], elements['Small.twin']['statement_settled']),
@@ -2748,12 +2749,8 @@ class TransportCheckTests(PublicationCase):
         before = self.canon_bytes()
         record, _ = self.publish(folder, engine=engine, expect=False)
         self.assertIsNone(record)
-        job = self.review_job(engine, folder)
-        peers = [j for j in engine.state['jobs'].values()
-                 if j['role'] == 'peer' and j['pipeline'] == job['pipeline'] and j['status'] == 'pending']
-        self.assertEqual((job['status'], len(peers)), ('cancelled', 1))
         self.assertIn('Small.twin is settled through the proof of Small.twin; that proof is replaced only by a proof '
-                      'that is complete in Lean', peers[0]['task']['previous_error'])
+                      'that is complete in Lean', self.replacement_peer(engine, folder)['previous_error'])
         self.assertEqual(self.canon_bytes(), before)
         twin = replay(self.instance)['elements']['Small.twin']
         self.assertEqual((twin['lean_proof'], twin['uses'], twin['statement_settled']), ('sorry', [], True))
@@ -2775,11 +2772,8 @@ class TransportCheckTests(PublicationCase):
         record, engine = self.publish(folder, undetermined, engine=self.engine, expect=False)
         self.assertIsNone(record)
         self.assertEqual(carried_by(engine.model, 'Small.twin'), {'settled'})
-        job = self.review_job(engine, folder)
-        peers = [j for j in engine.state['jobs'].values()
-                 if j['role'] == 'peer' and j['pipeline'] == job['pipeline'] and j['status'] == 'pending']
-        self.assertEqual((job['status'], len(peers)), ('cancelled', 1))
-        self.assertIn('its review did not both confirm and accept Small.twin', peers[0]['task']['previous_error'])
+        self.assertIn('its review did not both confirm and accept Small.twin',
+                      self.replacement_peer(engine, folder)['previous_error'])
         elements = replay(self.instance)['elements']
         self.assertEqual((elements['Small.twinAlt']['uses'], elements['Small.twin']['lean_proof'],
                           elements['Small.twin']['statement_settled']), (['Small.open3'], 'sorry', True))

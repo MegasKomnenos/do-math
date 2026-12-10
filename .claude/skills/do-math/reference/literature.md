@@ -72,25 +72,11 @@ Theorem 4.3 is the main result of section 4 and is proved there. The paper index
 
 The note on what was read matters as much as the identifiers. It tells a later session whether it can rely on your reading for its own use or has to go to the source, and it tells a reviewer what your confirmation covered.
 
-The bibliography entry is a BibTeX entry in the candidate's `bibliography.bib`. Give the authors, the title, where the work appeared and the year, and the identifiers that fix which document it is: a DOI, an arXiv number together with its version, an MR or Zbl number.
+The bibliography entry is a BibTeX entry in the candidate's `bibliography.bib`. Give the authors, the title, where the work appeared and the year, and the identifiers that fix which document it is: a DOI in the field `doi`, an arXiv number together with its version in the field `eprint`, an MR or Zbl number.
 
 The entry holds what a reference list prints, and nothing addressed to the sessions of the research. When a paper is written from the canon, the bibliography goes into it as it stands, and the paper's list of references prints the fields of a cited entry that its style knows, `note` among them. A remark in such a field on which version the records cite, or on how the numbering of a source's theorems changed between versions, would be printed there too. Such a remark belongs in the `## Literature` part of the record, which already says what was read and where the statement stands in the source. A note that describes the work itself, such as the translator of an edition, is part of the entry.
 
-```bibtex
-@article{AuthorAuthor2003,
-  author  = {A. Author and B. Author},
-  title   = {Title of the paper},
-  journal = {Journal},
-  volume  = {12},
-  year    = {2003},
-  pages   = {45--67},
-  doi     = {<DOI>},
-  eprint  = {<arXiv number>v2},
-  note    = {Zbl <number>}
-}
-```
-
-The wording and arrangement shown inside the `## Literature` part and the choice of BibTeX fields are recommendations; the same information arranged otherwise serves equally well. The parts and header keys of the record are those [The written texts of the canon](records.md) fixes. A source the bibliography already lists keeps its entry, and you cite it by its existing key.
+The wording and arrangement shown inside the `## Literature` part are recommendations; the same information arranged otherwise serves equally well. The parts and header keys of the record are those [The written texts of the canon](records.md) fixes. A source the bibliography already lists keeps its entry, and you cite it by its existing key.
 
 A cited result that the root comes to rest on is under the same final requirement as every other statement: before the research is complete, it needs a complete Lean proof. A deep theorem that the imported library does not contain therefore brings with it the work of proving it in Lean later. That is no reason to avoid a result the argument needs, and it is a reason to prefer, between two results that serve equally, the one the imported library has or the one whose proof is within reach.
 

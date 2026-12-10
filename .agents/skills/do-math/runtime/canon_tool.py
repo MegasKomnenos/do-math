@@ -18,8 +18,8 @@ from canon import (BESIDE_CANDIDATE, EXTRACTION, PREPARED, Canon, CanonError, ap
                    wait_build, with_importers, with_review, written_base)
 from coordination import board
 from knowledge import (REMAINING, STANDINGS, canonical_question, frontier_lines, frontier_notes, has_proof,
-                       is_statement, line_standing, look_from, question_lines, question_proposal_lines, replay,
-                       resolved_question_lines)
+                       is_statement, line_standing, look_from, question_lines, question_outcome,
+                       question_proposal_lines, replay, resolved_question_lines)
 from runtime_support import LEAN_DEFAULTS, read_json, write_json
 from settings import allowed_axioms
 
@@ -328,6 +328,9 @@ def question_view(instance, model, qid, history=False):
     lines = [f"{qid} · {question['state']}", '', question['statement'], '']
     if question['grounds']:
         lines += ['Grounds: ' + question['grounds'], '']
+    outcome = question_outcome(model, question)
+    if outcome:
+        lines += [*outcome, '']
     body, review = read_question_account(canon, qid)
     if body or review:
         lines += ['## Understanding so far', '', body.strip(), '']
@@ -529,7 +532,11 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
     except (CanonError, OSError, ValueError) as exc:
         result['errors'] = [str(exc)]
         return result
-    organization = read_json(candidate / 'organization.json') if organizer else {}
+    try:
+        organization = read_json(candidate / 'organization.json') if organizer else {}
+    except ValueError as exc:
+        result['errors'] = [f'organization.json is not JSON ({exc})']
+        return result
     if not isinstance(organization, dict):
         result['errors'] = ['organization.json is an object']
         return result

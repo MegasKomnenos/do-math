@@ -43,6 +43,8 @@ The assessment has this form. The values are placeholders.
 
 The feedback covers the important mathematical assertions of the candidate, including what its records say in prose, and not only the fields above. Explain missing source content, defects, restrictions, checks you did not perform and valuable work.
 
+At publication the runner adds `change.json`, `applied.json`, `provenance.json` and `verify.json` beside your output files, and `index_reports.json` where the candidate carried reports about descriptions. Do not use those names at the top level of your output: the transport check rejects the first four, and a file of yours with the fifth name is replaced or removed at publication.
+
 ## One entry for each element
 
 The candidate's `prepared.json` names the elements you judge in its lists `added` and `replaced`, and `commands.verify` prints the same two lists when you build the candidate yourself. The transport check compares your entries with the lists in `prepared.json` and refuses an assessment that omits a name, repeats one or adds another. Under `entries`, `prepared.json` also says of each of these elements what kind of declaration it is, whether its Lean proof is complete or ends in `sorry`, and whether its record carries a written proof. [The candidate change](change-format.md) describes the candidate and that file.
@@ -89,7 +91,7 @@ You do not write whether an element is settled or formal. The runner computes bo
 
 Your role guide describes, under "What the work contributed to the research", the judgment that `contribution` records.
 
-The runner writes this text, with the change's ID and revision, at the end of every approach entry and every understanding text the change carries, and into the log of changes. It stands there because that is where a session choosing its work will read it: an attempt reading the approaches tried on a statement learns from it whether another round of the same kind is likely to help. The same text goes to each of those places, so when the change touches several statements or a statement and a question, name what each part of your assessment refers to.
+The runner writes this text, with the change's ID and revision, at the end of every approach entry and every understanding text the change carries, and into the log of changes. It stands there because that is where a session choosing its work will read it: an attempt reading the approaches tried on a statement learns from it whether another round of the same kind is likely to help. The same text goes to each of those places, so when the change touches several statements or a statement and a question, name what each part of your assessment refers to. Beneath a text that takes the place of one the canon holds, it also takes the place of the assessment that stood there, which then remains only in the history. For such a text, and above all for a repair, whose own contribution says little of the work the text tells of, say again what of the earlier assessment a session choosing its work still needs.
 
 ## Questions and resolutions
 
@@ -132,8 +134,6 @@ In every other respect an exclusion is checked like any assessment, so it is as 
 - `formal_check` if an entry confirms a proof that is complete in Lean.
 
 Preserve your grounds in the feedback.
-
-At publication the runner adds `change.json`, `applied.json`, `provenance.json` and `verify.json` beside your output files, and `index_reports.json` where the candidate carried reports about descriptions. Do not use those names at the top level of your output: the transport check rejects the first four, and a file of yours with the fifth name is replaced or removed at publication.
 
 ## Having what you found repaired
 

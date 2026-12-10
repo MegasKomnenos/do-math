@@ -40,6 +40,13 @@ def link(target, place):
         _winapi.CreateJunction(str(target), str(place))
 
 
+def copy_cut_off(source, target, **options):
+    """shutil.copytree on a disk that is full before it has made the copy."""
+    Path(target).mkdir(parents=True)
+    (Path(target) / 'report.md').write_text('part of a copy', encoding='utf-8')
+    raise OSError(28, 'There is not enough space on the disk')
+
+
 class SubmissionCase(ScenarioCase):
     def work(self, folder, report=REPORT, **files):
         """A folder of work laid out as an output/: report.md, and further files by their relative paths."""
@@ -91,6 +98,24 @@ class SubmissionCase(ScenarioCase):
         job = engine.state['jobs'][pid + ':peer']
         self.assertEqual(job['status'], 'running')
         return engine.session_dir(job['session'])
+
+    def ended_review(self, engine, key, assessment):
+        """The session sreview, which ran the review job `key` and ended with an output that passed the host's check,
+        as the runner finds it to collect: its folder."""
+        job, review = engine.state['jobs'][key], engine.session_dir('sreview')
+        (review / 'output').mkdir(parents=True)
+        write_json(review / 'input.json', {'instance': str(self.instance), 'session': 'sreview', 'role': 'review',
+                                           'pipeline': job['pipeline'], 'task': job['task']})
+        write_json(review / 'output/assessment.json', assessment)
+        (review / 'output/feedback.md').write_text('Checked.', encoding='utf-8')
+        authorize(review, {'maximum': 3, 'resumptions': 0, 'request': None}, 'runner', 'output_checked',
+                  'The output passed the transport check.')
+        engine.state['sessions']['sreview'] = session_record(
+            'sreview', 'review', key, exit_code=0, retained=True,
+            retention={'cli_activity': True, 'native_activity': False})
+        job.update(status='running', session='sreview')
+        engine.save()
+        return review
 
 
 class SubmissionTests(SubmissionCase):
@@ -262,11 +287,6 @@ class SubmissionTests(SubmissionCase):
     def test_a_request_that_cannot_be_taken_up_is_refused_and_the_runner_goes_on_without_a_folder_left(self):
         # The request is counted as collected only once it is taken up or refused. An error that went on from here
         # would end the runner, and the next one at its start.
-        def copy_cut_off(source, target, **options):
-            Path(target).mkdir(parents=True)
-            (Path(target) / 'report.md').write_text('part of a copy', encoding='utf-8')
-            raise OSError(28, 'There is not enough space on the disk')
-
         held = PermissionError(13, 'The process cannot access the file because it is being used by another process')
         cases = [
             ('the folder is gone', None, lambda request: shutil.rmtree(request['folder']), 'is not a folder'),
@@ -309,11 +329,6 @@ class SubmissionTests(SubmissionCase):
                 self.assertEqual(engine.state['seen_requests'].count(path.name), 1)
 
     def test_a_copy_that_fails_leaves_no_folder_among_the_requests(self):
-        def copy_cut_off(source, target, **options):
-            Path(target).mkdir(parents=True)
-            (Path(target) / 'report.md').write_text('part of a copy', encoding='utf-8')
-            raise OSError(28, 'There is not enough space on the disk')
-
         # Made before the copy is patched: the module is shared, and the fixture copies its instance with it too.
         folder, instance = self.work(self.root / 'material'), self.instance
         with patch('coordination.shutil.copytree', side_effect=copy_cut_off):
@@ -505,19 +520,7 @@ class SubmissionTests(SubmissionCase):
         self.assertEqual((engine.state['pipelines'][pid]['stage'], review_task['source'], review_task['peer']),
                          ('review', str(source), str(peer)))
         # The review of the candidate, collected as the runner collects one whose output passed the host's check.
-        review = engine.session_dir('sreview')
-        (review / 'output').mkdir(parents=True)
-        write_json(review / 'input.json', {'instance': str(self.instance), 'session': 'sreview', 'role': 'review',
-                                           'pipeline': pid, 'task': review_task})
-        write_json(review / 'output/assessment.json', self.verdicts(Path(review_task['candidate'])))
-        (review / 'output/feedback.md').write_text('Checked.', encoding='utf-8')
-        authorize(review, {'maximum': 3, 'resumptions': 0, 'request': None}, 'runner', 'output_checked',
-                  'The output passed the transport check.')
-        engine.state['sessions']['sreview'] = session_record(
-            'sreview', 'review', key, exit_code=0, retained=True,
-            retention={'cli_activity': True, 'native_activity': False})
-        engine.state['jobs'][key].update(status='running', session='sreview')
-        engine.save()
+        self.ended_review(engine, key, self.verdicts(Path(review_task['candidate'])))
         engine.finish('sreview', engine.state['sessions']['sreview'])
         self.drain(engine)
         pipeline = engine.state['pipelines'][pid]
@@ -545,28 +548,17 @@ class RepairTests(SubmissionCase):
         `repairs` is the text of the report of what it wants repaired."""
         engine = Runner(self.instance, self.skill)
         candidate = self.candidate(approaches={'Small/root/induction.md': ENTRY})
-        pid, key = 'p' + '1' * 32, 'p' + '1' * 32 + ':review:speer'
-        for sid in ('sproducer', 'speer', 'sreview'):
+        pid = 'p' + '1' * 32
+        for sid in ('sproducer', 'speer'):
             (engine.session_dir(sid) / 'output').mkdir(parents=True)
-        review = engine.session_dir('sreview')
-        task = {'kind': 'candidate', 'candidate': str(candidate), 'candidate_hashes': tree_hashes(candidate),
-                'source': str(engine.session_dir('sproducer')), 'peer': str(engine.session_dir('speer'))}
-        write_json(review / 'input.json', {'instance': str(self.instance), 'session': 'sreview', 'role': 'review',
-                                           'pipeline': pid, 'task': task})
-        write_json(review / 'output/assessment.json', {**self.verdicts(candidate), 'publish': publish})
-        (review / 'output/feedback.md').write_text('Checked.', encoding='utf-8')
-        self.work(review / 'output/repairs', repairs, **{'check.py': 'print(4)\n'})
-        authorize(review, {'maximum': 3, 'resumptions': 0, 'request': None}, 'runner', 'output_checked',
-                  'The output passed the transport check.')
         engine.state['pipelines'][pid] = {'id': pid, 'role': 'attempt', 'stage': 'review', 'producer': 'sproducer',
                                           'peer': 'speer', 'review': 'sreview', 'record': None, 'element': None,
                                           'previous_peers': []}
-        engine.state['jobs'][key] = {'id': key, 'role': 'review', 'pipeline': pid, 'status': 'running',
-                                     'session': 'sreview', 'retries': 0, 'not_before': 0, 'task': task}
-        engine.state['sessions']['sreview'] = session_record(
-            'sreview', 'review', key, exit_code=0, retained=True,
-            retention={'cli_activity': True, 'native_activity': False})
-        engine.save()
+        task = {'kind': 'candidate', 'candidate': str(candidate), 'candidate_hashes': tree_hashes(candidate),
+                'source': str(engine.session_dir('sproducer')), 'peer': str(engine.session_dir('speer'))}
+        key = engine.enqueue('review', task, pid, pid + ':review:speer')
+        review = self.ended_review(engine, key, {**self.verdicts(candidate), 'publish': publish})
+        self.work(review / 'output/repairs', repairs, **{'check.py': 'print(4)\n'})
         return engine, pid, review
 
     def test_what_a_review_wants_repaired_goes_to_one_peer_once_its_change_is_published(self):
@@ -604,20 +596,8 @@ class RepairTests(SubmissionCase):
         task = {'kind': 'comprehensive', 'concerns': [], 'conflicts': [], 'requested_elements': ['Small.root'],
                 'purpose': 'A check of the root.'}
         key = engine.enqueue('review', task)
-        review = engine.session_dir('sreview')
-        (review / 'output').mkdir(parents=True)
-        write_json(review / 'input.json', {'instance': str(self.instance), 'session': 'sreview', 'role': 'review',
-                                           'pipeline': None, 'task': task})
-        write_json(review / 'output/assessment.json', comprehensive())
-        (review / 'output/feedback.md').write_text('Traced the root to its definitions.', encoding='utf-8')
+        review = self.ended_review(engine, key, comprehensive())
         self.work(review / 'output/repairs', '# To repair\n\nThe record of the root misstates it.\n')
-        authorize(review, {'maximum': 3, 'resumptions': 0, 'request': None}, 'runner', 'output_checked',
-                  'The output passed the transport check.')
-        engine.state['sessions']['sreview'] = session_record(
-            'sreview', 'review', key, exit_code=0, retained=True,
-            retention={'cli_activity': True, 'native_activity': False})
-        engine.state['jobs'][key].update(status='running', session='sreview')
-        engine.save()
         engine.finish('sreview', engine.state['sessions']['sreview'])
         self.drain(engine)
         repair, = self.submissions(engine)

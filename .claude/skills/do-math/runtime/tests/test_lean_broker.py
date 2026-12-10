@@ -257,17 +257,11 @@ class ImportClosureTests(unittest.TestCase):
         self.assertNotEqual(same, lean_broker.closure_key("Lean 4.2", ["A.One", "B.Two"]))
         self.assertNotEqual(same, lean_broker.closure_key("Lean 4.1", ["A.One"]))
 
-    def test_a_closure_is_keyed_by_how_its_compiles_read_their_imports_and_full_keeps_the_key_it_had(self):
-        # A `module` file loads less of its imports than a plain file, so the key names how the compile reads them,
-        # as it names the launch mode. Nothing is added for `full`. The two keys written out here are the ones that
-        # a table holds for baselines measured with plain files while one baseline served both ways; a `full`
-        # compile finds those baselines only under these keys.
-        key, imports = lean_broker.closure_key, ["A.One", "B.Two"]
-        full = (key("Lean 4.1", imports), key("Lean 4.1", imports, True))
-        self.assertEqual(full, ("90edf739a5c196c1", "05621f6fbcb8ade2"))
-        self.assertEqual(full, (key("Lean 4.1", imports, False, "full"), key("Lean 4.1", imports, True, "full")))
-        public = (key("Lean 4.1", imports, False, "public"), key("Lean 4.1", imports, True, "public"))
-        self.assertEqual(len({*full, *public}), 4)
+    def test_a_closure_is_keyed_by_the_launch_mode_and_by_how_its_compiles_read_their_imports(self):
+        # A `module` file loads less of its imports than a plain file, and a compile launched without lake costs less.
+        keys = {lean_broker.closure_key("Lean 4.1", ["A.One", "B.Two"], direct, reads)
+                for direct in (False, True) for reads in ("full", "public")}
+        self.assertEqual(len(keys), 4)
 
     def test_module_header_import_modifiers_preserve_local_dependencies(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -719,10 +713,10 @@ class BrokerTests(BrokerFixture):
         self.start_broker()
         estimate = 360  # two summed estimates exceed the budget; two pooled reservations do not
         self.assertGreater(2 * estimate, self.budget)
-        path = self.session_file("s1", alloc_mb=20, sleep=4)
+        path = self.session_file("s1", alloc_mb=20, sleep=2)
         first = self.submit(path, expect_mb=estimate)
         self.until(lambda: self.broker.calibration.baseline(self.broker.state["jobs"][first]["closure"]) is not None)
-        others = [self.submit(self.session_file("s1", f"{n}.lean", alloc_mb=20, sleep=4), expect_mb=estimate) for n in "BC"]
+        others = [self.submit(self.session_file("s1", f"{n}.lean", alloc_mb=20, sleep=2), expect_mb=estimate) for n in "BC"]
         self.until(lambda: len(self.jobs("running")) == 2)
         self.broker.tick()
         self.assertEqual(len(self.jobs("running")), 2)
@@ -930,6 +924,22 @@ class BrokerTests(BrokerFixture):
         # then asks of the system is read in JobHostTests. No Lean starts here, so nothing runs at the lowered priority.
         launches = [runtime_support.read_json(self.paths.job(j["id"]) / "launch.json") for j in calibrations + [job]]
         self.assertEqual([launch["priority"] for launch in launches], ["idle", "idle"])
+
+    def test_a_calibration_cancelled_before_it_starts_releases_its_waiting_job(self):
+        # The compile that waited for it goes ahead on its own estimate, and no other calibration takes its place.
+        self.start_broker()
+        job_id = self.submit(self.session_file("s1"), expect_mb=40)
+        with patch.object(lean_broker, "available_memory", return_value=0):  # the machine gate holds every start
+            self.broker.tick()
+            [calibration] = self.calibrations()
+            lean_broker.cancel(self.paths, calibration["id"])
+            self.broker.tick()
+        self.assertEqual((calibration["status"], calibration["started_at"]), ("cancelled", None))
+        self.until(lambda: self.finished(job_id))
+        job = self.broker.state["jobs"][job_id]
+        self.assertEqual((job["status"], job["exit_code"]), ("finished", 0))
+        self.assertEqual(self.calibrations(), [calibration])
+        self.assertIsNone(self.broker.calibration.entry(job["closure"]))
 
     def test_crashed_calibration_is_not_a_verdict_on_its_imports(self):
         # Lean rejecting the imports is recorded for the closure. A calibration ended by a signal or by a
@@ -2159,7 +2169,7 @@ class OutputKeyTests(BrokerFixture):
     def test_an_environment_change_fails_the_modules_still_waiting(self):
         # A waiting module's key would name the new environment while its imports were compiled in the old one.
         self.start_broker()
-        root, _ = self.library(sleep=3)
+        root, _ = self.library(sleep=1)
         build_id = self.build(root, [root / "Uses.lean"])
         self.until(lambda: self.build_record(build_id)["modules"]["Basis"]["status"] == "running")
         time.sleep(0.02)

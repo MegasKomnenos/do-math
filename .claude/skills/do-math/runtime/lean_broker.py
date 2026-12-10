@@ -154,16 +154,12 @@ def closure_key(environment, imports, direct=False, reads="full"):
     Lean or a changed environment_key makes old baselines invisible. `environment` is
     Broker.environment_identity().
 
-    A compile launched directly, without `lake env` in front of it, costs about a gigabyte
-    less on this machine, so its baselines are kept apart from those measured through lake.
+    A compile launched directly, without `lake env` in front of it, costs less than one launched through
+    lake, so the baselines of the two are kept apart.
 
     `reads` is what reads_of gives for the compiled file. A compile that reads only the public
-    output of its imports loads less of them: in one instance with Lean 4.36.0 and Mathlib, the
-    compiles of `module` files that imported nothing but the library peaked at 0.87 of the baseline
-    measured with a plain file, in the median of 196. So the baselines of the two ways are kept
-    apart as well, each measured with a file of its own kind (Broker.calibration_job). Nothing is
-    added to the key for `full`: a table that holds baselines measured with plain files alone holds
-    them under the keys by which `full` compiles look for them. A `module` file with an `import all`
+    output of its imports loads less of them, so the baselines of the two ways are kept apart as
+    well, each measured with a file of its own kind (Broker.calibration_job). A `module` file with an `import all`
     is keyed `full`, although it reads in full only the modules it names so and loads its other
     imports as any `module` file does, so its peak can stay below its baseline."""
     text = (environment + "\n" + "\n".join(imports) + ("\ndirect" if direct else "")
@@ -1419,11 +1415,7 @@ class Broker:
                 # Nor does a success whose memory this broker never read, as one that began and ended
                 # between two polls: its peak of 0.0 is no measurement, and as a baseline it would leave
                 # every later compile of the imports without a certain part and be fitted to (estimate_baseline).
-                # The compiles that waited for this one go ahead on their own estimates rather than
-                # wait for another calibration that might fail the same way.
-                for waiting in self.state["jobs"].values():
-                    if waiting["status"] == "queued" and waiting.get("waiting_for") == job["id"]:
-                        waiting["uncalibrated"] = job["id"]
+                self.release_waiting(job)
             measured["baseline_mb"] = measured["peak_mb"]
         elif baseline is not None:
             measured["baseline_mb"] = baseline
@@ -1448,6 +1440,13 @@ class Broker:
         self.log(event=job["status"], job=job["id"], session=job["session"], exit_code=job["exit_code"],
                  measured=measured)
         self.prune()
+
+    def release_waiting(self, calibration):
+        """Let the compiles that waited for a calibration that recorded nothing go ahead on their own estimates,
+        rather than wait for another calibration that might end the same way."""
+        for waiting in self.state["jobs"].values():
+            if waiting["status"] == "queued" and waiting.get("waiting_for") == calibration["id"]:
+                waiting["uncalibrated"] = calibration["id"]
 
     def finish_module(self, job):
         """Record a module's outcome in its build with the identities of its output, keep a
@@ -1577,6 +1576,8 @@ class Broker:
             job["measured"] = job["measured"] or {"peak_mb": 0.0, "current_mb": 0.0, "seconds": 0.0}
             if job.get("build"):
                 self.finish_module(job)
+            if job["kind"] == "calibration":
+                self.release_waiting(job)
             write_json(self.paths.job(job["id"]) / "result.json", job)
             self.log(event="cancelled", job=job["id"], reason=reason)
             return

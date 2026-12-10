@@ -26,6 +26,9 @@ A statement with a binder in brackets that has no name, such as `[Inhabited Nat]
 A line `-- fail: <message>` makes the compile fail with that message.
 
 What the real compiler answers, which this file imitates, is tested with Lean itself in test_formal.py.
+
+Run as `canon_lean.py serve <instance>` this file is no compiler: it runs the real Lean broker of the instance
+(lean_broker.py) with a shorter pause between its looks, as support.InstanceCase has it started.
 """
 import hashlib
 import json
@@ -249,4 +252,9 @@ def main(argv):
 
 
 if __name__ == '__main__':
+    if sys.argv[1:2] == ['serve']:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        import lean_broker
+        lean_broker.POLL = 0.05
+        raise SystemExit(lean_broker.main())
     raise SystemExit(main(sys.argv[1:]))

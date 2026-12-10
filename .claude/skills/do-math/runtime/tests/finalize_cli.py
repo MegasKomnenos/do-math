@@ -25,58 +25,20 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import sys
-import time
 
-from paper_cli import ended  # what the CLI of a session writes as it ends, which the two stand-ins share
+from paper_cli import ended, play  # how a session is played and what its CLI writes as it ends
 
 
 def stand_in_session(scenario):
     folder = Path.cwd()
     task = json.loads((folder / 'session.json').read_text(encoding='utf-8'))
-    sys.stdin.reconfigure(encoding='utf-8')  # the program hands over the bytes of a UTF-8 file, whatever the locale
-    prompt = sys.stdin.read()
-    script = json.loads((scenario / 'script.json').read_text(encoding='utf-8'))
-    own = f"{task['kind']}:{task['section']}"
-    key = next((k for k in (own, task['kind']) if k in script), None)
-    given = sorted(p.relative_to(folder).as_posix() for p in folder.rglob('*')
-                   if p.is_file() and not p.name.startswith(('cli.', 'worker-')))
-    lock = scenario / 'calls.lock'
-    while True:
-        try:
-            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
-            break
-        except (FileExistsError, PermissionError):
-            time.sleep(0.01)
-    stopped = refused = failed = False
-    try:
-        record = scenario / 'calls.json'
-        calls = json.loads(record.read_text(encoding='utf-8')) if record.exists() else []
-        if key is not None:
-            entries = script[key]
-            entry = entries[min(sum(c['key'] == key for c in calls), len(entries) - 1)]
-            stopped, refused, failed = '@stopped' in entry, '@refused' in entry, '@failed' in entry
-            for source, target in entry.get('@copy', []):
-                if (folder / source).is_dir():
-                    shutil.copytree(folder / source, folder / target, dirs_exist_ok=True)
-                else:
-                    (folder / target).parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(folder / source, folder / target)
-            for name, content in entry.items():
-                if name not in ('@copy', '@stopped', '@refused', '@failed'):
-                    (folder / name).parent.mkdir(parents=True, exist_ok=True)
-                    (folder / name).write_text(content, encoding='utf-8', newline='\n')
-        calls.append({'key': key, 'kind': task['kind'], 'section': task['section'], 'folder': folder.name,
-                      'given': given, 'prompt': prompt, 'model': task.get('model')})
-        record.write_text(json.dumps(calls), encoding='utf-8')
-    finally:
-        lock.unlink()
-    if failed:
+    entry = play(scenario, folder, task, [f"{task['kind']}:{task['section']}", task['kind']], model=task.get('model'))
+    if '@failed' in entry:
         # An error of the CLI that is no refusal of the provider, as when the connection to it is lost.
         print(json.dumps({'type': 'error', 'message': 'stream disconnected before completion'}))
         return 1
-    return ended(stopped, refused)
+    return ended('@stopped' in entry, '@refused' in entry)
 
 
 def stand_in_lake(scenario, arguments):

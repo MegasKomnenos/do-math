@@ -28,7 +28,7 @@ canon/
 
 `<Name>` is a path that follows the name of the declaration: the declaration `Parking.Columns.dq_col` has the record `records/Parking/Columns/dq_col.md`. A component of a name that Windows cannot hold as a file name is encoded: a reserved device name such as `Aux` gets a trailing `%`, and a forbidden character becomes `%` followed by its two-digit hexadecimal code.
 
-`<Module>` and `<Folder>` follow the name of the module or the folder, one path component for each part of the name. A folder is a directory under `lean/<Library>/` that holds modules, directly or in folders inside it, and its name is the path written as a Lean name: `lean/Parking/Columns/` is the folder `Parking.Columns`, its description is `descriptions/folders/Parking/Columns.md`, and the line of its module `Parking.Columns.Basic` is `descriptions/modules/Parking/Columns/Basic.md`. No Lean file carries a description, so a description can be written or replaced without anything being compiled.
+`<Module>` and `<Folder>` follow the name of the module or the folder in the same way, one path component for each part of the name.
 
 Four derived views are in the folder `knowledge/` of the instance: `frontier.md`, the frontier followed by the concerns not yet cleared and the questions; `folders.md`, the folder level of the index of the canon, which is the text the command `index` prints; `index.md`, the self-description of every record in the order of the Lean structure, each with its current standing, with the line of each module under the module's heading; and `board.md`, the work underway. The runner renders them.
 
@@ -114,7 +114,7 @@ An element is named by its declaration name as the canon shows it, as `Tri.two_m
 | `list --used-by <element>` | The elements whose proofs name the given element, and the definitions whose bodies use it. |
 | `list --about <element>` | Every element whose statement mentions the given element or whose proof uses it, and every definition whose type mentions it or whose body uses it. Where the given element is a definition, this is what the canon states about that object. |
 | `list --remaining` | The work that remains for the root: the elements of the frontier whose standing is not "accepted", and those whose proof names a statement that has since been refuted. A refuted statement is not among them. |
-| `question <question>` | A question: its state, its statement and grounds, its understanding so far, and review's assessment of the work that wrote it. After these come review's judgment of each resolution that a change proposed for the question, accepted or not, with the reason review gave, and the reason an organizer gave for each question it merged into this one. With `--history` it adds the earlier texts of the understanding, each as its difference from the text that replaced it, and, whole, the text of a question that an organizer merged into this one when both had a text. |
+| `question <question>` | A question: its state, its statement and grounds, what resolved it and what a later review found about it, its understanding so far, and review's assessment of the work that wrote it. After these come review's judgment of each resolution that a change proposed for the question, accepted or not, with the reason review gave, and the reason an organizer gave for each question it merged into this one. With `--history` it adds the earlier texts of the understanding, each as its difference from the text that replaced it, and, whole, the text of a question that an organizer merged into this one when both had a text. |
 | `questions --resolved` | The resolved questions, each with its statement, its source and what resolved it. |
 | `questions --proposals` | The proposals of questions that review did not admit: for each its statement, review's verdict, which is `revise` or `declined`, the reason review gave and the change that proposed it. |
 | `log` | The most recent changes published through a review, twenty unless `--last <number>` says otherwise: for each a line with its ID, its revision, the role of its producing session (`submission` for a submission) and its title. The changes that one organizer studied stand together, under what it says they meant for the research. |
@@ -192,28 +192,7 @@ The Lean source of a statement is opened in two situations. One is to read or ch
 
 ### The listings of the index
 
-`index` prints the folder level. The values in the examples of this section are invented.
-
-```text
-Index of the canon · revision 41 · library Tri: 2 folders, 9 modules, 31 elements.
-
-Folders (2)
-
-- Tri.Bounds · 5 modules · 19 elements
-  Bounds on the triangular numbers and on sums of them: upper and lower estimates, each with the range of n on which it holds.
-  A session that needs to compare a triangular number with a square or with a neighbouring one finds the comparison here.
-- Tri.Parity · 2 modules · 6 elements
-  (no description yet; open the folder to see what it holds)
-
-Modules directly under Tri (2)
-
-- Tri.Closed · 4 elements — The closed form of the triangular numbers and the identities that follow from it by algebra alone.
-- Tri.Defs · 2 elements — The definition of the triangular numbers by recursion, and the step from n to n + 1.
-
-2 folders and 2 modules at this level.
-```
-
-The first line gives the revision, which is the number of the latest publication. After the name of the library it gives the number of folders at this level and the numbers of modules and of elements in the whole canon. The line of a folder gives its name and its counts, the modules and the elements beneath it at any depth, and its description stands under that line, each paragraph on one line. A module shows its number of elements and its line. A folder without a description and a module without a line say so in the place of the text.
+`index` prints the folder level, in the form in which your starting context holds it. The first line gives the revision, which is the number of the latest publication, and after the name of the library the number of folders at this level and the numbers of modules and of elements in the whole canon. The line of a folder gives its counts, the modules and the elements beneath it at any depth, and its description stands under that line. A module shows its number of elements and its line.
 
 `index <folder>` prints one folder: its name with its counts, the description as it was written, and then the folders and the modules directly inside it in the same form. `index <module>` prints one module: its name with its number of elements, its line, and each of its elements in the one-line form shown at the head of "What the views show".
 
@@ -245,21 +224,11 @@ Give the paths with forward slashes, as here. The shell of a Claude session is G
 
 The search reads the index itself, in full for its scope: for each folder its description, for each module its line, and for each element the one-line form that every listing prints. It cuts this text into parts and gives each part to one **light session**: a single call of a Claude model that has no tools, is given the part and the questions and nothing else, and names every element of its part that bears on a question.
 
-Further light sessions read the approaches tried on the statements of the scope: every entry under `canon/approaches/`, whole; an assessment of review that several entries of one statement share is given to the reader once, for all of them.
+Further light sessions read the approaches tried on the statements of the scope, every entry whole, and, in a search of the whole canon, the understanding so far of every question but `q0`, which you received when you started.
 
-In a search of the whole canon, further light sessions read the understanding so far of every question but `q0`, which you received when you started.
+Others read the unpublished work of other sessions, in a narrowed search as well: for every producing session that is still at work, its report as that session last wrote it; and for every pipeline whose work is with a peer, under review, or accepted by its review and waiting for its turn to be published, the report of its producing session and, once the work has reached review, the self-descriptions of the records of the frozen candidate.
 
-Further light sessions read the unpublished work of other sessions, in a narrowed search as well: for every producing session that is still at work, its report as that session last wrote it; and for every pipeline whose work is with a peer, under review, or accepted by its review and waiting for its turn to be published, the report of its producing session and, once the work has reached review, the self-descriptions of the records of the frozen candidate.
-
-The work of your own pipeline is not read, since you have it before you. What that work is depends on your role:
-
-- when you are a producing session, your own report, the reports of the sessions that worked on your task before you, and the parts that your task has submitted and that are with a peer or a review;
-- when you are a peer, the work of your producer;
-- when you are a review, the candidate and the report of its producer.
-
-A submission has a pipeline of its own. When you are the peer or the review of a submission that a task made, the report of that task is therefore read as unpublished work, and a hit there on what the submission holds is the task's own account of it and no second finding of the result. When you are the peer or the review of a task, a part that the task submitted and that is still with a peer or a review is read in the same way.
-
-With `--history`, further light sessions read the history of the elements in the scope.
+The work of your own pipeline is not read, since you have it before you: the reports of your task and the parts it has submitted that are still with a peer or a review or, when you are a peer or a review yourself, the work you were given. A submission has a pipeline of its own. When you are the peer or the review of a submission that a task made, the report of that task is therefore read, and a hit there on what the submission holds is the task's own account of it and no second finding of the result. When you are the peer or the review of a task, a part that the task submitted and that is still with a peer or a review is read in the same way.
 
 The first line of the answer names the model and the effort of the light sessions. A question about a part that this reader could not read is asked of a second reader, a model of the other CLI, and the first line then names both readers.
 
@@ -320,7 +289,7 @@ Not read:
 A search can miss: that it found nothing is no evidence that the canon holds nothing on the matter. The descent returns the whole of a scope: `index`, then `index <folder>` and `index <module>`.
 ```
 
-The answer has a section for the canon, one for the approaches tried, one for the understanding so far of questions where it was read, one for the unpublished work, and with `--history` one for the history of the canon; an answer to several request files has these sections once for each question, in the order of the files. The **direct** hits of all the sections come first and the **related** hits follow. Each group stands under a sentence that says what it holds, and within it the hits that their readers judged closest come first. The file with the whole answer holds the same hits and gives the related ones in full as well.
+The answer has a section for the canon, one for the approaches tried, one for the understanding so far of questions where it was read, one for the unpublished work, and with `--history` one for the history of the canon. The **direct** hits of all the sections come first and the **related** hits follow. Each group stands under a sentence that says what it holds, and within it the hits that their readers judged closest come first. An answer to several request files is laid out in this way for one question after another, in the order of the files. The file with the whole answer holds the same hits and gives the related ones in full as well.
 
 The reader's sentence is its own account of how a hit bears on your request, and whether the hit is direct or related is the reader's judgment as well, so read the thing itself before you rely on either: an element with `view <element>`, and what stands beside it with `index <module>`. Of an approach, the sentence is what tells you which entries concern what you are about to do, since what bears on your question can stand in any part of an entry, review's assessment at its end included. What the approach established, where exactly it stops and whether that stop was shown you read in the entry, and the number of characters tells you beforehand how long it is.
 
@@ -374,5 +343,3 @@ Look as well at what the canon states about each definition your statement uses;
 Before you define an object, look for a definition the library already has, in the canon and in the imported library. A declaration that a module marks `private` stands in no index, and no search reads it; a text search of the Lean sources under `canon/lean/` finds it.
 
 **When you are stuck.** The difficulty you are stuck at may have been met in another part of the canon, under other names, by an approach tried on another statement, or by a session whose work is still being produced or is with a peer or a review: ask the search about the obstacle in your own words, and it reads the whole index, the approaches, the understanding so far of the questions and that work for it. Read the approaches tried on your statement and on the statements near it: those beside it on the frontier, and those `list --used-by` returns. Read the understanding so far of `q0` again, which says where the difficulty of the problem as a whole is thought to lie. `log` shows what has been published since you started, and review's assessment of a change, which `log <change>` prints, says what kind of work has moved the research and what has not.
-
-**When you come upon something the descriptions did not lead you to.** Note the description, the element and the purpose you had, as the common introduction asks under "Reading the canon", while you still know which level you had read and what you were looking for. `index <folder>` or `index` prints the description again as it now stands.

@@ -162,9 +162,9 @@ def trial_model(model, verdicts):
 
     `verdicts` stand over those of the model, by element. The copy holds anew the table of the verdicts and
     what the computation writes: the keys of the model, each element with its lists of concerns and findings,
-    and each question. What the computation only reads, the copy shares with the model. The runner asks for
-    such a computation inside a pass (Runner.finish, Runner.advance_build), and copying the whole model of a
-    research of 7,474 elements took twelve seconds each time."""
+    and each question. What the computation only reads, the copy shares with the model: the runner asks for
+    such a computation inside a pass (Runner.finish, Runner.advance_build), and the model grows with the
+    research."""
     return {**model, 'verdicts': {**model['verdicts'], **verdicts},
             'elements': {name: {**element, 'concerns': list(element['concerns']),
                                 'findings': list(element['findings'])}
@@ -752,10 +752,13 @@ def pipeline_sections(instance, state, pipeline, model, session):
 def output_json(output, name):
     """The JSON file in which a review or an organizer writes what it decided, read from its output folder.
 
-    Where the file is not there yet, the fault says so in words: reading the missing file would answer the
-    session with the system's error text and a path of this machine."""
+    Where the file is not there yet, or is not JSON, the fault says so in words and names the file: the system's
+    error text for a missing file holds a path of this machine, and the parser's own sentence names no file."""
     need((output / name).is_file(), f'the output folder holds no {name}')
-    return read_json(output / name)
+    try:
+        return read_json(output / name)
+    except ValueError as exc:
+        raise Invalid(f'{name} is not JSON ({exc})') from None
 
 
 def check_session(session, model=None):

@@ -17,29 +17,24 @@ class StudyTests(InstanceCase):
     def changes(self, count):
         return [self.note(f'Note {number}.')[0] for number in range(count)]
 
-    def assigned(self, engine):
+    def assigned(self):
         """What the runner gives an organizer that it launches now."""
         job = {'role': 'organizer', 'pipeline': None, 'task': {}}
         with patch('context.assemble'):
-            engine.make_pack('sorganizer', job)
+            Runner(self.instance, self.skill).make_pack('sorganizer', job)
         return job['task']['batch'], job['task']['reread']
 
     def test_an_organizer_is_given_the_new_changes_and_those_studied_longest_ago(self):
+        self.configure(organizer_every_records=2)
         first = self.changes(3)
-        engine = Runner(self.instance, self.skill)
-        engine.settings['organizer_every_records'] = 2
-        self.assertEqual(self.assigned(engine), (first, []))
+        self.assertEqual(self.assigned(), (first, []))
         self.organize()
         second = self.changes(1)
-        engine = Runner(self.instance, self.skill)
-        engine.settings['organizer_every_records'] = 2
         # As many older changes as make an organizer due, in the order in which they were published.
-        self.assertEqual(self.assigned(engine), (second, first[:2]))
+        self.assertEqual(self.assigned(), (second, first[:2]))
         self.organize(batch=second, reread=first[:2])
-        engine = Runner(self.instance, self.skill)
-        engine.settings['organizer_every_records'] = 2
         # The one that was not studied again comes before those that just were.
-        self.assertEqual(self.assigned(engine), ([], [first[2], first[0]]))
+        self.assertEqual(self.assigned(), ([], [first[2], first[0]]))
 
     def test_the_lists_are_those_that_were_assigned(self):
         from check import Invalid, organization_check

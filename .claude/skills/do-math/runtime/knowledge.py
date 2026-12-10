@@ -51,7 +51,7 @@ def instance_metadata(instance):
     return meta
 
 
-def new_model(instance, index=None):
+def new_model(instance, index=None, axioms=None):
     canon = Canon(instance)
     meta = instance_metadata(instance)
     if index is None:
@@ -71,7 +71,7 @@ def new_model(instance, index=None):
             'proves': record.get('proves'), 'refutes': record.get('refutes'), 'source': record.get('source'),
             'approaches': record.get('approaches', []), 'verdict': None, 'concerns': [], 'findings': []}
     return {'root': meta['root'], 'library': meta['library'], 'revision': index['revision'],
-            'allowed_axioms': allowed_axioms(instance),
+            'allowed_axioms': allowed_axioms(instance) if axioms is None else axioms,
             'elements': elements, 'pairs': index['pairs'],
             # For the index of the canon (canon_index): every module, also one that declares no element; for each
             # module the publication that added its first element (modules_brought), from which the summary of the
@@ -493,11 +493,13 @@ def replay_stamp(instance):
                                                  'canon/records.json')], event_names(instance))
 
 
-def replay(instance, index=None):
+def replay(instance, index=None, axioms=None):
     """The research state of an instance. `index` is the canon's index when the caller has read it already
-    (Canon.load_index): the file grows with the library, so a command that needs both reads it once."""
+    (Canon.load_index): the file grows with the library, so a command that needs both reads it once. `axioms`
+    are the allowed axioms of a caller that holds settings of its own, the runner; without them they are read
+    from settings.json."""
     instance = Path(instance)
-    model = new_model(instance, index)
+    model = new_model(instance, index, axioms)
     # The list of the events is the names of the event files. Each event is taken from the runner's copy
     # where that holds it whole, and from its own file and folder otherwise (carried_events).
     carried = carried_events(instance)
@@ -578,8 +580,8 @@ def settle(model):
         element['standing'] = standing_of(element)
         # Formal: a statement whose proof, by Lean's own account of its axioms, depends on allowed axioms only.
         # A `sorry` anywhere below it is the axiom `sorryAx`, which beyond_allowed takes as allowed under no
-        # list. The list used here is the one settings.json held when this model was made (new_model), read as
-        # the file stood and not through settings.validate.
+        # list. The list used here is the one given for this model or, where none was, the one settings.json held
+        # when it was made, read as the file stood and not through settings.validate (new_model).
         element['formal'] = is_statement(element) and not beyond_allowed(element, allowed)
         element['statement_of'] = statement_of(model, name) if is_statement(element) else None
         element['used_by'], element['mentioned_by'] = [], []
@@ -1002,6 +1004,15 @@ def resolved_by(question):
                for goal, ending in question['goals_ended'].items()])
 
 
+def question_outcome(model, question):
+    """What resolved a question and what later reviews found about it, a line for each."""
+    lines = ['- Resolved by ' + ground for ground in resolved_by(question)]
+    for number in question['annotations']:
+        finding = model['findings'][number]
+        lines.append(f"- Later review ({finding['status']}): {finding['reason']} — {finding['source']}")
+    return lines
+
+
 def question_entry(model, qid):
     """One question with its statement: its state, where it came from, what resolved it and what was found later."""
     question = model['questions'][qid]
@@ -1012,10 +1023,7 @@ def question_entry(model, qid):
         lines.append('Source: the root statement')
     else:
         lines.append(f"Source: {question['origin']} publication {question['source']}")
-    lines += ['- Resolved by ' + ground for ground in resolved_by(question)]
-    for number in question['annotations']:
-        finding = model['findings'][number]
-        lines.append(f"- Later review ({finding['status']}): {finding['reason']} — {finding['source']}")
+    lines += question_outcome(model, question)
     aliases = question_aliases(model, qid)
     if aliases:
         lines.append('Aliases: ' + ', '.join(aliases))
@@ -1188,11 +1196,9 @@ def record_summary(instance, index, earlier=None, written=()):
     Replay reads this one file instead of every record. It holds nothing a record does not.
 
     A publication gives the summary in place as `earlier` and, as `written`, the elements whose records it
-    put in place (Runner.publish). Only a publication writes a record, and it writes those and no others
-    (canon.apply_written), so the file of every other record is the one from which its entry in `earlier`
-    was gathered. That entry is taken, and only the records of `written` are read. A canon holds a record
-    for every element: in a research of 7,474 records a publication wrote 23 of them on average, and
-    reading them all took between 5 and 19 seconds at each publication. Without `earlier` every record is
+    put in place (Runner.publish). It writes those records and no others (canon.apply_written), so the entry
+    of every other record in `earlier` is taken, and the records, one for every element of the canon, are
+    not all read again at each publication. Without `earlier` every record is
     read: when an instance is created, for the view that a package is made from, and in an instance that has
     no summary yet (runner.initialize, package.make_view, Runner.publish). The approaches of each element are
     listed from the folders at every call, because a publication also writes approach entries on statements

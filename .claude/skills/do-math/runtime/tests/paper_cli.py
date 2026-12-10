@@ -19,13 +19,8 @@ that a safeguard of the AI system stopped, and with `@refused` for one whose pro
 for the model: the session writes the files of the entry, prints what the CLI prints in that case and
 ends with the exit code 1. Sessions may run side by side, so the record of the calls is kept under a
 lock file.
-The last repair of findings is a narrow one, and its sessions have the section `narrow-<kind>` or
-`narrow-<kind>-<section>`, so `repair:narrow` scripts all of them; the session that then reads the
-changed passages has the kind `changes`. The session that resolves what the readings left open has
-the kind `resolve`, and a session that compares the running text of a section with the elements
-has the kind `cover` and the section as its section. In a draft, the session that sketches a
-section has the kind `sketch`, and the session that repairs the plan of a draft for the paper is a
-`plan` session with the section `from-draft`.
+The kinds and the sections are those with which paper.py launches its sessions. Those of a narrow repair have the
+section `narrow-<kind>` or `narrow-<kind>-<section>`, so `repair:narrow` scripts all of them.
 
 `together.json` in the scenario folder lists groups of keys: a session whose own key is in a group
 waits, before it writes anything, until a session of every key of the group has started, and its
@@ -36,6 +31,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import sys
 import time
 
@@ -43,15 +39,8 @@ import time
 def stand_in_session(scenario):
     folder = Path.cwd()
     task = json.loads((folder / 'session.json').read_text(encoding='utf-8'))
-    sys.stdin.reconfigure(encoding='utf-8')  # the command hands over the bytes of a UTF-8 file, whatever the locale
-    prompt = sys.stdin.read()
-    script = json.loads((scenario / 'script.json').read_text(encoding='utf-8'))
-    record = scenario / 'calls.json'
     own = f"{task['kind']}:{task['section']}"
     names = [own] + ([own.split('-')[0]] if '-' in (task['section'] or '') else []) + [task['kind']]
-    key = next((k for k in names if k in script), None)
-    given = sorted(p.relative_to(folder).as_posix() for p in folder.rglob('*')
-                   if p.is_file() and not p.name.startswith(('cli.', 'worker-')))
     # Sessions of one group wait for each other, which they can only do when the command runs them side by side.
     groups = scenario / 'together.json'
     group = next((g for g in (json.loads(groups.read_text(encoding='utf-8')) if groups.exists() else []) if own in g), None)
@@ -62,6 +51,22 @@ def stand_in_session(scenario):
         deadline = time.time() + 20
         while not (met := all(present(k).exists() for k in group)) and time.time() < deadline:
             time.sleep(0.05)
+    entry = play(scenario, folder, task, names, met=met)
+    return ended('@stopped' in entry, '@refused' in entry)
+
+
+# What follows, up to the stand-in for TeX, tests/finalize_cli.py uses for its sessions as well.
+
+def play(scenario, folder, task, names, **more):
+    """Write into the session's folder what the script of the scenario gives for the first of the keys `names` that
+    it has, and record the call, with `more` beside what every record holds. Returns the entry of the script that
+    was played, which is empty where the script has none of the keys."""
+    sys.stdin.reconfigure(encoding='utf-8')  # the command hands over the bytes of a UTF-8 file, whatever the locale
+    prompt = sys.stdin.read()
+    script = json.loads((scenario / 'script.json').read_text(encoding='utf-8'))
+    key = next((k for k in names if k in script), None)
+    given = sorted(p.relative_to(folder).as_posix() for p in folder.rglob('*')
+                   if p.is_file() and not p.name.startswith(('cli.', 'worker-')))
     lock = scenario / 'calls.lock'
     while True:
         try:
@@ -69,29 +74,35 @@ def stand_in_session(scenario):
             break
         except (FileExistsError, PermissionError):
             time.sleep(0.01)
-    stopped = refused = False
+    entry = {}
     try:
+        record = scenario / 'calls.json'
         calls = json.loads(record.read_text(encoding='utf-8')) if record.exists() else []
         if key is not None:
             entries = script[key]
             entry = entries[min(sum(c['key'] == key for c in calls), len(entries) - 1)]
-            stopped, refused = '@stopped' in entry, '@refused' in entry
+            for source, target in entry.get('@copy', []):
+                if (folder / source).is_dir():
+                    shutil.copytree(folder / source, folder / target, dirs_exist_ok=True)
+                else:
+                    (folder / target).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(folder / source, folder / target)
             for name, content in entry.items():
-                if name not in ('@stopped', '@refused'):
+                if not name.startswith('@'):
                     (folder / name).parent.mkdir(parents=True, exist_ok=True)
                     (folder / name).write_text(content, encoding='utf-8', newline='\n')
         calls.append({'key': key, 'kind': task['kind'], 'section': task['section'], 'folder': folder.name,
-                      'given': given, 'prompt': prompt, 'met': met})
+                      'given': given, 'prompt': prompt, **more})
         record.write_text(json.dumps(calls), encoding='utf-8')
     finally:
         lock.unlink()
-    return ended(stopped, refused)
+    return entry
 
 
 def ended(stopped, refused):
     """Write what the CLI of a session writes as it ends, and return its exit code. `refused` stands for a provider
     that has no capacity for the model, `stopped` for a safeguard of the AI system that stopped the session, and
-    neither for a session that did its work. tests/finalize_cli.py ends its sessions with this function as well."""
+    neither for a session that did its work."""
     if refused:
         # What the Codex CLI writes when the provider has no capacity for the model.
         print(json.dumps({'type': 'error', 'message': 'Selected model is at capacity'}))

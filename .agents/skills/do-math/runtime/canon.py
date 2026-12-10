@@ -144,13 +144,9 @@ def tree_hash(root, skip=()):
 
 # The folder in which Python keeps the compiled form of a module it has imported, beside the module. A script
 # that was run where it stands leaves one, and Python makes it again from the source when it is missing, so it
-# is no part of a candidate. `prepare` removes it before it takes the identity of the candidate's files
-# (canon_tool.prepare), the transport check removes what a run has left since (check.prepared_candidate,
-# check.check_session), the runner removes what a run has left in a frozen candidate after its review before it
-# compares the candidate's files at its publication (Runner.advance_build), a publication leaves it out of the
-# canon (apply_written), and the runner removes it from canon/ and knowledge/ before it commits the two folders
-# (Runner.publish). The folder is removed,
-# and the identities (tree_hash, check.tree_hashes) go on counting every file that is there.
+# is no part of a candidate or of the canon. It is removed (remove_derived) before the files of a candidate are
+# identified or compared and before a publication is committed, and the identities (tree_hash,
+# check.tree_hashes) count every file that is there.
 DERIVED = '__pycache__'
 
 
@@ -438,7 +434,10 @@ def load_change(candidate):
         # Said in words: reading the missing file would answer the session with the system's error text and a path.
         raise CanonError('the output folder holds no change.json; every change has this file, and is prepared and '
                          'checked from it')
-    data = read_json(candidate / 'change.json')
+    try:
+        data = read_json(candidate / 'change.json')
+    except ValueError as exc:
+        raise CanonError(f'change.json is not JSON ({exc})') from None
     if not isinstance(data, dict):
         raise CanonError('change.json is an object')
     unknown = sorted(set(data) - CHANGE_KEYS)
@@ -1407,15 +1406,11 @@ def check_applied(old, new, change, records_by_path, existing_record, allowed_ax
             continue
         if before['statement_hash'] != after['statement_hash'] or before['kind'] != after['kind']:
             if before['kind'] == after['kind'] and before['source_sha'] == after['source_sha']:
-                # The text is the one the canon has, and the extraction gives it another hash now, in one of two
-                # ways. The change enlarged what this declaration's module imports, directly or through a module
-                # it imports (with_importers), and Lean turns the text into another term: in the one case met so
-                # far the meaning did not differ, an added Mathlib import made `C ^ k` on natural numbers in the
-                # root's statement elaborate through `Monoid.npow`. Or the statement has a binder without a
-                # name: Lean names such a binder after the module and the place in the file, and the hash is
-                # taken of the type as it prints with its binder names (extraction_source, `text`), so it
-                # differs for a declaration that was moved, and the same text at two places of one file has
-                # two hashes. The check cannot tell the two ways apart and cannot say whether the meaning differs.
+                # The text is the one the canon has, and the extraction gives it another hash now, in one of the
+                # two ways that the message names: through what the module imports (with_importers), or through the
+                # name Lean makes for a binder that has none, since the hash is taken of the type as it prints with
+                # its binder names (extraction_source, `text`). The check cannot tell the two apart and cannot say
+                # whether the meaning differs.
                 errors.append(f'the statement of {name} elaborates differently with this change although its text is '
                               'unchanged. This happens in two ways. The change enlarges what the module of '
                               f'{name} imports, directly or through a module it imports, and Lean then reads the same '

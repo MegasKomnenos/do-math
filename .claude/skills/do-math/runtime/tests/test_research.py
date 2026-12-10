@@ -3312,23 +3312,23 @@ class RunnerTests(ScenarioCase):
         self.event('v1', 'review', comprehensive([finding('Traced.', invalidates=['Small.root'])]))
         self.assertEqual([cid for cid in replay(self.instance)['concerns'] if cid.startswith('v1/')], [])
 
-    def test_the_check_of_a_collected_review_builds_the_research_only_once_the_runners_model_may_be_out_of_date(self):
+    def test_the_check_of_a_collected_review_takes_the_model_of_the_runner_also_after_a_rejected_settings_edit(self):
         # The check of a peer's, a review's or an organizer's output reads the research. When the runner
-        # collects such a session, the check takes the model the runner holds, for as long as nothing that a
-        # replay reads has changed since the runner read it, and builds the research itself otherwise
+        # collects such a session, the check takes the model the runner holds and builds none of its own
         # (Runner.held_research, check.check_session). The first review is collected with the research as the
-        # runner read it. Before the second is collected, settings.json is written again, as an edit of the
-        # operator leaves it. A replay reads that file, for the allowed axioms, so the runner's model is no
-        # longer known to be what a replay returns, and the check builds its own.
+        # runner read it, so the one reading is that of its publication. Before the second is collected,
+        # settings.json is left unreadable, as an edit that the runner rejects can leave it. The runner then
+        # reads the research once more under its last valid settings, and the publication reads it again.
         runner = self.runner()
         task = {'kind': 'comprehensive', 'concerns': [], 'conflicts': []}
         first, second = (runner.state['jobs'][runner.enqueue('review', dict(task))] for _ in range(2))
-        with patch('check.replay', wraps=replay) as built:
+        with patch('check.replay', side_effect=AssertionError('the check built the research')), \
+                patch('runner.replay', wraps=replay) as read:
             publish_comprehensive(runner, first, comprehensive(), 'sfirst')
-            self.assertEqual(built.call_count, 0)
-            self.configure(max_sessions=5)
+            self.assertEqual(read.call_count, 1)
+            (self.instance / 'settings.json').write_text('{not json', encoding='utf-8')
             publish_comprehensive(runner, second, comprehensive(), 'ssecond')
-            self.assertEqual(built.call_count, 1)
+            self.assertEqual(read.call_count, 3)
 
     # -- operator commands ------------------------------------------------------------------------------
 
@@ -3795,7 +3795,7 @@ class RunnerTests(ScenarioCase):
 
     def test_an_edit_of_the_allowed_axioms_reaches_the_research_the_runner_holds(self):
         # Which statements are formal is computed when the research is read, from the allowed axioms that
-        # settings.json holds then (knowledge.settle), and the runner holds one model from one publication to
+        # are in force then (Runner.read_research), and the runner holds one model from one publication to
         # the next. An edit of `lean.allowed_axioms` therefore has the runner read the research again
         # (Runner.reload_settings): otherwise it would go on deciding by the earlier list whether the root is
         # solved, while `status` and every command of a session read the research under the new one. The

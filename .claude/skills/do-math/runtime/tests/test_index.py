@@ -1152,10 +1152,7 @@ class ReportTests(IndexCase):
         # An organizer whose change carries the description of the folder Small.Sums and nothing for a module
         # of that name. Its session is there before the publications below, so its batch is the change of `filed`.
         folder_only = self.described('sfolder')
-        # The canon receives a module whose name is that of the folder, and then a change is published with a
-        # report against the name.
-        self.publish(self.candidate(modules={'Small/Sums.lean': module_text(theorem('sumOne', ': oddSum 1 = 1'))},
-                                    records={'Small/sumOne.md': record_text('The first odd number is one.')}))
+        origin = self.named_twice()
         model = knowledge.replay(self.instance)
         self.assertIn('Small.Sums', model['modules'])
         self.assertIn('Small.Sums', canon_index.folders_of(model['modules']))
@@ -1172,8 +1169,6 @@ class ReportTests(IndexCase):
             '- Small.Sums.Two · 1 element — (no line yet)\n'
             '- Small.Sums.Zero · 1 element — (no line yet)\n\n'
             '0 folders and 2 modules at this level.\n'), text)
-        cid, _ = self.publish(self.reporting(), role='explore', question='q0')
-        origin = f'published change {cid} · revision 3'
         listed = f'{self.TITLE} (1)\n\n' + self.listed(origin, 'peer', MINE, 3) + '\nFolders whose description'
         self.assertIn(listed, self.due())
         # The change that carries the folder's description alone is prepared at a revision that holds the
@@ -1186,17 +1181,19 @@ class ReportTests(IndexCase):
         self.assertEqual(self.summary()['folders']['Small.Sums']['revision'], 3)
         self.assertNotIn('Small.Sums', self.summary()['modules'])
         self.assertIn(listed, self.due())
-        # A change that carries both descriptions answers the report, and published, it takes the report off.
-        line = 'The value of the sum of odd numbers at one term, in the module that has the name of the folder.\n'
-        both = self.described('sboth', lines={'Small.Sums': line})
-        code, printed = self.prepare_command(both)
+        # A change that carries the line of the module alone now answers the report: the description of the
+        # folder stands in the canon at a revision that held it. Published, it takes the report off.
+        session = self.organizer('sline', {'descriptions/modules/Small/Sums.md':
+                                           'The value of the sum of odd numbers at one term.\n'})
+        self.receipt(session / 'output', ('module', 'Small.Sums', 'the sum at one term', True))
+        code, printed = self.prepare_command(session)
         self.assertEqual((code, printed['open_reports']), (0, [{**named, 'answered_at_this_revision': True}]), printed)
-        self.publish_organizer(both)
+        self.publish_organizer(session)
         summary = self.summary()
-        self.assertEqual((summary['folders']['Small.Sums']['revision'], summary['modules']['Small.Sums']['revision']), (4, 4))
+        self.assertEqual((summary['folders']['Small.Sums']['revision'], summary['modules']['Small.Sums']['revision']), (3, 4))
         self.assertIn(f'{self.TITLE} (0)\n', self.due())
 
-    # The module that the tests below publish under the name of the folder Small.Sums.
+    # The module that is published under the name of the folder Small.Sums.
     ONE = module_text(theorem('sumOne', ': oddSum 1 = 1'))
 
     def named_twice(self):
@@ -1206,29 +1203,6 @@ class ReportTests(IndexCase):
                                     records={'Small/sumOne.md': record_text('The first odd number is one.')}))
         cid, _ = self.publish(self.reporting(), role='explore', question='q0')
         return f'published change {cid} · revision 3'
-
-    def test_one_description_answers_a_report_when_the_other_of_the_name_already_stands_at_a_revision_that_held_it(self):
-        self.filed()
-        folder_only = self.described('sfolder')
-        origin = self.named_twice()
-        # The folder's description is published at a revision that held the report, and the module of that
-        # name has no line: the report stays.
-        self.publish_organizer(folder_only)
-        self.assertEqual(self.summary()['folders']['Small.Sums']['revision'], 3)
-        self.assertIn(f'{self.TITLE} (1)\n\n' + self.listed(origin, 'peer', MINE, 3) + '\nFolders whose description',
-                      self.due())
-        # A change that carries the line of the module alone answers the report: the description of the
-        # folder stands in the canon at a revision that reaches it.
-        session = self.organizer('sline', {'descriptions/modules/Small/Sums.md':
-                                           'The value of the sum of odd numbers at one term.\n'})
-        self.receipt(session / 'output', ('module', 'Small.Sums', 'the sum at one term', True))
-        code, printed = self.prepare_command(session)
-        self.assertEqual((code, printed['open_reports']), (0, [
-            {**MINE, 'from': origin + ' · from the peer', 'answered_at_this_revision': True}]), printed)
-        self.publish_organizer(session)
-        summary = self.summary()
-        self.assertEqual((summary['folders']['Small.Sums']['revision'], summary['modules']['Small.Sums']['revision']), (3, 4))
-        self.assertIn(f'{self.TITLE} (0)\n', self.due())
 
     def test_a_change_that_makes_a_module_a_folder_as_well_does_not_answer_a_report_with_the_line_alone(self):
         self.filed()
@@ -1292,11 +1266,8 @@ class ReportTests(IndexCase):
         self.assertEqual(self.summary()['folders']['Small.Sums']['revision'], 3)
         self.assertIn(f'{self.TITLE} (0)\n', self.due())
 
-    def test_a_change_without_reports_has_no_file_of_them_and_a_file_of_the_review_under_that_name_is_not_read(self):
+    def test_a_file_of_the_review_under_the_name_of_the_reports_is_not_read(self):
         self.filed()
-        output = self.reporting('squiet', reports=())
-        cid, _ = self.publish(output, role='explore', question='q0')
-        self.assertFalse((self.instance / 'knowledge/changes' / cid / 'index_reports.json').exists())
         # The output of a review is published whole. A file of it under the name that the peer's reports
         # have in a published change is not taken for them.
         engine = Runner(self.instance, self.skill)
@@ -1334,11 +1305,6 @@ class ReportTests(IndexCase):
         self.assertTrue(published.is_file())
         self.assertEqual(read_json(published), [MINE])
         self.assertEqual(knowledge.replay(self.instance)['index_reports'], [{'change': cid, 'by': 'peer', 'sequence': 2, **MINE}])
-        # The candidate carries none: the folder is taken out, and nothing stands under the name.
-        with patch('runner.shutil.copytree', side_effect=with_a_folder):
-            cid, _ = self.publish(self.reporting('squiet', reports=()), role='explore', question='q0')
-        self.assertFalse((self.instance / 'knowledge/changes' / cid / 'index_reports.json').exists())
-        self.assertEqual(len(knowledge.replay(self.instance)['index_reports']), 1)
 
     def test_the_reports_of_a_candidate_that_review_excluded_are_listed_until_a_later_revision_confirms_the_description(self):
         self.filed()

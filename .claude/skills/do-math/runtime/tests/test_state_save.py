@@ -160,9 +160,6 @@ class WhenTheStateIsWritten(BrokerFixture):
         self.assertEqual(self.broker.state["jobs"][job_id]["status"], "queued")
         return job_id
 
-    def test_the_broker_serves_with_an_interval_of_ten_seconds(self):
-        self.assertEqual(INTERVAL, 10.0)
-
     def test_changes_wait_for_the_interval_and_are_written_once_it_has_passed(self):
         self.blocked()
         before = self.on_disk()

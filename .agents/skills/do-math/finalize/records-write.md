@@ -16,7 +16,7 @@ A record is written from the Lean, not from the old record. Where a declaration 
 
 ## You are also the library's first careful reader
 
-To write the proof of a declaration in words you have to follow its Lean proof step by step, and nobody has read the simplified library that closely before you. Record writers are therefore the ones who notice what is wrong in the library itself, in a hypothesis, a conclusion or a comment, and what they notice after the library is declared finished reopens it. Here such findings are asked for, and you return them in `findings.json`. The library is repaired from them once, before the freeze, in the step that follows the first writing of the records. The records of what that step changed are then written by sessions that receive this same instruction; what those sessions find no longer changes the library, and the program records it for the user. Report what you notice in either case.
+To write the proof of a declaration in words you have to follow its Lean proof step by step, and nobody has read the simplified library that closely before you. Record writers are therefore the ones who notice what is wrong in the library itself, in a hypothesis, a conclusion or a comment. Return what you notice in `findings.json`. The library is repaired from such findings once, before the freeze, and the program records for the user what is found after that.
 
 Do not repair the library yourself, and do not bend a record around a finding. The record says what the Lean says now. If the declaration is changed afterwards, its record is written again.
 

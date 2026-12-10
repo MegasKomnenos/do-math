@@ -362,13 +362,7 @@ ENTRIES = ('A hit among the approaches gives the key, the statement and the leng
 # moved the entry into the history after the search had cut the part that held it (render).
 SET_ASIDE = 'set aside into the history since this search read it, when its statement was settled'
 # How often the process that does a search asks again whether a publication whose event is already written
-# has been put in place (current_research). The runner writes the event, then the records and the
-# descriptions of the publication and the summary of the descriptions, then the index and directly after it
-# the summary of the records, and then marks the publication as installed (Runner.publish); on a canon of
-# several thousand elements that takes seconds. A search with --history waits on, to the end of the
-# publication: for the approaches that the publication sets aside into the history, the views and the commit.
-# That can take minutes. The wait has no number of seconds of its own: it lasts while a runner of the instance
-# lives, since a runner carries a publication from its event to its end within one pass (runner_at_work).
+# has been put in place (current_research).
 INDEX_POLL_SECONDS = 2
 # What the answer says of the two groups of hits of a section (section): `direct` is the line above its direct
 # hits, and `related` the sentence that ends the line which begins its related hits, after the name of the section
@@ -704,9 +698,9 @@ def approach_units(instance, model, modules):
 
     The entries of one element that end in the same assessment of review are one unit, and so are those that
     end in none. Publication writes review's assessment of a change under every entry the change carried
-    (canon.apply_written), so the entries one change brought on a statement all ended in the same text, which
-    was about a sixth of the approaches of three researches as a search read them. Such entries are given
-    without that section, and the last line of their unit gives the assessment once (GIVEN). An entry whose
+    (canon.apply_written), so the entries one change brought on a statement all end in the same text. Such
+    entries are given without that section, and the last line of their unit gives the assessment once
+    (GIVEN). An entry whose
     assessment no other entry of its element shares is a unit by itself and keeps the section. A unit is cut
     inside only where it is longer than a part (pack), so entries and the assessment they share stand in one
     part otherwise.
@@ -1836,8 +1830,10 @@ def search_work(folder, request):
             # Written last: the file says that every part stands on the disk, so a process that was ended while
             # it wrote the parts leaves none of them to be taken for the whole.
             write_json(folder / 'parts.json', corpus)
-        del state  # megabytes in a long run, and the reading below takes minutes
-        model = compact(model)  # what the answer needs; the rest of the research is let go before the reading
+        model = compact(model)  # what the answer needs
+        # The rest of the research, the state and the texts of the parts, which stand in their files now, are let go:
+        # they are megabytes, and the reading below takes minutes.
+        state = texts = text = whole = None
     corpus = read_json(folder / 'parts.json')
     outcomes, ran = read_search_parts(folder, corpus, request)
     whole, text, read, hits = render(request, corpus, outcomes, model, folder / 'answer.txt')

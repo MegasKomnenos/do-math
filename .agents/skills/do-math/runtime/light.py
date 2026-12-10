@@ -206,12 +206,11 @@ def run_turns(folder, system, requests, *, executable, model, effort, retry_seco
     file with the system prompt. The caller holds a slot while the session runs (slot).
 
     Several searches that wait for the same part at the same time are answered from one reading of it
-    (search.read_joint). Asked in one message, the requests drew fewer hits each than each drew alone (replays
-    of four recorded requests: about a third fewer in the canon); asked in turns of their own, each is answered
-    by itself, and the part, which stands in the system prompt, is read from the provider's cache at each turn.
-    One session also starts one CLI, which on a busy machine took about thirteen seconds of a slot beside the
-    seconds the provider took. A turn is asked once the answer to the one before has come. A level of a blind
-    test has one request, and its session one turn (search.read_parts).
+    (search.read_joint). Asked in one message, the requests drew fewer hits each than each drew alone; asked in
+    turns of their own, each is answered by itself, and the part, which stands in the system prompt, is read
+    from the provider's cache at each turn. One session also starts one CLI, whose start holds the slot too. A
+    turn is asked once the answer to the one before has come. A level of a blind test has one request, and its
+    session one turn (search.read_parts).
 
     Returns (answered, usage, exit_code). `answered` has, for each request that was asked, in order, a mapping
     with exactly one of `text`, `refused` and `error` not None:
