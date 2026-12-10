@@ -1,0 +1,489 @@
+"""The intake: a development that the operator gives as an ordered list of parts, each of which goes to a peer as an
+operator submission once the part before it is done, while no new attempt, exploration or formalizer is launched.
+
+The operator gives the parts with `intake` (runner.main), the runner collects the request (Runner.ingest_inputs),
+gives the parts to peers one at a time (Runner.advance_intake), and holds the producing roles back until the last
+part is done (Runner.held, Runner.populate, Runner.schedule). The canon is built through the real candidate, review
+and publication path of tests/support.py. The session hosts are stood in for, so a launch starts no process, and the
+runner collects each session as it collects one whose host has ended (Runner.finish).
+"""
+import os
+from pathlib import Path
+import shutil
+import sys
+import time
+import unittest
+from unittest.mock import Mock, patch
+
+sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
+from check import tree_hashes
+from ending import authorize
+from runner import Runner, intake_hold, status
+from runtime_support import read_json, write_json
+from settings import PRODUCERS
+from support import POPEN, ScenarioCase
+
+REASON = ('The user\'s development of the sum of odd numbers, entered into the canon in parts, in the order in which '
+          'they build on one another, before the research begins.')
+ZERO = 'Small.sumZero'  # an open statement beneath the root (ScenarioCase.split), settled in ScenarioCase.half
+
+
+def entry(title):
+    """An approach entry on the root with the given title: what the candidates of these tests carry."""
+    return (f'---\ntitle: {title}\nsessions: sproducer\n---\n## Idea\n\nCompare the sum for n + 1 with the sum '
+            'for n.\n\n## Where it stops\n\nThe arithmetic is unchecked.\n')
+
+
+class IntakeCase(ScenarioCase):
+    def part(self, name, **files):
+        """The folder of one part, laid out as for `submit`: report.md, and further files by their relative paths."""
+        folder = self.root / name
+        folder.mkdir(parents=True)
+        (folder / 'report.md').write_text(f'# Part {name}\n\nWhat this part of the development holds.\n',
+                                          encoding='utf-8')
+        for relative, text in files.items():
+            path = folder / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding='utf-8')
+        return folder
+
+    def give(self, *folders, reason=REASON):
+        """The operator's command `intake` with the parts `folders` in their order: what it printed."""
+        code, answer = self.operator('intake', self.instance, *[a for f in folders for a in ('--folder', f)],
+                                     '--reason', reason)
+        self.assertEqual(code, 0, answer)
+        return answer
+
+    def requests(self):
+        """The request files and the folders under control/requests/, by name."""
+        return sorted(path.name for path in (self.instance / 'control/requests').iterdir())
+
+    def submissions(self, engine):
+        """The pipelines of the submissions, in the order in which they were made."""
+        return [pid for pid, pipeline in engine.state['pipelines'].items() if pipeline['role'] == 'submission']
+
+    def given(self, engine, pid):
+        """The name under which the runner took the submission of the pipeline `pid` (its submission.json)."""
+        return read_json(engine.session_dir(engine.state['pipelines'][pid]['producer']) / 'submission.json')['request']
+
+    def hosted(self, engine, step):
+        """A step of the runner (`tick` or `dispatch_pending`) with the session hosts and the archiver stood in for.
+        Every other program, Git and the Lean broker among them, is started as it is."""
+        def started(argv, *arguments, **options):
+            if '_session' in argv or '_archive' in argv:
+                stood = Mock(pid=os.getpid())
+                stood.poll.return_value = None
+                return stood
+            return POPEN(argv, *arguments, **options)
+
+        with patch('runner.subprocess.Popen', side_effect=started):
+            getattr(engine, step)()
+
+    def launched(self, engine, pool=None):
+        """The roles of the sessions that hold a slot of the research, or of the subinstance `pool`."""
+        return sorted(s['role'] for _, s in engine.active() if s['pool'] == pool)
+
+    def peer_ends(self, engine, pid, candidate):
+        """The peer of the pipeline `pid`, which the runner launched, ends with a copy of the prepared `candidate` as
+        its output, and the runner collects it: the key of the review job its candidate goes to."""
+        sid = engine.state['pipelines'][pid]['peer']
+        folder = engine.session_dir(sid)
+        shutil.rmtree(folder / 'output')
+        shutil.copytree(candidate, folder / 'output')
+        authorize(folder, {'maximum': 3, 'resumptions': 1, 'request': None}, 'worker', 'task_completed',
+                  'The candidate is prepared.')
+        engine.state['sessions'][sid].update(exit_code=0, retained=True,
+                                             retention={'cli_activity': True, 'native_activity': False})
+        engine.finish(sid, engine.state['sessions'][sid])
+        return f'{pid}:review:{sid}'
+
+    def review_ends(self, engine, key, publish, repairs=None):
+        """The review of the job `key`, which the runner launched, ends with an assessment that publishes the
+        candidate or publishes nothing, with `repairs` as the report of what it wants repaired where it is given.
+        The runner collects it, and a publication is carried to its end."""
+        job = engine.state['jobs'][key]
+        folder = engine.session_dir(job['session'])
+        write_json(folder / 'output/assessment.json', {**self.verdicts(Path(job['task']['candidate'])),
+                                                       'publish': publish})
+        (folder / 'output/feedback.md').write_text('Checked.', encoding='utf-8')
+        if repairs:
+            (folder / 'output/repairs').mkdir()
+            (folder / 'output/repairs/report.md').write_text(repairs, encoding='utf-8')
+        authorize(folder, {'maximum': 3, 'resumptions': 0, 'request': None}, 'runner', 'output_checked',
+                  'The output passed the transport check.')
+        session = engine.state['sessions'][job['session']]
+        session.update(exit_code=0, retained=True, retention={'cli_activity': True, 'native_activity': False})
+        engine.finish(job['session'], session)
+        self.drain(engine)
+
+    def carry(self, engine, pid, candidate, publish=False, repairs=None):
+        """The pipeline `pid` goes through its peer, which hands on `candidate`, and its review."""
+        self.hosted(engine, 'dispatch_pending')
+        key = self.peer_ends(engine, pid, candidate)
+        self.hosted(engine, 'dispatch_pending')
+        self.review_ends(engine, key, publish, repairs)
+
+
+class CommandTests(IntakeCase):
+    def test_the_command_copies_each_part_and_leaves_a_request_that_waits_until_a_runner_collects_it(self):
+        # The instance is as init left it, and no runner has ever run on it.
+        one = self.part('one', **{'lean/Small/Part.lean': 'module\n'})
+        two = self.part('two')
+        self.assertFalse(status(self.instance)['runner_alive'])
+        answer = self.give(one, two)
+        self.assertEqual(set(answer), {'instance', 'request', 'parts'})
+        self.assertEqual((answer['instance'], answer['parts']), (str(self.instance), [2, 1]))
+        path = Path(answer['request'])
+        copy = self.instance / 'control/requests' / (path.stem + '-intake')
+        self.assertEqual(read_json(path), {'kind': 'intake', 'folders': [str(copy / '1'), str(copy / '2')],
+                                           'reason': REASON})
+        self.assertEqual(self.requests(), sorted([path.name, copy.name]))
+        given = [tree_hashes(one), tree_hashes(two)]
+        self.assertEqual([tree_hashes(copy / '1'), tree_hashes(copy / '2')], given)
+        # The folders that were given change afterwards; the copies do not.
+        (one / 'report.md').write_text('# Rewritten\n', encoding='utf-8')
+        shutil.rmtree(two)
+        self.assertEqual([tree_hashes(copy / '1'), tree_hashes(copy / '2')], given)
+        # Until a runner collects the request, the instance has no intake.
+        self.assertIsNone(status(self.instance)['intake'])
+        engine = Runner(self.instance, self.skill)
+        engine.ingest_inputs()
+        [intake] = engine.state['intakes']
+        self.assertEqual({key: value for key, value in intake.items() if key != 'at'},
+                         {'request': path.name, 'reason': REASON, 'ended_at': None,
+                          'parts': [{'folder': str(copy / '1'), 'pipeline': None, 'done_at': None},
+                                    {'folder': str(copy / '2'), 'pipeline': None, 'done_at': None}]})
+        saved = Runner(self.instance, self.skill).state
+        self.assertEqual((saved['intakes'], path.name in saved['seen_requests']), ([intake], True))
+        engine.ingest_inputs()
+        self.assertEqual(len(engine.state['intakes']), 1)
+        shown = status(self.instance)['intake']
+        self.assertTrue(shown['held'])
+        self.assertEqual([(part['status'], part['pipelines']) for part in shown['intakes'][0]['parts']],
+                         [('waiting', {}), ('waiting', {})])
+
+    def test_each_refusal_of_the_command_leaves_nothing_behind(self):
+        good = self.part('good')
+        none = self.part('none')
+        (none / 'report.md').unlink()
+        empty = self.part('empty')
+        (empty / 'report.md').write_text(' \n', encoding='utf-8')
+        linked = self.part('linked')
+        try:
+            os.symlink(good, linked / 'elsewhere', target_is_directory=True)
+        except OSError:
+            import _winapi  # a junction, where the system gives no right to make a symbolic link
+            _winapi.CreateJunction(str(good), str(linked / 'elsewhere'))
+        cases = [
+            (['--reason', 'R.'], 'intake needs --folder, once for each part, and --reason'),
+            (['--folder', good], 'intake needs --folder, once for each part, and --reason'),
+            (['--folder', good, '--reason', '  '], 'intake needs a nonempty --reason'),
+            (['--folder', good, '--folder', self.root / 'missing', '--reason', 'R.'], 'missing is not a folder'),
+            (['--folder', good, '--folder', none, '--reason', 'R.'], 'holds no report.md at its top with text in it'),
+            (['--folder', empty, '--reason', 'R.'], 'holds no report.md at its top with text in it'),
+            (['--folder', good, '--folder', linked, '--reason', 'R.'], 'elsewhere is a filesystem link'),
+        ]
+        for arguments, expected in cases:
+            with self.subTest(arguments=[str(argument) for argument in arguments]):
+                code, answer = self.operator('intake', self.instance, *arguments)
+                self.assertEqual(code, 1, answer)
+                self.assertIn(expected, answer['error'])
+                self.assertEqual(self.requests(), [])
+        # A copy that fails part-way, as on a full disk, leaves no folder among the requests.
+        copytree = shutil.copytree
+
+        def full(source, target, **options):
+            if Path(target).name == '2':
+                raise OSError(28, 'There is not enough space on the disk')
+            return copytree(source, target, **options)
+
+        with patch('runner.shutil.copytree', side_effect=full):
+            code, answer = self.operator('intake', self.instance, '--folder', good, '--folder', good, '--reason', 'R.')
+        self.assertEqual(code, 1)
+        self.assertIn('There is not enough space on the disk', answer['error'])
+        self.assertEqual(self.requests(), [])
+
+    def test_a_request_whose_copy_cannot_be_taken_up_is_refused_and_the_runner_goes_on(self):
+        answer = self.give(self.part('one'), self.part('two'))
+        path = Path(answer['request'])
+        (Path(read_json(path)['folders'][1]) / 'report.md').unlink()
+        engine = Runner(self.instance, self.skill)
+        engine.ingest_inputs()
+        error = engine.state['last_error']['error']
+        self.assertTrue(error.startswith(f'intake request {path.name} refused: '), error)
+        self.assertIn('holds no report.md', error)
+        self.assertEqual(engine.state.get('intakes', []), [])
+        self.assertIn(path.name, Runner(self.instance, self.skill).state['seen_requests'])
+        self.assertFalse(intake_hold(engine.state))
+
+
+class OrderTests(IntakeCase):
+    def test_the_parts_go_to_peers_one_at_a_time_in_their_order_as_operator_submissions(self):
+        folders = [self.part(name) for name in ('one', 'two', 'three')]
+        name = Path(self.give(*folders)['request']).name
+        engine = Runner(self.instance, self.skill)
+        engine.ingest_inputs()
+        engine.advance_intake()
+        [first] = self.submissions(engine)
+        # The part is an operator submission as `submit` makes one: its pipeline, its peer's assignment and its source.
+        submission = {'by': 'operator', 'role': None, 'task': None, 'reason': REASON}
+        pipeline = engine.state['pipelines'][first]
+        source = engine.session_dir(pipeline['producer'])
+        self.assertEqual(pipeline, {'id': first, 'role': 'submission', 'stage': 'peer', 'producer': source.name,
+                                    'peer': None, 'review': None, 'record': None, 'element': None,
+                                    'previous_peers': [], 'subinstance': None, 'submission': submission})
+        self.assertEqual(engine.state['jobs'][first + ':peer']['task'],
+                         {'source': str(source), 'source_role': 'submission', 'element': None, 'sections': [],
+                          'question': None, 'submission': submission})
+        self.assertEqual(tree_hashes(source / 'output'), tree_hashes(folders[0]))
+        self.assertEqual(self.given(engine, first), name + ':1')
+        self.assertEqual(engine.state['intakes'][0]['parts'][0]['pipeline'], first)
+        # Nothing more is given while the first part is not done, at however many passes.
+        engine.advance_intake()
+        self.assertEqual(self.submissions(engine), [first])
+        # Its review publishes the candidate and wants nothing repaired: the part is done, and the next is given.
+        self.carry(engine, first, self.candidate(approaches={'Small/root/induction.md': entry('Induction')}),
+                   publish=True)
+        record = engine.state['pipelines'][first]['record']
+        self.assertEqual(read_json(self.instance / 'knowledge/changes' / record / 'provenance.json')['submission'],
+                         submission)
+        engine.advance_intake()
+        _, second = self.submissions(engine)
+        self.assertEqual(self.given(engine, second), name + ':2')
+        self.assertIsNotNone(engine.state['intakes'][0]['parts'][0]['done_at'])
+        # Its review publishes nothing and wants nothing repaired: done as well, and the third is given.
+        candidate = self.candidate(approaches={'Small/root/telescoping.md': entry('Telescoping')})
+        self.carry(engine, second, candidate, publish=False)
+        self.assertEqual((engine.state['pipelines'][second]['stage'], engine.state['pipelines'][second]['record']),
+                         ('done', None))
+        engine.advance_intake()
+        *_, third = self.submissions(engine)
+        self.assertEqual(self.given(engine, third), name + ':3')
+        shown = status(self.instance)['intake']
+        self.assertTrue(shown['held'])
+        self.assertEqual([(part['status'], part['pipelines']) for part in shown['intakes'][0]['parts']],
+                         [('done', {first: 'done'}), ('done', {second: 'done'}), ('in_progress', {third: 'peer'})])
+        self.assertIsNone(shown['intakes'][0]['ended_at'])
+        # With the last part done, the intake ends and the time is kept.
+        self.carry(engine, third, candidate, publish=False)
+        before = time.time()
+        engine.advance_intake()
+        self.assertEqual(len(self.submissions(engine)), 3)
+        self.assertFalse(intake_hold(engine.state))
+        shown = status(self.instance)['intake']
+        self.assertFalse(shown['held'])
+        self.assertGreaterEqual(shown['intakes'][0]['ended_at'], before)
+        self.assertEqual(shown['intakes'][0]['ended_at'], shown['intakes'][0]['parts'][2]['done_at'])
+        # A pass after the end changes nothing.
+        saved = (self.instance / 'runner/state.json').read_bytes()
+        engine.advance_intake()
+        self.assertEqual((self.instance / 'runner/state.json').read_bytes(), saved)
+
+    def test_a_part_is_kept_open_through_a_chain_of_repairs_and_closed_by_a_review_that_asks_for_none(self):
+        # A runner is started again at several steps of the part, and goes on from where the one before it was.
+        self.give(self.part('one'), self.part('two'))
+        Runner(self.instance, self.skill).ingest_inputs()
+        # Collected, and not yet given: the hold is in force, and the part is given once.
+        engine = Runner(self.instance, self.skill)
+        self.assertTrue(intake_hold(engine.state))
+        engine.advance_intake()
+        engine = Runner(self.instance, self.skill)
+        engine.advance_intake()
+        [first] = self.submissions(engine)
+        self.assertEqual(engine.state['intakes'][0]['parts'][0]['pipeline'], first)
+        candidate = self.candidate(approaches={'Small/root/induction.md': entry('Induction')})
+        # Its review publishes nothing and wants a repair, which goes to a peer of its own.
+        self.carry(engine, first, candidate, repairs='# To repair\n\nThe entry leaves out the case of no terms.\n')
+        engine = Runner(self.instance, self.skill)  # with the repair just queued
+        engine.advance_intake()
+        _, repair = self.submissions(engine)
+        self.assertEqual(engine.state['pipelines'][first]['stage'], 'done')
+        self.assertEqual(engine.state['pipelines'][repair]['submission']['task'], first)
+        self.assertIsNone(engine.state['intakes'][0]['parts'][0]['done_at'])
+        # The review of the repair publishes nothing and wants a repair again.
+        self.carry(engine, repair, candidate, repairs='# To repair\n\nThe entry still leaves out that case.\n')
+        engine.advance_intake()
+        *_, again = self.submissions(engine)
+        self.assertEqual(engine.state['pipelines'][again]['submission']['task'], repair)
+        # Started again while the peer of the second repair runs.
+        self.hosted(engine, 'dispatch_pending')
+        engine = Runner(self.instance, self.skill)
+        engine.advance_intake()
+        self.assertEqual(self.submissions(engine), [first, repair, again])
+        self.assertIsNone(engine.state['intakes'][0]['parts'][0]['done_at'])
+        # The review of the second repair publishes nothing and wants none: the part is done, and the next is given.
+        key = self.peer_ends(engine, again, candidate)
+        self.hosted(engine, 'dispatch_pending')
+        self.review_ends(engine, key, publish=False)
+        engine = Runner(self.instance, self.skill)
+        engine.advance_intake()
+        *_, second = self.submissions(engine)
+        self.assertEqual(len(self.submissions(engine)), 4)
+        self.assertTrue(self.given(engine, second).endswith(':2'))
+        self.assertIsNotNone(engine.state['intakes'][0]['parts'][0]['done_at'])
+        [shown, _] = status(self.instance)['intake']['intakes'][0]['parts']
+        self.assertEqual(shown['pipelines'], {first: 'done', repair: 'done', again: 'done'})
+
+    def test_a_part_stays_open_while_its_stages_fail_or_are_made_again(self):
+        self.give(self.part('one'), self.part('two'))
+        engine = Runner(self.instance, self.skill)
+        engine.ingest_inputs()
+        engine.advance_intake()
+        [first] = self.submissions(engine)
+        # The peer is ended with kill-session, and a replacement is to be launched.
+        self.hosted(engine, 'dispatch_pending')
+        sid = engine.state['pipelines'][first]['peer']
+        (engine.session_dir(sid) / 'CANCEL').touch()
+        session = engine.state['sessions'][sid]
+        session.update(exit_code=1, retained=True, retention={'cli_activity': True, 'native_activity': False})
+        engine.finish(sid, session)
+        self.assertEqual(engine.state['jobs'][first + ':peer']['status'], 'pending')
+        engine.advance_intake()
+        self.assertEqual(self.submissions(engine), [first])
+        # The candidate cannot be published on the canon as it now is, and a new peer makes it again.
+        engine.state['jobs'][first + ':peer']['not_before'] = 0
+        self.hosted(engine, 'dispatch_pending')
+        key = self.peer_ends(engine, first, self.candidate(approaches={'Small/root/induction.md': entry('Induction')}))
+        self.hosted(engine, 'dispatch_pending')
+        job = engine.state['jobs'][key]
+        engine.replace_peer(job, engine.state['sessions'][job['session']], 'a build failed')
+        self.assertEqual(engine.state['pipelines'][first]['stage'], 'peer')
+        engine.advance_intake()
+        self.assertEqual(self.submissions(engine), [first])
+        self.assertIsNone(engine.state['intakes'][0]['parts'][0]['done_at'])
+
+    def test_an_intake_given_before_another_is_done_follows_its_last_part(self):
+        first = Path(self.give(self.part('a1'), self.part('a2'))['request']).name
+        engine = Runner(self.instance, self.skill)
+        engine.ingest_inputs()
+        engine.advance_intake()
+        later = Path(self.give(self.part('b1'))['request']).name
+        engine.ingest_inputs()
+        engine.advance_intake()
+
+        def close():
+            # The last part given is done, as after a review that published nothing and wanted nothing repaired.
+            pid = self.submissions(engine)[-1]
+            engine.state['pipelines'][pid]['stage'] = 'done'
+            engine.state['jobs'][pid + ':peer']['status'] = 'done'
+            engine.save()
+            engine.advance_intake()
+
+        self.assertEqual([self.given(engine, pid) for pid in self.submissions(engine)], [first + ':1'])
+        close()
+        close()
+        self.assertEqual([self.given(engine, pid) for pid in self.submissions(engine)],
+                         [first + ':1', first + ':2', later + ':1'])
+        self.assertIsNotNone(engine.state['intakes'][0]['ended_at'])
+        self.assertTrue(intake_hold(engine.state))
+        close()
+        self.assertFalse(intake_hold(engine.state))
+        self.assertGreaterEqual(engine.state['intakes'][1]['ended_at'], engine.state['intakes'][0]['ended_at'])
+
+
+class HoldTests(IntakeCase):
+    def test_new_attempts_explorations_and_formalizers_wait_for_the_last_part_and_the_rest_goes_on(self):
+        # Beneath the root, Small.sumZero is settled and waits for a formalizer, and Small.sumSucc is work that remains.
+        self.half()
+        self.configure(max_sessions=10, organizer_every_records=1)
+        engine = Runner(self.instance, self.skill)
+        self.assertIn(ZERO, engine.model['formalizable'])
+        # Work that waited when the intake was given: a new attempt, and a task whose session handed it over.
+        waiting = engine.producer('attempt')
+        going = engine.producer('attempt')
+        before = engine.session_dir('sbefore')
+        (before / 'output').mkdir(parents=True)
+        engine.state['jobs'][going]['task']['continues'] = [str(before)]
+        engine.save()
+        producing = {pid for pid, p in engine.state['pipelines'].items() if p['role'] in PRODUCERS}
+        self.give(self.part('one'))
+        code, answer = self.operator('review', self.instance, '--element', ZERO)
+        self.assertEqual(code, 0, answer)
+        self.hosted(engine, 'tick')
+        # The part's peer, the comprehensive review and the organizer that was due are launched. Nothing of the three
+        # roles is made or launched, the task whose session handed it over included: its next session is new.
+        self.assertEqual(self.launched(engine), ['organizer', 'peer', 'review'])
+        self.assertEqual((engine.state['jobs'][going]['status'], engine.state['jobs'][waiting]['status']),
+                         ('pending', 'pending'))
+        self.assertEqual({pid for pid, p in engine.state['pipelines'].items() if p['role'] in PRODUCERS}, producing)
+        self.assertEqual((engine.state.get('last_launch'), engine.state['attempt_launches'],
+                          engine.state['explore_requested']), (None, 0, False))
+        # A pass in which nothing has changed writes nothing.
+        saved = (self.instance / 'runner/state.json').read_bytes()
+        self.hosted(engine, 'tick')
+        self.assertEqual((self.instance / 'runner/state.json').read_bytes(), saved)
+        self.assertTrue(status(self.instance)['intake']['held'])
+        # The part is done: the hold ends in the same pass, and the research goes on as it would have from the start.
+        [first] = self.submissions(engine)
+        candidate = self.candidate(approaches={'Small/sumSucc/induction.md': entry('Induction')})
+        self.carry(engine, first, candidate, publish=False)
+        self.hosted(engine, 'tick')
+        self.assertFalse(intake_hold(engine.state))
+        self.assertIsNotNone(engine.state['intakes'][0]['ended_at'])
+        self.assertEqual((engine.state['jobs'][going]['status'], engine.state['jobs'][waiting]['status']),
+                         ('running', 'running'))
+        self.assertTrue({'attempt', 'explore', 'formalizer'} <= set(self.launched(engine)), self.launched(engine))
+        formalizer, = [s for _, s in engine.active() if s['role'] == 'formalizer']
+        self.assertEqual(engine.state['jobs'][formalizer['job']]['task']['element'], ZERO)
+
+    def test_a_subinstance_launches_nothing_of_its_own_until_the_last_part_is_done(self):
+        def build():
+            self.split()
+            self.organize(subinstances=[{'goal': ZERO, 'reason': f'Every line of work stops at {ZERO}.'}])
+
+        self.scenario('launched for the intake', build)
+        engine = Runner(self.instance, self.skill)
+        engine.oversee()
+        waiting = engine.producer('attempt', subinstance=ZERO)
+        self.give(self.part('one'))
+        self.hosted(engine, 'tick')
+        self.assertEqual(engine.state['subinstances'][ZERO]['status'], 'running')
+        self.assertEqual((self.launched(engine, ZERO), self.launched(engine)), ([], ['peer']))
+        self.assertEqual(engine.state['jobs'][waiting]['status'], 'pending')
+        self.hosted(engine, 'tick')
+        self.assertEqual(self.launched(engine, ZERO), [])
+        [first] = self.submissions(engine)
+        self.carry(engine, first, self.candidate(approaches={'Small/root/induction.md': entry('Induction')}))
+        self.hosted(engine, 'tick')
+        self.assertEqual(engine.state['jobs'][waiting]['status'], 'running')
+        self.assertEqual(self.launched(engine, ZERO), ['attempt'])
+
+    def test_a_job_that_the_hold_keeps_back_keeps_no_slot_through_its_delay(self):
+        self.half()
+        self.configure(max_sessions=2)
+        engine = Runner(self.instance, self.skill)
+        # A formalizer that waits out the delay of a failure keeps a slot from the work after it in the order.
+        formalizer = engine.state['jobs'][engine.producer('formalizer', {'element': ZERO, 'previous_changes': []})]
+        formalizer['not_before'] = time.time() + 600
+        organizer = engine.state['jobs'][engine.enqueue('organizer', {})]
+        engine.save()
+        self.assertEqual(engine.room(), 1)
+        # Held back by the intake, it keeps none: the hold lasts until the last part is done.
+        self.give(self.part('one'))
+        engine.ingest_inputs()
+        engine.advance_intake()
+        self.assertEqual(engine.room(), 2)
+        self.hosted(engine, 'dispatch_pending')
+        self.assertEqual(self.launched(engine), ['organizer', 'peer'])
+        self.assertEqual((formalizer['status'], organizer['status']), ('pending', 'running'))
+
+    def test_a_root_formally_settled_while_parts_remain_does_not_end_the_runner_before_the_last_part(self):
+        self.formal()
+        engine = Runner(self.instance, self.skill)
+        self.give(self.part('one'), self.part('two'))
+        self.hosted(engine, 'tick')
+        self.assertEqual((engine.state['complete'], engine.state['finished']), (True, False))
+        [first] = self.submissions(engine)
+        candidate = self.candidate(approaches={'Small/root/induction.md': entry('Induction')})
+        self.carry(engine, first, candidate)
+        self.hosted(engine, 'tick')
+        self.assertEqual(len(self.submissions(engine)), 2)
+        self.assertFalse(engine.state['finished'])
+        self.carry(engine, self.submissions(engine)[1], candidate)
+        self.hosted(engine, 'tick')
+        self.assertFalse(intake_hold(engine.state))
+        self.assertTrue(engine.state['finished'], engine.state['jobs'])
+
+
+if __name__ == '__main__':
+    unittest.main()

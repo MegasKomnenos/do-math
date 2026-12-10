@@ -124,6 +124,55 @@ def operator_descriptions(folder):
     return described
 
 
+def intake_hold(state):
+    """Whether an intake holds back new attempts, explorations and formalizers: while a part of any intake that the
+    runner has collected is not done (Runner.advance_intake)."""
+    return any(intake['ended_at'] is None for intake in state.get('intakes', ()))
+
+
+def intake_chain(pipelines, pid):
+    """The pipelines of a part of an intake, oldest first: `pid`, the pipeline in which the part was given to a peer,
+    and every pipeline that descends from it through what a review wanted repaired.
+
+    A review's repairs go to a peer as a submission of that review, whose `task` is the pipeline the review judged
+    (Runner.queue_repairs), and the review of that submission can leave repairs in its turn. The part is done once
+    each of these pipelines is done: a pipeline does not leave that stage, and the repairs of a review are queued
+    before the review's pipeline is marked done (Runner.finish, Runner.publish), so no pipeline is added to them
+    then."""
+    below = {}
+    for pipeline in pipelines.values():
+        above = (pipeline.get('submission') or {}).get('task')
+        if above:
+            below.setdefault(above, []).append(pipeline['id'])
+    chain, place = [pid], 0
+    while place < len(chain):
+        chain += below.get(chain[place], [])
+        place += 1
+    return chain
+
+
+def intake_view(state):
+    """What `status` shows of the intakes, or None for an instance that has had none: whether new attempts,
+    explorations and formalizers are held, and for each intake its parts, each with its status and the stage of
+    the part's pipeline and of each repair that descends from it (intake_chain)."""
+    intakes = state.get('intakes')
+    if not intakes:
+        return None
+    shown = []
+    for intake in intakes:
+        parts = []
+        for part in intake['parts']:
+            chain = intake_chain(state['pipelines'], part['pipeline']) if part['pipeline'] else []
+            parts.append({'folder': part['folder'],
+                          'status': ('done' if part['done_at'] is not None else
+                                     'in_progress' if part['pipeline'] else 'waiting'),
+                          'pipelines': {pid: state['pipelines'][pid]['stage'] for pid in chain},
+                          'done_at': part['done_at']})
+        shown.append({'request': intake['request'], 'reason': intake['reason'], 'at': intake['at'],
+                      'ended_at': intake['ended_at'], 'parts': parts})
+    return {'held': intake_hold(state), 'intakes': shown}
+
+
 def in_index(index, described):
     """The names of descriptions that are modules and folders of an index, and the names that are neither:
     ({'modules': [...], 'folders': [...]}, [...])."""
@@ -443,14 +492,15 @@ class Runner:
             raise
         return sid
 
-    def take_submission(self, name, sid, submission):
+    def take_submission(self, name, sid, submission, pid=None):
         """Give a submission to a peer of a pipeline of its own, which then goes the way of every other: the peer
         makes a candidate, a review judges it, and the runner publishes it.
 
         A submission is work that a producing session gave a peer while its task goes on (coordination.submit),
-        what a review wants repaired (queue_repairs), or work that the operator gave one (main, `submit`). The
-        pipeline that a producing task's work reaches a peer by stays with the task until the task ends (finish),
-        so a submission has a pipeline of its own, and the task that it comes from is not touched.
+        what a review wants repaired (queue_repairs), or work that the operator gave one (main, `submit`, and each
+        part of an intake, advance_intake). The pipeline that a producing task's work reaches a peer by stays with
+        the task until the task ends (finish), so a submission has a pipeline of its own, and the task that it comes
+        from is not touched.
 
         The source of the peer is the folder `sid`, which submission_source made. No session ran there, and the
         state has no session of that ID. The pipeline names the folder as its producer and is at the stage `peer`
@@ -463,9 +513,10 @@ class Runner:
         unnamed beside the others under sessions/.
 
         `name` is the file name of the request, or the name that queue_repairs gives what a review wants
-        repaired. `submission` holds `by`, `role`, `task` and `reason`: who submitted the work, in which role,
-        the pipeline of the task it comes from, and why."""
-        pid = uid('p')
+        repaired, or advance_intake a part. `submission` holds `by`, `role`, `task` and `reason`: who submitted the
+        work, in which role, the pipeline of the task it comes from, and why. `pid` is the ID of the new pipeline
+        where the caller has chosen it, so that what it records of the pipeline goes to the disk in the same save."""
+        pid = pid or uid('p')
         self.state['pipelines'][pid] = {'id': pid, 'role': 'submission', 'stage': 'peer', 'producer': sid,
                                          'peer': None, 'review': None, 'record': None, 'element': None,
                                          'previous_peers': [], 'submission': submission,
@@ -539,7 +590,7 @@ class Runner:
         job = self.state['jobs'][key]
         # A job whose last session handed its task over continues work that is under way (hand_over): its
         # sections or its question are held already. What holds back, assigns or counts a new attempt or
-        # exploration passes it by.
+        # exploration passes it by; the hold of an intake does not, and dispatch_pending asks it first (held).
         continuing = bool(job['task'].get('continues'))
         pool = self.pool(job)
         if job['role'] == 'attempt' and not continuing and pool is None and not self.attempt_dispatch_ready():
@@ -1070,6 +1121,64 @@ class Runner:
         if folder.is_dir() and name not in self.state['seen_requests']:
             submission = {'by': sid, 'role': 'review', 'task': job['pipeline'], 'reason': None}
             self.take_submission(name, self.submission_source(name, folder, submission), submission)
+
+    def advance_intake(self):
+        """Give the parts of the intakes to peers, one at a time and in their order, and end the hold once the last
+        part is done.
+
+        The operator gives a development that is to enter the canon as an ordered list of parts (main, `intake`),
+        and the runner collects it into `intakes` of its state (ingest_inputs). Each part is given to a peer as an
+        operator submission (take_submission), so its pipeline, its peer, its review, its publication and its
+        provenance are those of one that `submit` made. A part is given only once the part before it is done, and
+        the parts of an intake collected later follow the last part of the one before. A part is done once the
+        part's pipeline and every repair that descends from it are done (intake_chain), that is, once the last of
+        their reviews has finished and passed nothing on for repair, whether it published or not. The time is kept
+        as the part's `done_at`, and that of the intake's last part as the intake's `ended_at`, from which status
+        shows when the hold ended. While an intake has not ended, no new session of an attempt, exploration or
+        formalizer is launched (intake_hold, held, populate, schedule).
+
+        The part's pipeline is recorded under the part in the save that adds the pipeline (take_submission), so a
+        runner that starts again does not give the part twice. One that ends before that save makes the copy
+        again, and the copy made before stays unnamed under sessions/, as with `submit`. A copy that fails ends the
+        runner, as one of repairs does (queue_repairs): the copy of the part was checked when the request was
+        collected, so what fails is the runner's own operation, and the runner that is started next makes it
+        again. The state is saved where something changed, and at no other pass."""
+        changed = False
+        now = time.time()  # one reading, so that an intake's `ended_at` is the `done_at` of its last part
+        for intake in self.state.get('intakes', ()):
+            if intake['ended_at'] is not None:
+                continue
+            for number, part in enumerate(intake['parts'], 1):
+                if part['done_at'] is not None:
+                    continue
+                if part['pipeline'] is None:
+                    name = f"{intake['request']}:{number}"
+                    submission = {'by': 'operator', 'role': None, 'task': None, 'reason': intake['reason']}
+                    sid = self.submission_source(name, part['folder'], submission)
+                    part['pipeline'] = uid('p')
+                    self.take_submission(name, sid, submission, part['pipeline'])  # saves, with what changed above
+                    return
+                pipelines = self.state['pipelines']
+                if any(pipelines[pid]['stage'] != 'done' for pid in intake_chain(pipelines, part['pipeline'])):
+                    if changed:
+                        self.save()
+                    return
+                part['done_at'] = now
+                changed = True
+            intake['ended_at'] = now
+            changed = True
+        if changed:
+            self.save()
+
+    def held(self, job):
+        """Whether an intake holds the job back (intake_hold): a job of an attempt, exploration or formalizer, in
+        the research and in a subinstance alike.
+
+        Each such job would launch a new session, so a job whose task an earlier session handed over or left after
+        it was cut off (hand_over, retry) waits as well, and its task keeps the sections or the question that it
+        holds until the job launches. A session that is already running is not touched: its host goes on with its
+        turns, which launches nothing."""
+        return job['role'] in PRODUCERS and intake_hold(self.state)
 
     def close(self, job, status):
         """Mark a job as done or cancelled; the hashes of the candidate a review job assessed leave its task.
@@ -2046,7 +2155,9 @@ class Runner:
         # an organizer retires the declaration it was given into another (knowledge.statement_now).
         active = {statement_now(model, p['element']) for p in self.state['pipelines'].values()
                   if p['role'] == 'formalizer' and p['stage'] != 'done'}
-        for name in model['formalizable']:
+        # While an intake holds formalizers back (intake_hold), none is made: those due when it ends are made then,
+        # from the canon as the intake leaves it.
+        for name in () if intake_hold(self.state) else model['formalizable']:
             if statement_now(model, name) not in active:
                 # The changes of the formalizers that were given this proof, also under the name of a declaration
                 # that an organizer has since retired into this one (knowledge.organization_event). What such a
@@ -2263,11 +2374,12 @@ class Runner:
         (selection, waits_for_its_kind): a block can last until a provider's reset and the other job as long
         as its session, far beyond a delay, so such a job leaves its slot to other work. What holds back or
         cancels a new attempt, exploration or formalizer is asked of a counted job once its time has come
-        (dispatch_pending), so the count keeps a slot for such a job no longer than its delay."""
+        (dispatch_pending), so the count keeps a slot for such a job no longer than its delay. A job that an intake
+        holds back (held) is not counted either: the hold lasts until the intake's last part is done."""
         now = time.time()
         return sum(1 for job in (self.state['jobs'].values() if jobs is None else jobs)
                    if job['status'] == 'pending' and job['not_before'] > now
-                   and self.pool(job) == pool
+                   and self.pool(job) == pool and not self.held(job)
                    and not self.waits_for_its_kind(job) and self.selection(job['role'], job) is not None)
 
     def question_view(self, launching=False):
@@ -2339,7 +2451,8 @@ class Runner:
             if self.room(pool, ordered[:place + 1]) <= 0:
                 continue
             # A job whose last session handed its task over continues work that is under way (hand_over).
-            # What cancels or holds back a new attempt, exploration or formalizer does not apply to it.
+            # What cancels or holds back a new attempt, exploration or formalizer does not apply to it, apart from
+            # the hold of an intake (held).
             fresh = not job['task'].get('continues')
             # Nor is anything begun for a subinstance that does not run; it makes new ones when it does.
             left = pool is None and self.state['pipelines'].get(job['pipeline'], {}).get('subinstance')
@@ -2349,14 +2462,18 @@ class Runner:
                     self.state['pipelines'][job['pipeline']]['stage'] = 'done'
                 changed = True
                 continue
-            if job['role'] == 'explore' and fresh and (not self.launch_due() or not (
-                    self.question_slot(launching=True) if pool is None
-                    else self.goal_question_free(pool, launching=True))):
-                continue
             if job['role'] == 'formalizer' and fresh and job['task']['element'] not in self.model['formalizable']:
                 job['status'] = 'cancelled'
                 self.state['pipelines'][job['pipeline']]['stage'] = 'done'
                 changed = True
+                continue
+            # An intake holds the job back until its last part is done (held). Nothing below is asked of it, so the
+            # hold neither spends the launch interval nor uses up a request for an exploration.
+            if self.held(job):
+                continue
+            if job['role'] == 'explore' and fresh and (not self.launch_due() or not (
+                    self.question_slot(launching=True) if pool is None
+                    else self.goal_question_free(pool, launching=True))):
                 continue
             if job['role'] == 'attempt' and fresh and pool is not None:
                 if not self.launch_due() or not self.attempt_due(pool):
@@ -2382,7 +2499,9 @@ class Runner:
     def schedule(self):
         self.populate()
         self.dispatch_pending()
-        if self.state['complete']:
+        # While an intake holds them back (intake_hold), no new attempt or exploration is made, in the research or in
+        # a subinstance; the request for an exploration, the spacing of launches and the counts stay as they are.
+        if self.state['complete'] or intake_hold(self.state):
             return
         self.schedule_research()
         for goal, one in self.state['subinstances'].items():
@@ -2568,6 +2687,26 @@ class Runner:
                 # Outside the refusal: an error of the save that records the pipeline is the runner's own.
                 self.take_submission(path.name, sid, submission)  # records the request as seen in its save
                 continue
+            if request['kind'] == 'intake':
+                try:
+                    # The copies that the command made, each checked as the command checked the folder it was given.
+                    # They are given to peers later, one at a time (advance_intake).
+                    parts = [{'folder': str(submission_folder(folder)), 'pipeline': None, 'done_at': None}
+                             for folder in request['folders']]
+                    reason = request['reason']
+                except (ValueError, OSError, KeyError, TypeError) as exc:
+                    # As for a submission: the refusal is left in status for the operator, and the runner goes on.
+                    self.state['last_error'] = {'at': time.time(),
+                                                'error': f'intake request {path.name} refused: {str(exc)[:2000]}'}
+                    self.state['seen_requests'].append(path.name)
+                    self.save()
+                    continue
+                # An intake that is not done yet goes first (advance_intake).
+                self.state.setdefault('intakes', []).append({'request': path.name, 'reason': reason, 'parts': parts,
+                                                             'at': time.time(), 'ended_at': None})
+                self.state['seen_requests'].append(path.name)
+                self.save()
+                continue
             if request['kind'] == 'review':
                 task = {'kind': 'comprehensive', 'concerns': request['concerns'], 'conflicts': [],
                         'requested_elements': request['elements'], 'purpose': request['reason']}
@@ -2666,6 +2805,8 @@ class Runner:
         # Before the requests are read, so that the review a difference asked for is taken up in this pass.
         self.check_root()
         self.ingest_inputs()
+        # After the requests, so that an intake collected in this pass holds back the launches below.
+        self.advance_intake()
         self.oversee()
         self.attempt_dispatch_ready()
         self.refresh()
@@ -2850,7 +2991,7 @@ def status(instance):
             # Whether the formally settled root still states what the first commit fixed (Runner.check_root);
             # nothing until the root is formally settled and a runner has seen it.
             'root_check': state.get('root_check'),
-            'stopped': (instance / 'control/STOP').exists(), 'board': rows,
+            'stopped': (instance / 'control/STOP').exists(), 'intake': intake_view(state), 'board': rows,
             'attempt_dispatch': state['attempt_dispatch_gate'],
             'subinstances': [{**one, 'active': sorted(sid for sid, s in state['sessions'].items()
                                                       if s.get('pool') == one['goal'] and s['status'] in ACTIVE_STATUSES)}
@@ -2891,7 +3032,7 @@ def archive_finished(instance):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
-    for name in ('init', 'start', 'run', 'status', 'stop', 'resume', 'input', 'message', 'render', 'review', 'organize', 'reconsider-attempts', 'unblock', 'questions', 'describe', 'submit', 'subinstance', 'restart-broker', 'cleanup', 'kill-session', '_session', '_archive'):
+    for name in ('init', 'start', 'run', 'status', 'stop', 'resume', 'input', 'message', 'render', 'review', 'organize', 'reconsider-attempts', 'unblock', 'questions', 'describe', 'submit', 'intake', 'subinstance', 'restart-broker', 'cleanup', 'kill-session', '_session', '_archive'):
         p = sub.add_parser(name)
         p.add_argument('instance', type=Path)
         if name == 'init':
@@ -2925,6 +3066,11 @@ def main(argv=None):
             p.add_argument('--folder', type=Path,
                            help='a folder laid out as the output/ of a producing session, with report.md at its top')
             p.add_argument('--reason', help='why this work is given to a peer')
+        if name == 'intake':
+            p.add_argument('--folder', type=Path, action='append', default=[],
+                           help='the folder of one part, laid out as for submit; given once for each part, in the '
+                                'order in which the parts are to go to peers')
+            p.add_argument('--reason', help='why these parts are given to peers, recorded with each of them')
         if name == 'subinstance':
             p.add_argument('--goal', required=True, help='the goal of the subinstance, as status names it')
             action = p.add_mutually_exclusive_group()
@@ -3112,6 +3258,33 @@ def main(argv=None):
             write_json(path, {'kind': 'submission', 'folder': str(copy), 'reason': args.reason, 'by': 'operator',
                               'role': None, 'task': None})
             result.update(request=str(path), files=files)
+        elif args.command == 'intake':
+            # The parts of a development, each of which reaches the canon as an operator submission does, one at a
+            # time and in this order, while new research waits (Runner.advance_intake).
+            if not args.folder or args.reason is None:
+                raise ValueError('intake needs --folder, once for each part, and --reason')
+            if not args.reason.strip():
+                raise ValueError('intake needs a nonempty --reason')
+            for folder in args.folder:
+                submission_folder(folder)
+            # Each part is copied into one folder of the request, as submit copies its folder (copy_submission), so
+            # that the folders given here are not read again. The copy is complete before the request names it.
+            rid = uid('request')
+            copy = instance / 'control/requests' / (rid + '-intake')
+            staging = copy.with_name(copy.name + '.part')
+            try:
+                for number, folder in enumerate(args.folder, 1):
+                    shutil.copytree(folder, staging / str(number), copy_function=copy_to_disk)
+            except BaseException:
+                if staging.exists():
+                    remove_tree(staging)
+                raise
+            rename_directory(staging, copy)
+            parts = [copy / str(number) for number in range(1, len(args.folder) + 1)]
+            path = instance / 'control/requests' / (rid + '.json')
+            write_json(path, {'kind': 'intake', 'folders': [str(part) for part in parts], 'reason': args.reason})
+            result.update(request=str(path),
+                          parts=[sum(1 for item in part.rglob('*') if item.is_file()) for part in parts])
         elif args.command == 'restart-broker':
             from lean_broker import Paths, ensure_broker, stop_broker
             # The conditions are those under which an instance is cleaned, read by one function for both
