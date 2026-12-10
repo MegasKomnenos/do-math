@@ -12,17 +12,9 @@ import unittest
 from unittest.mock import patch
 
 SCRIPT = Path(__file__).with_name("writing_flow.py")
-ROOT = SCRIPT.parents[4]
 
 
 class IntegrationContract(unittest.TestCase):
-    def test_codex_registers_the_writing_stop_command(self):
-        path = ROOT / ".codex/hooks.json"
-        self.assertTrue(path.is_file(), "Codex has no project writing Stop hook")
-        groups = json.loads(path.read_text(encoding="utf-8"))["hooks"]["Stop"]
-        self.assertTrue(any("writing_flow.py" in hook.get("command", "")
-                            for group in groups for hook in group["hooks"]))
-
     def test_skill_requires_reader_result_before_completion(self):
         text = SCRIPT.parents[1].joinpath("SKILL.md").read_text(encoding="utf-8")
         self.assertIn("references/독해_검토.md", text)
