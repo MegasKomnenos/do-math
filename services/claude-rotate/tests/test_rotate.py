@@ -119,7 +119,7 @@ class TokenFile(Case):
 
 class StatusFile(Case):
     def test_every_pass_writes_the_usage_and_the_last_switches_in_words(self):
-        self.scenario(A=report(0.91, 0.2), B=report(0.40, 0.1), C=week_only(0.60))
+        self.scenario(A=report(0.91, 0.2), B=report(0.40, 0.99), C=week_only(0.60))
         rotator = self.rotator()
         rotator.tick()
         text = (self.root / 'status.txt').read_text(encoding='utf-8')
@@ -171,28 +171,24 @@ class Switching(Case):
         self.rotator().tick()
         self.assertEqual(self.live_account(), 'B')
 
-    def test_an_account_without_a_five_hour_limit_is_entered_first_and_left_by_its_week_alone(self):
-        # No 5-hour window can stop it, so while its week has room it comes before an account with a nearly
-        # empty 5-hour window.
+    def test_eligible_five_hour_account_precedes_week_only_account(self):
         self.scenario(A=report(0.91, 0.2), B=report(0.05, 0.1), C=week_only(0.60))
+        self.rotator().tick()
+        self.assertEqual(self.live_account(), 'B')
+
+    def test_week_only_fallback_returns_to_eligible_account_after_five_hour_reset(self):
+        self.scenario(A=report(0.97, 0.2), B=report(0, 0.99), C=week_only(0.25))
         rotator = self.rotator()
         rotator.tick()
         self.assertEqual(self.live_account(), 'C')
-        # In use, it stays below the weekly threshold however long it works, and is left when it reaches it.
-        self.now += 20000
-        later = self.now + 9000           # when the 5-hour windows of the other two accounts reset
-        self.scenario(A=report(0.0, 0.2, later), B=report(0.05, 0.1, later), C=week_only(0.97))
+        self.now += 200
         rotator.tick()
         self.assertEqual(self.live_account(), 'C')
-        self.scenario(A=report(0.0, 0.2, later), B=report(0.05, 0.1, later), C=week_only(0.98))
-        self.now += 200
+        self.now = NOW + 9021
+        later = self.now + 18000
+        self.scenario(A=report(0, 0.2, later), B=report(0, 0.99, later), C=week_only(0.25))
         rotator.tick()
         self.assertEqual(self.live_account(), 'A')
-        # With its week nearly used, it is not entered while another account has room.
-        self.scenario(A=report(0.92, 0.2, later), B=report(0.30, 0.1, later), C=week_only(0.97))
-        self.now += 200
-        rotator.tick()
-        self.assertEqual(self.live_account(), 'B')
 
     def test_with_no_room_elsewhere_it_stays_until_the_account_is_refused(self):
         self.scenario(A=report(0.92, 0.2), B=report(0.80, 0.1), C=report(0.85, 0.1))

@@ -288,6 +288,10 @@ def open_windows(reading, now):
             if value.get('resets_at') is None or value['resets_at'] > now}
 
 
+def has_five_hour_limit(reading):
+    return any(key.startswith('five_hour') for key in reading['windows'])
+
+
 def limit(table, kind):
     if kind in table:
         return table[kind]
@@ -628,8 +632,7 @@ class Rotator:
     def candidates(self, accounts, active, now, blocked):
         """Accounts to move to, best first. Those below enter_below come first, emptiest 5-hour window
         first and, among equals, the one whose week resets soonest (room that would otherwise be lost).
-        An account without a 5-hour limit has no such window and counts as empty there, so while its week
-        has room it comes before the accounts that a 5-hour window can stop.
+        Accounts with a 5-hour limit come before weekly-only accounts in the eligible group.
         When the active account cannot go on, any account that is not full follows, emptiest first.
         Only a token can be moved to."""
         config, first, second = self.config, [], []
@@ -643,13 +646,14 @@ class Rotator:
                            default=0.0)
                 week = min((value['resets_at'] for key, value in windows.items()
                             if key.startswith('seven_day') and value.get('resets_at')), default=float('inf'))
-                first.append((five, week, account.name, account))
+                first.append((not has_five_hour_limit(reading), five, week, account.name, account))
             elif blocked and not refused(reading, now) and fullness(reading, now) < config['hard_limit']:
                 second.append((level(reading, now, config['switch_at']), account.name, account))
         return [entry[-1] for entry in sorted(first)] + [entry[-1] for entry in sorted(second)]
 
     def decide(self, accounts, active):
         config, now = self.config, self.clock()
+        prefer_five_hour = False
         if active is None:
             over = blocked = True             # nothing is logged in: any working account is better
         else:
@@ -659,19 +663,24 @@ class Rotator:
             if reading.get('ok'):
                 over = level(reading, now, config['switch_at']) >= 1 or refused(reading, now)
                 blocked = refused(reading, now) or fullness(reading, now) >= config['hard_limit']
+                prefer_five_hour = not over and active.token is not None and not has_five_hour_limit(reading)
             else:
                 over = blocked = bool(reading.get('needs_login'))
-        if not over:
+        if not over and not prefer_five_hour:
             self.say('')
             return
         if now < self.hold_until or (not blocked and now - self.last_switch < config['min_dwell_seconds']):
             return
         for account in self.candidates(accounts, active, now, blocked):
             fresh = self.readings[account.key]
+            if prefer_five_hour and not has_five_hour_limit(fresh):
+                continue
             if now - fresh['at'] > 20:
                 fresh = self.measure(account, False)    # confirm the token works and the room is still there
                 now = self.clock()
             if not fresh['ok'] or refused(fresh, now):
+                continue
+            if prefer_five_hour and not has_five_hour_limit(fresh):
                 continue
             if level(fresh, now, config['enter_below']) < 1 or (blocked and fullness(fresh, now) < config['hard_limit']):
                 if self.switch(active, account):
@@ -687,7 +696,9 @@ class Rotator:
                     self.hold_until = self.clock() + 60 # a switch that was not made is not retried at once
                 return
         name = f'"{active.name}"' if active else 'nothing'
-        if blocked:
+        if prefer_five_hour:
+            self.say('')
+        elif blocked:
             resets = [value['resets_at'] for account in accounts
                       for value in open_windows(self.readings.get(account.key), now).values()
                       if value.get('resets_at') and (value.get('status') == 'rejected' or value['utilization'] >= 0.9)]
