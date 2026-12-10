@@ -35,7 +35,7 @@ from launch import open_messages
 from runner import Runner, search_usage
 from runtime_support import InstanceLock, process_identity, read_json, write_json
 from settings import load_settings
-from support import InstanceCase, light_command_file, module_text, record_text, session_record, theorem
+from support import PASS, InstanceCase, light_command_file, module_text, record_text, session_record, theorem
 
 NOTHING = '{"hits": [], "unpublished": []}'
 
@@ -4118,7 +4118,7 @@ END LEVEL
         session, output = self.writer('organizer', 'sorganizer')
         write_json(session / 'input.json', {**read_json(session / 'input.json'),
                                             'task': {'batch': [], 'batch_frozen': True}})
-        write_json(output / 'organization.json', {'batch': []})
+        write_json(output / 'organization.json', {**PASS, 'batch': []})
         write_json(output / 'change.json', {'title': 'The small cases described', 'description': 'What the folder holds.'})
         self.describe(output, 'folder', 'Small.Sums', 'Base cases: the sum for small numbers of terms.\n')
         self.purposes(output, *[('Small.Sums', 'a base case for an induction')] * 3)
@@ -4237,7 +4237,7 @@ END LEVEL
 
     def test_the_modules_that_an_organizers_change_deletes_do_not_stand_in_the_level(self):
         session, output = self.writer('organizer', 'sorganizer')
-        write_json(output / 'organization.json', {'batch': [], 'delete': ['Small.Sums.High', 'Small.Steps.Next']})
+        write_json(output / 'organization.json', {**PASS, 'batch': [], 'delete': ['Small.Sums.High', 'Small.Steps.Next']})
         self.describe(output, 'module', 'Small.Sums.Low', 'The sum for no terms and for two.\n')
         self.describe(output, 'folder', 'Small.Sums', 'Base cases of the sum.\n')
         self.purposes(output, ('Small.Sums.Low', 'the empty sum'), ('Small.Sums', 'a base case'))
@@ -4271,7 +4271,7 @@ END LEVEL
         self.assertEqual((code, json.loads(text)['error']), (1, 'descriptions/purposes.json, entry 1: Small.Steps is '
                                                                'no module of the canon or of this change'))
         # A name in `delete` that the canon does not have is refused as every unknown name is.
-        write_json(output / 'organization.json', {'batch': [], 'delete': ['Small.Sums.High', 'Small.Sums.Never']})
+        write_json(output / 'organization.json', {**PASS, 'batch': [], 'delete': ['Small.Sums.High', 'Small.Sums.Never']})
         self.purposes(output, ('Small.Sums.Never', 'what never was'))
         code, text = self.command('descent-test', session, main=canon_tool_main)
         self.assertEqual((code, json.loads(text)['error']), (1, 'descriptions/purposes.json, entry 1: Small.Sums.Never is '

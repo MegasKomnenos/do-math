@@ -3114,7 +3114,7 @@ class RunnerTests(ScenarioCase):
         third, _ = self.note('The squares are consecutive.', engine=runner)
         job['status'] = 'done'
         self.organize(batch=job['task']['batch'], engine=runner)
-        self.assertEqual(runner.model['organized'], sorted([first, second]))
+        self.assertEqual(sorted(runner.model['organized']), sorted([first, second]))
         self.assertEqual([cid for cid in runner.model['changes'] if cid not in runner.model['organized']], [third])
         runner.populate()
         self.assertFalse(any(j['role'] == 'organizer' and j['status'] == 'pending' for j in runner.state['jobs'].values()))
@@ -3398,7 +3398,7 @@ class RunnerTests(ScenarioCase):
                 time.sleep(0.05)
             raise RuntimeError('Process no longer exists or cannot be opened')
 
-        with patch('runner.terminate_process', side_effect=gone) as asked, patch('builtins.print') as shown:
+        with patch('lean_broker.terminate_process', side_effect=gone) as asked, patch('builtins.print') as shown:
             self.assertEqual(main(['restart-broker', str(self.instance)]), 0, shown.call_args)
         asked.assert_called_once_with(first)
         second = json.loads(shown.call_args.args[0])['broker']['process']

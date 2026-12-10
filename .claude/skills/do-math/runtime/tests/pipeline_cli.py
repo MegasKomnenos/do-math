@@ -160,8 +160,8 @@ elif role == 'peer':
                       replace=[{'declaration': 'Small.root', 'file': 'replace/root.lean'}])
     else:
         question = task.get('question')
-        change.update(title='What the sum of odd numbers shows', description='An account of the root problem as a whole.')
-        if question:
+        change.update(title='What the sum of odd numbers shows', description='Each step completes a square.')
+        if question and question != 'q0':  # whose text the organizer writes
             write(output / 'questions' / (question + '.md'),
                   'The sum grows by one odd number at a time, and each step completes a square. '
                   'The elements `Small.oddSum` and `Small.root` carry the exact statements.\n')
@@ -202,4 +202,9 @@ elif role == 'review':
         assessment['formal_check'] = {'build': read_json(session / 'work/verify/outcome.json')['build']}
     write_json(output / 'assessment.json', assessment)
 elif role == 'organizer':
-    write_json(output / 'organization.json', {'batch': task['batch'], 'merge_questions': []})
+    write_json(output / 'organization.json', {'title': 'A pass', 'description': 'What its batch changed.', 'batch': task['batch'],
+                                         'reread': task.get('reread', []), 'merge_questions': []})
+    if not (Path(inp['instance']) / 'canon/questions/q0.md').exists():
+        write(output / 'questions/q0.md', 'The sum grows by one odd number at a time.\n')
+        write_json(output / 'change.json', {})
+        built(prepare)

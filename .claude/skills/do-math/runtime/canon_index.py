@@ -662,6 +662,9 @@ def index_text(model, summary, name, head):
 
 # ----------------------------------------------------------------------------- what keeps the index current
 
+LONG_LISTING = 50_000  # characters; a longer listing of a folder is named by `index --due`
+
+
 def due_text(model, summary, kept=()):
     """What the index lacks and what has been reported about it, each as a complete counted list (`index --due`).
 
@@ -732,4 +735,10 @@ def due_text(model, summary, kept=()):
                      'description is written or confirmed against a revision of the canon that showed the report',
                      reports)
     lines += section('Folders whose description ends in a Boundary paragraph', boundaries)
+    # What a session reads that opens the folder. The length says nothing of whether the folder is one part of
+    # the mathematics, which the organizer judges (reference/organizer-output.md).
+    lengths = sorted(((len(folder_listing(model, summary, name)), name) for name in counted), reverse=True)
+    lines += section(f'Folders whose listing is longer than {LONG_LISTING:,} characters',
+                     [[f'{folder_line(name)} · {length:,} characters'] for length, name in lengths
+                      if length > LONG_LISTING])
     return '\n'.join(lines).rstrip('\n')

@@ -30,6 +30,9 @@ def literature_server():
 
 def defaults():
     return {'schema': 1, 'max_sessions': 8, 'explore_every': 1,
+            # How many subinstances run at one time, and the sessions each has beside max_sessions unless the
+            # operator gives it a number of its own (runner.py, `subinstance`).
+            'subinstances': {'max': 1, 'sessions': 1},
             'organizer_every_records': 4, 'launch_interval': 180, 'models': deepcopy(MODELS),
             'roles': {'peer': deepcopy(ASSESSORS), 'review': deepcopy(ASSESSORS)},
             'cli': {p: shutil.which(p) or p for p in ('codex', 'claude')},
@@ -51,13 +54,35 @@ def defaults():
             'search': {'model': 'claude/sonnet', 'effort': 'medium', 'parallel': 8},
             'lean': {**LEAN_DEFAULTS, 'command': ['lean'],
                      'version_command': ['lean', '--version'], 'cwd': None,
-                     'env': {}, 'cache_epoch': 'initial', 'allowed_axioms': list(AXIOMS)}}
+                     'env': {}, 'cache_epoch': 'initial', 'allowed_axioms': list(AXIOMS),
+                     # The folder of a shared Lean broker, which schedules the compiles of this instance
+                     # together with those of others; null gives the instance a broker of its own.
+                     'shared_broker': None}}
+
+
+def check_resources(values, prefix=''):
+    """Check the numbers by which a Lean broker schedules compiles, as many of them as `values` holds: those of the
+    `lean` block of an instance, or those of a shared broker (lean_broker.pool_settings). `prefix` stands before
+    the name of a key in what is said of it."""
+    for key in ('memory_budget_mb', 'cpu_threads_budget', 'threads', 'calibration_expect_mb'):
+        derived = key in ('memory_budget_mb', 'cpu_threads_budget')  # null: the broker derives the budget from the machine
+        if key not in values or values[key] is None and derived:
+            continue
+        if type(values[key]) is not int or values[key] < 1:
+            raise ValueError(f'{prefix}{key} must be a positive integer' + (' or null' if derived else ''))
+    for key in ('min_free_memory_mb', 'max_passes'):
+        if key in values and (type(values[key]) is not int or values[key] < 0):
+            raise ValueError(f'{prefix}{key} must be a nonnegative integer')
+    for key in ('confidence', 'default_spread'):
+        if key in values and (type(values[key]) not in (int, float) or not math.isfinite(values[key])
+                              or values[key] < 0):
+            raise ValueError(f'{prefix}{key} must be a nonnegative finite number')
 
 
 def validate(raw):
     if not isinstance(raw, dict) or raw.get('schema', 1) != 1:
         raise ValueError('settings must be a schema 1 object')
-    sections = ('cli', 'lean', 'acceptance', 'search')
+    sections = ('cli', 'lean', 'acceptance', 'search', 'subinstances')
     for section in sections:
         if not isinstance(raw.get(section, {}), dict):
             raise ValueError(section + ' must be an object')
@@ -77,6 +102,9 @@ def validate(raw):
                 'retry_seconds', 'retry_max_seconds'):
         if type(value[key]) is not int or value[key] < 1:
             raise ValueError(f'{key} must be a positive integer')
+    for key, least in (('max', 0), ('sessions', 1)):
+        if type(value['subinstances'][key]) is not int or value['subinstances'][key] < least:
+            raise ValueError(f'subinstances.{key} must be a whole number of at least {least}')
     if type(value['launch_interval']) is not int or value['launch_interval'] < 0:
         raise ValueError('launch_interval must be a nonnegative integer number of seconds')
     if type(value['max_end_resumptions']) is not int or value['max_end_resumptions'] < 0:
@@ -124,18 +152,12 @@ def validate(raw):
         raise ValueError('lean.cwd must be absolute or null')
     if not isinstance(lean['env'], dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in lean['env'].items()):
         raise ValueError('lean.env must map strings to strings')
-    for key in ('memory_budget_mb', 'cpu_threads_budget', 'threads', 'calibration_expect_mb'):
-        derived = key in ('memory_budget_mb', 'cpu_threads_budget')  # null: the broker derives the budget from the machine
-        if lean[key] is None and derived:
-            continue
-        if type(lean[key]) is not int or lean[key] < 1:
-            raise ValueError(f'lean.{key} must be a positive integer' + (' or null' if derived else ''))
-    for key in ('min_free_memory_mb', 'max_passes'):
-        if type(lean[key]) is not int or lean[key] < 0:
-            raise ValueError(f'lean.{key} must be a nonnegative integer')
-    for key in ('confidence', 'default_spread'):
-        if type(lean[key]) not in (int, float) or not math.isfinite(lean[key]) or lean[key] < 0:
-            raise ValueError(f'lean.{key} must be a nonnegative finite number')
+    if lean['shared_broker'] is not None and not (
+            isinstance(lean['shared_broker'], str) and Path(lean['shared_broker']).is_absolute()
+            and (Path(lean['shared_broker']) / 'instances').is_dir()):  # lean_broker.SharedPaths
+        raise ValueError('lean.shared_broker must be null or the absolute path of the folder of a shared Lean '
+                         'broker, which `lean_broker.py shared start` makes')
+    check_resources(lean, 'lean.')
     if lean['priority'] not in ('normal', 'below_normal', 'idle'):
         raise ValueError('unknown Lean priority')
     if not isinstance(lean['allowed_axioms'], list) or not all(isinstance(x, str) and x for x in lean['allowed_axioms']):

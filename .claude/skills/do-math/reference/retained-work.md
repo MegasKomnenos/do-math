@@ -52,7 +52,7 @@ The board can list several submissions at once, and an entry does not say who su
 
 The command refuses a second submission while the first is in process. It also refuses a session whose role is not attempt, explore or formalizer, a folder outside your session folder, a folder without a `report.md` that holds text, and a folder that holds a filesystem link.
 
-A submission carries no section and no question. Its peer can therefore add new declarations and their records, enter approaches on the statements they were aimed at and repair texts, and it enters a new proof of a statement that your task holds as a separate declaration, as [The candidate change](change-format.md) gives for a statement that another pipeline holds. The understanding so far of the question an exploration holds is written by the peer of the exploration at its end, and a submission leaves it as it is.
+A submission carries no section and no question. Its peer can therefore add new declarations and their records, enter approaches on the statements they were aimed at and repair texts, and it enters a new proof of a statement that your task holds as a separate declaration, as [The candidate change](change-format.md) gives for a statement that another pipeline holds. The understanding so far of the question an exploration holds is written from its work at its end, and a submission leaves it as it is.
 
 ## Handing a task over to a new session
 

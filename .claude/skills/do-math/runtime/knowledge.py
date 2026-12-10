@@ -78,7 +78,10 @@ def new_model(instance, index=None):
             # descriptions first says when each module came (canon_index.gather); and the reports that a
             # description did not lead a session to an element, from the published changes (change_event).
             'modules': sorted(index['modules']), 'module_since': {}, 'index_reports': [],
-            'verdicts': {}, 'changes': {}, 'organized': [],
+            'verdicts': {}, 'changes': {},
+            # The changes that organizers have studied, each with the sequence of the publication of the organizer
+            # that studied it last, and what each organizer wrote of its batch (organization_event).
+            'organized': {}, 'passes': [],
             # For each statement, the other proofs of it that organizers retired into it (organization_event). Such
             # a name is no element any more, so what the history holds under it is read with the history of the
             # statement (canon_tool.view, search.history_units).
@@ -87,6 +90,8 @@ def new_model(instance, index=None):
                                           'grounds': ROOT_QUESTION_GROUNDS, 'source': None, 'origin': 'root',
                                           'resolutions': []}},
             'question_aliases': {}, 'question_proposals': [],
+            # The subinstances that organizers launched, each under its goal (organization_event).
+            'subinstances': {},
             # What review and the organizers wrote for the sessions that read a question later, which the view of
             # the question prints (canon_tool.question_view): review's judgment of each resolution a change
             # proposed, with its reason (change_event), and each merge with the organizer's reason
@@ -283,6 +288,15 @@ def organization_event(model, event, files):
             model['questions'][target]['resolutions'] += model['questions'][source]['resolutions']
             model['question_merges'].append({'from': source, 'into': target, 'organization': oid,
                                              'reason': merge['reason']})
+    for item in data.get('subinstances', []):
+        # A subinstance is opened with a question about its goal, whose understanding so far is for the sessions
+        # of the subinstance what that of q0 is for all.
+        goal, qid = item['goal'], 'goal-' + name_path(item['goal']).replace('/', '-')
+        model['subinstances'].setdefault(goal, {'goal': goal, 'question': qid, 'reason': item['reason'],
+                                                'organization': oid, 'sequence': event['sequence']})
+        model['questions'].setdefault(qid, {
+            'id': qid, 'statement': f'What holds up the statement `{goal}`, and what would get past it?',
+            'grounds': item['reason'], 'source': oid, 'origin': 'organizer', 'resolutions': []})
     for name in applied['added']:
         # Lean's check of a proof stands where review's judgment of it would. A definition has no proof, so it
         # takes the verdict that a definition has after a review (check.py), with the reason that no review
@@ -304,7 +318,13 @@ def organization_event(model, event, files):
         # declaration had are about an earlier proof.
         proof_changed(model, item['into'], item['alternative'])
         model['retired'].setdefault(item['into'], []).append(item['alternative'])
-    model['organized'] = sorted(set(model['organized']) | set(data['batch']))
+    # `batch` are the changes this organizer answers for, and `reread` the older ones it was given to study again
+    # (Runner.make_pack). A publication of descriptions by the operator answers for none and has no text.
+    for cid in [*data['batch'], *data.get('reread', [])]:
+        model['organized'][cid] = event['sequence']
+    if data.get('description'):
+        model['passes'].append({'id': oid, 'sequence': event['sequence'], 'title': data['title'],
+                                'description': data['description'], 'batch': data['batch']})
 
 
 def assessment_event(model, event, files):
@@ -625,10 +645,29 @@ def settle(model):
         for name in finding['elements']:
             if name in elements:
                 elements[name]['findings'].append(number)
-    root = elements.get(model['root'])
-    if root is None:
+    if model['root'] not in elements:
         raise ValueError('the root declaration is missing from the canon: ' + model['root'])
-    refuters = refuted.get(model['root'], [])
+    look_from(model, model['root'])
+    settle_questions(model)
+
+
+def statement_now(model, name):
+    """The own declaration of the statement that the declaration `name` carries or, where an organizer has retired
+    that declaration into another (organization_event), that the other carries."""
+    moved = {alternative: into for into, alternatives in model['retired'].items() for alternative in alternatives}
+    while name not in model['elements'] and name in moved:
+        name = moved[name]
+    return model['elements'][name]['statement_of']
+
+
+def look_from(model, name):
+    """Compute the root's state, the frontier and the work that remains, with the statement `name` as the root.
+
+    That is the root of the instance (settle) or, for the sessions of a subinstance, its goal. The questions
+    are no part of it: q0 asks the root of the instance in either case."""
+    elements = model['elements']
+    model['root'] = name = statement_now(model, name)
+    root, refuters = elements[name], elements[name]['refuted_by']
     if root['contested']:
         state = 'contested'
     elif root['statement_formal']:
@@ -646,7 +685,7 @@ def settle(model):
     model['remaining'] = sorted({row['name'] for row in model['frontier']
                                  if row['kind'] != 'repeat' and not row['refuted_by'] and not row['settled']
                                  and (row['standing'] in REMAINING or row['names_refuted'])})
-    settle_questions(model)
+    return model
 
 
 def settled_statements(model):
@@ -1014,6 +1053,25 @@ def escape(text):
     return str(text).replace('<', '&lt;').replace('>', '&gt;')
 
 
+def frontier_text(model, board, state):
+    """The frontier with what follows it, as frontier.md holds it and as a session is given it at launch."""
+    investigations = [j for j in state['jobs'].values() if j['role'] == 'review' and j['task']['kind'] == 'comprehensive']
+
+    def investigation(cid):
+        matches = [j for j in investigations if cid in j['task']['concerns']]
+        return ', '.join(j['id'] + ' (' + j['status'] + ')' for j in matches) or 'pending assignment'
+
+    lines = ['# Frontier', '', f"Revision: {model['sequence']} · Root: `{model['root']}` · State: {model['root_state']}", '',
+             'Derived from the root downward along what each proof names. A statement that is settled is not opened. '
+             'The work that remains is every line whose standing is "no proof", "proof not confirmed" or '
+             '"correct, held back", and every line whose proof names a statement that has since been refuted. A '
+             'refuted statement is not among them.', '']
+    lines += frontier_lines(model, board)
+    lines += frontier_notes(model, investigation)
+    lines += question_lines(model)
+    return '\n'.join(lines) + '\n'
+
+
 def render(instance, model, board, leases=None, research=True, state=None):
     """Write the derived views of an instance.
 
@@ -1037,22 +1095,8 @@ def render(instance, model, board, leases=None, research=True, state=None):
         write_text(path, content)
 
     state = state or read_json(instance / 'runner/state.json')
-    investigations = [j for j in state['jobs'].values() if j['role'] == 'review' and j['task']['kind'] == 'comprehensive']
-
-    def investigation(cid):
-        matches = [j for j in investigations if cid in j['task']['concerns']]
-        return ', '.join(j['id'] + ' (' + j['status'] + ')' for j in matches) or 'pending assignment'
-
     elements = model['elements']
-    lines = ['# Frontier', '', f"Revision: {model['sequence']} · Root: `{model['root']}` · State: {model['root_state']}", '',
-             'Derived from the root downward along what each proof names. A statement that is settled is not opened. '
-             'The work that remains is every line whose standing is "no proof", "proof not confirmed" or '
-             '"correct, held back", and every line whose proof names a statement that has since been refuted. A '
-             'refuted statement is not among them.', '']
-    lines += frontier_lines(model, board)
-    lines += frontier_notes(model, investigation)
-    lines += question_lines(model)
-    write_view(base / 'frontier.md', '\n'.join(lines) + '\n')
+    write_view(base / 'frontier.md', frontier_text(model, board, state))
     if research:
         # The descriptions of the two levels above the element: the lines of the modules stand in this view
         # under their headings, and the folder level is a view of its own, the text the command `index` prints.

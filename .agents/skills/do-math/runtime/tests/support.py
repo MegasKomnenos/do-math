@@ -31,6 +31,7 @@ from runtime_support import alive, read_json, remove_tree, write_json
 from settings import defaults
 
 HERE = Path(__file__).resolve().parent
+PASS = {'title': 'A pass', 'description': 'What its batch changed.'}  # what an organizer says of its batch
 POPEN = subprocess.Popen  # captured before any test patches it
 
 # The window that the model list of the tests gives each of its models, as the provider's list gives one.
@@ -523,13 +524,14 @@ class InstanceCase(unittest.TestCase):
         self.assertTrue(event.is_file(), engine.state['last_error'])
 
     def note(self, text, engine=None):
-        """Publish a change that touches no Lean: an exploration's understanding so far of q0.
+        """Publish a change that touches no Lean: the work of an exploration of q0, which replaces a record.
 
         Nothing is built for it, so it serves where a test needs a published change and not its mathematics."""
-        folder = self.candidate(understanding={'q0.md': text + '\n'})
+        record = RECORDS['Small/oddSum.md'] + '\n## Explanation\n\n' + text + '\n'
+        folder = self.candidate(records={'Small/oddSum.md': record})
         return self.publish(folder, role='explore', question='q0', engine=engine)
 
-    def organize(self, batch=None, merge_questions=(), engine=None):
+    def organize(self, batch=None, merge_questions=(), engine=None, **more):
         """Publish an organizer's output that carries no change of its own, as the runner publishes one."""
         engine = engine or Runner(self.instance, self.skill)
         sid = uid('s')
@@ -539,8 +541,9 @@ class InstanceCase(unittest.TestCase):
         if batch is None:
             batch = [cid for cid in engine.model['changes'] if cid not in engine.model['organized']]
         write_json(session / 'input.json', {'instance': str(self.instance), 'session': sid, 'role': 'organizer',
-                                            'pipeline': None, 'task': {'batch': batch, 'batch_frozen': True}})
-        write_json(output / 'organization.json', {'batch': batch, 'merge_questions': list(merge_questions)})
+                                            'pipeline': None, 'task': {'batch': batch, 'batch_frozen': True,
+                                                                       'reread': more.get('reread', [])}})
+        write_json(output / 'organization.json', {**PASS, 'batch': batch, 'merge_questions': list(merge_questions), **more})
         return self.publish_organization(session, engine)
 
     def publish_organization(self, session, engine=None):

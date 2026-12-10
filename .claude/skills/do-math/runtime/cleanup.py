@@ -63,9 +63,9 @@ import time
 
 from canon import Canon, library_modules
 from coordination import ACTIVE_STATUSES
-from lean_broker import (ACTIVE, BUILD_ID, FINISHED, JOB_ID, OWNERS, Paths, broker_alive, cached_entry,
-                         discover_modules, ensure_broker, environment_of, module_key, saved_state)
-from runtime_support import InstanceLock, alive, git, read_json, terminate_process
+from lean_broker import (ACTIVE, BUILD_ID, FINISHED, JOB_ID, OWNERS, Paths, cached_entry, discover_modules,
+                         ensure_broker, environment_of, module_key, saved_state, stop_broker)
+from runtime_support import InstanceLock, alive, git, read_json
 
 # OWNERS are the names under which compiles run that no session submitted (lean_broker.OWNERS), and their folders go
 # once the compiles have ended: the runner's builds of a publication, and the build of `init` and what an operator
@@ -598,7 +598,7 @@ def sweep(paths, found):
 
 
 def end_broker(paths):
-    """End the instance's broker, when one is alive, and take the lock that a broker holds for its life.
+    """End the service of the instance's broker, when one is alive, and take the lock a broker holds while it serves.
 
     Returns the lock, entered, and whether a broker was alive. A broker reads the cache for a build, stores
     entries in it and writes the results of jobs and builds, and it does all of that under runner/lean/lock
@@ -607,26 +607,18 @@ def end_broker(paths):
     meanwhile. A request that stands in the queue waits there for the broker that follows. A new request is
     written only when a broker is alive within lean_broker.READY_SECONDS of the call, because a client asks
     for a live broker before it writes its request (lean_broker.ensure_broker). After that time the command of
-    a session or of an operator fails, and a runner that asks for the build of a publication ends on the
-    failure (Runner.advance_build). While the conditions hold, no such request is made (unmet_conditions). A
-    runner that is alive starts a broker when it finds none (Runner.ensure_broker). Such a broker ends at the
-    lock, or, where it took the lock first, is ended here like the one before it. The lock is the system's and
-    is released when the process that holds it ends."""
+    a session or of an operator fails, and a publication waits before its build (Runner.advance_build). While
+    the conditions hold, no such request is made (unmet_conditions). A runner that is alive starts a broker
+    when it finds none (Runner.ensure_broker). Such a broker ends at the lock, or, where it took the lock
+    first, is ended here like the one before it. The lock is the system's and is released when the process
+    that holds it ends."""
     was_alive = False
     deadline = time.monotonic() + 60
     while True:
-        info = broker_alive(paths)
-        if info:
-            was_alive = True
-            try:
-                terminate_process(info['process'])
-            except (OSError, RuntimeError):
-                pass  # it has ended since it was found alive
-            ended = time.monotonic() + 10
-            while alive(info['process']) and time.monotonic() < ended:
-                time.sleep(0.05)
-            if alive(info['process']):
-                raise RuntimeError('the Lean broker did not end; nothing was removed')
+        try:
+            was_alive = stop_broker(paths) or was_alive
+        except RuntimeError as exc:
+            raise RuntimeError(f'{exc}; nothing was removed') from None
         lock = InstanceLock(paths.lock, 'Lean broker', wait=2.0)
         try:
             lock.__enter__()

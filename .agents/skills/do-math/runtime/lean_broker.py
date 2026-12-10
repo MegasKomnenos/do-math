@@ -1,6 +1,6 @@
-"""The Lean broker of one do-math instance: every Lean process is a scheduled job. See ../reference/lean-broker.md.
+"""The Lean broker of a do-math instance: every Lean process is a scheduled job. See ../reference/lean-broker.md.
 
-Three roles live in this file.
+Four roles live in this file.
 
 - The client (`submit`, `run`, `build`, `wait`, `result`, `status`, `cancel`, `version`) is
   what a session runs instead of Lean. It writes a request, waits for the result and
@@ -8,6 +8,9 @@ Three roles live in this file.
 - The broker (`serve`) is one detached process per instance, single through
   runner/lean/lock. It measures what compiles cost, keeps the calibration table, and
   starts queued jobs within one memory budget and one thread budget.
+- The shared broker (`shared`) is one detached process that is the broker of several
+  instances, each in its own folder and under its own lock, and starts the jobs of all of
+  them within one memory budget and one thread budget.
 - The job host (`_job`) is the parent of each Lean process, so that a job's exit code
   survives the broker's death exactly as a session's survives the runner's.
 """
@@ -27,14 +30,15 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import uuid
 
 from canon import IMPORT_LINE, header_code
 from coordination import ACTIVE_STATUSES, session_live
-from runtime_support import (InstanceLock, alive, available_memory, file_stamp, lean_config,
-                    popen_options, process_identity, read_json, terminate_process, wait_for_go, write_json,
+from runtime_support import (LEAN_DEFAULTS, InstanceLock, alive, available_memory, file_stamp, lean_config,
+                    popen_options, process_identity, read_json, remove_file, terminate_process, wait_for_go, write_json,
                     write_json_compact)
-from settings import load_settings
+from settings import check_resources, load_settings
 
 SCRIPT = Path(__file__).resolve()
 MIB = 1024 * 1024
@@ -63,6 +67,10 @@ HISTORY = 20  # samples kept per import closure
 KEEP_FINISHED = 200  # finished job records kept in the broker state; result.json files stay
 KEEP_BUILD_SECONDS = 600.0  # a finished build stays in the broker state, where `status` lists it, this long; its result.json stays
 READY_SECONDS = 20.0
+# The resource settings that a shared broker has for all its instances together; the others stay each instance's own.
+POOL_KEYS = ("memory_budget_mb", "confidence", "min_free_memory_mb", "cpu_threads_budget", "max_passes")
+IDLE_SECONDS = 60.0  # a shared broker lets go of an instance of which nothing was at work for this long (Broker.idle)
+REJOIN_SECONDS = 10.0  # the pause before a shared broker takes up an instance again that it could not serve
 # The emitted files a `module` file reads of a module it imports. Of the others, `.olean.private` holds proofs
 # and `.olean.server` editor data; the `.ir.sig` that Lean 4.36 adds is written by `lean` without content of its own.
 PUBLIC_SUFFIXES = (".olean", ".ir")
@@ -797,6 +805,7 @@ class Broker:
                 self.log(event="settings_rejected", error=self.config_error)
             return
         self.settings, self.config, self.config_error = settings, config, None
+        self.sessions = config["derived"]["max_sessions"]  # for a shared broker, which derives one budget from all
         environment = {key: settings['lean'][key] for key in ('command', 'cwd', 'env', 'cache_epoch')}
         self.state['environment_key'] = hashlib.sha256(json.dumps(environment, sort_keys=True).encode('utf-8')).hexdigest()[:16]
         self.state.update(config=config, config_error=None)
@@ -1173,7 +1182,7 @@ class Broker:
         for a single file and at build registration for a module; launch() compares the source
         with it.
 
-        `submitted_at` is the time by which the job stands in the queue (schedule). For a single file
+        `submitted_at` is the time by which the job stands in the queue (queue_place). For a single file
         it is the time of the submission. For a module of a build that a session submitted it is the
         time at which this job is made, which is when the modules it imports are all compiled or
         taken from the cache (advance_build), so the module stands behind the compiles that are in
@@ -1603,8 +1612,11 @@ class Broker:
                           "mean_mb": round(mean, 1), "sd_mb": round(sd, 1)}
         return certain, mean, sd
 
-    def fits(self, job, running, free_mb):
+    def fits(self, job, running, free_mb, others=()):
         """The memory rule, the thread budget and the machine gate, all at once.
+
+        `running` are the running jobs of this broker. `others` are those of the other instances of a
+        shared broker, each as (its broker, the job): what a job reserves is reckoned by its own broker.
 
         A job that exceeds a budget on its own still runs, alone: refusing it
         forever would be a kill policy by another name (reference/lean-broker.md).
@@ -1614,7 +1626,8 @@ class Broker:
         part as taken already; otherwise compiles started a tick apart would each be admitted
         against the same free memory."""
         config = self.config
-        rows = [self.reserve(r) for r in running]
+        rows = [self.reserve(r) for r in running] + [broker.reserve(r) for broker, r in others]
+        running = [*running, *(r for _, r in others)]
         certain, mean, sd = self.reserve(job)
         ok, total = admission(rows, (certain, mean, sd), config["memory_budget_mb"], config["confidence"])
         job["reserve"]["total_mb"] = round(total, 1)
@@ -1625,13 +1638,11 @@ class Broker:
         owed = sum(row[0] - (r["measured"] or {}).get("current_mb", 0.0) for r, row in zip(running, rows))
         return free_mb - owed - certain >= config["min_free_memory_mb"]
 
-    def schedule(self):
-        """First fit in the order of `submitted_at`, the time by which a job stands in the queue (new_job), with aging:
-        a job passed `max_passes` times closes the queue behind it."""
+    def waiting(self):
+        """Bring the queued jobs up to date with the settings and the calibration table, and return those that can
+        start once there is room for them (start_next)."""
         jobs = self.state["jobs"]
-        def order(job):
-            return job["kind"] != "calibration", job["submitted_at"]
-        queued = sorted((j for j in jobs.values() if j["status"] == "queued"), key=order)
+        queued = sorted((j for j in jobs.values() if j["status"] == "queued"), key=queue_place)
         stale = [j for j in queued if j['environment_key'] != self.state['environment_key']]
         for job in stale:
             self.finish(job, {'exit_code': None, 'launch_error': 'Lean environment changed while queued; resubmit in the current environment'})
@@ -1654,9 +1665,6 @@ class Broker:
                 if job["kind"] == "calibration":
                     job["direct"] = direct
                 self.dirty = True
-        running = [j for j in jobs.values() if j["status"] == "running"]
-        if not queued:
-            return
         pending_calibration = {j["closure"]: j["id"] for j in jobs.values()
                                if j["kind"] == "calibration" and j["status"] in ACTIVE}
         created = []
@@ -1677,23 +1685,10 @@ class Broker:
             job["waiting_for"] = pending_calibration[job["closure"]]
         # Calibrations created here join the queue in creation order, behind those already waiting,
         # as they will on the next tick.
-        queued = sorted(queued + created, key=order)
-        eligible = [j for j in queued if not j.get("waiting_for")]
-        if not eligible:
-            return
-        try:
-            free_mb = available_memory() / MIB
-        except OSError as exc:
-            self.log(event="memory_unreadable", error=str(exc))
-            return
-        for index, job in enumerate(eligible):
-            if self.fits(job, running, free_mb):
-                for passed in eligible[:index]:
-                    passed["passed"] += 1
-                self.launch(job)
-                return
-            if job["passed"] >= self.config["max_passes"]:
-                return  # nothing behind this job starts until it has
+        return [j for j in queued + created if not j.get("waiting_for")]
+
+    def running(self):
+        return [j for j in self.state["jobs"].values() if j["status"] == "running"]
 
     def launch(self, job):
         job_dir = self.paths.job(job["id"])
@@ -1758,12 +1753,13 @@ class Broker:
     # --- lifecycle
 
     def should_exit(self):
-        state = self.runner_sessions()
-        if not state or not state.get("finished"):
-            return False
-        if any(s["status"] in ACTIVE_STATUSES for s in state.get("sessions", {}).values()):
-            return False
-        return not any(j["status"] in ACTIVE for j in self.state["jobs"].values())
+        return bool((self.runner_sessions() or {}).get("finished")) and self.at_rest()
+
+    def at_rest(self):
+        """Whether no compile of the instance is queued or running and none of its sessions is active."""
+        sessions = (self.runner_sessions() or {}).get("sessions", {}).values()
+        return not (any(j["status"] in ACTIVE for j in self.state["jobs"].values())
+                    or any(s["status"] in ACTIVE_STATUSES for s in sessions))
 
     def adopt(self):
         """Jobs left by a previous broker.
@@ -1800,6 +1796,13 @@ class Broker:
             self.log(event="adopted", job=job_id, host=job.get("host"), lean=job.get("lean"))
 
     def tick(self):
+        asked = self.take_up()
+        for _, job in next_start({self: self.waiting()}, self.log):
+            self.launch(job)
+        self.settle(asked)
+
+    def take_up(self):
+        """The first part of a poll: what has happened since the last one. Returns the requests for the state."""
         # Looked for before the work of this poll: the state written at its end then holds whatever
         # had reached the broker's folders before the client asked.
         asked = list(self.paths.queue.glob("*" + STATE_REQUEST))
@@ -1807,7 +1810,10 @@ class Broker:
         self.collect()
         self.ingest()
         self.cancel_orphans()
-        self.schedule()
+        return asked
+
+    def settle(self, asked):
+        """The last part of a poll: the state is written where that is due, and the requests for it are answered."""
         self.save(now=bool(asked))
         for path in asked:  # the answer: the client reads the state once its request is gone
             remove_request(path)
@@ -1831,22 +1837,398 @@ class Broker:
         self.dirty = True
         self.save(now=True)
 
+    def announce(self, **more):
+        """Write the receipt by which clients know the instance's broker. It is alive from this moment: they may
+        queue requests while it finishes starting. `state_seconds` is the interval at which it writes its state
+        when no client asks for it sooner (save, saved_state); `status` shows the receipt under `broker`."""
+        write_json(self.paths.process, {"process": self.identity, "started_at": time.time(),
+                                        "state_seconds": STATE_SECONDS, **more})
+
+    def idle(self):
+        """Whether nothing of the instance can ask for a compile: it is at rest, and no runner of it is alive."""
+        if not self.at_rest():
+            return False
+        try:
+            return not alive(read_json(self.paths.instance / "runner/process.json")["process"])
+        except (OSError, ValueError, KeyError):
+            return True
+
     def serve(self):
         with InstanceLock(self.paths.lock, "Lean broker"):
-            # Alive from this moment: clients may queue requests while the broker finishes starting.
-            # `state_seconds` is the interval at which this broker writes its state when no client asks
-            # for it sooner (save, saved_state); `status` shows the receipt under `broker`.
-            write_json(self.paths.process, {"process": self.identity, "started_at": time.time(),
-                                            "state_seconds": STATE_SECONDS})
+            self.announce()
             self.start()
             print(json.dumps({"started": self.identity, "instance": str(self.paths.instance)}), flush=True)
             while True:
                 self.tick()
                 if self.should_exit():
-                    self.save(now=True)
-                    self.log(event="exit", reason="instance complete and no session active")
-                    return 0
-                time.sleep(POLL)
+                    reason = "instance complete and no session active"
+                elif self.settings["lean"]["shared_broker"] is not None and shared_folder(self.paths) is not None:
+                    reason = "settings.json names a shared broker"
+                else:
+                    time.sleep(POLL)
+                    continue
+                self.save(now=True)
+                self.log(event="exit", reason=reason)
+                return 0
+
+
+def queue_place(job):
+    """Where a job stands in the queue: calibrations first, then by `submitted_at` (Broker.new_job)."""
+    return job["kind"] != "calibration", job["submitted_at"]
+
+
+def next_start(waiting, log):
+    """The first job that fits, of those in `waiting`, which holds for each broker what Broker.waiting gave: a list of
+    one pair (its broker, the job), or of none.
+
+    First fit in the order of the queue (queue_place), with aging: a job passed `max_passes` times closes the
+    queue behind it. The broker of one instance gives its own jobs. A shared broker gives those of all its
+    instances, whose brokers then hold the budgets and `max_passes` of the pool (SharedBroker.apply)."""
+    queue = sorted(((broker, job) for broker, jobs in waiting.items() for job in jobs),
+                   key=lambda pair: queue_place(pair[1]))
+    if not queue:
+        return []
+    try:
+        free_mb = available_memory() / MIB
+    except OSError as exc:
+        log(event="memory_unreadable", error=str(exc))
+        return []
+    running = {broker: broker.running() for broker in waiting}
+    for index, (broker, job) in enumerate(queue):
+        others = [(other, j) for other, jobs in running.items() if other is not broker for j in jobs]
+        if broker.fits(job, running[broker], free_mb, others):
+            for _, passed in queue[:index]:
+                passed["passed"] += 1
+            return [(broker, job)]
+        if job["passed"] >= broker.config["max_passes"]:
+            break  # nothing behind this job starts until it has
+    return []
+
+
+# -------------------------------------------------------------------- shared broker
+
+class SharedPaths:
+    """The folder of a shared broker."""
+
+    def __init__(self, folder):
+        self.folder = Path(folder).resolve()
+        self.settings = self.folder / "settings.json"  # the operator's: the resource settings of the pool (POOL_KEYS)
+        self.instances = self.folder / "instances"  # a file for each instance that asks to be served (connect)
+        self.lock = self.folder / "lock"
+        self.process = self.folder / "process.json"
+        self.state = self.folder / "state.json"
+        self.log = self.folder / "broker.log"
+        self.stop = self.folder / "STOP"  # the operator's stop: no broker starts while it is there
+
+    def entry(self, instance):
+        return self.instances / (hashlib.sha256(str(instance).encode("utf-8")).hexdigest()[:16] + ".json")
+
+
+def shared_folder(paths):
+    """The folder of the shared broker that the instance's settings name, or None where they name none.
+
+    It is None as well for a folder that `init` has not finished, whose library `init` compiles through a
+    broker of the folder's own that it ends before it returns, and for the work folder of the finalize
+    pipeline, which does the same: neither holds instance.json."""
+    if not (paths.instance / "instance.json").is_file():
+        return None
+    try:
+        named = read_json(paths.instance / "settings.json")["lean"]["shared_broker"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    # A file that cannot be read, or that names a folder of another kind, is rejected (settings.validate), and
+    # the broker that the instance would have of its own reports that.
+    return Path(named).resolve() if isinstance(named, str) and (Path(named) / "instances").is_dir() else None
+
+
+def stopped_by_operator(paths):
+    """Whether the instance is to be served by a shared broker that the operator has stopped."""
+    folder = shared_folder(paths)
+    return folder is not None and SharedPaths(folder).stop.exists()
+
+
+def pool_settings(shared):
+    """The resource settings of a shared broker, checked, with the defaults of those its file leaves out."""
+    given = read_json(shared.settings)
+    if not isinstance(given, dict):
+        raise ValueError("the settings of a shared broker are a JSON object")
+    unknown = [key for key in given if key not in POOL_KEYS]
+    if unknown:
+        raise ValueError("unknown setting of a shared broker: " + ", ".join(unknown))
+    values = {**{key: LEAN_DEFAULTS[key] for key in POOL_KEYS}, **given}
+    check_resources(values)
+    return values
+
+
+class SharedBroker:
+    """One process that is the Lean broker of several instances.
+
+    Each instance keeps in its folder runner/lean/ everything that a broker of its own would keep there, and this
+    process is its broker there, with a Broker object under the instance's lock and with a receipt that names
+    this process. So the clients of an instance do as they do with a broker of its own. What the instances share
+    is the decision which compile starts next (next_start), under the resource settings of this broker."""
+
+    def __init__(self, folder):
+        self.paths = SharedPaths(folder)
+        self.identity = process_identity(os.getpid())
+        self.settings = self.config = self.config_error = self.stamp = None
+        self.served = {}  # instance folder -> {"broker", "lock", "starting": its thread, "error", "idle_since"}
+        self.retry = {}  # instance folder -> when to take it up again, after it could not be served
+
+    def log(self, **fields):
+        print(json.dumps({"at": time.time(), **fields}, ensure_ascii=True), flush=True)  # launch_shared: broker.log
+
+    def reload_settings(self):
+        """Apply settings.json when it changes; the last valid settings stay in force when it is rejected."""
+        error = None
+        try:
+            stamp = file_stamp(self.paths.settings)
+            if stamp == self.stamp and self.config_error is None:
+                return
+            self.stamp = stamp
+            self.settings = pool_settings(self.paths)
+        except (OSError, ValueError) as exc:
+            error = str(exc)
+        if error != self.config_error:
+            self.config_error = error
+            self.config = None  # so that the state file is written with the change (apply)
+            if error:
+                self.log(event="settings_rejected", error=error)
+
+    def started(self):
+        return [one["broker"] for one in self.served.values()
+                if not one["starting"].is_alive() and one["error"] is None]
+
+    def apply(self):
+        """Put the settings of the pool into the configuration of every broker.
+
+        A derived memory budget is what a broker of one instance derives, with the sessions of all the instances
+        (runtime_support.lean_config)."""
+        brokers = self.started()
+        derived = lean_config({"lean": {**LEAN_DEFAULTS, **self.settings},
+                               "max_sessions": sum(broker.sessions for broker in brokers)})
+        pool = {key: derived[key] for key in (*POOL_KEYS, "derived")}
+        for broker in brokers:
+            if any(broker.config.get(key) != value for key, value in pool.items()):
+                broker.config = broker.state["config"] = {**broker.config, **pool}
+                broker.dirty = True
+        if pool != self.config:
+            self.config = pool
+            write_json(self.paths.state, {"config": pool, "config_error": self.config_error})
+
+    def take_up(self):
+        """Begin to serve the instances that ask for it, and let go of those that no longer do."""
+        asking = {}
+        for path in self.paths.instances.glob("*.json"):
+            try:
+                asking[Path(read_json(path)["instance"])] = path
+            except (OSError, ValueError, KeyError, TypeError):
+                continue  # still being written; read again at the next poll
+        for instance, one in list(self.served.items()):
+            if instance not in asking and not one["starting"].is_alive():
+                self.let_go(instance, "asked to")
+        for instance, path in asking.items():
+            if instance not in self.served and time.monotonic() >= self.retry.get(instance, 0.0):
+                self.join(instance, path)
+
+    def join(self, instance, path):
+        paths = Paths(instance)
+        if not (instance / "runner").is_dir() or shared_folder(paths) != self.paths.folder:
+            remove_request(path)  # gone, or connected elsewhere
+            return
+        lock = InstanceLock(paths.lock, "Lean broker")
+        try:
+            paths.ensure()
+            lock.__enter__()
+        except (OSError, RuntimeError) as exc:  # its own broker still runs, or a command holds its lock
+            self.retry[instance] = time.monotonic() + REJOIN_SECONDS
+            self.log(event="not_joined", instance=str(instance), error=str(exc))
+            return
+        try:
+            broker = Broker(instance, log_path=paths.log)
+            broker.announce(shared=str(self.paths.folder))
+        except Exception as exc:
+            traceback.print_exc()
+            lock.__exit__(None, None, None)
+            self.retry[instance] = time.monotonic() + REJOIN_SECONDS
+            self.log(event="not_joined", instance=str(instance), error=str(exc))
+            return
+        one = {"broker": broker, "lock": lock, "error": None, "idle_since": None}
+
+        def start():
+            try:
+                broker.start()
+            except Exception as exc:  # the instance is let go at the next poll (tick)
+                one["error"] = exc
+
+        # In a thread, because a start asks lake for Lean's environment, which can take minutes
+        # (Broker.capture_environment), and the other instances are served meanwhile.
+        one["starting"] = threading.Thread(target=start, daemon=True)
+        self.served[instance] = one
+        one["starting"].start()
+        self.log(event="joined", instance=str(instance))
+
+    def let_go(self, instance, reason, again=False):
+        """Stop serving an instance. Its running compiles go on, and whichever broker follows adopts them.
+
+        The instance then has to ask anew (connect); with `again` it is taken up again after a pause."""
+        one = self.served.pop(instance)
+        broker = one["broker"]
+        if again:
+            self.retry[instance] = time.monotonic() + REJOIN_SECONDS
+        else:
+            remove_request(self.paths.entry(instance))
+        starting = one["starting"].is_alive()  # only where this process ends, which then frees the lock
+        try:
+            if not starting and one["error"] is None:
+                broker.save(now=True)
+        except Exception as exc:
+            self.log(event="save_failed", instance=str(instance), error=str(exc))
+        # This process lives on, and by the receipt it would seem to serve the instance still. Clients read the
+        # receipt all the time, and Windows refuses to remove a file that is being read, so the removal is tried again.
+        try:
+            remove_file(broker.paths.process)
+        except OSError as exc:
+            self.log(event="receipt_left", instance=str(instance), error=str(exc))
+        if not starting:
+            one["lock"].__exit__(None, None, None)
+        self.log(event="let_go", instance=str(instance), reason=reason)
+
+    def guarded(self, instance, step, *arguments):
+        """A step of one instance's broker. An error in it lets go of that instance and ends no other's service."""
+        try:
+            return step(*arguments)
+        except Exception as exc:
+            traceback.print_exc()
+            self.let_go(instance, f"an error: {exc}", again=True)
+            return None
+
+    def tick(self):
+        self.reload_settings()
+        self.take_up()
+        asked = {}
+        for instance, one in list(self.served.items()):
+            if one["starting"].is_alive():
+                continue
+            if one["error"] is not None:
+                self.let_go(instance, f"its broker did not start: {one['error']}", again=True)
+            else:
+                asked[instance] = self.guarded(instance, one["broker"].take_up)
+        self.apply()
+        waiting = {}
+        for instance in [one for one in asked if one in self.served]:
+            broker = self.served[instance]["broker"]
+            jobs = self.guarded(instance, broker.waiting)
+            if jobs is not None:
+                waiting[broker] = jobs
+        for broker, job in next_start(waiting, self.log):
+            self.guarded(broker.paths.instance, broker.launch, job)
+        for instance in [one for one in asked if one in self.served]:
+            one = self.served[instance]
+            broker = one["broker"]
+            self.guarded(instance, broker.settle, asked[instance])
+            if instance not in self.served:
+                continue
+            now = time.monotonic()
+            one["idle_since"] = (one["idle_since"] or now) if broker.idle() else None
+            named = broker.settings["lean"]["shared_broker"]
+            if named is None or Path(named).resolve() != self.paths.folder:
+                self.let_go(instance, "its settings no longer name this broker")
+            elif one["idle_since"] is not None and now - one["idle_since"] >= IDLE_SECONDS:
+                self.let_go(instance, "nothing of it is at work")
+
+    def serve(self):
+        with InstanceLock(self.paths.lock, refusal="A shared Lean broker already runs for this folder"):
+            self.reload_settings()
+            if self.settings is None:
+                raise ValueError("settings.json rejected: " + self.config_error)
+            write_json(self.paths.process, {"process": self.identity, "started_at": time.time()})
+            self.log(event="started", process=self.identity)
+            try:
+                while not self.paths.stop.exists():
+                    self.tick()
+                    time.sleep(POLL)
+            finally:
+                for instance in list(self.served):
+                    self.let_go(instance, "the shared broker ends", again=True)
+            self.log(event="exit", reason="stopped by the operator")
+            return 0
+
+
+def launch_shared(shared, breakaway=False):
+    with shared.log.open("ab") as log:
+        return subprocess.Popen([sys.executable, "-B", str(SCRIPT), "shared", "serve", str(shared.folder)],
+                                cwd=shared.folder, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                                **popen_options(detached=True, breakaway=breakaway))
+
+
+def connect(paths, folder, breakaway=False):
+    """Ask the shared broker of `folder` to serve the instance, and start that broker when none is alive.
+
+    Returns the process started, or None: a broker that is alive needs no start, and one that the operator has
+    stopped stays so until the operator starts it."""
+    shared = SharedPaths(folder)
+    entry = shared.entry(paths.instance)
+    if not entry.exists():
+        write_json(entry, {"instance": str(paths.instance)})
+    if shared.stop.exists() or broker_alive(shared):
+        return None
+    return launch_shared(shared, breakaway)
+
+
+def start_shared(folder):
+    """The operator's `shared start`: make the folder where there is none, lift the stop, and start the broker."""
+    shared = SharedPaths(folder)
+    if not shared.settings.exists():
+        shared.folder.mkdir(parents=True, exist_ok=True)
+        write_json(shared.settings, {key: LEAN_DEFAULTS[key] for key in POOL_KEYS})
+    pool_settings(shared)  # refuses settings on which the broker would end, and a folder that is something else
+    shared.instances.mkdir(exist_ok=True)
+    shared.stop.unlink(missing_ok=True)
+    if not broker_alive(shared):
+        launch_shared(shared, breakaway=True)
+    deadline = time.monotonic() + READY_SECONDS
+    while not (info := broker_alive(shared)):
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"the shared Lean broker did not start; read {shared.log}")
+        time.sleep(0.1)
+    return {"folder": str(shared.folder), "settings": str(shared.settings), "broker": info}
+
+
+def made_shared(folder):
+    shared = SharedPaths(folder)
+    if not shared.instances.is_dir():
+        raise ValueError(f"not the folder of a shared Lean broker: {shared.folder}")
+    return shared
+
+
+def stop_shared(folder):
+    """The operator's `shared stop`: no broker runs for the folder until `shared start`. Running compiles go on."""
+    shared = made_shared(folder)
+    shared.stop.touch()
+    deadline = time.monotonic() + 60
+    while broker_alive(shared):
+        if time.monotonic() >= deadline:
+            raise RuntimeError("the shared Lean broker has been told to stop and is still alive after a minute")
+        time.sleep(0.1)
+    return {"folder": str(shared.folder), "broker_alive": False}
+
+
+def shared_status(folder):
+    """The operator's `shared status`: the shared broker, and for each instance that asks to be served whether it
+    is, with its queued and running compiles. The rest of an instance's compiles is in its own `status`."""
+    shared = made_shared(folder)
+    info = broker_alive(shared)
+    state = read_json(shared.state) if shared.state.exists() else {}
+    instances = []
+    for path in sorted(shared.instances.glob("*.json")):
+        one = broker_status(Paths(read_json(path)["instance"]))
+        instances.append({"instance": one["instance"],
+                          "served": (one["broker"] or {}).get("shared") == str(shared.folder),
+                          "queued": one["queued"], "running": one["running"]})
+    return {"folder": str(shared.folder), "broker_alive": bool(info), "broker": info,
+            "stopped": shared.stop.exists(), "config": state.get("config"),
+            "config_error": state.get("config_error"), "instances": instances}
 
 
 # ----------------------------------------------------------------------- client
@@ -1867,7 +2249,11 @@ def launch_broker(paths, breakaway=False):
     """Start a detached broker for the instance, its output going to broker.log, and return its Popen.
 
     The runner starts the broker this way, and so does a client outside a session (ensure_broker); the
-    lock settles a race between two starts. The process is kept for `started_brokers`."""
+    lock settles a race between two starts. The process is kept for `started_brokers`. An instance whose
+    settings name a shared broker asks that one to serve it instead (connect)."""
+    folder = shared_folder(paths)
+    if folder is not None:
+        return connect(paths, folder, breakaway)
     paths.ensure()
     with paths.log.open("ab") as log:
         process = subprocess.Popen([sys.executable, "-B", str(SCRIPT), "serve", str(paths.instance)],
@@ -1886,6 +2272,32 @@ def started_brokers(paths):
     parts started them."""
     with STARTED_LOCK:
         return [one for one in STARTED[paths.instance] if one.poll() is None]
+
+
+def stop_broker(paths):
+    """End the service of the instance's broker, when one is alive, and wait up to ten seconds for that.
+
+    A broker of the instance alone is ended, and the compiles it started go on. A shared broker is asked to let
+    go of the instance, and goes on for the others. Returns whether a broker was alive. A runner that is alive
+    has the instance served again within seconds (Runner.ensure_broker)."""
+    info = broker_alive(paths)
+    if not info:
+        return False
+    if info.get("shared"):
+        remove_request(SharedPaths(info["shared"]).entry(paths.instance))
+        serving = lambda: broker_alive(paths)
+    else:
+        try:
+            terminate_process(info["process"])
+        except (OSError, RuntimeError):
+            pass  # it has ended since it was found alive
+        serving = lambda: alive(info["process"])
+    deadline = time.monotonic() + 10
+    while serving():
+        if time.monotonic() >= deadline:
+            raise RuntimeError("the Lean broker did not end")
+        time.sleep(0.05)
+    return True
 
 
 def end_brokers(paths):
@@ -1909,12 +2321,16 @@ def end_brokers(paths):
         time.sleep(0.1)
 
 
+class NoBroker(RuntimeError):
+    """No broker that serves the instance became ready in time (ensure_broker)."""
+
+
 def ensure_broker(paths):
     """The live broker's receipt. When none is alive, a caller outside a session starts one, and a
     session's client waits for the runner's.
 
-    The broker is shared: one started inside a session's job would end with that session and take
-    the other sessions' compiles with it. So the start asks to leave the caller's job. Outside any
+    The broker serves every session: one started inside a session's job would end with that session and
+    take the other sessions' compiles with it. So the start asks to leave the caller's job. Outside any
     job the request changes nothing. A session's job refuses it, and the client then starts nothing:
     the runner keeps a broker alive (Runner.ensure_broker), so the client waits for that one and
     otherwise says why none came. The lock settles a race between two starts."""
@@ -1924,10 +2340,13 @@ def ensure_broker(paths):
     try:
         launch_broker(paths, breakaway=True)
         missing = f"No Lean broker became ready; read {paths.log}"
+        if stopped_by_operator(paths):
+            missing = (f"The shared Lean broker that serves this instance, in {shared_folder(paths)}, has been "
+                       "stopped by the operator. Submit again once it runs")
     except PermissionError:
         missing = (f"No Lean broker is alive, and none appeared within {READY_SECONDS:g} seconds. This process "
                    "runs inside a job that nothing can leave, as every process of a session does, so it cannot "
-                   "start the shared broker; the runner starts the instance's broker while it runs. Submit "
+                   "start the broker; the runner starts the instance's broker while it runs. Submit "
                    "again later; a job already submitted keeps its place, so wait on it again instead of "
                    "submitting it anew.")
     deadline = time.monotonic() + READY_SECONDS
@@ -1936,7 +2355,7 @@ def ensure_broker(paths):
         if info:
             return info
         time.sleep(0.1)
-    raise RuntimeError(missing)
+    raise NoBroker(missing)
 
 
 def submit(paths, source, expect_mb, session):
@@ -2210,10 +2629,10 @@ def version(paths):
     its own. It lasts for as long as the broker that was found alive stays alive, and that broker ends each
     of the two steps after 300 seconds (capture_environment, read_version). A broker that ends without
     having read the version, as one does that starts on a rejected settings.json, ends the wait with an error."""
-    info = ensure_broker(paths)
+    ensure_broker(paths)
     while True:
         # Looked at before the state is read: what a broker that has ended wrote last is then what is read.
-        live = alive(info.get("process"))
+        live = broker_alive(paths)
         state = read_json(paths.state) if paths.state.exists() else {}
         if "version" in state and (state["version"] is not None or state.get("version_error")):
             return {"version": state["version"], "error": state.get("version_error")}
@@ -2225,8 +2644,12 @@ def version(paths):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("submit", "run", "build", "wait", "result", "status", "cancel", "version", "serve", "_job"):
+    for name in ("submit", "run", "build", "wait", "result", "status", "cancel", "version", "serve", "shared", "_job"):
         sub = commands.add_parser(name)
+        if name == "shared":
+            sub.add_argument("action", choices=("start", "stop", "status", "serve"))
+            sub.add_argument("folder", type=Path, help="the folder of the shared broker")
+            continue
         if name == "_job":
             sub.add_argument("job_dir", type=Path)
             continue
@@ -2250,6 +2673,12 @@ def main(argv=None):
     try:
         if args.command == "_job":
             return job_host(args.job_dir)
+        if args.command == "shared":
+            if args.action == "serve":
+                return SharedBroker(args.folder).serve()
+            act = {"start": start_shared, "stop": stop_shared, "status": shared_status}[args.action]
+            print(json.dumps(act(args.folder), ensure_ascii=True, indent=2))
+            return 0
         paths = Paths(args.instance)
         # Checked before serve as well: a broker started for an instance that has since been
         # deleted must not recreate its folders.
@@ -2289,7 +2718,8 @@ def main(argv=None):
             print(json.dumps(version(paths), ensure_ascii=True))
             return 0
     except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
-        if args.command in ("serve", "_job") and isinstance(exc, (KeyError, TypeError)):
+        detached = args.command in ("serve", "_job") or getattr(args, "action", None) == "serve"
+        if detached and isinstance(exc, (KeyError, TypeError)):
             # The broker and a job host are detached, and their logs are all that says why one ended. A missing
             # key or a wrong type inside them is a defect of the program, and its message does not say where.
             raise

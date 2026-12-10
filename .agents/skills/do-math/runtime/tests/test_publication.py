@@ -16,6 +16,7 @@ import unittest
 from unittest.mock import patch
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
 import knowledge
+import lean_broker
 import runner as runtime
 from canon import Canon, declaration_text, parse_approach, tree_hash
 from canon_tool import build_candidate, verify
@@ -23,7 +24,7 @@ from check import carried_by, change_check, check_report, check_session
 from knowledge import replay
 from runtime_support import git, read_json, write_json
 from search import history_units
-from support import (InstanceCase, ROOT, SUM_ZERO, comprehensive, finding, module_text, record_text, session_record,
+from support import (InstanceCase, PASS, ROOT, SUM_ZERO, comprehensive, finding, module_text, record_text, session_record,
                      theorem)
 
 DOC = '/-- The sum of the first `n` odd numbers is the square of `n`. -/\n'
@@ -1144,6 +1145,24 @@ class InterruptedPublicationTests(PublicationCase):
         self.assertEqual(self.leftovers(), [])
         self.assertEqual(replay(self.instance)['elements']['Small.root']['standing'], 'held')
 
+    def test_a_publication_waits_where_no_broker_becomes_ready(self):
+        started, calls = runtime.start_build, []
+
+        def start(*args, **kwargs):
+            calls.append(args)
+            if len(calls) == 1:
+                raise lean_broker.NoBroker('No Lean broker became ready')
+            return started(*args, **kwargs)
+
+        with patch('runner.start_build', start):
+            self.scenario('prepared induction', lambda: shutil.copytree(
+                self.induction(extras=True), self.instance / 'sessions/speer/output'))
+            folder = self.instance / 'sessions/speer/output'
+            self.publish(folder, self.verdicts(folder, **HOLD, **{
+                'Small.oddSum_succ': {'correct': 'undetermined', 'accepted': False}}), expect=False)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(self.events()), 1)
+
     def test_ended_while_applying_the_candidate(self):
         self.interrupt('runner.start_build', 'apply', builds=1)
 
@@ -1409,7 +1428,7 @@ class CarriedEventsTests(PublicationCase):
         # Each kind of event has left in the model what a replay takes from its folder.
         self.assertEqual(model['index_reports'], [{'change': reported, 'by': 'peer', 'sequence': 1, **self.REPORT}])
         self.assertEqual((model['elements']['Small.sumZero']['verdict']['change'], model['organized']),
-                         (plain, sorted([reported, plain])))
+                         (plain, {reported: 3, plain: 3}))
         self.assertEqual((model['questions']['op-layers']['origin'], model['sequence']), ('operator', 5))
         self.assertEqual(([found['status'] for found in model['findings']], list(model['concerns'])),
                          (['confirmed'], [events[4]['id'] + '/c1']))
@@ -1957,7 +1976,7 @@ class OrganizerTests(PublicationCase):
     def test_an_agreement_the_organizer_proves_in_lean_enters_as_accepted_without_review(self):
         engine = runtime.Runner(self.instance, self.skill)
         sid, output = self.organizer(engine)
-        write_json(output / 'organization.json', {'batch': [], 'merge_questions': []})
+        write_json(output / 'organization.json', {**PASS, 'batch': [], 'merge_questions': []})
         write_json(output / 'change.json', {'title': 'The square as a definition',
                                             'description': 'A definition of the square and its agreement with the sum at zero.'})
         write(output / 'lean/Small/Square.lean', module_text('''/-- The square of `n`. -/
@@ -2006,7 +2025,7 @@ theorem oddSum_zero_square : oddSum 0 = square 0 := by
         engine = runtime.Runner(self.instance, self.skill)
         before = self.canon_bytes()
         sid, output = self.organizer(engine)
-        write_json(output / 'organization.json', {'batch': [], 'merge_questions': []})
+        write_json(output / 'organization.json', {**PASS, 'batch': [], 'merge_questions': []})
         write_json(output / 'change.json', {'title': 'An identity', 'description': 'The sum at zero.'})
         write(output / 'lean/Small/Zero.lean', ZERO.replace('  rfl', '  sorry'))
         write(output / 'records/Small/oddSum_zero.md', record_text('The sum of no odd numbers is zero.',
@@ -2045,7 +2064,7 @@ theorem oddSum_zero_square : oddSum 0 = square 0 := by
         for organization, files, message in cases:
             with self.subTest(message=message):
                 shutil.rmtree(output / 'rewrite', ignore_errors=True)
-                write_json(output / 'organization.json', organization)
+                write_json(output / 'organization.json', {**PASS, **organization})
                 for name, text in files.items():
                     write(output / name, text)
                 receipt = self.prepare(output, role='organizer', expect_ok=False)
@@ -2078,7 +2097,7 @@ theorem root_alt (n : Nat) : oddSum n = n * n := by
         """An organizer's output, not yet prepared, that moves that proof under the root's own name and
         removes the separate declaration."""
         sid, output = self.organizer(engine, [cid])
-        write_json(output / 'organization.json', {'batch': [cid], 'merge_questions': [], 'delete': ['Small.Alt']})
+        write_json(output / 'organization.json', {**PASS, 'batch': [cid], 'merge_questions': [], 'delete': ['Small.Alt']})
         write_json(output / 'change.json', {
             'title': 'The pairing proof under the root', 'description': 'The alternative proof stands under Small.root.',
             'retire': [{'alternative': 'Small.root_alt', 'into': 'Small.root',
@@ -2144,7 +2163,7 @@ theorem twice (n : Nat) : oddSum n + oddSum n = 2 * (n * n) := by
                              ('Small.root', cid, 'confirmed'))
             self.assertNotIn('Small.root_alt', model['elements'])
             self.assertNotIn('Small.root_alt', model['verdicts'])
-            self.assertEqual((model['root_state'], model['organized']), ('informal_proved', [cid]))
+            self.assertEqual((model['root_state'], model['organized']), ('informal_proved', {cid: 2}))
         with self.subTest('the event'):
             event = self.events()[-1]
             published = self.instance / 'knowledge' / event['folder']
@@ -2300,7 +2319,7 @@ theorem twice (n : Nat) : oddSum n + oddSum n = 2 * (n * n) := by
         waiting = self.candidate(replace={'Small.low': theorem('low', statement, proof='rfl', doc=description)})
         self.assertEqual(read_json(waiting / 'prepared.json')['changed_modules'], ['Small.Low'])
         sid, output = self.organizer(engine, [cid])
-        write_json(output / 'organization.json', {'batch': [cid], 'merge_questions': [], 'delete': ['Small.Low']})
+        write_json(output / 'organization.json', {**PASS, 'batch': [cid], 'merge_questions': [], 'delete': ['Small.Low']})
         write_json(output / 'change.json', {'title': 'The first odd number in another module',
                                             'description': 'Small.low stands in Small.First with its text unchanged.'})
         write(output / 'rewrite/lean/Small/First.lean', low)
@@ -2326,7 +2345,7 @@ theorem twice (n : Nat) : oddSum n + oddSum n = 2 * (n * n) := by
         before = self.canon_bytes()
         sid, output = self.organizer(engine)
         organization = {'batch': [], 'merge_questions': [{'from': 'op-a', 'into': 'op-b', 'reason': 'Both ask the same thing.'}]}
-        write_json(output / 'organization.json', organization)
+        write_json(output / 'organization.json', {**PASS, **organization})
         self.assertEqual(check_session(output.parent), [])
         with patch('runner.start_build', wraps=runtime.start_build) as started:
             job = self.finish(engine, sid)
@@ -2336,7 +2355,7 @@ theorem twice (n : Nat) : oddSum n + oddSum n = 2 * (n * n) := by
         published = self.instance / 'knowledge' / event['folder']
         self.assertEqual((event['kind'], event['sequence']), ('organization', 2))
         self.assertEqual(sorted(p.name for p in published.iterdir()), ['applied.json', 'organization.json'])
-        self.assertEqual(read_json(published / 'organization.json'), organization)
+        self.assertEqual(read_json(published / 'organization.json'), {**PASS, **organization})
         self.assertEqual(read_json(published / 'applied.json'), {'added': [], 'replaced': [], 'records': [], 'retired': []})
         self.assertEqual(self.canon_bytes(), before)
         model = replay(self.instance)
@@ -2406,8 +2425,9 @@ class TransportCheckTests(PublicationCase):
         proposal = {'id': 'speer-why', 'statement': 'Why is each step a square?', 'grounds': 'The proof does not say.'}
         self.assertEqual(self.peer_errors(
             approaches={'Small/root/induction.md': APPROACH},
-            understanding={'q0.md': UNDERSTANDING, 'op-scale.md': UNDERSTOOD},
+            understanding={'op-scale.md': UNDERSTOOD},
             questions=[proposal], resolutions=[{'id': 'settles', 'question': 'op-scale'}]), [])
+        self.assert_refused(self.peer_errors(understanding={'q0.md': UNDERSTANDING}), 'is written by the organizer')
 
     def test_a_peer_candidate_needs_the_receipt_of_prepare_for_exactly_its_files(self):
         self.assert_refused(self.peer_errors(approaches={'Small/root/induction.md': APPROACH}, prepare=False),
@@ -3201,7 +3221,7 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
     def organizer_errors(self, organization, change=None, files=None, prepare=True, batch=('c1', 'c2'), receipt=None):
         session = self.install('sorganizer', 'organizer', {'batch': list(batch), 'batch_frozen': True})
         output = session / 'output'
-        write_json(output / 'organization.json', organization)
+        write_json(output / 'organization.json', {**PASS, **organization})
         for name, text in (files or {}).items():
             write(output / name, text)
         if change is not None:
@@ -3236,19 +3256,23 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
         self.assertEqual(self.organizer_errors(organization, change), [])
         self.assert_refused(self.organizer_errors(organization, change, prepare=False),
                             'the candidate has not been prepared; run commands.prepare')
-        self.assert_refused(self.organizer_errors(organization, {'title': 'Agreements'}), 'change.json needs a nonempty "description"')
-        only = 'an organizer change holds Lean modules, replacements, records and descriptions only'
+        # Its title and description stand in organization.json, so a change that holds nothing more is well formed.
+        self.assertEqual(self.organizer_errors(organization, {}), [])
+        self.assert_refused(self.organizer_errors({**organization, 'description': ' '}), '"description" in organization.json')
+        only = 'an organizer change holds Lean modules, replacements, records, descriptions and the account of q0 only'
         proposal = {'id': 'sorganizer-why', 'statement': 'Why?', 'grounds': 'Unexplained.'}
         cases = (
             (only, {'change': {**change, 'questions': [proposal]}}),
             (only, {'change': {**change, 'resolutions': [{'id': 'settles', 'question': 'op-scale'}]},
                     'files': {'questions/op-scale.md': UNDERSTOOD}}),
             (only, {'change': change, 'files': {'approaches/Small/root/induction.md': APPROACH}}),
-            (only, {'change': change, 'files': {'questions/q0.md': UNDERSTANDING}}),
         )
         for message, options in cases:
             with self.subTest(message=message, options=sorted(options)):
                 self.assert_refused(self.organizer_errors(organization, **options), message)
+        account = {'questions/q0.md': UNDERSTANDING}
+        self.assertEqual(self.organizer_errors(organization, {}, files=account), [])
+        self.assert_refused(self.organizer_errors(organization, files=account), 'takes effect only as part of a change')
         # A retirement names a declaration that is another proof of the statement it goes into. The receipt
         # is given as successful here, so that the check of the retirement itself is what answers.
         retire = {'alternative': 'Small.oddSum', 'into': 'Small.root', 'reason': 'The proof can stand under the root.'}

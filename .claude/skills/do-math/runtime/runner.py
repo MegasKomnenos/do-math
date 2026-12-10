@@ -29,9 +29,9 @@ from coordination import (ACTIVE_STATUSES, board, claims_lock, copy_submission, 
                           question_entry, section_entries, submission_folder)
 from availability import (availability_view, no_research_outcome, opening_since,
                           reported_availability)
-from knowledge import (ROOT_QUESTION, canonical_question, carry_events, formalizable, instance_metadata,
-                       record_summary, refuting_proofs, render, replay, replay_stamp, root_settlement, root_solved,
-                       settled_statements)
+from knowledge import (ROOT_QUESTION, canonical_question, carry_events, formalizable, frontier_text,
+                       instance_metadata, look_from, record_summary, refuting_proofs, render, replay, replay_stamp,
+                       root_settlement, root_solved, settled_statements, statement_now)
 from retention import capture, model_blocked, refusal, usage
 from ending import CONTEXT_LIMIT, HANDED_OVER, authorize, turn_directory
 from runtime_support import (EmergencyMemory, InstanceLock, alive, append_lines, appended_objects, archive_raw,
@@ -268,7 +268,7 @@ def initialize(instance, root_file, canon_folder, root_declaration, settings_fil
     state = {'schema': 2, 'sessions': {}, 'pipelines': {}, 'jobs': {}, 'blocks': {},
              'attempt_launches': 0,
              'attempt_availability_epoch': 0, 'attempt_dispatch_gate': None,
-             'explore_requested': False, 'complete': False,
+             'explore_requested': False, 'complete': False, 'subinstances': {},
              'processed_concerns': [], 'processed_conflicts': [], 'publication': None, 'publish_queue': [],
              'seen_requests': [], 'last_error': None, 'finished': False}
     write_json(instance / 'runner/state.json', state)
@@ -410,10 +410,10 @@ class Runner:
             self.save()
         return key
 
-    def producer(self, role, task=None):
+    def producer(self, role, task=None, subinstance=None):
         pid = uid('p')
         self.state['pipelines'][pid] = {'id': pid, 'role': role, 'stage': 'producing', 'producer': None,
-                                         'peer': None, 'review': None, 'record': None,
+                                         'peer': None, 'review': None, 'record': None, 'subinstance': subinstance,
                                          'element': (task or {}).get('element'), 'previous_peers': []}
         # enqueue saves the state, the new pipeline with it: the job's key is new with the pipeline's ID.
         return self.enqueue(role, task or {}, pid, pid + ':producer')
@@ -466,7 +466,9 @@ class Runner:
         pid = uid('p')
         self.state['pipelines'][pid] = {'id': pid, 'role': 'submission', 'stage': 'peer', 'producer': sid,
                                          'peer': None, 'review': None, 'record': None, 'element': None,
-                                         'previous_peers': [], 'submission': submission}
+                                         'previous_peers': [], 'submission': submission,
+                                         'subinstance': self.state['pipelines'].get(
+                                             submission['task'], {}).get('subinstance')}
         self.state['jobs'][pid + ':producer'] = {'id': pid + ':producer', 'role': 'submission', 'task': {},
                                                  'pipeline': pid, 'status': 'done', 'session': None, 'retries': 0,
                                                  'not_before': 0}
@@ -511,10 +513,25 @@ class Runner:
     def make_pack(self, sid, job):
         from context import assemble
         if job['role'] == 'organizer' and not job['task'].get('batch_frozen'):
-            job['task']['batch'] = [c for c in self.model['changes'] if c not in self.model['organized']]
+            changes, organized = self.model['changes'], self.model['organized']
+            job['task']['batch'] = [c for c in changes if c not in organized]
+            # Older changes to study again, as many as make an organizer due: those studied longest ago.
+            job['task']['reread'] = sorted(organized, key=lambda c: (organized[c], changes[c]['sequence']))[
+                :self.settings['organizer_every_records']]
             job['task']['batch_frozen'] = True
+        goal = self.state['pipelines'].get(job['pipeline'], {}).get('subinstance')
+        seen = None
+        if goal and job['role'] != 'review':  # a review judges a candidate, and does not choose work
+            # In the task for the commands of the session (canon_tool.main, coordination.updates).
+            statement = job['task']['goal'] = statement_now(self.model, goal)
+            record = read_record(Canon(self.instance), statement)
+            seen = {'name': statement, 'statement': self.model['elements'][statement]['statement'],
+                    'words': (record or {}).get('sections', {}).get('Statement'),
+                    'question': self.goal_question(goal),
+                    'frontier': frontier_text(self.seen_from(goal), board(self.instance, self.state, self.model),
+                                              self.state)}
         return assemble(self.skill, self.instance, self.session_dir(sid), job['role'],
-                        job['task'], job['pipeline'], self.model['sequence'], self.settings)
+                        job['task'], job['pipeline'], self.model['sequence'], self.settings, seen)
 
     def dispatch(self, key):
         job = self.state['jobs'][key]
@@ -522,7 +539,8 @@ class Runner:
         # sections or its question are held already. What holds back, assigns or counts a new attempt or
         # exploration passes it by.
         continuing = bool(job['task'].get('continues'))
-        if job['role'] == 'attempt' and not continuing and not self.attempt_dispatch_ready():
+        pool = self.pool(job)
+        if job['role'] == 'attempt' and not continuing and pool is None and not self.attempt_dispatch_ready():
             return False
         selected = self.selection(job['role'], job)
         if selected is None:
@@ -556,12 +574,15 @@ class Runner:
                     # The research as this explorer is launched into it, kept with the job until the explorer
                     # ends: should it take none of these questions, they are the ones it can have left
                     # (finish_no_research).
-                    job['questions_met'] = {'sequence': self.model['sequence'], 'free': free}
-                    if ROOT_QUESTION in free:
-                        job['task']['question'] = ROOT_QUESTION
+                    if pool is None:
+                        job['questions_met'] = {'sequence': self.model['sequence'], 'free': free}
+                    # The explorer of a subinstance is given the question about its goal in the same way.
+                    given = ROOT_QUESTION if pool is None else self.goal_question(pool)
+                    if given in free:
+                        job['task']['question'] = given
                         now = time.time()
                         write_json(session / 'declaration.json',
-                                   {'question': {'id': ROOT_QUESTION, 'at': now, 'by': 'runner'}, 'at': now})
+                                   {'question': {'id': given, 'at': now, 'by': 'runner'}, 'at': now})
                     # Other sessions' question commands read the saved state, so the assignment is saved
                     # before the lock is released.
                     self.save()
@@ -578,7 +599,7 @@ class Runner:
         open_messages(session)
         s = {'id': sid, 'role': job['role'], 'job': key, 'status': 'starting',
              'model': selected['model'], 'effort': selected['effort'], 'provider': provider,
-             'started_at': time.time(), 'host': None, 'cli': None, 'record': None}
+             'started_at': time.time(), 'host': None, 'cli': None, 'record': None, 'pool': pool}
         self.state['sessions'][sid] = s
         job.update(status='running', session=sid)
         if job['pipeline']:
@@ -600,7 +621,15 @@ class Runner:
         if job['role'] in ('attempt', 'explore') and not continuing:
             # One spacing for both roles: the next attempt or exploration waits for launch_interval.
             self.state['last_launch'] = time.time()
-        if job['role'] == 'attempt' and not continuing:
+        if pool is not None and not continuing:
+            one = self.state['subinstances'][pool]
+            if job['role'] == 'attempt':
+                one['attempts'] += 1
+                if one['attempts'] % self.settings['explore_every'] == 0:
+                    one['explore_requested'] = True
+            elif job['role'] == 'explore':
+                one['explore_requested'] = False
+        elif job['role'] == 'attempt' and not continuing:
             # Every explore_every-th attempt launch requests an exploration.
             self.state['attempt_launches'] += 1
             if self.state['attempt_launches'] % self.settings['explore_every'] == 0:
@@ -1344,6 +1373,9 @@ class Runner:
                 return False
         index = canon.load_index()
         if publication['stage'] == 'apply':
+            from lean_broker import NoBroker, Paths, stopped_by_operator
+            if stopped_by_operator(Paths(self.instance)):
+                return False  # no broker comes, and the copy that the build is made from would be made in vain
             job = self.state['jobs'][publication['job']]
             if not organizer:
                 # What Python left beside a script of the candidate is no change to the candidate (canon.DERIVED).
@@ -1455,10 +1487,15 @@ class Runner:
             extracted = with_importers(stage / 'lean', self.model['library'], changed)
             publication.update(changed=changed, extracted=extracted, removed=removed, extraction=EXTRACTION)
             if changed or removed:
-                publication.update(stage='build', build=start_build(
-                    self.instance, stage / 'lean', self.model['library'], 'runner',
-                    self.settings['lean']['calibration_expect_mb'], extracted, required_pairs(records),
-                    index=index))
+                try:
+                    build = start_build(self.instance, stage / 'lean', self.model['library'], 'runner',
+                                        self.settings['lean']['calibration_expect_mb'], extracted,
+                                        required_pairs(records), index=index)
+                except NoBroker as exc:  # the publication waits for one
+                    self.state['last_error'] = {'at': time.time(), 'error': str(exc)}
+                    self.save()
+                    return False
+                publication.update(stage='build', build=build)
             else:
                 publication['stage'] = 'check'
             self.save()
@@ -2029,10 +2066,7 @@ class Runner:
                 previous = [p['record'] for pid, p in self.state['pipelines'].items()
                             if (pid in tasks or (p.get('submission') or {}).get('task') in tasks) and p['record']]
                 self.producer('formalizer', {'element': name, 'previous_changes': previous})
-        # The model keeps the organized changes as a list. They are looked up in a set here, because this
-        # runs on every pass and asks it of every published change.
-        organized = set(model['organized'])
-        due = [cid for cid, change in model['changes'].items() if cid not in organized]
+        due = [cid for cid in model['changes'] if cid not in model['organized']]
         if len(due) >= self.settings['organizer_every_records'] and not any(j['role'] == 'organizer' for j in pending):
             # make_pack fixes the batch from the published changes when the organizer launches.
             self.enqueue('organizer', {})
@@ -2047,7 +2081,13 @@ class Runner:
         An explorer that took no question closes the same way, and the questions it can have left are
         recorded below; only attempts report occupancy."""
         observed = None
-        if session['role'] == 'attempt':
+        pool = self.pool(job)
+        if session['role'] == 'attempt' and pool is not None:
+            # What a subinstance has for an attempt is asked again once something was published since this one was
+            # launched (attempt_due).
+            self.state['subinstances'][pool]['idle_since'] = read_json(
+                self.session_dir(sid) / 'input.json')['revision']
+        elif session['role'] == 'attempt':
             try:
                 observed = reported_availability(self.session_dir(sid), outcome)
             except (OSError, ValueError) as exc:
@@ -2122,7 +2162,7 @@ class Runner:
         adds ends in a higher number."""
         registered = {entry for name, sections in current['elements'].items()
                       for entry in set(sections) - set(baseline['elements'].get(name, sections))}
-        return any(pipeline['role'] == 'attempt' and pipeline['producer']
+        return any(pipeline['role'] == 'attempt' and pipeline['producer'] and not pipeline.get('subinstance')
                    and pipeline['producer'] + '-1' in registered
                    for pipeline in self.state['pipelines'].values())
 
@@ -2158,8 +2198,9 @@ class Runner:
             self.save()
         return gate['mode'] == 'reassess' and gate['probe_session'] is None
 
-    def available_elements(self):
-        """Elements of the work that remains where another attempt could still register a section.
+    def available_elements(self, model=None):
+        """Elements of the work that remains where another attempt could still register a section. `model` is the
+        research as a subinstance sees it, where its work is asked for (seen_from).
 
         The runner does not judge whether mathematical work remains; it only refrains from launching
         an attempt when every element the frontier shows as remaining is held whole or already has a
@@ -2171,7 +2212,7 @@ class Runner:
         queued = {n for n, entry in leases.items() if entry['queue']}
         # Sections and leases stand on the statement, so another proof of it is held with it.
         statement = lambda name: self.model['elements'][name]['statement_of'] or name
-        return [n for n in self.model['remaining'] if statement(n) not in whole and statement(n) not in queued]
+        return [n for n in (model or self.model)['remaining'] if statement(n) not in whole and statement(n) not in queued]
 
     def launch_due(self):
         """Attempt and exploration launches share one spacing, so each new attempt or explorer can
@@ -2190,9 +2231,27 @@ class Runner:
                        for other in self.state['jobs'].values())
         return False
 
-    def delayed(self, jobs=None):
+    def pool(self, job):
+        """The goal of the subinstance in whose slots the sessions of a job run, or None for the slots of the research.
+
+        What a subinstance that does not run has under way, a task that goes on in a further session among it, is
+        carried on in the slots of the research: left waiting, it would keep what it holds from every other session."""
+        goal = self.state['pipelines'].get(job['pipeline'], {}).get('subinstance')
+        return goal if goal and self.state['subinstances'][goal]['status'] == 'running' else None
+
+    def room(self, pool=None, jobs=None):
+        """How many slots are free, of the research or of the subinstance `pool`: those that its sessions and the
+        delayed ones among `jobs` (delayed) leave. A session counts where it was launched."""
+        if pool is None:
+            slots = self.settings['max_sessions']
+        else:
+            slots = self.state['subinstances'][pool]['sessions'] or self.settings['subinstances']['sessions']
+        return slots - sum(1 for _, s in self.active() if s.get('pool') == pool) - self.delayed(jobs, pool)
+
+    def delayed(self, jobs=None, pool=None):
         """The number of waiting jobs that keep a slot while they wait: those that wait out the delay of a
-        failure and nothing else. They are counted among `jobs`, or among all the jobs where none are given.
+        failure and nothing else. They are counted among `jobs`, or among all the jobs where none are given,
+        for the slots of the research or of the subinstance `pool`.
 
         A session that is cut off, or whose output fails its check, leaves its job waiting until `not_before`
         (retry). Until then the slot of that session stays the job's against the work that would be offered a
@@ -2211,6 +2270,7 @@ class Runner:
         now = time.time()
         return sum(1 for job in (self.state['jobs'].values() if jobs is None else jobs)
                    if job['status'] == 'pending' and job['not_before'] > now
+                   and self.pool(job) == pool
                    and not self.waits_for_its_kind(job) and self.selection(job['role'], job) is not None)
 
     def question_view(self, launching=False):
@@ -2280,27 +2340,33 @@ class Runner:
         ordered = sorted(self.state['jobs'].values(),
                          key=lambda j: (not j['task'].get('continues'), PRIORITY[j['role']]))
         for place, job in enumerate(ordered):
-            if (job['status'] != 'pending'
-                    or len(self.active()) + self.delayed(ordered[:place + 1]) >= self.settings['max_sessions']):
+            pool = self.pool(job)
+            if job['status'] != 'pending' or self.room(pool, ordered[:place + 1]) <= 0:
                 continue
             # A job whose last session handed its task over continues work that is under way (hand_over).
             # What cancels or holds back a new attempt, exploration or formalizer does not apply to it.
             fresh = not job['task'].get('continues')
-            if self.state['complete'] and fresh and job['role'] in ('attempt', 'explore'):
+            # Nor is anything begun for a subinstance that does not run; it makes new ones when it does.
+            left = pool is None and self.state['pipelines'].get(job['pipeline'], {}).get('subinstance')
+            if (self.state['complete'] or left) and fresh and job['role'] in ('attempt', 'explore'):
                 job['status'] = 'cancelled'
                 if job['pipeline']:
                     self.state['pipelines'][job['pipeline']]['stage'] = 'done'
                 changed = True
                 continue
-            if job['role'] == 'explore' and fresh and (not self.launch_due()
-                                                       or not self.question_slot(launching=True)):
+            if job['role'] == 'explore' and fresh and (not self.launch_due() or not (
+                    self.question_slot(launching=True) if pool is None
+                    else self.goal_question_free(pool, launching=True))):
                 continue
             if job['role'] == 'formalizer' and fresh and job['task']['element'] not in formalizable(self.model):
                 job['status'] = 'cancelled'
                 self.state['pipelines'][job['pipeline']]['stage'] = 'done'
                 changed = True
                 continue
-            if job['role'] == 'attempt' and fresh:
+            if job['role'] == 'attempt' and fresh and pool is not None:
+                if not self.launch_due() or not self.attempt_due(pool):
+                    continue
+            elif job['role'] == 'attempt' and fresh:
                 if not self.attempt_dispatch_ready():
                     continue
                 if not self.available_elements():
@@ -2323,7 +2389,76 @@ class Runner:
         self.dispatch_pending()
         if self.state['complete']:
             return
-        while len(self.active()) + self.delayed() < self.settings['max_sessions']:
+        self.schedule_research()
+        for goal, one in self.state['subinstances'].items():
+            if one['status'] == 'running':
+                self.schedule_subinstance(goal)
+
+    def oversee(self):
+        """Bring the subinstances up to date: take up those that organizers launched, end those whose goal is
+        settled or refuted, and start those that wait, while there is room (settings, `subinstances`).
+
+        A subinstance is `queued` until it runs, and `stopped` from the operator's stop to the operator's resume
+        (ingest_inputs). One whose goal was settled, or refuted, waits again where a later review withdrew what
+        settled it. With more running than `max` allows, those that were launched last wait."""
+        known, before = self.state['subinstances'], json.dumps(self.state['subinstances'], sort_keys=True)
+        for goal, launched in self.model['subinstances'].items():
+            known.setdefault(goal, {'goal': goal, 'question': launched['question'], 'status': 'queued',
+                                    'sessions': None, 'attempts': 0, 'explore_requested': False, 'idle_since': None,
+                                    'stopped': False})
+        for goal, one in known.items():
+            element = self.model['elements'][statement_now(self.model, goal)]
+            if element['statement_settled'] or element['refuted_by']:
+                one['status'] = 'settled' if element['statement_settled'] else 'refuted'
+            elif one['stopped']:
+                one['status'] = 'stopped'
+            elif one['status'] != 'running':
+                one['status'] = 'queued'
+        # In the order in which they were launched, the running ones first.
+        waiting = sorted((one for one in known.values() if one['status'] in ('running', 'queued')),
+                         key=lambda one: one['status'] != 'running')
+        for place, one in enumerate(waiting):
+            one['status'] = 'running' if place < self.settings['subinstances']['max'] else 'queued'
+        if before != json.dumps(known, sort_keys=True):
+            self.save()
+
+    def seen_from(self, goal):
+        """The research as the sessions of a subinstance see it, with its goal as the root (knowledge.look_from)."""
+        return look_from({**self.model}, goal)
+
+    def goal_question(self, goal):
+        return canonical_question(self.model, self.state['subinstances'][goal]['question'])
+
+    def goal_question_free(self, goal, launching=False):
+        return self.goal_question(goal) in self.question_view(launching)['free']
+
+    def attempt_due(self, goal):
+        """Whether a subinstance has work that another attempt could take on. After an attempt that found none, it has
+        none until something is published."""
+        return (self.state['subinstances'][goal]['idle_since'] != self.model['sequence']
+                and bool(self.available_elements(self.seen_from(goal))))
+
+    def schedule_subinstance(self, goal):
+        """Fill the free slots of a running subinstance with attempts on its goal and, after every explore_every-th
+        attempt and whenever no attempt is due, with an exploration of the question about it."""
+        one = self.state['subinstances'][goal]
+        if any(job['status'] == 'pending' and job['role'] in PRODUCERS and self.pool(job) == goal
+               for job in self.state['jobs'].values()):
+            return  # it is launched first (dispatch_pending)
+        while self.room(goal) > 0 and self.launch_due():
+            due = self.attempt_due(goal) and self.selection('attempt')
+            if (one['explore_requested'] or not due) and self.selection('explore') and self.goal_question_free(goal):
+                role = 'explore'
+            elif due:
+                role = 'attempt'
+            else:
+                return
+            if not self.dispatch(self.producer(role, subinstance=goal)):
+                return
+
+    def schedule_research(self):
+        """Fill the free slots of the research with new attempts and explorations."""
+        while self.room() > 0:
             available = self.available_elements()
             self.attempt_dispatch_ready()
             suppressed = (self.state['attempt_dispatch_gate'] or {}).get('mode') == 'suppressed'
@@ -2446,6 +2581,12 @@ class Runner:
                 self.enqueue('review', task, key='operator:' + path.stem)
             elif request['kind'] == 'organize':
                 self.enqueue('organizer', {}, key='operator:' + path.stem)
+            elif request['kind'] == 'subinstance':
+                one = self.state['subinstances'][request['goal']]
+                if request['sessions'] is not None:
+                    one['sessions'] = request['sessions']
+                if request['action'] is not None:
+                    one['stopped'] = request['action'] == 'stop'
             elif request['kind'] == 'reconsider-attempts':
                 self.state['attempt_availability_epoch'] += 1
                 probe = (self.state['attempt_dispatch_gate'] or {}).get('probe_session')
@@ -2526,6 +2667,7 @@ class Runner:
         # Before the requests are read, so that the review a difference asked for is taken up in this pass.
         self.check_root()
         self.ingest_inputs()
+        self.oversee()
         self.attempt_dispatch_ready()
         self.refresh()
         if (self.instance / 'control/STOP').exists():
@@ -2724,6 +2866,9 @@ def status(instance):
             'root_check': state.get('root_check'),
             'stopped': (instance / 'control/STOP').exists(), 'board': rows,
             'attempt_dispatch': state['attempt_dispatch_gate'],
+            'subinstances': [{**one, 'active': sorted(sid for sid, s in state['sessions'].items()
+                                                      if s.get('pool') == one['goal'] and s['status'] in ACTIVE_STATUSES)}
+                             for one in state['subinstances'].values()],
             'questions': {**question_availability(instance, state, model, rows),
                           'explore_requested': state['explore_requested']},
             'blocks': state['blocks'], 'lean': broker_status(Paths(instance)),
@@ -2760,7 +2905,7 @@ def archive_finished(instance):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
-    for name in ('init', 'start', 'run', 'status', 'stop', 'resume', 'input', 'message', 'render', 'review', 'organize', 'reconsider-attempts', 'unblock', 'questions', 'describe', 'submit', 'restart-broker', 'cleanup', 'kill-session', '_session', '_archive'):
+    for name in ('init', 'start', 'run', 'status', 'stop', 'resume', 'input', 'message', 'render', 'review', 'organize', 'reconsider-attempts', 'unblock', 'questions', 'describe', 'submit', 'subinstance', 'restart-broker', 'cleanup', 'kill-session', '_session', '_archive'):
         p = sub.add_parser(name)
         p.add_argument('instance', type=Path)
         if name == 'init':
@@ -2794,6 +2939,14 @@ def main(argv=None):
             p.add_argument('--folder', type=Path,
                            help='a folder laid out as the output/ of a producing session, with report.md at its top')
             p.add_argument('--reason', help='why this work is given to a peer')
+        if name == 'subinstance':
+            p.add_argument('--goal', required=True, help='the goal of the subinstance, as status names it')
+            action = p.add_mutually_exclusive_group()
+            action.add_argument('--stop', dest='action', action='store_const', const='stop',
+                                help='launch no more of its sessions, and leave its place to another')
+            action.add_argument('--resume', dest='action', action='store_const', const='resume',
+                                help='queue a stopped one again')
+            p.add_argument('--sessions', type=int, help='how many sessions it has, in the place of subinstances.sessions')
         if name == 'cleanup':
             p.add_argument('--dry-run', action='store_true',
                            help='print what would be removed and which conditions do not hold; change nothing')
@@ -2909,6 +3062,17 @@ def main(argv=None):
             path = instance / 'control/requests' / (uid('request') + '.json')
             write_json(path, request)
             result['request'] = str(path)
+        elif args.command == 'subinstance':
+            known = read_json(instance / 'runner/state.json')['subinstances']
+            if args.goal not in known:
+                raise ValueError(f'no subinstance has the goal {args.goal}; there are: ' + (', '.join(known) or 'none'))
+            if args.action is None and args.sessions is None:
+                raise ValueError('subinstance needs --stop, --resume or --sessions')
+            if args.sessions is not None and args.sessions < 1:
+                raise ValueError('--sessions must be at least 1')
+            path = instance / 'control/requests' / (uid('request') + '.json')
+            write_json(path, {'kind': 'subinstance', 'goal': args.goal, 'action': args.action, 'sessions': args.sessions})
+            result['request'] = str(path)
         elif args.command == 'questions':
             reason, questions = operator_questions(json.loads(args.file.read_text(encoding='utf-8-sig')),
                                                    replay(instance))
@@ -2966,7 +3130,7 @@ def main(argv=None):
                               'role': None, 'task': None})
             result.update(request=str(path), files=files)
         elif args.command == 'restart-broker':
-            from lean_broker import Paths, broker_alive, ensure_broker
+            from lean_broker import Paths, ensure_broker, stop_broker
             # The conditions are those under which an instance is cleaned, read by one function for both
             # commands (cleanup.unmet_conditions): new dispatch is stopped, and the running CLI turns, the
             # publications and the compiles have finished. A session held behind STOP for its next turn has
@@ -2981,23 +3145,10 @@ def main(argv=None):
             result['held_sessions'] = sorted(sid for sid, s in state['sessions'].items()
                                              if s['status'] in ACTIVE_STATUSES)
             paths = Paths(instance)
-            info = broker_alive(paths)
-            if info:
-                identity = info['process']
-                try:
-                    terminate_process(identity)
-                except (OSError, RuntimeError):
-                    # The broker can have ended since it was found alive, which cleanup passes over in the same
-                    # step (cleanup.end_broker). Whatever else kept it from being ended leaves it alive and stays
-                    # the command's error.
-                    if alive(identity):
-                        raise
-                deadline = time.monotonic() + 10
-                while alive(identity) and time.monotonic() < deadline:
-                    time.sleep(.05)
-                if alive(identity):
-                    raise RuntimeError('the Lean broker was told to end and is still alive after ten seconds, so no '
-                                       'broker was started in its place; run restart-broker again')
+            try:
+                stop_broker(paths)
+            except RuntimeError as exc:
+                raise RuntimeError(f'{exc}, so none was started in its place; run restart-broker again') from None
             result['broker'] = ensure_broker(paths)
         elif args.command == 'cleanup':
             result.update(cleanup.clean(instance, args.dry_run))

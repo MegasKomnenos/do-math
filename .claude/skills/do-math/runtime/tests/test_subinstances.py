@@ -1,0 +1,287 @@
+"""Subinstances: the organizer's launch, their slots and their queue, what their sessions see, and their end."""
+
+import json
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
+from check import Invalid, organization_check
+from knowledge import replay
+from runner import Runner, main, status
+from runtime_support import read_json, write_json
+from settings import defaults, validate
+from support import PASS, ScenarioCase
+
+ZERO, SUCC = 'Small.sumZero', 'Small.sumSucc'  # the two open statements beneath the root (ScenarioCase.split)
+QUESTION = 'goal-Small-sumZero'
+
+
+class SubinstanceCase(ScenarioCase):
+    def setUp(self):
+        super().setUp()
+        self.split()
+
+    def launch(self, *goals):
+        """The runner after an organizer launched a subinstance for each goal, with an empty slate of its own."""
+        self.organize(subinstances=[{'goal': goal, 'reason': f'Every line of work stops at {goal}.'} for goal in goals])
+        engine = Runner(self.instance, self.skill)
+        engine.settings.update(launch_interval=0)
+        engine.oversee()
+        return engine
+
+    def statuses(self, engine):
+        return {goal: one['status'] for goal, one in engine.state['subinstances'].items()}
+
+    def hosts(self, engine):
+        """Session hosts are stood in for: a launch is recorded and starts no process."""
+        started = patch('runner.subprocess.Popen')
+        started.start().return_value.pid = engine.identity['pid']
+        self.addCleanup(started.stop)
+
+    def sessions(self, engine, pool):
+        return sorted(s['role'] for _, s in engine.active() if s['pool'] == pool)
+
+
+class LaunchTests(SubinstanceCase):
+    def test_the_goal_is_an_open_statement_of_the_canon_other_than_the_root(self):
+        model = replay(self.instance)
+        output = self.root / 'organizer-output'
+        output.mkdir()
+
+        def checked(*items):
+            organization_check({**PASS, 'batch': [], 'subinstances': list(items)}, output, model, [])
+
+        checked({'goal': ZERO, 'reason': 'Why.'})
+        for item, said in (({'goal': 'Small.root', 'reason': 'Why.'}, 'narrower than the root'),
+                           ({'goal': 'Small.sumTwo', 'reason': 'Why.'}, 'is settled'),
+                           ({'goal': 'Small.oddSum', 'reason': 'Why.'}, 'a statement of the canon'),
+                           ({'goal': 'Small.nowhere', 'reason': 'Why.'}, 'a statement of the canon'),
+                           ({'goal': ZERO}, 'exactly "goal" and "reason"'),
+                           ({'goal': ZERO, 'reason': ' '}, 'reason')):
+            with self.subTest(item=item), self.assertRaisesRegex(Invalid, said):
+                checked(item)
+        model['subinstances'][ZERO] = {}
+        with self.assertRaisesRegex(Invalid, 'already'):
+            checked({'goal': ZERO, 'reason': 'Why.'})
+
+    def test_a_launch_opens_a_question_about_the_goal_and_the_subinstance_runs(self):
+        engine = self.launch(ZERO)
+        question = engine.model['questions'][QUESTION]
+        self.assertEqual((question['state'], question['origin']), ('open', 'organizer'))
+        self.assertIn(f'`{ZERO}`', question['statement'])
+        self.assertIn('stops at', question['grounds'])
+        self.assertIn('Every line of work stops at', self.command_line('question', self.reader(), QUESTION)[1])
+        self.assertEqual(self.statuses(engine), {ZERO: 'running'})
+
+    def test_the_queue_moves_when_one_ends_the_operator_stops_one_or_the_limit_is_raised(self):
+        engine = self.launch(ZERO, SUCC)
+        self.assertEqual(self.statuses(engine), {ZERO: 'running', SUCC: 'queued'})
+        element = engine.model['elements'][ZERO]
+        element['statement_settled'] = True
+        engine.oversee()
+        self.assertEqual(self.statuses(engine), {ZERO: 'settled', SUCC: 'running'})
+        # What settled the goal is withdrawn: it waits for its turn again.
+        element['statement_settled'] = False
+        engine.oversee()
+        self.assertEqual(self.statuses(engine), {ZERO: 'queued', SUCC: 'running'})
+        with patch('builtins.print'):
+            self.assertEqual(main(['subinstance', str(self.instance), '--goal', SUCC, '--stop', '--sessions', '3']), 0)
+        engine.ingest_inputs()
+        engine.oversee()
+        self.assertEqual(self.statuses(engine), {ZERO: 'running', SUCC: 'stopped'})
+        self.assertEqual(engine.state['subinstances'][SUCC]['sessions'], 3)
+        with patch('builtins.print'):
+            self.assertEqual(main(['subinstance', str(self.instance), '--goal', SUCC, '--resume']), 0)
+        engine.ingest_inputs()
+        engine.oversee()
+        self.assertEqual(self.statuses(engine)[SUCC], 'queued')
+        engine.settings['subinstances'] = {'max': 2, 'sessions': 1}
+        engine.oversee()
+        self.assertEqual(self.statuses(engine), {ZERO: 'running', SUCC: 'running'})
+        # A limit that is lowered sends back the one that was launched last.
+        engine.settings['subinstances'] = {'max': 1, 'sessions': 1}
+        engine.oversee()
+        self.assertEqual(self.statuses(engine), {ZERO: 'running', SUCC: 'queued'})
+        # The operator's stop outlasts a settlement that a review withdraws.
+        engine.state['subinstances'][ZERO]['stopped'] = True
+        for settled, status in ((True, 'settled'), (False, 'stopped')):
+            element['statement_settled'] = settled
+            engine.oversee()
+            self.assertEqual(self.statuses(engine)[ZERO], status)
+        element['refuted_by'] = ['Small.notZero']
+        engine.oversee()
+        self.assertEqual(self.statuses(engine)[ZERO], 'refuted')
+
+    def test_the_command_names_what_it_can_act_on(self):
+        self.launch(ZERO)
+        for argv, said in ((['--goal', SUCC, '--stop'], 'no subinstance has the goal'),
+                           (['--goal', ZERO], 'needs --stop, --resume or --sessions'),
+                           (['--goal', ZERO, '--sessions', '0'], 'at least 1')):
+            with self.subTest(argv=argv), patch('builtins.print') as shown:
+                self.assertEqual(main(['subinstance', str(self.instance), *argv]), 1)
+                self.assertIn(said, json.loads(shown.call_args.args[0])['error'])
+        [shown] = status(self.instance)['subinstances']
+        self.assertEqual((shown['goal'], shown['status'], shown['active']), (ZERO, 'running', []))
+
+    def test_the_settings_are_whole_numbers(self):
+        self.assertEqual(defaults()['subinstances'], {'max': 1, 'sessions': 1})
+        self.assertEqual(validate({'subinstances': {'max': 0}})['subinstances'], {'max': 0, 'sessions': 1})
+        for bad in ({'max': -1}, {'sessions': 0}, {'sessions': True}, {'most': 1}):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, 'subinstances'):
+                validate({'subinstances': bad})
+
+
+class SlotTests(SubinstanceCase):
+    def test_a_subinstance_and_the_research_have_slots_of_their_own(self):
+        engine = self.launch(ZERO)
+        engine.settings['max_sessions'] = 1
+        self.hosts(engine)
+        engine.schedule()
+        self.assertEqual((engine.room(), engine.room(ZERO)), (0, 0))
+        self.assertEqual(len(self.sessions(engine, None)), 1)
+        self.assertEqual(self.sessions(engine, ZERO), ['attempt'])
+        engine.schedule()  # neither takes the other's
+        self.assertEqual(len(engine.active()), 2)
+        engine.state['subinstances'][ZERO]['sessions'] = 2
+        engine.schedule()
+        self.assertEqual(self.sessions(engine, ZERO), ['attempt', 'explore'])
+        # The launches of the subinstance are none of the research's, whose counter asks for its explorations.
+        self.assertEqual(engine.state['attempt_launches'], self.sessions(engine, None).count('attempt'))
+
+    def test_the_explorer_of_a_subinstance_holds_the_question_about_its_goal(self):
+        engine = self.launch(ZERO)
+        self.hosts(engine)
+        engine.state['subinstances'][ZERO]['explore_requested'] = True
+        engine.schedule_subinstance(ZERO)
+        [(sid, session)] = engine.active()
+        self.assertEqual(session['role'], 'explore')
+        held = read_json(engine.session_dir(sid) / 'declaration.json')['question']['id']
+        self.assertEqual(held, QUESTION)
+        self.assertFalse(engine.state['subinstances'][ZERO]['explore_requested'])
+        self.assertIn('q0', engine.question_view()['free'])
+
+    def test_an_attempt_that_found_no_work_is_followed_by_another_once_something_is_published(self):
+        engine = self.launch(ZERO)
+        self.hosts(engine)
+        engine.schedule_subinstance(ZERO)
+        [(sid, session)] = engine.active()
+        job = engine.state['jobs'][session['job']]
+        engine.finish_no_research(sid, session, job, {'disposition': 'no_research'})
+        self.assertFalse(engine.attempt_due(ZERO))
+        # Something that was published while it worked counts as well.
+        engine.state['subinstances'][ZERO]['idle_since'] -= 1
+        self.assertTrue(engine.attempt_due(ZERO))
+        engine.state['subinstances'][ZERO]['idle_since'] += 1
+        self.assertIsNone(engine.state['attempt_dispatch_gate'])  # it holds back no attempt of the research
+        engine.model['sequence'] += 1
+        self.assertTrue(engine.attempt_due(ZERO))
+
+    def test_what_a_stopped_subinstance_left_with_a_peer_is_finished_by_the_research(self):
+        engine = self.launch(ZERO)
+        self.hosts(engine)
+        producing = engine.state['jobs'][engine.producer('attempt', subinstance=ZERO)]
+        peer = engine.state['jobs'][engine.enqueue('peer', {}, producing['pipeline'], producing['pipeline'] + ':peer')]
+        self.assertEqual((engine.pool(producing), engine.pool(peer)), (ZERO, ZERO))
+        engine.state['subinstances'][ZERO]['status'] = 'stopped'
+        self.assertIsNone(engine.pool(peer))
+        # A task that goes on in a further session holds its sections until it ends; one that has not begun holds none.
+        going = engine.state['jobs'][engine.producer('attempt', subinstance=ZERO)]
+        before = engine.session_dir('sbefore')
+        (before / 'output').mkdir(parents=True)
+        going['task']['continues'] = [str(before)]
+        engine.settings['max_sessions'] = 8
+        engine.dispatch_pending()
+        self.assertEqual((producing['status'], going['status'], peer['status']), ('cancelled', 'running', 'running'))
+        self.assertEqual(engine.state['pipelines'][producing['pipeline']]['stage'], 'done')
+        for job in (going, peer):
+            self.assertIsNone(engine.state['sessions'][job['session']]['pool'])
+        self.assertEqual(engine.state['attempt_launches'], 0)
+
+    def test_a_part_that_a_task_of_a_subinstance_submits_stays_with_it(self):
+        engine = self.launch(ZERO)
+        pipeline = engine.state['jobs'][engine.producer('attempt', subinstance=ZERO)]['pipeline']
+        folder = self.root / 'part'
+        folder.mkdir()
+        submission = {'by': 'sproducer', 'role': 'attempt', 'task': pipeline, 'reason': None}
+        engine.take_submission('request', engine.submission_source('request', folder, submission), submission)
+        [taken] = [p for p in engine.state['pipelines'].values() if p['role'] == 'submission']
+        self.assertEqual(taken['subinstance'], ZERO)
+
+    def test_the_first_section_of_a_subinstance_does_not_reopen_the_attempts_of_the_research(self):
+        engine = self.launch(ZERO)
+        for pool, says in ((ZERO, False), (None, True)):
+            with self.subTest(pool=pool):
+                engine.state['pipelines'].clear()
+                engine.producer('attempt', subinstance=pool)
+                [pipeline] = engine.state['pipelines'].values()
+                pipeline['producer'] = 'sone'
+                self.assertEqual(engine.attempt_registered_since(
+                    {'elements': {ZERO: []}}, {'elements': {ZERO: ['sone-1']}}), says)
+
+    def test_a_launch_that_fails_does_not_pile_up_others(self):
+        engine = self.launch(ZERO)
+        with patch.object(engine, 'dispatch', return_value=False):
+            for _ in range(3):
+                engine.schedule_subinstance(ZERO)
+        self.assertEqual(len([j for j in engine.state['jobs'].values() if j['status'] == 'pending']), 1)
+
+
+class GoalTests(SubinstanceCase):
+    def test_a_goal_that_comes_to_be_another_proof_or_is_retired_is_followed(self):
+        engine = self.launch(ZERO)
+        elements = engine.model['elements']
+        elements[ZERO]['statement_of'] = SUCC  # its record now says that it proves another statement
+        engine.oversee()
+        self.assertEqual(self.statuses(engine), {ZERO: 'running'})
+        self.assertEqual(engine.seen_from(ZERO)['root'], SUCC)
+        elements[SUCC]['statement_settled'] = True
+        engine.oversee()
+        self.assertEqual(self.statuses(engine), {ZERO: 'settled'})
+        del elements[ZERO]
+        engine.model['retired'][SUCC] = [ZERO]
+        engine.oversee()
+        self.assertEqual(self.statuses(engine), {ZERO: 'settled'})
+
+
+class ViewTests(SubinstanceCase):
+    def test_the_sessions_of_a_subinstance_see_the_research_from_its_goal(self):
+        engine = self.launch(ZERO)
+        self.hosts(engine)
+        engine.schedule_subinstance(ZERO)
+        [(sid, _)] = engine.active()
+        folder = engine.session_dir(sid)
+        self.assertEqual(read_json(folder / 'input.json')['task']['goal'], ZERO)
+        pack = (folder / 'pack.md').read_text(encoding='utf-8')
+        self.assertIn('# The goal of your subinstance\n\nYou work in a **subinstance**', pack)
+        self.assertIn(f'The goal of yours is `{ZERO}`', pack)
+        self.assertIn('In Lean: Small.sumZero', pack)
+        self.assertIn('Root: `Small.sumZero`', pack)
+        self.assertNotIn('Root: `Small.root`', pack)
+        self.assertIn(f'Understanding so far of the goal (question {QUESTION})', pack)
+        code, shown = self.command_line('frontier', folder)
+        self.assertEqual(code, 0, shown)
+        self.assertIn('Root: Small.sumZero · state: unresolved', shown)
+        self.assertEqual(self.command_line('list', folder, '--remaining')[1].splitlines()[0].split(' ·')[0], ZERO)
+        # A session of the research sees it from the root, before and after.
+        self.assertIn('Root: Small.root', self.command_line('frontier', self.reader())[1])
+        self.assertIn('Root: `Small.root`', (self.instance / 'knowledge/frontier.md').read_text(encoding='utf-8'))
+        self.assertEqual(engine.model['root'], 'Small.root')
+
+    def test_a_review_judges_for_the_research_as_a_whole(self):
+        engine = self.launch(ZERO)
+        producing = engine.state['jobs'][engine.producer('attempt', subinstance=ZERO)]
+        for role, told in (('peer', True), ('review', False)):
+            with self.subTest(role=role):
+                job = {'role': role, 'pipeline': producing['pipeline'],
+                       'task': {'kind': 'candidate', 'candidate': str(self.root)} if role == 'review' else {}}
+                sid = 's' + role
+                engine.session_dir(sid).mkdir()
+                engine.make_pack(sid, job)
+                pack = (engine.session_dir(sid) / 'pack.md').read_text(encoding='utf-8')
+                self.assertEqual('# The goal of your subinstance' in pack, told)
+
+
+if __name__ == '__main__':
+    unittest.main()

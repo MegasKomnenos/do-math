@@ -39,7 +39,7 @@ from canon_tool import view
 from knowledge import frontier_lines, replay
 from lean_broker import Paths, job_record
 from runtime_support import read_json, write_json
-from support import (ROOT, ROOT_STATEMENTS, SUM_ZERO, InstanceCase, ScenarioCase, fixture_settings,
+from support import (PASS, ROOT, ROOT_STATEMENTS, SUM_ZERO, InstanceCase, ScenarioCase, fixture_settings,
                      module_text, record_text, theorem)
 
 ALLOWED = ['propext', 'Classical.choice', 'Quot.sound']
@@ -344,7 +344,7 @@ class DefinitionModuleTests(InstanceCase):
                                          ('deleted', None, ['Small.Facts'])):
             with self.subTest(label):
                 folder = self.candidate(prepare=False)
-                write_json(folder / 'organization.json', {'batch': [], 'merge_questions': [], 'delete': delete})
+                write_json(folder / 'organization.json', {**PASS, 'batch': [], 'merge_questions': [], 'delete': delete})
                 if rewritten:
                     (folder / 'rewrite/lean/Small').mkdir(parents=True)
                     (folder / 'rewrite/lean/Small/Facts.lean').write_text(rewritten, encoding='utf-8', newline='\n')

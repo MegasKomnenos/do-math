@@ -41,18 +41,18 @@ A line of the first sort is a publication: something that entered the research's
 |---|---|
 | `change` | A change to the library: definitions, statements and proofs that were added or replaced, with their records. |
 | `review` | The result of a reviewing session that examined once more proofs that had already been published. |
-| `organization` | Work of a session that keeps the library usable as one body: a rearrangement that joins what says the same, or descriptions of the library's modules and folders that the session wrote or brought up to date. |
+| `organization` | Work of a session that studied what had been published and keeps the library usable as one body: the account of the problem as a whole, a rearrangement that joins what says the same, or descriptions of the library's modules and folders that the session wrote or brought up to date. |
 | `questions` | Questions that the operator put to the research. |
 | `descriptions` | Descriptions of modules and folders of the library that the operator published. |
 
-`title` and `description` are the publication's own words about itself, except the `title` of a line that is no `change`, which the program supplied. `elements` names the elements it added or replaced. For an `organization` it names the elements that were added, and not a declaration whose proof was changed only to name another declaration in the place of one that the organization removed; for a `review`, it names the elements whose proofs that review found valid or invalid. `questions` says which questions the publication proposed, resolved, reopened or merged. `by` says where the published work came from, in the research's own word: as a rule the kind of session whose work the publication carries. It is empty where the record does not say.
+`title` and `description` are the publication's own words about itself, except the `title` of a line that is neither a `change` nor an `organization`, which the program supplied. `elements` names the elements it added or replaced. For an `organization` it names the elements that were added, and not a declaration whose proof was changed only to name another declaration in the place of one that the organization removed; for a `review`, it names the elements whose proofs that review found valid or invalid. `questions` says which questions the publication proposed, resolved, reopened or merged. `by` says where the published work came from, in the research's own word: as a rule the kind of session whose work the publication carries. It is empty where the record does not say.
 
 | `by` | Whose work that is |
 |---|---|
 | `attempt` | A session that worked on proving a statement. |
 | `explore` | A session that investigated a question about the problem. |
 | `formalizer` | A session that wrote the Lean proof of a statement that was already proved in words. |
-| `organizer` | A session that joins what is the same, rearranges the library and keeps the descriptions of its modules and folders current. |
+| `organizer` | A session that studies what was published, writes the account of the problem as a whole, joins what is the same, rearranges the library and keeps the descriptions of its modules and folders current. |
 | `operator` | The person or agent who runs the research. |
 | `review` | A reviewing session that examined published proofs once more. |
 | `submission` | Work that the operator handed in for publication, or that an attempt, an exploration or a formalizer handed in while its task went on. In the folder of the record, the file `provenance.json` says who handed it in, under `submission`: there `by` is `operator`, or `role` is the kind of the session that did. |

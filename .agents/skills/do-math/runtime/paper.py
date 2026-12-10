@@ -575,7 +575,7 @@ def extract(instance, model, further=(), main=None):
             item['settles'] = True
         return item
 
-    understanding, review = read_question_account(canon, ROOT_QUESTION)
+    understanding, _ = read_question_account(canon, ROOT_QUESTION)
     bibliography = read_file(canon.bibliography) if canon.bibliography.is_file() else ''
     root = model['root']
     root_sections = sections_of(root)
@@ -584,7 +584,7 @@ def extract(instance, model, further=(), main=None):
                 'lean': elements[root]['statement'], 'statement': root_sections.get('Statement'),
                 'explanation': root_sections.get('Explanation')},
             'main': main, 'axioms': elements[settles]['axioms'], 'allowed_axioms': model['allowed_axioms'],
-            'understanding': understanding.strip(), 'understanding_review': review,
+            'understanding': understanding.strip(),
             # The Literature part of the root's record says where the problem comes from. Where another declaration
             # settles the root, the root is no element of the materials, and the head carries that part (head_lines).
             'root_literature': root_sections.get('Literature'),
@@ -655,8 +655,6 @@ def head_lines(materials):
     lines += main_lines(materials)
     lines += ['## The understanding so far of the problem as a whole', '',
               materials['understanding'] or 'No account of the problem as a whole has been written.', '']
-    if materials['understanding_review']:
-        lines += ['### Review of the change that supplied this account', '', materials['understanding_review'], '']
     return lines
 
 

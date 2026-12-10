@@ -1,29 +1,35 @@
 # Organizer output
 
-Your work leaves `output/organization.json` and, when you add elements, rearrange modules or write descriptions, a change of your own in the same folder. `organization.json` says which published changes this session answers for and which questions ask the same thing. The change carries the Lean: elements stating that two definitions or two statements agree, each with a proof that is complete in Lean, and modules rearranged so that a proof can stand under its statement's own name. It also carries the descriptions you write for the index of the canon: the descriptions of folders and the lines of modules.
+Your work leaves `output/organization.json` and, when you add elements, rearrange modules, write descriptions or write the account of `q0`, a change of your own in the same folder. `organization.json` says which published changes this session answers for, what they meant for the research, and which questions ask the same thing. The change carries the Lean: elements stating that two definitions or two statements agree, each with a proof that is complete in Lean, and modules rearranged so that a proof can stand under its statement's own name. It also carries the descriptions you write for the index of the canon, the descriptions of folders and the lines of modules, and the account of `q0`.
 
 ## `organization.json`
 
 | Field | Content |
 |---|---|
+| `title`, `description` | Required and nonempty: what the batch meant for the research, and what you organized. |
 | `batch` | The exact list in `task.batch` of your `input.json`. It names the published changes this session answers for. |
+| `reread` | The exact list in `task.reread` of your `input.json`, the older changes you studied again. Omit it or use an empty array when that list is empty. |
 | `merge_questions` | Array of `{from, into, reason}` naming two questions that ask the same thing. Omit it or use an empty array when you merge none. |
+| `subinstances` | Array of `{goal, reason}`, one for each subinstance you launch. Omit it or use an empty array when you launch none. |
 | `delete` | Array of module names to remove from the library, for example `"Parking.Columns.AltProof"`. It belongs to a rearrangement and takes effect only together with a change; omit it otherwise. |
 
-**The batch.** Changes published during your session are not in your batch and remain for the next organizer. The transport check refuses a `batch` that differs from the assigned one.
+**The batch.** Changes published during your session are not in your batch and remain for the next organizer. The transport check refuses a `batch` or a `reread` that differs from the assigned one.
 
 **Merging questions.** `from` and `into` are IDs of existing questions, and `reason` explains why the two ask the same thing; the runner does not compare their wording. After publication the old identifier is an alias of the surviving question, and a resolution recorded against either resolves it. Question `q0` keeps its identity in both directions: it is not merged into another question, and no question is merged into it. A proposal that duplicates `q0` is declined at review. The merged question has one understanding so far. The text of the surviving question is the one the question's view shows from then on. When the surviving question has no text, the text of the question merged away becomes its text; when both have one, the text of the question merged away goes to the history of the merged question, where `question <question> --history` shows it. Your role guide explains what a merge leaves to the explorations that hold either question.
+
+**Launching a subinstance.** `goal` is the name of an open statement of the canon, under its own declaration, and `reason` says why it calls for a subinstance. The transport check refuses the root, a statement that is settled, refuted or contested, and one that has been the goal of a subinstance before, as a question whose ID begins with `goal-` shows. Publication opens a question about the goal, with your reason as its grounds, so write the reason for the explorers of that question as well: where the work on the goal has stopped, and what kind of thing is missing there.
 
 ## The change
 
 ```text
 output/
   organization.json
-  change.json                     {"title", "description", "replace": [...], "retire": [...]}
+  change.json                     {"replace": [...], "retire": [...]}, or {} when the change has neither
   lean/<Library>/...              new modules, for the elements you add
   rewrite/lean/<Library>/...      complete module files that replace existing modules or create new ones
   replace/<file>.lean             the complete new text of a declaration whose proof you replace in place
   records/<Name>.md               the records of the elements you add, and records you replace
+  questions/q0.md                 the account of the problem as a whole, when you write it
   descriptions/folders/<Folder>.md   the descriptions of folders you write or rewrite
   descriptions/modules/<Module>.md   the lines of modules you write or rewrite
   descriptions/purposes.json      the purposes on which the descriptions are tested
@@ -31,7 +37,7 @@ output/
   prepared.json                   written by commands.prepare
 ```
 
-[The candidate change](change-format.md) describes the parts this layout shares with a peer's candidate: `change.json` with its required `title` and `description`, new modules under `lean/`, the replacement of a proof in place through `replace`, records, the lines of modules and the blind descent test. An organizer's change holds Lean modules, replacements, records and descriptions only. It proposes no questions and no resolutions, it carries no approach entries and no understanding texts, and it has no `descriptions/reports.json`; the transport check refuses a change that does otherwise. What that guide says of the log holds for a peer's change and not for yours: the log of changes prints the changes that were published through a review. Your `title` and `description` are kept as you wrote them, in `knowledge/organizations/<id>/change.json` of the instance beside your `organization.json`, and the reading commands of the canon do not print them.
+[The candidate change](change-format.md) describes the parts this layout shares with a peer's candidate: `change.json`, new modules under `lean/`, the replacement of a proof in place through `replace`, records, the lines of modules and the blind descent test. A peer gives a `title` and a `description` in `change.json`; you give yours in `organization.json`. An organizer's change holds Lean modules, replacements, records, descriptions and the account of `q0` only. It proposes no questions and no resolutions, it carries no approach entries and no understanding text of another question, and it has no `descriptions/reports.json`; the transport check refuses a change that does otherwise.
 
 A `replace` in your change is for one thing only, turning a reference to a retired declaration into a reference to the statement's own: the checks refuse a replacement that changes what a proof names or whether it is complete in Lean, because no review would have judged the new proof. For the same reason a record you carry for a declaration of the canon leaves its written proof and its `proves` or `refutes` as the canon has them, whether or not you name the declaration in `replace`, and the checks refuse one that does not; the one record that takes a new written proof is that of the statement a proof is retired into.
 
@@ -70,7 +76,7 @@ A file under `rewrite/lean/` replaces the whole module, so every declaration in 
 
 You may carry the description of any folder and the line of any module that exist in the canon as it is after your change. A file is the complete text that is to stand; the canon keeps the difference from the text it replaces in its history. A description that you have read again and found sufficient as it stands can be carried with its text unchanged: it is then confirmed, and the canon records it as confirmed against the revision it has when you last prepare your change, so that `index --due` no longer lists its folder as behind. Every module your change creates, under `lean/` or under `rewrite/lean/` at a path the canon does not have, needs its line in the same change.
 
-Descriptions take effect only as part of a change. A change that holds descriptions and nothing else still has `change.json`, with `title` and `description`, and is prepared; it changes no Lean file, so nothing is built for it. The transport check refuses descriptions that stand in `output/` without `change.json`.
+Descriptions take effect only as part of a change. A change that holds only descriptions, or only the account of `q0`, still has `change.json` and is prepared; it changes no Lean file, so nothing is built for it. The transport check refuses either where it stands in `output/` without `change.json`.
 
 Each description you carry is tested with the `descent-test` command before you prepare, as [The candidate change](change-format.md) describes under "The blind descent test". `descriptions/purposes.json` names each description by the name of its folder or module in `target`. The line of a module needs at least one purpose, and the description of a folder needs at least three different ones. The level of a folder is the listing in which the folder stands: the folders and the modules beside it in the folder above, or the folder level for a folder directly under the library. The reader is given that level with your texts in the place of the canon's, with the modules your change creates and without the modules it deletes.
 
@@ -130,7 +136,7 @@ When your change carries the description of a folder or the line of a module tha
 
 ## What happens to your output
 
-The transport check, which you run on your session folder before you end, confirms the structure. In `organization.json` it confirms the exact batch and that each question merge names existing questions, leaves `q0` alone and has a reason. When there is a change, it confirms that the change is well formed, was prepared for exactly these files without errors and holds only what an organizer's change may hold. Of each entry of `retire` it confirms that the alternative is another proof of its `into` and that its proof does not stand lower than the proof it displaces: its standing is not the lower of the two, and where the two standings are the same, it is complete in Lean if the displaced proof is. It also refuses a retirement into a statement that is settled, or formal, through the proof under its own name alone: the alternative's proof is then not settled, or not formal, and the statement would stop being so.
+The transport check, which you run on your session folder before you end, confirms the structure. In `organization.json` it confirms the exact lists of changes, the title and the description, and that each question merge names existing questions, leaves `q0` alone and has a reason. When there is a change, it confirms that the change is well formed, was prepared for exactly these files without errors and holds only what an organizer's change may hold. Of each entry of `retire` it confirms that the alternative is another proof of its `into` and that its proof does not stand lower than the proof it displaces: its standing is not the lower of the two, and where the two standings are the same, it is complete in Lean if the displaced proof is. It also refuses a retirement into a statement that is settled, or formal, through the proof under its own name alone: the alternative's proof is then not settled, or not formal, and the statement would stop being so.
 
 The runner then publishes your output without review, in its turn in the publication queue. It applies the change to the canon as it is at that moment, builds it and repeats the machine checks. Other changes may have been published while you worked. If your change no longer applies or does not build, a replacement organizer receives your output and the reason and makes the change again.
 

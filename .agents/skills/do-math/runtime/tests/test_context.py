@@ -22,7 +22,7 @@ from message_hook import HANDED, HELD, WHOLE
 from retention import context_limit
 from runner import Runner, main
 from runtime_support import process_identity, read_json, write_json
-from support import (CODEX_LISTED, CODEX_REFRESH, InstanceCase, codex_models, comprehensive, finding, module_text,
+from support import (CODEX_LISTED, CODEX_REFRESH, RECORDS, InstanceCase, codex_models, comprehensive, finding, module_text,
                      record_text, session_record, take)
 
 INSTALLED = Path(__file__).resolve().parents[2]
@@ -242,7 +242,7 @@ class ContextTests(InstanceCase):
                               'theorem root (n : Nat) : oddSum n = n * n := by\n  sorry\n```', opening[OPENING[1]])
                 self.assertIn('As Lean prints it: `Small.root (n : Nat) : oddSum n = n * n`', opening[OPENING[1]])
                 self.assertIn(frontier, section[VIEWS[0]])
-                self.assertIn('No exploration has written it yet.', section[VIEWS[1]])
+                self.assertIn('No organizer has written it yet.', section[VIEWS[1]])
                 # The folder level of the index of the canon, as knowledge/folders.md holds it, with the sentences
                 # that say what it is and where the guides say how the rest of the index is reached from it. Those
                 # sentences name two sections of the common guide, and the session's copy of that guide has a
@@ -281,7 +281,7 @@ class ContextTests(InstanceCase):
                 views = self.views(folder)
                 self.assertIn(current, views)
                 self.assertIn(written, self.parts(views, VIEWS)[VIEWS[1]])
-                self.assertNotIn('No exploration has written it yet.', views)
+                self.assertNotIn('No organizer has written it yet.', views)
 
     def test_launch_snapshot_keeps_references_research_views_and_assignment(self):
         # Role selection and reading order are checked for every role in
@@ -1165,7 +1165,7 @@ class ContextTests(InstanceCase):
             'formalizer': ['retained-work.md'],
             'peer': research + ['literature.md', 'sections.md', 'retained-work.md', 'records.md', 'change-format.md'],
             'review': research + ['literature.md', 'records.md', 'change-format.md', 'review-output.md'],
-            'organizer': research + ['records.md', 'change-format.md', 'organizer-output.md'],
+            'organizer': research + ['records.md', 'change-format.md', 'organizer-output.md', 'q0-account.md'],
         }
         for role, specialized in references.items():
             with self.subTest(role=role):
@@ -1205,29 +1205,6 @@ class ContextTests(InstanceCase):
                                  sorted(p.name for p in (self.skill / 'reference').glob('*.md')
                                         if p.name not in ('operations.md', 'paper-method.md')))
                 self.assertFalse((folder / 'context/SKILL.md').exists())
-
-    def test_the_account_guide_goes_only_to_the_peer_and_the_review_of_the_text_of_q0(self):
-        account = 'reference/q0-account.md'
-        carrying = self.candidate(understanding={'q0.md': UNDERSTANDING}, prepare=False)
-        other = self.candidate(understanding={'narrower.md': UNDERSTANDING}, prepare=False)
-        # A peer's assignment names the question its producer held. A review's names the candidate folder,
-        # and a comprehensive review's names none.
-        cases = [('peer', {'source_role': 'explore', 'question': 'q0'}, True),
-                 ('peer', {'source_role': 'explore', 'question': 'narrower'}, False),
-                 ('review', {'kind': 'candidate', 'candidate': str(carrying)}, True),
-                 ('review', {'kind': 'candidate', 'candidate': str(other)}, False),
-                 ('review', {'kind': 'comprehensive', 'concerns': [], 'conflicts': []}, False),
-                 ('explore', {'question': 'q0'}, False)]
-        for number, (role, task, expected) in enumerate(cases):
-            with self.subTest(role=role, task=task):
-                folder = self.session(f'account-{number}')
-                inp = self.pack(folder, role, task)
-                self.assertEqual(account in inp['documents'], expected)
-                if expected:
-                    # The guide is the last of the role's guides, embedded in the pack like the others.
-                    self.assertEqual(inp['documents'][-1], account)
-                body = (folder / 'pack.md').read_text(encoding='utf-8')
-                self.assertEqual('<!-- begin ' + account + ' -->' in body, expected)
 
 
 if __name__ == '__main__':

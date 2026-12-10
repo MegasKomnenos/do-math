@@ -357,6 +357,8 @@ def change_check(root, model, owner, held=()):
         change = load_change(root)
     except CanonError as exc:
         raise Invalid(str(exc)) from None
+    for key in ('title', 'description'):
+        text(change.get(key), f'"{key}" in change.json')  # which load_change leaves to an organizer's other file
     receipt = prepared_candidate(root)
     known = set(model['elements']) | set(receipt['added'])
     for item in change['replace']:
@@ -399,6 +401,9 @@ def change_check(root, model, owner, held=()):
         qid = relative[:-3]
         need(qid in model['questions'] or qid in model['question_aliases'],
              f'questions/{relative} names no question of the frontier')
+        need(canonical_question(model, qid) != ROOT_QUESTION,
+             f'questions/{relative}: the account of the problem as a whole is written by the organizer; say in the '
+             'description of the change what it should now say')
     questions = array(change['questions'], 'questions')
     proposed = unique(questions)
     prefix = identifier(owner) + '-'
@@ -670,15 +675,35 @@ def retirement_check(model, item):
          'be formal. Leave the two declarations as they are until the proof of the alternative is settled and formal')
 
 
-def organization_check(data, root, model, batch):
-    """An organizer's output: the batch it answers for, question merges, and optionally a change of its own.
+def organization_check(data, root, model, batch, reread=()):
+    """An organizer's output: the changes it answers for, what it says of them, question merges, and optionally a
+    change of its own.
 
     Its change adds elements stating that two definitions or statements agree, with Lean proofs, or
     rearranges modules; `retire` names an alternative proof whose text now stands under the statement's
-    own name. The machine checks of that change are made when it is prepared and again at publication."""
+    own name. It also carries descriptions, and the account of the problem as a whole. The machine checks
+    of that change are made when it is prepared and again at publication."""
     need(data.get('batch') == batch,
          '"batch" in organization.json is not the list in task.batch of your input.json; copy that list as it '
          'stands, every ID in the same order')
+    need(data.get('reread', []) == list(reread),
+         '"reread" in organization.json is not the list in task.reread of your input.json; copy that list as it '
+         'stands, every ID in the same order')
+    for key in ('title', 'description'):
+        text(data.get(key), f'"{key}" in organization.json')
+    for item in array(data.get('subinstances', []), 'subinstances'):
+        need(isinstance(item, dict) and set(item) == {'goal', 'reason'}, 'a subinstance has exactly "goal" and "reason"')
+        text(item['reason'], 'the reason of a subinstance')
+        goal, element = item['goal'], model['elements'].get(item['goal'])
+        need(element is not None and element['statement_of'] == goal,
+             f'the goal of a subinstance is a statement of the canon, under the name of its own declaration, which '
+             f'{goal!r} is not')
+        need(not element['statement_settled'] and not element['refuted_by'] and not element['contested'],
+             f'{goal} is settled, refuted or contested, and a subinstance takes an open statement for its goal')
+        need(goal != model['elements'][model['root']]['statement_of'],
+             'the goal of a subinstance is narrower than the root')
+        need(goal not in model['subinstances'],
+             f'{goal} has been the goal of a subinstance already; the operator can have stopped that one')
     for merge in array(data.get('merge_questions', []), 'merge_questions'):
         for key in ('from', 'into'):
             need(merge.get(key) in model['questions'],
@@ -690,8 +715,10 @@ def organization_check(data, root, model, batch):
         need(not (Path(root) / 'rewrite').exists() and not (Path(root) / 'lean').exists() and not data.get('delete'),
              'Lean files and "delete" take effect only as part of a change; write change.json with them')
         need(not (Path(root) / 'descriptions').exists(),
-             'descriptions take effect only as part of a change; write change.json with "title" and "description" '
-             'beside them and prepare the change')
+             'descriptions take effect only as part of a change; write change.json beside them and prepare the change')
+        need(not (Path(root) / 'questions').exists(),
+             'the account of q0 takes effect only as part of a change; write change.json beside it and prepare '
+             'the change')
     else:
         try:
             change = load_change(root)
@@ -699,8 +726,9 @@ def organization_check(data, root, model, batch):
             raise Invalid(str(exc)) from None
         prepared_candidate(root)
         need(not change['questions'] and not change['resolutions'] and not change['approaches']
-             and not change['understanding'],
-             'an organizer change holds Lean modules, replacements, records and descriptions only')
+             and set(change['understanding']) <= {ROOT_QUESTION + '.md'},
+             'an organizer change holds Lean modules, replacements, records, descriptions and the account of '
+             f'{ROOT_QUESTION} only')
         # The lines of modules and the descriptions of folders under descriptions/ are part of an organizer's
         # change as well; load_change has read them. A report that a description did not lead to an element is
         # a note for the organizers (canon_index.due_text), written by a peer in descriptions/reports.json of
@@ -773,7 +801,8 @@ def check_session(session, model=None):
         elif role == 'review':
             comprehensive_check(output_json(output, 'assessment.json'), output, model)
         elif role == 'organizer':
-            organization_check(output_json(output, 'organization.json'), output, model, task['batch'])
+            organization_check(output_json(output, 'organization.json'), output, model, task['batch'],
+                               task.get('reread', []))
         else:
             raise Invalid('unknown role')
         if role == 'review' and (output / 'repairs').exists():

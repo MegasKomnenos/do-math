@@ -22,7 +22,7 @@ ROLE_REFERENCES = {
     'formalizer': ['retained-work.md'],
     'peer': RESEARCH_CONTEXT + ['literature.md', 'sections.md', 'retained-work.md', 'records.md', 'change-format.md'],
     'review': RESEARCH_CONTEXT + ['literature.md', 'records.md', 'change-format.md', 'review-output.md'],
-    'organizer': RESEARCH_CONTEXT + ['records.md', 'change-format.md', 'organizer-output.md'],
+    'organizer': RESEARCH_CONTEXT + ['records.md', 'change-format.md', 'organizer-output.md', 'q0-account.md'],
 }
 # The operator's guide and the method of the paper command are read by the operator and by the sessions of the paper
 # command. A research session's folder gets no copy of them (assemble).
@@ -68,7 +68,26 @@ def rebase_links(body, source, session, scope):
     return re.sub(r'\]\(([^)]+)\)', link, body)
 
 
-def assemble(skill, instance, session, role, task, pipeline, revision, settings):
+def goal_section(goal, role):
+    """What the pack of a session of a subinstance says of its goal, with the goal's statement."""
+    return ['# The goal of your subinstance', '',
+            f"You work in a **subinstance**: a part of this research that is kept at one statement of the canon, its goal, "
+            f"until that statement is settled or refuted. The goal of yours is `{goal['name']}`.", '',
+            'The goal is your root. Where the guides speak of settling the root, of what the root rests on or of where it '
+            'is held up, they speak to you of the goal. The frontier below begins at it, and `commands.canon` and '
+            '`commands.updates` show the frontier and the work that remains from there. Everything else is the '
+            "research's: the canon, the board with the sections and questions that other sessions hold, the user's "
+            'conditions, and the account of `q0`. What the sessions have come to understand of the goal is in the text '
+            f"of question `{goal['question']}`, which follows that account below."
+            + (' Your exploration holds that question.' if role == 'explore' else ''), '',
+            'In Lean: ' + goal['statement'], '',
+            *(['In words: ' + goal['words'].strip(), ''] if goal['words'] else []),
+            'The root of the whole research follows.', '']
+
+
+def assemble(skill, instance, session, role, task, pipeline, revision, settings, goal=None):
+    """Make the pack of a session. `goal`, for a session of a subinstance, holds the `name` of its goal, the `statement`
+    in Lean and in `words`, the ID of the `question` about it, and the `frontier` that begins at it."""
     skill, instance, session = map(Path, (skill, instance, session))
     context = session / 'context'
     (context / 'reference').mkdir(parents=True)
@@ -108,13 +127,6 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
     documents = ['reference/common.md', 'roles/' + role + '.md', 'reference/writing.md', 'reference/canon.md',
                  'reference/lean.md', 'reference/tools.md']
     documents += ['reference/' + name for name in ROLE_REFERENCES[role]]
-    # The guide to the account of the problem as a whole, the understanding so far of q0, goes to the two sessions
-    # that act on it and to no other: the peer whose producer held q0 writes the account, and the review whose
-    # candidate carries the text judges it. A comprehensive review has no candidate.
-    writes = role == 'peer' and task.get('question') == 'q0'
-    judges = role == 'review' and 'candidate' in task and (Path(task['candidate']) / 'questions/q0.md').is_file()
-    if writes or judges:
-        documents.append('reference/q0-account.md')
     inp = {'schema': 1, 'instance': str(instance), 'session': session.name, 'role': role,
            'pipeline': pipeline, 'task': task, 'revision': revision,
            'references': str(context / 'reference'), 'documents': documents,
@@ -135,6 +147,7 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
              'and with your assignment. The guides that explain your role follow; copies of their references are under '
              'context/reference/ in your session folder. After the guides come the research as it stood at your launch, '
              'the user conditions, the settings and the commands.', '']
+    parts += goal_section(goal, role) if goal else []
     parts += view('Root statement', instance / 'root.md')
     # instance.json names the root and its library, and its folder, the instance, is the base of the path
     # that root_in_lean gives for the root's file.
@@ -249,9 +262,14 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
         body = rebase_links(body, source, session, context)
         parts += [f'<!-- begin {name} -->', body, f'<!-- end {name} -->', '']
     understanding = instance / 'canon/questions/q0.md'
-    parts += view('Frontier at launch', instance / 'knowledge/frontier.md')
+    parts += (['# Frontier at launch', '', 'Source: the command `frontier` of `commands.canon`', '', goal['frontier'], ''] if goal
+              else view('Frontier at launch', instance / 'knowledge/frontier.md'))
     parts += view('Understanding so far of the root problem as a whole (question q0)', understanding,
-                  None if understanding.is_file() else 'No exploration has written it yet.\n')
+                  None if understanding.is_file() else 'No organizer has written it yet.\n')
+    if goal:
+        understanding = understanding.with_name(goal['question'] + '.md')
+        parts += view(f"Understanding so far of the goal (question {goal['question']})", understanding,
+                      None if understanding.is_file() else 'No exploration has written it yet.\n')
     # The top of the index of the canon, and nothing below it: the whole index is several times a session's
     # context, and from this level every module and every element is reached by descent.
     folders = instance / 'knowledge/folders.md'

@@ -78,15 +78,16 @@ class PipelineTests(InstanceCase):
         # Each producer and peer ended at the configured limit of resumptions, not through a failed resumption.
         self.assertEqual({s['end_check']['authorization']['basis'] for s in runner.state['sessions'].values()
                           if s['role'] in ('attempt', 'explore', 'formalizer', 'peer')}, {'resumption_limit'})
-        # The real dispatch assigns q0 to an explorer; its peer's account becomes the understanding so far of
-        # q0, and the question it proposes reaches the frontier through the actual checks and review.
+        # The real dispatch assigns q0 to an explorer, and the question that its peer proposes reaches the
+        # frontier through the actual checks and review. The organizer writes the understanding so far of q0.
         held = [read_json(self.instance / 'sessions' / sid / 'declaration.json')['question']
                 for sid, s in runner.state['sessions'].items()
                 if s['role'] == 'explore' and (self.instance / 'sessions' / sid / 'declaration.json').is_file()]
         self.assertIn(('q0', 'runner'), [(q['id'], q['by']) for q in held])
         self.assertTrue(any(q['origin'] == 'change' for q in model['questions'].values()))
         canon = Canon(self.instance)
-        self.assertIn('## Review', (canon.questions / 'q0.md').read_text(encoding='utf-8'))
+        self.assertEqual((canon.questions / 'q0.md').read_text(encoding='utf-8'),
+                         'The sum grows by one odd number at a time.\n')
         # The first proof was informal and named what it rests on; the formal one replaced it in place, and
         # what it replaced is in the history. The approach that came with the first proof went there as well,
         # because that proof settled the root.

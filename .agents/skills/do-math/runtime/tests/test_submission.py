@@ -122,7 +122,7 @@ class SubmissionTests(SubmissionCase):
         submission = {'by': 'operator', 'role': None, 'task': None, 'reason': reason}
         self.assertEqual(pipeline, {'id': pid, 'role': 'submission', 'stage': 'peer', 'producer': sid, 'peer': None,
                                     'review': None, 'record': None, 'element': None, 'previous_peers': [],
-                                    'submission': submission})
+                                    'subinstance': None, 'submission': submission})
         self.assertEqual(engine.state['jobs'][pid + ':producer'],
                          {'id': pid + ':producer', 'role': 'submission', 'task': {}, 'pipeline': pid,
                           'status': 'done', 'session': None, 'retries': 0, 'not_before': 0})

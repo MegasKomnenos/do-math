@@ -18,7 +18,7 @@ from canon import (BESIDE_CANDIDATE, EXTRACTION, PREPARED, Canon, CanonError, ap
                    wait_build, with_importers, with_review, written_base)
 from coordination import board
 from knowledge import (REMAINING, STANDINGS, canonical_question, frontier_lines, frontier_notes, has_proof,
-                       is_statement, line_standing, question_lines, question_proposal_lines, replay,
+                       is_statement, line_standing, look_from, question_lines, question_proposal_lines, replay,
                        resolved_question_lines)
 from runtime_support import LEAN_DEFAULTS, read_json, write_json
 from settings import allowed_axioms
@@ -362,7 +362,20 @@ def question_view(instance, model, qid, history=False):
     return '\n'.join(lines)
 
 
-def log(model, last):
+def whole_change(change):
+    return [f"{change['id']} · revision {change['sequence']} · {change['role']} · {change['title']}",
+            f"  {change['description']}", f"  Review: {change['contribution']}",
+            f"  Added: {', '.join(change['added']) or '(none)'}; proofs replaced: "
+            f"{', '.join(change['replaced']) or '(none)'}", '']
+
+
+def log(model, last, full=False, name=None):
+    """The published changes, each under the organizer's pass that answered for it, with what that organizer wrote
+    of its batch. A change is one line or, with `full`, whole; with `name`, that one change is printed whole."""
+    if name is not None:
+        if name not in model['changes']:
+            raise CanonError(f'no published change has the ID {name}')
+        return '\n'.join(whole_change(model['changes'][name])).rstrip('\n')
     if last < 1:
         # As a slice, [-0:] is the whole list and a negative number leaves out the oldest changes.
         raise CanonError('--last takes the number of recent changes to print, 1 or more')
@@ -373,11 +386,18 @@ def log(model, last):
     earlier = len(published) - len(changes)
     lines = [canon_index.plural(earlier, 'earlier change') + ' not printed; '
              f"--last {len(published)} prints every change.", ''] if earlier else []
-    for change in changes:
-        lines += [f"{change['id']} · revision {change['sequence']} · {change['role']} · {change['title']}",
-                  f"  {change['description']}", f"  Review: {change['contribution']}",
-                  f"  Added: {', '.join(change['added']) or '(none)'}; proofs replaced: {', '.join(change['replaced']) or '(none)'}", '']
-    return '\n'.join(lines) or 'No change has been published yet.'
+    covered = {cid: one for one in model['passes'] for cid in one['batch']}
+    shown = None
+    for number, change in enumerate(changes):
+        one = covered.get(change['id'])
+        if number == 0 or one is not shown:
+            if lines and lines[-1]:
+                lines.append('')
+            lines += ([f"Organized at revision {one['sequence']} · {one['title']}", f"  {one['description']}", '']
+                      if one else ['No organizer has written of these changes yet', ''])
+            shown = one
+        lines += whole_change(change) if full else [whole_change(change)[0]]
+    return '\n'.join(lines).rstrip('\n') or 'No change has been published yet.'
 
 
 # ----------------------------------------------------------------------------- preparing a change
@@ -759,7 +779,9 @@ def main(argv=None):
             # The log of a research that has run for days is longer than a session can read at once, so the most
             # recent changes are printed and the output says how many came before them (log). The number twenty
             # is a choice and rests on no measurement; a reader that needs more gives `--last`.
+            p.add_argument('change', nargs='?', help='the ID of a change, to print that change whole')
             p.add_argument('--last', type=int, default=20)
+            p.add_argument('--full', action='store_true', help='print every change whole')
         if name == 'checkout':
             p.add_argument('target', type=Path)
         if name in ('prepare', 'verify'):
@@ -792,10 +814,12 @@ def main(argv=None):
         if args.command == 'checkout':
             print(json.dumps(checkout(args.session, args.target)))
             return 0
-        _, _, instance = context(args.session)
+        _, inp, instance = context(args.session)
         # Read once: the model is made from the index, and `view` takes an element's place in the source from it.
         index = Canon(instance).load_index()
         model = replay(instance, index)
+        if inp.get('task', {}).get('goal') in model['elements']:
+            look_from(model, inp['task']['goal'])  # a session of a subinstance
         if args.command == 'frontier':
             text = '\n'.join([f"Root: {model['root']} · state: {model['root_state']} · revision {model['sequence']}", '']
                              + frontier_lines(model, board(instance, model=model)) + frontier_notes(model)
@@ -824,7 +848,7 @@ def main(argv=None):
         elif args.command == 'questions':
             text = '\n'.join(resolved_question_lines(model) if args.resolved else question_proposal_lines(model))
         else:
-            text = log(model, args.last)
+            text = log(model, args.last, args.full, args.change)
         sys.stdout.buffer.write((text + '\n').encode('utf-8'))
         return 0
     except (CanonError, OSError, ValueError, KeyError, RuntimeError) as exc:

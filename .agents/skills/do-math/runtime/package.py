@@ -1654,7 +1654,7 @@ def ledger(members):
                        'by the operator', description=data.get('reason', ''), record=folder + '/descriptions.json')
         elif event['kind'] == 'organization':
             data, applied = load(folder + '/organization.json'), load(folder + '/applied.json')
-            row.update(title='An organization of the canon', elements=applied.get('added', []),
+            row.update(title=data['title'], description=data['description'], elements=applied.get('added', []),
                        questions=[f"merges {m['from']} into {m['into']}" for m in data.get('merge_questions', [])],
                        record=folder + '/organization.json')
         elif event['kind'] == 'questions':

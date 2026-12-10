@@ -304,7 +304,7 @@ class SettingsTests(unittest.TestCase):
         with patch.object(runtime_support, "memory_status", return_value=(32 * 1024 ** 3, 8 * 1024 ** 3)), \
                 patch.object(runtime_support.os, "cpu_count", return_value=8):
             config = runtime_support.lean_config(settings)
-        self.assertEqual(config["memory_budget_mb"], 32 * 1024 - 2048 - 512 * 3)
+        self.assertEqual(config["memory_budget_mb"], 32 * 1024 - 2048 - 512 * (3 + 1))  # and the one of a subinstance
         self.assertEqual(config["cpu_threads_budget"], 16)
         self.assertEqual(config["derived"]["logical_cores"], 8)
         explicit = runtime_support.lean_config(self.load(memory_budget_mb=4096, cpu_threads_budget=3))
@@ -1295,6 +1295,7 @@ class BrokerTests(BrokerFixture):
             clients.append(client)
             read_version(broker)
         with patch.object(lean_broker, "ensure_broker", return_value=live), \
+                patch.object(lean_broker, "broker_alive", return_value=live), \
                 patch.object(lean_broker.Broker, "read_version", ask_before_reading):
             self.start_broker()
             clients[0].join(timeout=30)
@@ -1305,8 +1306,7 @@ class BrokerTests(BrokerFixture):
         state = self.on_disk()
         state.update(version=None, version_error=None)
         runtime_support.write_json(self.paths.state, state)
-        ended = {"process": {"pid": os.getpid(), "birth": "a broker that has ended"}}
-        with patch.object(lean_broker, "ensure_broker", return_value=ended), \
+        with patch.object(lean_broker, "ensure_broker", return_value=live), \
                 self.assertRaisesRegex(RuntimeError, "ended before it had read the Lean version"):
             lean_broker.version(self.paths)
 

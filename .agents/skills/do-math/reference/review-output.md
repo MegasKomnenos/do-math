@@ -137,7 +137,7 @@ At publication the runner adds `change.json`, `applied.json`, `provenance.json` 
 
 ## Having what you found repaired
 
-When you found something wrong, or held mathematics back, a peer repairs it. Write `output/repairs/report.md` for that peer, with any file it needs beside it. List everything from this review that should be repaired, such as a proof you held back or did not confirm, a defect in an element or a text, or the understanding so far of a question that is no longer right. For each, name the place, say what is wrong or what can be done, and give your grounds: the peer works from this report.
+When you found something wrong, or held mathematics back, a peer repairs it. Write `output/repairs/report.md` for that peer, with any file it needs beside it. List everything from this review that should be repaired, such as a proof you held back or did not confirm, a defect in an element or a text, or the understanding so far of a question that is no longer right. The account of `q0` and the descriptions of folders are the organizer's, and what you found wrong with one of them goes into the feedback, as your role guide says under "Doubts about what the canon already holds". For each, name the place, say what is wrong or what can be done, and give your grounds: the peer works from this report.
 
 The runner gives the folder to one peer once your review is published, or at once when you exclude the candidate. That peer's candidate is reviewed like any other. When you found nothing to repair, leave no folder, and no peer is sent.
 

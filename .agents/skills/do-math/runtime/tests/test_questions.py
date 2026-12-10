@@ -23,7 +23,7 @@ from ending import authorize
 from knowledge import canonical_question, question_proposal_lines, render, replay, resolved_question_lines
 from runner import Runner, main, operator_questions, status, uid
 from runtime_support import git, read_json, write_json
-from support import ROOT_STATEMENTS, InstanceCase, comprehensive, finding, module_text, record_text, take, theorem
+from support import PASS, ROOT_STATEMENTS, InstanceCase, comprehensive, finding, module_text, record_text, take, theorem
 
 ROOT_DOC = 'The sum of the first `n` odd numbers is the square of `n`.'  # the root's docstring, as support.ROOT has it
 # The stand-in compiler reads a statement as the negation of the root's when the text after the name is
@@ -105,14 +105,14 @@ class QuestionCase(InstanceCase):
 
     def assert_root_question_is_closed_to_explanations_and_merges(self, model, other):
         folder = self.candidate(understanding={'q0.md': ACCOUNT}, resolutions=[resolution('r', 'q0')])
-        with self.assertRaisesRegex(Invalid, 'question q0'):
+        with self.assertRaisesRegex(Invalid, 'written by the organizer'):
             change_check(folder, model, 'speer')
-        # The same text without the resolution is an ordinary replacement of q0's understanding.
-        change_check(self.candidate(understanding={'q0.md': ACCOUNT}), model, 'speer')
+        with self.assertRaisesRegex(Invalid, 'question q0'):
+            change_check(self.candidate(resolutions=[resolution('r', 'q0')]), model, 'speer')
         output = self.empty_output()
         for merge in ({'from': 'q0', 'into': other}, {'from': other, 'into': 'q0'}):
             with self.subTest(merge=merge), self.assertRaisesRegex(Invalid, 'question q0'):
-                organization_check({'batch': [], 'merge_questions': [{**merge, 'reason': 'No.'}]}, output, model, [])
+                organization_check({**PASS, 'batch': [], 'merge_questions': [{**merge, 'reason': 'No.'}]}, output, model, [])
 
     def assert_settlement(self, state, proofs):
         model = replay(self.instance)
@@ -308,7 +308,7 @@ class QuestionKnowledgeTests(QuestionCase):
         model = replay(self.instance)
         output = self.empty_output()
         merge = {'from': 'op-a', 'into': 'op-b', 'reason': 'Both ask about the same scale.'}
-        organization_check({'batch': [], 'merge_questions': [merge]}, output, model, [])
+        organization_check({**PASS, 'batch': [], 'merge_questions': [merge]}, output, model, [])
         cases = (
             ('existing questions: "into" is \'missing\'', {'batch': [], 'merge_questions': [{**merge, 'into': 'missing'}]}),
             ('existing questions: "from" is \'missing\'', {'batch': [], 'merge_questions': [{**merge, 'from': 'missing'}]}),
@@ -322,13 +322,14 @@ class QuestionKnowledgeTests(QuestionCase):
         )
         for pattern, data in cases:
             with self.subTest(pattern=pattern, data=data), self.assertRaisesRegex(Invalid, pattern):
-                organization_check(data, output, model, [])
-        # An organizer's own change holds Lean modules, replacements, records and descriptions, not questions or accounts.
+                organization_check({**PASS, **data}, output, model, [])
+        # An organizer's own change holds Lean modules, replacements, records, descriptions and the account
+        # of q0, not questions or the accounts of others.
         for extra in ({'questions': [question('o-new')]}, {'understanding': {'op-a.md': ACCOUNT}},
                       {'understanding': {'op-a.md': ACCOUNT}, 'resolutions': [resolution('res', 'op-a')]}):
             with (self.subTest(extra=sorted(extra)),
-                  self.assertRaisesRegex(Invalid, 'Lean modules, replacements, records and descriptions only')):
-                organization_check({'batch': [], 'merge_questions': [merge]}, self.candidate(**extra), model, [])
+                  self.assertRaisesRegex(Invalid, 'records, descriptions and the account of q0 only')):
+                organization_check({**PASS, 'batch': [], 'merge_questions': [merge]}, self.candidate(**extra), model, [])
         oid = self.organize([merge])
         event = read_json(self.instance / 'knowledge/events' / (oid + '.json'))
         self.assertEqual((event['kind'], event['folder']), ('organization', 'organizations/' + oid))

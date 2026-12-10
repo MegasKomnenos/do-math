@@ -436,8 +436,8 @@ def load_change(candidate):
     candidate = Path(candidate)
     if not (candidate / 'change.json').is_file():
         # Said in words: reading the missing file would answer the session with the system's error text and a path.
-        raise CanonError('the output folder holds no change.json; every change has this file, with its "title" and '
-                         '"description", and is prepared and checked from it')
+        raise CanonError('the output folder holds no change.json; every change has this file, and is prepared and '
+                         'checked from it')
     data = read_json(candidate / 'change.json')
     if not isinstance(data, dict):
         raise CanonError('change.json is an object')
@@ -447,7 +447,8 @@ def load_change(candidate):
             f'. A report that a description did not lead to an element is written in the file {REPORTS} of the '
             'candidate, as an array of {"description", "element", "purpose"}, and in no key of change.json'
             if 'index_reports' in unknown else ''))
-    for key in ('title', 'description'):
+    # An organizer gives both in organization.json, for its work as a whole (check.organization_check).
+    for key in () if (candidate / 'organization.json').is_file() else ('title', 'description'):
         if not isinstance(data.get(key), str) or not data[key].strip():
             raise CanonError(f'change.json needs a nonempty "{key}"')
     replace = data.setdefault('replace', [])

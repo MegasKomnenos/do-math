@@ -24,7 +24,7 @@ The script takes from the canon the materials of the paper: every element that t
 
 The canon was not made to be read from beginning to end. It grows by addition, it is cut into the small declarations that a proof assistant needs, and its proofs were written by many sessions, each for one element by itself. A coherent exposition does not exist inside it. The paper is therefore not the canon carried over declaration by declaration. It is a new exposition of the same mathematics for a reader who will never see the canon.
 
-When drawing on the account of the problem as a whole, read the review that the materials give beneath it. The review covers the change that supplied the account, and it opens by naming that change and the revision of the canon that the change produced. Use the qualifications that bear on the passage you draw from. How the proof of an element stands is said in the file of that element, for the revision at which the materials were taken, which can be later than that of the review.
+When drawing on the account of the problem as a whole, check what you take from it against the files of the elements it names, since no review has judged that account. How the proof of an element stands is said in the file of that element, for the revision at which the materials were taken.
 
 ## What holds the sections together
 

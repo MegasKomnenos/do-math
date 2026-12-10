@@ -812,10 +812,13 @@ class CanonToolTests(ScenarioCase):
         self.split()
         self.assertFalse([line for line in self.tool('view', 'Small.sumZero').splitlines() if line.startswith('questions')])
         self.questions('qops', [{'id': 'empty', 'statement': 'Why is `Small.sumZero` stated apart from the step?',
-                                 'grounds': 'The induction starts there.'}])
-        self.note('The step `Small.sumSucc` carries the whole induction; `Small.sumZero` only starts it.')
-        self.assertIn('questions     empty, q0 (their text names this element)', self.tool('view', 'Small.sumZero').splitlines())
-        self.assertIn('questions     q0 (their text names this element)', self.tool('view', 'Small.sumSucc').splitlines())
+                                 'grounds': 'The induction starts there.'},
+                                {'id': 'step', 'statement': 'What carries the induction?', 'grounds': 'It is not said.'}])
+        self.publish(self.candidate(understanding={
+            'step.md': 'The step `Small.sumSucc` carries the whole induction; `Small.sumZero` only starts it.\n'}),
+                     role='explore', question='step')
+        self.assertIn('questions     empty, step (their text names this element)', self.tool('view', 'Small.sumZero').splitlines())
+        self.assertIn('questions     step (their text names this element)', self.tool('view', 'Small.sumSucc').splitlines())
         self.assertFalse([line for line in self.tool('view', 'Small.sumTwo').splitlines() if line.startswith('questions')])
 
     def test_an_unknown_name_is_an_error_with_exit_code_one(self):
@@ -884,17 +887,18 @@ class CanonToolTests(ScenarioCase):
         self.questions('qops', [{'id': 'scale', 'statement': 'Why do the methods stall at the same scale?',
                                  'grounds': 'Several approaches stop there.'},
                                 {'id': 'block', 'statement': 'What does the common block say about the object?',
-                                 'grounds': 'The same obstruction recurs.'}])
+                                 'grounds': 'The same obstruction recurs.'},
+                                {'id': 'wide', 'statement': 'What does each step show?', 'grounds': 'It is not said.'}])
         head = '\n\nWhat does the common block say about the object?\n\nGrounds: The same obstruction recurs.\n'
         text = self.tool('question', 'block')
         self.assertTrue(text.startswith('block · open' + head))
         self.assertIn('No understanding has been written for this question yet.', text)
         self.assertNotIn('## Understanding so far', text)
-        folder = self.candidate(understanding={'q0.md': 'The sum grows by one odd number at a time.\n',
+        folder = self.candidate(understanding={'wide.md': 'The sum grows by one odd number at a time.\n',
                                                'block.md': 'The block is the overlap of two squares.\n'},
                                 resolutions=[{'id': 'answer', 'question': 'block'}])
         change, _ = self.publish(folder, role='explore', question='block')
-        text = self.tool('question', 'q0')
+        text = self.tool('question', 'wide')
         self.assertIn('## Understanding so far\n\nThe sum grows by one odd number at a time.\n', text)
         self.assertIn(f'## Review of the work that wrote it\n\nChange {change} (revision 2): Closed what it took on.\n', text)
         text = self.tool('question', 'block')
@@ -914,15 +918,16 @@ class CanonToolTests(ScenarioCase):
         self.assertTrue(merged.startswith('block · resolved\n\nWhat does the common block say about the object?\n'))
         self.assertIn('The block is the overlap of two squares.', merged)
         # A replaced understanding is kept in the history and printed only when asked for.
-        self.assertNotIn('--history', self.tool('question', 'q0'))
-        self.assertIn('## Earlier texts\n\nNone.\n', self.tool('question', 'q0', '--history'))
-        later, _ = self.note('Each step completes a square.')
-        current = self.tool('question', 'q0')
+        self.assertNotIn('--history', self.tool('question', 'wide'))
+        self.assertIn('## Earlier texts\n\nNone.\n', self.tool('question', 'wide', '--history'))
+        later, _ = self.publish(self.candidate(understanding={'wide.md': 'Each step completes a square.\n'}),
+                                role='explore', question='wide')
+        current = self.tool('question', 'wide')
         self.assertIn('## Understanding so far\n\nEach step completes a square.\n', current)
         self.assertNotIn('The sum grows by one odd number at a time.', current)
         self.assertIn('1 earlier text of this understanding can be read with --history.', current)
-        earlier = self.tool('question', 'q0', '--history')
-        self.assertIn(f'# Question q0: understanding replaced at revision 4 by {later}', earlier)
+        earlier = self.tool('question', 'wide', '--history')
+        self.assertIn(f'# Question wide: understanding replaced at revision 4 by {later}', earlier)
         self.assertIn('+The sum grows by one odd number at a time.', earlier)
 
     def test_log_prints_the_recent_changes_with_reviews_assessment_of_each(self):
@@ -930,7 +935,10 @@ class CanonToolTests(ScenarioCase):
         self.ways()
         first, second = self.changes()
         text = self.tool('log')
-        self.assertEqual(text.splitlines(), [
+        self.assertEqual(text.splitlines(), ['No organizer has written of these changes yet', '',
+                                             f'{first} · revision 1 · attempt · A contribution',
+                                             f'{second} · revision 2 · attempt · A contribution'])
+        self.assertEqual(self.tool('log', '--full').splitlines()[2:], [
             f'{first} · revision 1 · attempt · A contribution',
             '  A precise contribution with its limitations.',
             '  Review: Closed what it took on.',
@@ -940,8 +948,7 @@ class CanonToolTests(ScenarioCase):
             f'{second} · revision 2 · attempt · A contribution',
             '  A precise contribution with its limitations.',
             '  Review: Closed what it took on.',
-            '  Added: Small.monoBAlt, Small.rootAlt; proofs replaced: (none)',
-            ''])
+            '  Added: Small.monoBAlt, Small.rootAlt; proofs replaced: (none)'])
         last = self.tool('log', '--last', '1')
         self.assertIn(second, last)
         self.assertNotIn(first, last)

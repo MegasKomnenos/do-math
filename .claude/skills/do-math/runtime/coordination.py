@@ -18,7 +18,7 @@ import shutil
 import time
 import uuid
 from availability import availability_view, retain_snapshot
-from knowledge import ROOT_QUESTION, canonical_question, is_statement, replay, replay_stamp
+from knowledge import ROOT_QUESTION, canonical_question, is_statement, look_from, replay, replay_stamp
 from runtime_support import (InstanceLock, alive, copy_to_disk, file_stamp, read_bytes, read_json, read_json_cached,
                              remove_tree, rename_directory, write_json)
 from settings import PRODUCERS
@@ -605,6 +605,8 @@ def updates(session):
     research = Research(instance)
     with claims_lock(instance):
         model = research.held()
+        goal = inp.get('task', {}).get('goal')  # of a subinstance's session, for which it stands for the root
+        model = look_from({**model}, goal) if goal in model['elements'] else model
         state = read_json(instance / 'runner/state.json')
         rows = board(instance, state, model)
         snapshot = (retain_snapshot(session, availability_view(

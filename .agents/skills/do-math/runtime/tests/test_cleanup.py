@@ -622,7 +622,7 @@ class CleanupTests(BrokerFixture):
         (self.instance / 'control/STOP').touch()
         lean_broker.launch_broker(self.paths)
         first = self.live_broker()['process']
-        terminate, ended = cleanup.terminate_process, []
+        terminate, ended = lean_broker.terminate_process, []
 
         def end_and_have_another_take_the_lock(identity):
             # A runner that is alive starts a broker when it finds none (Runner.ensure_broker). Here one is
@@ -636,7 +636,7 @@ class CleanupTests(BrokerFixture):
                 # It answers a request for its state once it has started, and it has read the Lean version by then.
                 self.assertIsNotNone(lean_broker.saved_state(self.paths, current=True)['version'])
 
-        with patch.object(cleanup, 'terminate_process', end_and_have_another_take_the_lock):
+        with patch.object(lean_broker, 'terminate_process', end_and_have_another_take_the_lock):
             code, done = self.command()
         self.assertEqual(code, 0, done)
         # Both were ended: the broker that was alive, and the one that held the lock when the cleaning asked for it.

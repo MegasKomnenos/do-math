@@ -585,18 +585,21 @@ def lean_config(settings):
     """The broker configuration in force: settings plus the values derived on this host.
 
     A null memory budget is the physical memory minus the machine gate and a
-    512 MiB allowance per AI session; a null thread budget is twice the logical
-    core count, since a compile is CPU-bound only during elaboration (reference/lean-broker.md)."""
+    512 MiB allowance per AI session, those of the subinstances among them; a
+    null thread budget is twice the logical core count, since a compile is
+    CPU-bound only during elaboration (reference/lean-broker.md)."""
     lean = settings["lean"]
     config = {key: lean[key] for key in LEAN_DEFAULTS}
     total_mb = memory_status()[0] // (1024 * 1024)
+    more = settings.get("subinstances") or {"max": 0, "sessions": 0}
+    sessions = settings["max_sessions"] + more["max"] * more["sessions"]
     if config["memory_budget_mb"] is None:
         config["memory_budget_mb"] = max(
-            1024, total_mb - lean["min_free_memory_mb"] - 512 * settings["max_sessions"])
+            1024, total_mb - lean["min_free_memory_mb"] - 512 * sessions)
     if config["cpu_threads_budget"] is None:
         config["cpu_threads_budget"] = 2 * (os.cpu_count() or 1)
     config["derived"] = {"total_memory_mb": total_mb, "logical_cores": os.cpu_count() or 1,
-                         "max_sessions": settings["max_sessions"]}
+                         "max_sessions": sessions}
     return config
 
 

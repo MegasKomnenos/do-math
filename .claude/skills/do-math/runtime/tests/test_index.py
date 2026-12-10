@@ -22,7 +22,7 @@ from canon import Canon, CanonError, load_change
 from check import Invalid, assessment_check, check_session, comprehensive_check, tree_hashes
 from runner import Runner, main, search_usage, status, uid
 from runtime_support import git, read_json, write_json
-from support import POPEN, InstanceCase, module_text, record_text, session_record, theorem
+from support import PASS, POPEN, RECORDS, InstanceCase, module_text, record_text, session_record, theorem
 
 
 ZERO_LINE = 'The value of the sum of odd numbers at zero terms, as a statement with its proof in Lean.\n'
@@ -141,7 +141,7 @@ class IndexCase(InstanceCase):
         batch = [cid for cid in engine.model['changes'] if cid not in engine.model['organized']]
         session = self.session_folder(sid, 'organizer', task={'batch': batch, 'batch_frozen': True})
         self.fill(session / 'output', files, title='Descriptions', description='What the folders hold.')
-        write_json(session / 'output/organization.json', {'batch': batch})
+        write_json(session / 'output/organization.json', {**PASS, 'batch': batch})
         return session
 
     def publish_organizer(self, session):
@@ -255,7 +255,8 @@ class ReadingTests(IndexCase):
             'Descriptions published without a blind descent test (0)\n\n'
             'Reports that a description did not lead a session to an element, each listed until its description '
             'is written or confirmed against a revision of the canon that showed the report (0)\n\n'
-            'Folders whose description ends in a Boundary paragraph (0)\n')))
+            'Folders whose description ends in a Boundary paragraph (0)\n\n'
+            'Folders whose listing is longer than 50,000 characters (0)\n')))
         # Reading and rendering make no file of descriptions.
         Runner(self.instance, self.skill).refresh()
         self.assertFalse((canon / 'descriptions.json').exists())
@@ -574,8 +575,7 @@ class OrganizerDescriptionTests(IndexCase):
         session = self.described()
         (session / 'output/change.json').unlink()
         self.assertEqual(check_session(session), [
-            'descriptions take effect only as part of a change; write change.json with "title" and "description" '
-            'beside them and prepare the change'])
+            'descriptions take effect only as part of a change; write change.json beside them and prepare the change'])
         session = self.organizer('sreporting', {
             'descriptions/modules/Small/Sums/Zero.md': ZERO_LINE,
             'descriptions/reports.json': json.dumps([
@@ -885,7 +885,7 @@ class OperatorDescriptionTests(IndexCase):
         # The research is the same but for the sequence, and the session at work was told of no change.
         model = knowledge.replay(self.instance)
         self.assertEqual((model['sequence'], model['organized'], sorted(model['changes'])),
-                         (2, [], sorted(engine.model['changes'])))
+                         (2, {}, sorted(engine.model['changes'])))
         self.assertEqual(list((active / 'inbox').iterdir()), [])
         self.assertEqual(git(self.instance, 'log', '--format=%s').count('Publish ' + eid), 1)
         self.assertEqual(git(self.instance, 'status', '--porcelain', '--', 'knowledge', 'canon'), '')
@@ -1028,10 +1028,11 @@ class ReportTests(IndexCase):
                 + ('there is none yet' if has is None else f'it is of revision {has}') + '\n')
 
     def reporting(self, sid='speer', reports=(MINE,)):
-        """The output of a peer that touches no Lean, prepared and checked: an understanding of q0 and, with
+        """The output of a peer that touches no Lean, prepared and checked: a record it replaces and, with
         `reports`, the file descriptions/reports.json that holds them."""
         peer = self.session_folder(sid, 'peer')
-        files = {'questions/q0.md': f'The sum grows by one odd number at a time, as {sid} found.\n'}
+        files = {'records/Small/oddSum.md': RECORDS['Small/oddSum.md']
+                 + f'\n## Explanation\n\nThe sum grows by one odd number at a time, as {sid} found.\n'}
         if reports:
             files['descriptions/reports.json'] = json.dumps(list(reports))
         output = self.fill(peer / 'output', files, replace=[])
@@ -1576,8 +1577,8 @@ class ReportTests(IndexCase):
         def changed(engine, sid, job, kind):
             """The review accepted the candidate. Before the runner applies it, a file of it is changed."""
             real(engine, sid, job, kind)
-            (output / 'questions/q0.md').write_text('Another text, written after the review was assigned.\n',
-                                                    encoding='utf-8')
+            (output / 'records/Small/oddSum.md').write_text(
+                RECORDS['Small/oddSum.md'] + '\n## Explanation\n\nWritten after the review was assigned.\n', encoding='utf-8')
 
         with patch.object(Runner, 'prepare_publication', autospec=True, side_effect=changed):
             _, engine = self.publish(output, assessment, role='explore', question='q0', expect=False)

@@ -41,7 +41,7 @@ The records name the sessions of the research in the research's own words. The t
 | formalizer | A session that wrote the Lean proof of a statement that was already proved in words. |
 | peer | The second session, which prepared a change for publication from the work of the first or, for a submission, from the work that was handed in. Every change had one. |
 | review | The reviewing session that judged a change before it was published. Also a reviewing session that examined published proofs once more, whose result is a publication of its own. |
-| organizer | A session that joins what is the same, rearranges the library and keeps the descriptions of its modules and folders current. |
+| organizer | A session that studies what was published, writes the account of the problem as a whole, joins what is the same, rearranges the library and keeps the descriptions of its modules and folders current. |
 | operator | The person or agent who runs the research. |
 | submission | Work that the operator handed in for publication, or that an attempt, an exploration or a formalizer handed in while its task went on. In the record of the publication, the file `provenance.json` says who handed it in, under `submission`. |
 

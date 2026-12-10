@@ -52,11 +52,11 @@ If Lean runs the calibration compile and rejects it, for instance because an imp
 
 ## Settings
 
-The broker's settings live in the `lean` block of `settings.json`, alongside `command`, `version_command`, `cwd`, `env`, `cache_epoch` and `allowed_axioms`. These resource keys are optional and receive the defaults below.
+The broker's settings live in the `lean` block of `settings.json`, alongside `command`, `version_command`, `cwd`, `env`, `cache_epoch`, `allowed_axioms` and `shared_broker`, which "A shared broker" below describes. These resource keys are optional and receive the defaults below.
 
 | Key | Meaning | Default |
 |---|---|---|
-| `memory_budget_mb` | The private memory the broker may have reserved for compiles at one time | `null`, which means the machine's physical memory minus `min_free_memory_mb` minus 512 MiB for each of `max_sessions`, and at least 1024 |
+| `memory_budget_mb` | The private memory the broker may have reserved for compiles at one time | `null`, which means the machine's physical memory minus `min_free_memory_mb` minus 512 MiB for each session that `max_sessions` and `subinstances` allow, and at least 1024 |
 | `confidence` | The multiplier of the pooled spread in the memory rule | `1.3` |
 | `min_free_memory_mb` | The machine gate: how much free memory must remain after a compile starts | `2048` |
 | `cpu_threads_budget` | How many threads the running compiles may reserve together | `null`, which means twice the number of logical cores |
@@ -74,7 +74,7 @@ The Lean version is read once, when the broker starts, and calibration entries a
 
 The priority is applied by the process that supervises each compile, with `nice` on Linux and the priority class on Windows, so the runner, the session hosts and the CLIs get the processor ahead of compiles when it is contended. Priority does not limit anything; it only decides who goes first.
 
-When several instances run on one machine, each has its own broker with its own budget, and each derived budget assumes the whole machine. The operator therefore sets `memory_budget_mb` explicitly in each instance to its share and leaves the rest to the machine gate.
+When several instances run on one machine, they can share a broker, as "A shared broker" below describes. Where each has its own, each derived budget assumes the whole machine, so the operator sets `memory_budget_mb` explicitly in each instance to its share and leaves the rest to the machine gate.
 
 ## How the broker lives and recovers
 
@@ -108,7 +108,7 @@ The runner's `status` command includes a `lean` object with these keys:
 
 | Key | What it shows |
 |---|---|
-| `broker_alive`, `broker` | The broker's liveness, and the content of its `process.json`. |
+| `broker_alive`, `broker` | The broker's liveness, and the content of its `process.json`, which gives under `shared` the folder of a shared broker. |
 | `state_written_at` | The time at which the state it reports was written. |
 | `config`, `config_error` | The broker's configuration, and any error of a `settings.json` it rejected. |
 | `version`, `version_error` | The Lean version, and any error of the version command. |
@@ -122,6 +122,26 @@ The runner's `status` command includes a `lean` object with these keys:
 The broker's own log is `runner/lean/broker.log`. The archiver that compresses finished sessions' `work/` leaves `runner/lean/` alone; finished job folders hold only Lean's output and a few small receipts.
 
 The folders of jobs and builds and the entries of the cache stay, apart from the lib folder of a pruned build, until the operator runs `cleanup`, which [Operations](operations.md) describes under "Retention and archives". That command ends a live broker, removes the folders of ended jobs and builds that nothing reads again and the cache entries that neither the canon nor a remaining build uses, and starts a broker again in its place. While it works it holds the broker's lock, so a broker that the runner starts meanwhile exits at the lock, and `runner/lean/broker.log` shows that refusal. Once the broker's state no longer lists a job or build whose folder went, `wait` and `result` answer for it as for an unknown one.
+
+## A shared broker
+
+Several instances on one machine can have one broker, the **shared broker**. Their compiles then stand in one queue and draw on one memory budget and one thread budget, so an instance can use what the others leave idle, where separate brokers would each keep to a share of their own. A shared broker belongs to no instance. It has a folder of its own, outside every instance, and three commands:
+
+```powershell
+python "$skill/runtime/lean_broker.py" shared start $folder
+python "$skill/runtime/lean_broker.py" shared status $folder
+python "$skill/runtime/lean_broker.py" shared stop $folder
+```
+
+`shared start` makes the folder where there is none and starts the broker, and comes first: settings that name a folder which it has not made are rejected. An instance is connected by `lean.shared_broker` in its `settings.json`, the absolute path of that folder, and by nothing else; with `null`, the default, the instance has a broker of its own. The setting can be changed while the instance runs: whichever broker serves the instance then lets go of it, the other takes it up, and running compiles go on. `shared status` shows the broker, its configuration and, for each connected instance, whether it is served and which compiles it has queued and running.
+
+**What is shared.** The folder's `settings.json` holds `memory_budget_mb`, `confidence`, `min_free_memory_mb`, `cpu_threads_budget` and `max_passes`, with the meanings and the defaults of the table under "Settings". They take the place of the same keys of every connected instance, and the `config` that the instance's `status` shows has them. An edit of this file takes effect at once, and one that is rejected stands as `config_error` in `shared status`. Where `memory_budget_mb` is `null`, the 512 MiB for each session are reckoned over the sessions of all the connected instances together. The queue and the counting of passes run over the compiles of all the instances, so the build of one instance's publication also goes ahead of what the others submit after it.
+
+**What stays with each instance.** Its Lean command and environment, its other `lean` settings, its module cache, its calibration table and the folders of its jobs are its own, under its own `runner/lean/`, as with a broker of its own. Connected instances can therefore run different versions of Lean, and everything in this document about the files and the recovery of a broker holds for each of them. `status` of an instance lists its own compiles, so one that waits there with room in the budget may be waiting for another instance's; `shared status` shows that one.
+
+**How it lives.** A shared broker runs until `shared stop`, whatever becomes of the runners. When it ends in another way, the runner of any connected instance starts it again within seconds, as it starts a broker of its own. After `shared stop` nothing starts it but `shared start`. Meanwhile running compiles go on, queued ones wait, a publication waits before its build, and a session that asks for a compile is told after twenty seconds that the operator has stopped the broker. To have the shared broker run an updated installation, give `shared stop` and `shared start`, at a moment when `shared status` shows no compile running.
+
+The shared broker holds the lock of each instance it serves. It lets go of one when for a minute no compile of it was queued or running, none of its sessions was active and no runner of it was alive; a runner or a command of that instance has it taken up again. Where one process serves several instances, `restart-broker` and `cleanup` end its service for their own instance alone.
 
 ## The module cache and its key
 
