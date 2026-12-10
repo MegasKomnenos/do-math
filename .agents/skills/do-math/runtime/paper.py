@@ -62,27 +62,14 @@ Paper.resolve say it for a run that was stopped inside one of them.
 Paper.act). --parallel bounds the sessions that run side by side (Sessions.side_by_side), and
 --dry-run launches no session and prints what the run would do next (Paper.preview).
 
---tex takes the rest of the command line, so it comes last. The name of tectonic, latexmk or pdflatex
-by itself is run in the way that program needs. Any other command, also one of the three with options
-of its own, is run once in the folder where the manuscript is typeset (typeset/ in <out>) with
-`paper.tex` appended; it has to leave there paper.pdf, with the references and the bibliography
-resolved, and TeX's log as paper.log. The script checks that paper.pdf is there, and a missing one
-is a failure of the typesetting (typeset); that the references are resolved it does not check. It
-reads the lines that are too wide from paper.log (wide_lines, tight_displays), so a command that
-leaves no log has none of them found. Without
---tex the first of the three found on PATH is used. When there is none, everything except the
+--tex takes the rest of the command line, so it comes last (tex_recipe, typeset). Without it the first of
+tectonic, latexmk and pdflatex found on PATH is used. When there is none, everything except the
 typesetting is done and the command says so; --typeset-only later typesets the manuscript that <out>
 already holds.
 
 Exit codes: 0 the paper is complete, or with --draft the draft is; 1 refused or failed; 2 produced
-with findings left open (the last `end` event of log.json names them under "open"): a numbered
-statement that differs from its element or whose present text was not compared, a sentence of
-running text, or a formula of a proof to which text outside that proof refers, that no element
-covers, a sentence about a cited work that no quotation supports, a line wider than the text
-block or a displayed formula without the room it needs, a machine check or a typesetting that
-failed; 3 the manuscript is complete and no TeX command was available. What the readings found
-and the stage `resolve` closed with a reason, the text being left as it was, is under "kept" in
-that event and does not make the exit code 2.
+with findings left open, which the last `end` event of log.json lists under "open"; 3 the manuscript
+is complete and no TeX command was available.
 """
 import argparse
 from contextlib import contextmanager, nullcontext
@@ -110,11 +97,10 @@ REFERENCE = Path(__file__).resolve().parents[1] / 'reference'
 METHOD = REFERENCE / 'paper-method.md'
 PREFERENCES = REFERENCE / 'user-writing-preferences.md'
 READER_SECTION = 'The reader'  # the part of the method that the reading session receives, and nothing else of it
-# The part of the method that a reading beside real papers receives, and nothing else of it.
+# The part of the method that a reading beside real papers receives, and nothing else of it. It is the first of the last
+# three sections of the method; the other two say what the script gives each session and what is checked after the
+# writing. No other session receives any of the three: one that is given the method whole has it up to this heading.
 LIKENESS_SECTION = 'Reading the manuscript beside real papers'
-# The first of the last two sections of the method, which say what the script gives each session and what is checked
-# after the writing. No session receives the two: one that is given the method whole has it up to this heading.
-GIVEN_SECTION = 'What each session works from'
 EXEMPLARS = Path(__file__).resolve().parents[1] / 'exemplars'  # the collection: manifest.json, <key>.tex, fetch.py
 MANIFEST_FIELDS = ('key', 'arxiv', 'title', 'authors', 'journal', 'year', 'category', 'field', 'pages', 'licence',
                    'abstract', 'sha256', 'why')
@@ -248,11 +234,11 @@ def method_part(title):
 
 
 def method_before_checks():
-    """The method document without its last two sections, for every session that is given more of it than single sections."""
+    """The method document without its last three sections, for every session that is given more of it than single sections."""
     text = read_file(METHOD)
-    match = re.search(r'^## ' + re.escape(GIVEN_SECTION) + r'\n', text, re.M)
+    match = re.search(r'^## ' + re.escape(LIKENESS_SECTION) + r'\n', text, re.M)
     if not match:
-        raise Stop(f'{METHOD} has no section "{GIVEN_SECTION}"')
+        raise Stop(f'{METHOD} has no section "{LIKENESS_SECTION}"')
     return text[:match.start()]
 
 
@@ -2191,17 +2177,10 @@ called the canon, whose main statement, the root, has been settled by a formal p
 an element, and beside it is a written record. The script launches AI sessions, some of them side by side, and each does \
 one part of the work. No session can ask another what it meant, and nobody answers questions while the script runs.'''
 
-# The entry of the method in the prompt of a session that plans, sketches, writes, repairs or resolves. The last two
-# sections of the method describe what the script gives each session and what the script and other sessions do after
-# the writing. No session receives them (method_before_checks), and each prompt carries what of them concerns its
-# session. The section before them, the last of the file, instructs the sessions that read the manuscript beside real
-# papers, and the prompts of a repair and of the resolving session, which take up what they found, name it.
-METHOD_BEFORE_CHECKS = '''- `paper-method.md` is the method that every session follows, here without its last two \
-sections, "What each session works from" and "What is checked after writing", which other sections name. They say \
-what the script gives each session, and what the script and other sessions do with the manuscript once it is written; \
-what of them concerns this session is in this prompt. Read the file in full before anything else, except its last \
-section here, "Reading the manuscript beside real papers": it instructs the sessions that read the manuscript beside \
-real papers, and you read it when this prompt names it.'''
+# The entry of the method in the prompt of a session that plans, sketches, writes, repairs or resolves. The session has
+# the method without its last three sections (method_before_checks), and no section before these names one of them.
+METHOD_BEFORE_CHECKS = '''- `paper-method.md` is the method that every session follows. Read it in full before anything \
+else.'''
 
 PREFERENCES_FILE = '''- `user-writing-preferences.md` describes the writing that the person who will read the paper first \
 prefers, with the occasions on which the preferences came to light. The method says how it bears on a paper.'''
@@ -2460,8 +2439,8 @@ section, which this session does not change. The writer of that section worked f
 your brief gives it, and not from the wording that you now correct; where the correction nevertheless requires a change \
 there, say in the note which section and what.'''
 LIKE_FOUND = '''A session that had the manuscript and ''' + str(LIKENESS_PAPERS) + ''' research articles from refereed journals, and nothing \
-else, read the manuscript beside those papers, as the method's section "Reading the manuscript beside real papers" \
-describes. `findings.json` holds what it found{scope}: places where the manuscript is written otherwise than real \
+else, read the manuscript beside those papers. `findings.json` holds what it found{scope}: places where the manuscript \
+is written otherwise than real \
 papers are written. Each finding gives the place ("where"), the passage of the manuscript ("quote", empty when the \
 finding is that something is missing), passages from those papers that show what they do at such a place \
 ("evidence"), and the difference ("difference").'''
@@ -2742,8 +2721,7 @@ says exactly what was proved.
 In this folder:
 - `paper-method.md` holds two sections of the method the manuscript was written by, "What of the canon the paper leaves \
 out" and "Every numbered statement says what its element says". They say what a numbered statement has to say and which \
-differences from the record are permitted. Other sections that they name are not here, and this comparison needs none \
-of them.
+differences from the record are permitted.
 - `statements.json` lists {listed}: for each its label, its number, the element it \
 states, the statement of that element in words as its record gives it, the element's Lean statement, and the statement \
 as the manuscript has it.
@@ -2967,9 +2945,7 @@ sessions do the same for the other sections. The paper is of use only if each of
 proved, and a difference that is not found here is written into the paper.
 
 In this folder:
-- `paper-method.md` is the method the paper is written by, here without its last two sections, which other sections \
-name and which say what each session is given and what is done once a manuscript is written. Its sections "What of \
-the canon the paper leaves out" and \
+- `paper-method.md` is the method the paper is written by. Its sections "What of the canon the paper leaves out" and \
 "Every numbered statement says what its element says" say what a statement has to say and which differences from the \
 record are permitted. Its section "The draft that comes before the paper" says what a gap is.
 - `statements.json` lists the sketched statements and formulas of this section: for each its label, whether it is a \
@@ -3085,8 +3061,7 @@ RESOLVE_PROMPT = CONTEXT + '''
 
 This session resolves what the readings of the manuscript left open. The manuscript was written, read and repaired by \
 sessions before this one. It was read by sessions that had nothing but the manuscript, as its reader will read it, and \
-it was read beside research articles from refereed journals, as the method's section "Reading the manuscript beside \
-real papers" describes. What these readers found went to repair sessions a \
+it was read beside research articles from refereed journals. What these readers found went to repair sessions a \
 bounded number of times. Each of those repairs kept the plan of the paper, and the last ones were narrow: they changed \
 the passages that their findings named and nothing else. `findings.json` holds the findings that are open after all of \
 that. Many of them are open because no repair of that kind could answer them. A reader beside real papers finds that a \
@@ -3354,9 +3329,8 @@ nothing else than the library proves, so each of them is now restated as its ele
 this session and nothing after that: what you write is what the paper will state.
 
 In this folder:
-- `paper-method.md` is the method the manuscript was written by, here without its last two sections, which other \
-sections name and which say what each session is given and how a manuscript is checked. It says what a numbered \
-statement of the paper is and how it stands to its element.
+- `paper-method.md` is the method the manuscript was written by. It says what a numbered statement of the paper is and \
+how it stands to its element.
 - `statements.json` lists the statements. Each has its "label" and "number", the name of its "element", \
 "record_statement", the statement of the element in words, "lean_statement", the same in Lean, "paper_statement", the \
 statement as the manuscript has it, and "difference", what the comparison found.
@@ -3441,8 +3415,8 @@ def changed_passages(before, after):
     text before became the lines j1 to j2 - 1 of the text after, counted from 0 in `part_lines`.
 
     A passage is a run of lines. Two runs of changed lines belong to one passage when no empty line stands in the
-    unchanged lines between them, so that a passage never ends inside a paragraph: it can then be read, and put
-    back as it was, by itself."""
+    unchanged lines between them, so that the changes of one paragraph are never divided between two passages: a
+    passage can then be read, and put back as it was, by itself."""
     old, new = part_lines(before), part_lines(after)
     passages = []
     for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():

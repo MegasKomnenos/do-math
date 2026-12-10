@@ -50,7 +50,7 @@ and the message of a search goes into the messages/ folder of the session that a
                                   with its questions (read_search_parts)
     joint/<sha>.lock              held by the process that reads that part for every search waiting for it
     slot-<n>.lock                 the slots that bound the light sessions of the instance (light.slot)
-    turn-<n>.lock                 the turns that bound the processes at work on searches (work)
+    turn-<n>.lock                 the turns that bound the searches that read the research at one time (search_work)
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -1151,8 +1151,8 @@ def read_joint(home, sha, base, kind, request, refused):
                 written = {'ok': True, 'searches': len(entries),
                            'answer': [{**hit, 'question': number} for number, outcome in mine_
                                       for hit in outcome['answer']]}
-            if any(outcome.get('fallback') for _, outcome in mine_):
-                written['fallback'] = True
+                if any(outcome.get('fallback') for _, outcome in mine_):
+                    written['fallback'] = True
             try:
                 write_json(entry['outcome'], written)
             except OSError:
@@ -1827,6 +1827,9 @@ def search_work(folder, request):
                          + '\nBEGIN PART\n' + text + '\nEND PART\n')
                 part['sha'] = part_sha(whole, request)
                 write_text(base / 'system.txt', whole)
+            # A publication can have come between the command and this reading, as while this process waited for its
+            # turn. By this count a later command tells whether the answer is of the canon as it stands (began_at).
+            write_json(folder / 'request.json', {**request, 'published': model['sequence']})
             # Written last: the file says that every part stands on the disk, so a process that was ended while
             # it wrote the parts leaves none of them to be taken for the whole.
             write_json(folder / 'parts.json', corpus)
@@ -2051,8 +2054,8 @@ def made_at(folder):
 
 
 def began_at(folder):
-    """The number of publications at which the search of a folder began, as its request.json says; None where
-    it says none."""
+    """The number of publications at which the search of a folder began, as its request.json says: at its command,
+    and from its reading of the canon on at that reading (search_work). None where it says none."""
     try:
         began = read_json(folder / 'request.json')['published']
     except (OSError, ValueError, KeyError, TypeError):
@@ -2648,9 +2651,7 @@ def work(folder):
 
     The process of a blind test takes no turn. It reads nothing of the research: the command that asked
     for the test read it and put the levels into the request (descent_test_command), so the process
-    holds its request alone to its end, and its light sessions take slots as those of a search do. Taking
-    turns, a test of a few light sessions would wait for as long as the searches of the whole canon
-    ahead of it read."""
+    holds its request alone to its end, and its light sessions take slots as those of a search do."""
     folder = Path(folder)
     lock = InstanceLock(folder / 'worker.lock', holder='search', wait=WORKER_LOCK_SECONDS)
     try:

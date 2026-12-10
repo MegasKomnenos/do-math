@@ -15,7 +15,7 @@ in the instance. The command writes three files into the output folder:
 The drawing is laid out by code that ships with the skill and needs nothing beyond Python.
 depmap/draw.py describes the layout.
 
-How the map is derived. The words are those of docs/do-math/lean-canon-design.md, sections 4.4, 5 and 13.1.
+How the map is derived.
 
 Items. The map works per statement, as the standing does. A declaration whose record says it is
 another proof of a statement (`proves:`, confirmed by Lean) is read as that statement wherever a

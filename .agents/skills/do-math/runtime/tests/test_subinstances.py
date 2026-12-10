@@ -195,7 +195,10 @@ class SlotTests(SubinstanceCase):
         engine.schedule_subinstance(ZERO)
         [(sid, session)] = engine.active()
         job = engine.state['jobs'][session['job']]
+        # The operator stops the subinstance before the attempt ends, and resumes it afterwards.
+        engine.state['subinstances'][ZERO]['status'] = 'stopped'
         engine.finish_no_research(sid, session, job, {'disposition': 'no_research'})
+        engine.state['subinstances'][ZERO]['status'] = 'running'
         self.assertFalse(engine.attempt_due(ZERO))
         # Something that was published while it worked counts as well.
         engine.state['subinstances'][ZERO]['idle_since'] -= 1

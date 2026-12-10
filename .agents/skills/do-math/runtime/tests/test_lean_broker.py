@@ -2226,6 +2226,13 @@ class LauncherTests(BrokerFixture):
         self.assertNotEqual(job["closure"], lean_broker.closure_key(self.broker.environment_identity(), job["imports"]))
         self.assertTrue(self.broker.calibration.entry(job["closure"])["direct"])  # and the table says so in words
         self.assertTrue(lean_broker.broker_status(self.paths)["launcher"]["direct"])  # status names the mode in use
+        # A settings edit that changes nothing lake is asked with does not ask it again.
+        asked_at = self.broker.state["launcher"]["captured_at"]
+        time.sleep(0.02)
+        self.write_settings(memory_budget_mb=self.budget + 1)
+        self.broker.tick()
+        self.assertEqual(self.broker.config["memory_budget_mb"], self.budget + 1)
+        self.assertEqual(self.broker.state["launcher"]["captured_at"], asked_at)
 
     def test_a_lake_that_fails_leaves_the_configured_command_in_force(self):
         # A lake that fails can write warnings first and the line that names the cause last. The reason that
@@ -2244,12 +2251,13 @@ class LauncherTests(BrokerFixture):
         self.assertEqual(self.broker.state["jobs"][job_id]["exit_code"], 7)  # what the configured lake does
 
     def test_a_queued_job_is_keyed_by_the_launch_mode_it_starts_in(self):
-        # An unrelated settings edit asks lake again, and its answer can switch the launch mode without
-        # changing the environment key. A compile and its calibration queued in one mode and started in
+        # A lake that failed is asked again at the next settings edit, and its answer can switch the launch mode
+        # without changing the environment key. A compile and its calibration queued in one mode and started in
         # the other must be measured and recorded under the key of the mode they ran in.
         self.write_settings(command=self.LAKE + [sys.executable, "-B", str(FAKE)])
-        self.start_broker()
-        self.assertTrue(self.broker.state["launcher"]["direct"])
+        with patch.dict(os.environ, {"FAKE_LAKE_FAIL": "1"}):  # lake fails to load its workspace
+            self.start_broker()
+        self.assertFalse(self.broker.state["launcher"]["direct"])
         environment = self.broker.state["environment_key"]
         job_id = self.submit(self.session_file("s1"), expect_mb=40)
         with patch.object(lean_broker, "available_memory", return_value=0):  # the machine gate holds every start
@@ -2257,20 +2265,19 @@ class LauncherTests(BrokerFixture):
             queued = self.broker.state["jobs"][job_id]["closure"]
             time.sleep(0.02)
             self.write_settings(memory_budget_mb=self.budget + 1)
-            with patch.dict(os.environ, {"FAKE_LAKE_FAIL": "1"}):  # lake now fails to load its workspace
-                self.broker.tick()
-        self.assertFalse(self.broker.state["launcher"]["direct"])
+            self.broker.tick()
+        self.assertTrue(self.broker.state["launcher"]["direct"])
         self.assertEqual(self.broker.state["environment_key"], environment)
         self.until(lambda: self.finished(job_id))
         job = self.broker.state["jobs"][job_id]
-        through_lake = lean_broker.closure_key(self.broker.environment_identity(), job["imports"])
-        self.assertNotEqual(queued, through_lake)
-        self.assertEqual(job["closure"], through_lake)
+        directly = lean_broker.closure_key(self.broker.environment_identity(), job["imports"], True)
+        self.assertNotEqual(queued, directly)
+        self.assertEqual(job["closure"], directly)
         launch = runtime_support.read_json(self.paths.job(job_id) / "launch.json")
-        self.assertEqual(launch["argv"][:len(self.LAKE)], self.LAKE)
+        self.assertEqual(launch["argv"][:3], [sys.executable, "-B", str(FAKE)])  # lean itself, no lake in front
         calibrations = self.calibrations()
-        self.assertEqual([(j["closure"], j["direct"]) for j in calibrations], [(through_lake, False)])
-        self.assertEqual(self.broker.calibration.entry(through_lake)["excess_mb"], [job["measured"]["excess_mb"]])
+        self.assertEqual([(j["closure"], j["direct"]) for j in calibrations], [(directly, True)])
+        self.assertEqual(self.broker.calibration.entry(directly)["excess_mb"], [job["measured"]["excess_mb"]])
         self.assertIsNone(self.broker.calibration.entry(queued))
 
     def test_a_module_build_in_direct_mode_finds_its_own_modules_and_lakes_library(self):

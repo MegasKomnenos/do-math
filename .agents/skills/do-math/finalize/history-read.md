@@ -46,38 +46,7 @@ The records name the sessions of the research in the research's own words. The t
 | operator | The person or agent who runs the research. |
 | submission | Work that the operator handed in for publication, or that an attempt, an exploration or a formalizer handed in while its task went on, or repairs that a reviewing session asked for. In the record of the publication, the file `provenance.json` says which, under `submission`: for repairs, `role` there is `review`. |
 
-The program lays the entries out under headings, so that a reader can find a date or a publication at a glance.
-
-```markdown
-## Publications
-
-### 2 · 2026-11-21 · change
-
-<text>
-
-- **<group>**            (the line is left out when the group is empty)
-  - `Lib.x`: <clause>
-
-Record: `knowledge/changes/<id>/change.json`
-
-## What was tried on each statement
-
-### `Lib.statement`: <title of the approach>
-
-<text>
-
-Record: `canon/approaches/...`
-
-## What was understood of each question
-
-### Question `q0`
-
-<text>
-
-Record: `canon/questions/q0.md`
-```
-
-The heading and the last line come from the program. An entry therefore carries neither its number nor its date nor the path of its record, and the entry of an approach or of a question does not repeat what its heading names. A reader who has looked up one heading reads the entry under it by itself.
+The program lays the entries out in one file, in three parts: the publications, what was tried on each statement, and what was understood of each question. Over each entry it puts a heading, which gives the number, the date and the kind of a publication, the statement and the title of an approach, or the name of a question, and under the entry a line with the path of its record. An entry therefore carries neither its number nor its date nor the path of its record, and the entry of an approach or of a question does not repeat what its heading names. A reader who has looked up one heading reads the entry under it by itself.
 
 ## What an entry has to be
 

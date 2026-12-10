@@ -15,12 +15,13 @@ from settings import PRODUCERS
 RESEARCH_CONTEXT = ['what-research-is-for.md', 'user-writing-preferences.md']
 # Every role states mathematics in Lean and reads the canon, so each receives the canon and Lean guides.
 # A guide that only some roles act on goes to those roles: sections.md to the roles that register sections,
-# records.md to the roles that write or judge the written texts of the canon.
+# retained-work.md to the producing roles, records.md to the roles that write or judge the written texts of the
+# canon.
 ROLE_REFERENCES = {
     'attempt': RESEARCH_CONTEXT + ['literature.md', 'sections.md', 'retained-work.md'],
     'explore': RESEARCH_CONTEXT + ['literature.md', 'retained-work.md'],
     'formalizer': ['retained-work.md'],
-    'peer': RESEARCH_CONTEXT + ['literature.md', 'sections.md', 'retained-work.md', 'records.md', 'change-format.md'],
+    'peer': RESEARCH_CONTEXT + ['literature.md', 'sections.md', 'records.md', 'change-format.md'],
     'review': RESEARCH_CONTEXT + ['literature.md', 'records.md', 'change-format.md', 'review-output.md'],
     'organizer': RESEARCH_CONTEXT + ['records.md', 'change-format.md', 'organizer-output.md', 'q0-account.md'],
 }
@@ -211,7 +212,7 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings,
                       'and beyond them only in the record of its conversation, conversation.md in its folder. '
                       + (f'The last report of the task is {held}, which an earlier session left.' if held else
                          'No folder of the task holds a report.'))
-        # retained-work.md is one of the guides of a producing role and of a peer (ROLE_REFERENCES). A review and an
+        # retained-work.md is one of the guides of a producing role (ROLE_REFERENCES). A peer, a review and an
         # organizer have it only as the copy under context/reference/, so the paragraph sends them to that file.
         unread = ('' if 'retained-work.md' in ROLE_REFERENCES[role] else
                   ' That guide is not among the guides of this pack: read that section in the file before you '

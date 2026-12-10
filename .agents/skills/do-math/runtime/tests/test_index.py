@@ -3,7 +3,6 @@
 The tests of the text form and of the tree work on values. Every other test works on an instance and goes
 through the commands a session or the operator gives and through the runner's publication.
 """
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -20,7 +19,7 @@ import knowledge
 import settings
 from canon import Canon, CanonError, load_change
 from check import Invalid, assessment_check, check_session, comprehensive_check, tree_hashes
-from runner import Runner, main, search_usage, status, uid
+from runner import Runner, search_usage, status, uid
 from runtime_support import git, read_json, write_json
 from support import PASS, POPEN, RECORDS, InstanceCase, module_text, record_text, session_record, theorem
 
@@ -31,14 +30,6 @@ SUMS_TEXT = ('Small cases of the sum of odd numbers: the value of the sum at par
              'A session that wants a base case or a numerical check of the closed form finds it here.\n')
 # When each module came, as the summary of the descriptions says it once the canon of `filed` has a description.
 SINCE_FILED = {'Small.Defs': 0, 'Small.Root': 0, 'Small.Sums.Two': 1, 'Small.Sums.Zero': 1}
-
-
-def tree_identity(folder):
-    """One identity for the files under a folder, by path and content."""
-    digest = hashlib.sha256()
-    for path in sorted(p for p in Path(folder).rglob('*') if p.is_file()):
-        digest.update(path.relative_to(folder).as_posix().encode('utf-8') + b'\0' + path.read_bytes())
-    return digest.hexdigest()
 
 
 class TextFormTests(unittest.TestCase):
@@ -192,12 +183,6 @@ class IndexCase(InstanceCase):
         `more`: its exit code and what it printed."""
         source = self.fill(self.root / ('describe-' + uid('f')), files)
         return self.operator('describe', str(self.instance), '--folder', str(source), '--reason', reason, *more)
-
-    def operator(self, *argv):
-        """One command of the operator (runner.main): its exit code and what it printed."""
-        with patch('builtins.print') as shown:
-            code = main(list(argv))
-        return code, json.loads(shown.call_args.args[0])
 
     def collect(self, engine=None):
         """A runner that has collected the requests of the operator and carried their publications to the end."""
@@ -530,7 +515,7 @@ class OrganizerDescriptionTests(IndexCase):
     def test_a_change_that_holds_descriptions_alone_is_published_without_a_build(self):
         self.filed()
         canon = self.instance / 'canon'
-        lean, index = tree_identity(canon / 'lean'), (canon / 'index.json').read_bytes()
+        lean, index = tree_hashes(canon / 'lean'), (canon / 'index.json').read_bytes()
         session = self.described()
         code, printed = self.prepare_command(session)
         self.assertEqual((code, printed['ok'], printed['build'], printed['added']), (0, True, None, []), printed)
@@ -543,7 +528,7 @@ class OrganizerDescriptionTests(IndexCase):
         event = self.events()[-1]
         self.assertEqual((event['id'], event['kind'], event['sequence']), (oid, 'organization', 2))
         # No Lean source changed, no index was made and nothing was staged for a build.
-        self.assertEqual((tree_identity(canon / 'lean'), (canon / 'index.json').read_bytes()), (lean, index))
+        self.assertEqual((tree_hashes(canon / 'lean'), (canon / 'index.json').read_bytes()), (lean, index))
         # The descriptions were prepared against revision 1, and that is their revision. The map of when the
         # modules came is made with this publication, the first that leaves a description, from the research.
         self.assertEqual(self.summary(), {
@@ -841,7 +826,7 @@ class OperatorDescriptionTests(IndexCase):
         canon = self.instance / 'canon'
         engine = Runner(self.instance, self.skill)
         active = self.session(engine, 'sactive')
-        lean, index = tree_identity(canon / 'lean'), (canon / 'index.json').read_bytes()
+        lean, index = tree_hashes(canon / 'lean'), (canon / 'index.json').read_bytes()
         configured = (self.instance / 'settings.json').read_bytes()
         code, answer = self.describe(DESCRIBED, 'The canon as it stands at the switch.')
         self.assertEqual((code, answer['modules'], answer['folders']), (0, 2, 1))
@@ -878,7 +863,7 @@ class OperatorDescriptionTests(IndexCase):
             'since': SINCE_FILED})
         self.assertFalse((canon / 'descriptions/modules/Small/Gone.md').exists())
         # No Lean source and no index changed, nothing was staged for a build, and no key came into the settings.
-        self.assertEqual((tree_identity(canon / 'lean'), (canon / 'index.json').read_bytes()), (lean, index))
+        self.assertEqual((tree_hashes(canon / 'lean'), (canon / 'index.json').read_bytes()), (lean, index))
         self.assertEqual([path.name for path in (self.instance / 'runner').iterdir()
                           if path.name.startswith(('stage-', 'event-'))], [])
         self.assertEqual((self.instance / 'settings.json').read_bytes(), configured)
@@ -1311,7 +1296,7 @@ class ReportTests(IndexCase):
         self.describe({'descriptions/folders/Small/Sums.md': SUMS_TEXT})
         self.collect()
         kept = self.instance / 'runner/index-reports.jsonl'
-        canon_before = tree_identity(self.instance / 'canon')
+        canon_before = tree_hashes(self.instance / 'canon')
         # A candidate without a report, excluded: nothing is kept, and no file is made.
         self.exclude(self.reporting('squiet', reports=()), 'sfirstreview')
         self.assertFalse(kept.exists())
@@ -1324,7 +1309,7 @@ class ReportTests(IndexCase):
                          [{'sequence': 2, 'by': 'peer', 'review': 'sexcluding', 'origin': 'excluded', **MINE},
                           {'sequence': 2, 'by': 'review', 'review': 'sexcluding', 'origin': 'excluded', **THEIRS}])
         # Nothing was published, and no state names the file: the canon and the events are as they were.
-        self.assertEqual((len(self.events()), tree_identity(self.instance / 'canon')), (2, canon_before))
+        self.assertEqual((len(self.events()), tree_hashes(self.instance / 'canon')), (2, canon_before))
         self.assertEqual(knowledge.replay(self.instance)['index_reports'], [])
         self.assertNotIn('index-reports', (self.instance / 'runner/state.json').read_text(encoding='utf-8'))
         # The reports were kept when the canon had revision 2. A description of that revision may have been

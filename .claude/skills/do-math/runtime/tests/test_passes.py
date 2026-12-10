@@ -60,6 +60,7 @@ class StudyTests(InstanceCase):
         # One change whole, and all of them.
         whole = self.command_line('log', self.reader(), two)[1]
         self.assertTrue(whole.startswith(two))
+        self.assertEqual(whole.splitlines()[1], '  Question explored: q0')
         self.assertIn('  Review: ', whole)
         self.assertNotIn(one, whole)
         full = self.command_line('log', self.reader(), '--full')[1]

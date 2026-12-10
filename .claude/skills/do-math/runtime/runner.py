@@ -23,7 +23,7 @@ from check import (CANDIDATE_CHANGED, IDENTIFIER, PREPARED, check_session, regul
                    taken_question_ids, tree_hashes, unaccepted, unsettled_after)
 import cleanup
 from cli_adapter import provider_for_model
-from launch import open_messages, receives_messages, send_message, worker_command
+from launch import open_messages, send_message, worker_command
 import message_hook
 from coordination import (ACTIVE_STATUSES, board, claims_lock, copy_submission, lease_table, question_availability,
                           question_entry, section_entries, submission_folder)
@@ -1528,7 +1528,9 @@ class Runner:
                     + (f" (exit code {e['exit_code']})" if e.get('exit_code') is not None else '')
                     + f" {e.get('reason') or ''}\n{e['output']}"
                     for e in outcome['errors']))
-            write_json(stage / 'index.json', update_index(
+            # Without indentation (write_json_compact): the index grows with the library, and only the runner reads
+            # this copy of it.
+            write_json_compact(stage / 'index.json', update_index(
                 drop_modules(index, publication['removed']), outcome['rows'], outcome['pairs'],
                 stage / 'lean', event['sequence'], publication['extracted']))
             publication['stage'] = 'check'
@@ -2076,11 +2078,11 @@ class Runner:
         An explorer that took no question closes the same way, and the questions it can have left are
         recorded below; only attempts report occupancy."""
         observed = None
-        pool = self.pool(job)
-        if session['role'] == 'attempt' and pool is not None:
+        goal = self.state['pipelines'][job['pipeline']].get('subinstance')
+        if session['role'] == 'attempt' and goal:
             # What a subinstance has for an attempt is asked again once something was published since this one was
-            # launched (attempt_due).
-            self.state['subinstances'][pool]['idle_since'] = read_json(
+            # launched (attempt_due), also where the subinstance was stopped meanwhile.
+            self.state['subinstances'][goal]['idle_since'] = read_json(
                 self.session_dir(sid) / 'input.json')['revision']
         elif session['role'] == 'attempt':
             try:
@@ -3011,9 +3013,6 @@ def main(argv=None):
             directory = instance / 'sessions' / args.session
             if not alive(state['sessions'][args.session].get('host')):
                 raise ValueError('session is no longer running')
-            if not receives_messages(directory):
-                raise ValueError('session receives no messages: it has no messages/ folder, which the runner '
-                                 'makes for a session at its launch')
             content = args.file.read_text(encoding='utf-8-sig')
             if not content.strip():
                 raise ValueError('empty message')

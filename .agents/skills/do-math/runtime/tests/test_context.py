@@ -108,8 +108,9 @@ class ContextTests(InstanceCase):
         instance = self.root / '연구'
         shutil.copytree(self.instance, instance)
         session = instance / 'sessions/s1'; session.mkdir()
-        write_json(session / 'input.json', {'instance': str(instance), 'session': 's1', 'role': 'attempt',
-                                           'user_inputs': [{'id': 'initial', 'text': 'Use ℕ, including zero.'}]})
+        write_json(session / 'input.json', {'instance': str(instance), 'session': 's1', 'role': 'attempt'})
+        (session / 'inbox').mkdir()
+        write_json(session / 'inbox/m1.json', {'id': 'm1', 'from': 's2', 'at': 1, 'text': 'Use ℕ, including zero.'})
         runtime = Path(__file__).resolve().parents[1]
 
         def run(script, *args):
@@ -124,7 +125,7 @@ class ContextTests(InstanceCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 data = json.loads(result.stdout.decode('utf-8'))
                 if script == 'coordination.py':
-                    self.assertEqual(data['user_inputs'][0]['text'], 'Use ℕ, including zero.')
+                    self.assertEqual(data['messages'][0]['text'], 'Use ℕ, including zero.')
                 else:
                     self.assertEqual(data['instance'], str(instance))
         # The reading command prints text, not JSON; its answers, a refusal included, survive the same
@@ -187,11 +188,9 @@ class ContextTests(InstanceCase):
         engine = Runner(self.instance, self.skill)
         engine.ingest_inputs()
         second = self.session('second')
-        self.pack(second)
-        self.assertEqual(updates(first)['user_inputs'], [])
+        self.assertEqual(self.pack(second)['user_inputs'][0]['text'], 'Use convention K in new work.')
         self.assertEqual(list((first / 'inbox').iterdir()), [])
         self.assertEqual((first / 'pack.md').read_bytes(), original)
-        self.assertEqual(updates(second)['user_inputs'][0]['text'], 'Use convention K in new work.')
         self.assertEqual(updates(first)['root_state'], 'unresolved')
         # What research publishes afterwards does reach a session that is already running, through updates.
         self.prove_root(INFORMAL)
@@ -982,11 +981,7 @@ class ContextTests(InstanceCase):
                 code = main(['message', str(self.instance), 'smessage', '--file', str(note)])
             return code, json.loads(shown.call_args.args[0])
 
-        # A session without the folder runs no hook. The command refuses it, so that no message waits unread.
-        code, answer = send()
-        self.assertEqual(code, 1)
-        self.assertIn('receives no messages', answer['error'])
-        open_messages(folder)
+        open_messages(folder)  # as the runner makes the folder of messages for a session it launches
         engine.state['sessions']['smessage']['provider'] = 'claude'
         engine.save()
         code, answer = send()
@@ -1147,13 +1142,13 @@ class ContextTests(InstanceCase):
 
     def test_every_role_receives_its_ordered_guides_and_output_contract(self):
         research = ['what-research-is-for.md', 'user-writing-preferences.md']
-        # sections.md goes to the roles that register sections, and records.md to the roles that write or
-        # judge the written texts of the canon.
+        # sections.md goes to the roles that register sections, retained-work.md to the producing roles, and
+        # records.md to the roles that write or judge the written texts of the canon.
         references = {
             'attempt': research + ['literature.md', 'sections.md', 'retained-work.md'],
             'explore': research + ['literature.md', 'retained-work.md'],
             'formalizer': ['retained-work.md'],
-            'peer': research + ['literature.md', 'sections.md', 'retained-work.md', 'records.md', 'change-format.md'],
+            'peer': research + ['literature.md', 'sections.md', 'records.md', 'change-format.md'],
             'review': research + ['literature.md', 'records.md', 'change-format.md', 'review-output.md'],
             'organizer': research + ['records.md', 'change-format.md', 'organizer-output.md', 'q0-account.md'],
         }

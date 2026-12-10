@@ -195,6 +195,17 @@ def module_path(root, name):
     return Path(root).joinpath(*name.split(".")).with_suffix(".lean")
 
 
+def reached(local, needs):
+    """Every local module that a file reads which imports the modules of `local`, directly or through another:
+    each once, in dependency order. `needs(name)` gives the same of one of those modules.
+
+    The order is part of a module's cache key (module_key), so whatever makes one takes it from here."""
+    found = {}  # its keys, each module once and in the order in which the imports reach it
+    for dep in local:
+        found.update(dict.fromkeys([*needs(dep), dep]))
+    return list(found)
+
+
 def discover_modules(root, targets):
     """The targets and every local module they import, directly or not, in dependency order.
 
@@ -224,16 +235,14 @@ def discover_modules(root, targets):
         header = read_header(data)
         imports = header["imports"]
         local = [i for i in imports if is_local(i)]
-        needs = {}  # its keys, each module once and in the order in which the imports reach it
         for dep in local:
             visit(dep)
-            needs.update(dict.fromkeys([*modules[dep]["needs"], dep]))
         visiting.pop()
         # A `module` file reads the public output of what it imports. A plain file reads the private
         # data too, and so does a module with an `import all`; the full identity covers both.
         modules[name] = {"source": str(source), "source_sha256": hashlib.sha256(data).hexdigest(),
                          "imports": imports, "local": local, "external": [i for i in imports if i not in local],
-                         "needs": list(needs), "reads": reads_of(header)}
+                         "needs": reached(local, lambda dep: modules[dep]["needs"]), "reads": reads_of(header)}
         order.append(name)
 
     for target in targets:
@@ -809,11 +818,16 @@ class Broker:
         self.settings, self.config, self.config_error = settings, config, None
         self.sessions = config["derived"]["max_sessions"]  # for a shared broker, which derives one budget from all
         environment = {key: settings['lean'][key] for key in ('command', 'cwd', 'env', 'cache_epoch')}
-        self.state['environment_key'] = hashlib.sha256(json.dumps(environment, sort_keys=True).encode('utf-8')).hexdigest()[:16]
-        self.state.update(config=config, config_error=None)
+        environment_key = hashlib.sha256(json.dumps(environment, sort_keys=True).encode('utf-8')).hexdigest()[:16]
+        # Lake is asked where one of these settings has changed or where it has given no answer yet, and not at every
+        # edit: while it is asked, which can take minutes, the broker makes no poll, and a shared broker none for
+        # any of its instances.
+        ask = self.direct is None or environment_key != self.state['environment_key']
+        self.state.update(environment_key=environment_key, config=config, config_error=None)
         self.dirty = True
         self.log(event="settings_applied", config=config)
-        self.capture_environment()
+        if ask:
+            self.capture_environment()
 
     def capture_environment(self):
         """With `lake env lean …` configured, ask lake once for the environment it gives lean.
@@ -1030,10 +1044,12 @@ class Broker:
             for name, module in modules:
                 olean = lib.joinpath(*name.split(".")).with_suffix(".olean")
                 # `queued` with no job: the module waits for its imports. `key`, and the identities
-                # `public` and `full` of its output, are filled in as the build proceeds.
+                # `public` and `full` of its output, are filled in as the build proceeds. `needs` is left out:
+                # advance_build has it from `local`, and kept in every row of a large canon's build it would be
+                # most of the state, which is written whole each time (save).
                 build["modules"][name] = {"key": None, "source": module["source"], "source_sha256": module["source_sha256"],
                                           "job": None, "status": "queued", "exit_code": None, "olean": str(olean),
-                                          **{k: module[k] for k in ("imports", "local", "needs", "reads")}}
+                                          **{k: module[k] for k in ("imports", "local", "reads")}}
         except (OSError, ValueError) as exc:
             build.update(status="failed", reason=str(exc), finished_at=time.time())
             self.log(event="build_failed", build=build_id, session=session, reason=str(exc))
@@ -1082,6 +1098,9 @@ class Broker:
         modules = build["modules"]
         def usable(module):
             return module["status"] == "cached" or (module["status"] == "finished" and module["exit_code"] == 0)
+        @functools.cache  # the modules of a canon share most of their imports
+        def needs(name):
+            return reached(modules[name]["local"], needs)
         stopped = build.get("cancel_requested") or (self.paths.build(build["id"]) / "CANCEL").exists()
         for name, entry in modules.items():
             if entry["status"] != "queued" or entry["job"]:
@@ -1104,7 +1123,7 @@ class Broker:
                 entry.update(status="failed", reason="Lean environment changed while queued; resubmit in the current environment")
                 continue
             key = module_key(self.environment_identity(), name, entry["source_sha256"],
-                             [(d, modules[d][entry["reads"]]) for d in entry["needs"]])
+                             [(d, modules[d][entry["reads"]]) for d in needs(name)])
             found = None if build["fresh_targets"] and name in build["targets"] else self.cached_module(key)
             if found:
                 entry.update(key=key, status="cached", exit_code=0, in_lib=False, **found[1])
@@ -1114,7 +1133,7 @@ class Broker:
             # build had them put there: a module is put there once, because that removes what stands at the place
             # first (link_or_copy), and a compile of the build that is running may have that file open.
             unplaced = None
-            for needed in entry["needs"]:
+            for needed in needs(name):
                 row = modules[needed]
                 if row["status"] == "cached" and not row["in_lib"]:
                     try:
@@ -1663,10 +1682,11 @@ class Broker:
             if job["kind"] == "compile" and job["threads"] != self.config["threads"]:
                 job["threads"] = self.config["threads"]
                 self.dirty = True
-            # A queued job is keyed by the launch mode in force as well. A settings change or a restart
-            # asks lake again (capture_environment) and can switch between lake and direct launch without
-            # changing environment_key; a baseline or an excess measured in one mode must not be recorded
-            # under the other mode's key. A queued calibration follows the compiles waiting for it.
+            # A queued job is keyed by the launch mode in force as well. A restart asks lake again
+            # (reload_settings), and so does a settings change after lake gave no answer; either can switch between
+            # lake and direct launch without changing environment_key; a baseline or an excess measured in one mode
+            # must not be recorded under the other mode's key. A queued calibration follows the compiles waiting
+            # for it.
             imports = job["external"] if job["kind"] == "compile" else job["imports"]
             closure = closure_key(self.environment_identity(), imports, direct, job["reads"])
             if job["closure"] != closure:

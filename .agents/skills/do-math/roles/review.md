@@ -67,11 +67,9 @@ Do your own examination while both sub-reviewers work, and wait for both reports
 
 Read both reports alongside your own examination. Check agreement against the sources at the steps that carry the conclusion. When findings differ, locate the disputed claim and resolve it from the proof, the computation, or the original source. You make the final judgment on every element.
 
-In your feedback, identify both sub-reviewers by model, state what you checked yourself, and explain how the evidence resolves any disagreement. Record your decisions in the existing structured assessment fields. If you hand the task over, identify each completed report in `work/report.md` and preserve its findings, including the exact locations of asserted defects.
+In your feedback, identify both sub-reviewers by model, state what you checked yourself, and explain how the evidence resolves any disagreement. If you hand the task over, identify each completed report in `work/report.md` and preserve its findings, including the exact locations of asserted defects.
 
 When you take over the same assignment, retain each completed independent report attributable to the required model. Recover it from the earlier session's hand-over or saved CLI output. Resume or commission any missing report with the full briefing.
-
-The compile of a proof that is complete in Lean and the reading of its axioms are your own work: they belong to this reviewing session, and a sub-reviewer's reading of the sources does not replace them.
 
 ## Assess a candidate and its originals
 
@@ -115,7 +113,7 @@ Where the statement is settled, or formal, through the old proof alone, a new pr
 
 ### What the work contributed to the research
 
-Beyond the judgments of the elements, say what the work contributed to the research, in the sense the common introduction gives under "What moves the research forward": what it changed in what is known, or that it left what is known unchanged. Write this assessment so that it can be read by itself in the places where the runner puts it, which [Review output](../reference/review-output.md) names under "What the work contributed". Those places are the approach entries and the understanding texts of this change and the log of changes, and the assessment comes to stand beneath no other text. What should be repaired, in this change or elsewhere in the canon, you list for a peer, as [Review output](../reference/review-output.md) describes under "Having what you found repaired".
+Beyond the judgments of the elements, say what the work contributed to the research, in the sense the common introduction gives under "What moves the research forward": what it changed in what is known, or that it left what is known unchanged. Write this assessment so that it can be read by itself in the places where the runner puts it, which [Review output](../reference/review-output.md) names under "What the work contributed". What should be repaired, in this change or elsewhere in the canon, you list for a peer, as [Review output](../reference/review-output.md) describes under "Having what you found repaired".
 
 Compare the work with the approaches tried earlier on the same statement, or with the earlier understanding of the same question. When it repeats a kind of work already done there without moving the research, say so, so that the next session can see the pattern. Later sessions read a sentence of yours that says further work of some kind is not expected to help as a reason to stay away from that work. Write such a sentence only where the work has shown it, and where an approach was left at a step that nobody tried, say that and name the step.
 

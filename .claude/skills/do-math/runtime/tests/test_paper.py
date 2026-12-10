@@ -1518,13 +1518,16 @@ class RunTests(PaperCase):
         self.assertNotIn('parts/abstract.tex', calls[2]['given'])
         self.assertEqual((self.out / 'sessions' / '04-write-tools' / 'study.md').read_text(encoding='utf-8'), STUDY)
         self.assertNotIn('output/study', calls[3]['prompt'])
-        # A session that is given the method whole has it without its last two sections, of which its prompt carries
-        # what concerns it: the planning session as well as a session that writes. The two say what the script gives
-        # each session and what is checked after the writing, and no other section of the method follows them.
+        # A session that is given the method whole has it without its last three sections: the planning session as well
+        # as a session that writes. One of the three is for the readings beside real papers, and two say what the
+        # script gives each session and what is checked after the writing. No section before them names one of them,
+        # so no session is sent to a section that it does not have.
         whole = paper.read_file(paper.METHOD)
-        cut = whole.index('\n## What each session works from\n') + 1
-        self.assertEqual([line[3:] for line in whole[cut:].splitlines() if line.startswith('## ')],
-                         ['What each session works from', 'What is checked after writing'])
+        cut = whole.index('\n## Reading the manuscript beside real papers\n') + 1
+        later = [line[3:] for line in whole[cut:].splitlines() if line.startswith('## ')]
+        self.assertEqual(later, ['Reading the manuscript beside real papers', 'What each session works from',
+                                 'What is checked after writing'])
+        self.assertEqual([title for title in later if title in whole[:cut]], [])
         for call in (calls[0], calls[3]):
             self.assertEqual((self.folder(call) / 'paper-method.md').read_text(encoding='utf-8'), whole[:cut])
         # Two readings beside papers the plan did not choose, each with papers of its own, found nothing.
@@ -1620,7 +1623,7 @@ class RunTests(PaperCase):
         self.assertTrue({'paper.tex', 'parts/abstract.tex', 'parts/intro.tex', 'parts/tools.tex', 'parts/proof.tex',
                          'findings.json', 'plan.json', *RECORD_FILES} <= set(repair[0]['given']))
         self.assertFalse({'materials.md', 'brief.md', 'exemplars.md'} & set(repair[0]['given']))
-        # Its copy of the method is the document without the last two sections, which its prompt says are not there.
+        # Its copy of the method is the document without its last three sections.
         self.assertEqual((self.folder(repair[0]) / 'paper-method.md').read_text(encoding='utf-8'),
                          paper.method_before_checks())
         # It has the planning session's account of the chosen papers and the papers the plan names for the sections.
@@ -2516,7 +2519,7 @@ class PassageTests(unittest.TestCase):
     BEFORE = 'One a.\nOne b.\n\nTwo a.\nTwo b.\nTwo c.\n\nThree.\n'
     AFTER = 'One a.\nOne B.\n\nTwo A.\nTwo b.\nTwo C.\n\nThree.\nFour.\n'
 
-    def test_a_passage_does_not_end_inside_a_paragraph_and_is_put_back_by_itself(self):
+    def test_the_changes_of_a_paragraph_are_one_passage_that_is_put_back_by_itself(self):
         # The two changed lines of the second paragraph are one passage; the lines are counted from 0.
         self.assertEqual(paper.changed_passages(self.BEFORE, self.AFTER), [(1, 2, 1, 2), (3, 6, 3, 6), (8, 8, 8, 9)])
         self.assertEqual(paper.changed_passages(self.BEFORE, self.BEFORE), [])
@@ -5109,6 +5112,38 @@ class CoverageTests(PaperCase):
         # A run with nothing open has nothing to close.
         with self.assertRaisesRegex(paper.Stop, 'came to its end with no finding left open \\(complete\\); there is nothing to act on'):
             self.close(good())
+
+    def test_a_closing_pass_that_leaves_the_manuscript_failing_is_carried_on_after_a_typesetting(self):
+        # The calls that the finalize pipeline makes here by itself (finalize.Run.paper_run).
+        self.left_uncovered()
+        left, launched = self.events('end')[-1]['open'], len(self.calls())
+        # The session that takes the sentence out writes a macro that TeX does not know, and the repairs leave it.
+        script = good()
+        script['remove'] = [{'output/tools.tex': TOOLS + '\n\\undefinedmacro\n'}]
+        script['repair:typeset'] = [{'output/tools.tex': TOOLS + f'\n\\undefinedmacro % attempt {n}\n'}
+                                    for n in range(paper.REPAIR_ROUNDS)]
+        self.assertEqual(self.close(script), 2)
+        self.assertEqual(self.kinds(launched), [('remove', None)] + [('repair', 'typeset')] * paper.REPAIR_ROUNDS)
+        # The finding stays open beside the typesetting, and the pass does not say that it closed it.
+        end = self.events('end')[-1]
+        self.assertEqual(([item['check'] for item in end['open']], 'closed' in end),
+                         ([paper.COVERAGE, paper.TYPESETTING], False))
+        self.assertFalse((self.out / 'paper.pdf').exists())
+        self.assertTrue(paper.typeset_untried(read_json(self.out / 'log.json')))
+        # Typesetting the manuscript again repairs it and leaves open what was open before the closing pass.
+        launched = len(self.calls())
+        script['repair:typeset'] = [{'output/tools.tex': TOOLS}]
+        self.assertEqual(self.run_paper(script, only=True), 2)
+        self.assertEqual(self.kinds(launched), [('repair', 'typeset'), *PLACED])
+        self.assertEqual(self.events('end')[-1]['open'], left)
+        # The next closing pass finds the sentence gone and launches no session to remove it. It compares the section
+        # that the repairs of the LaTeX changed with the elements, and the run ends with nothing open.
+        launched = len(self.calls())
+        self.assertEqual(self.close(good()), 0)
+        self.assertEqual(self.kinds(launched), [('cover', 'tools')])
+        end = self.events('end')[-1]
+        self.assertEqual((end['status'], end['open'], end['closed']), ('complete', [], [{'kind': 'removed', **REPORTED}]))
+        self.assertTrue((self.out / 'paper.pdf').is_file())
 
     def differing(self):
         """A run that ends with the second lemma of the section `tools` differing from its element, after the one

@@ -718,14 +718,16 @@ def plain(text):
     r"""A title or a name written in TeX, as a file that is no TeX gives it.
 
     An accent command with its letter, such as `\H{o}` or `{\'a}`, and a command for a letter, such as `\o` or
-    `\ss`, become the letter that TeX prints for them, and the braces go. Two hyphens and three become the dashes
-    that TeX prints for them, as between the two names of `Erd\H{o}s--Rado`. A formula between dollar signs stays
-    as it is written, braces and hyphens included, since its commands stand for no letters. Any other command
-    stays as well, without its braces. Spaces and line ends become single spaces."""
+    `\ss`, become the letter that TeX prints for them. The signs `&`, `%` and `#`, which TeX prints only behind a
+    backslash, lose it; `~`, the space at which TeX breaks no line, becomes a space; and the braces go. Two hyphens
+    and three become the dashes that TeX prints for them, as between the two names of `Erd\H{o}s--Rado`. A formula
+    between dollar signs stays as it is written, braces and hyphens included, since its commands stand for no
+    letters. Any other command stays as well, without its braces. Spaces and line ends become single spaces."""
     def words(part):
         part = TEX_ACCENT.sub(lambda found: unicodedata.normalize(
             'NFC', (found[3] or found[4])[-1] + TEX_MARKS[found[1] or found[2]]), part)
         part = TEX_LETTER.sub(lambda found: TEX_LETTERS[found[1]], part)
+        part = re.sub(r'\\([&%#])', r'\1', part).replace('~', ' ')
         return part.replace('---', '\u2014').replace('--', '\u2013').replace('{', '').replace('}', '')
 
     parts = re.split(r'(\$[^$]*\$)', text)
@@ -845,12 +847,11 @@ def selection_digest(model, index):
     import knowledge
     elements, entries = model['elements'], index['entries']
     root = model['root']
-    settlement = knowledge.root_settlement(model) or {'proofs': []}
     lines = ['# Digest of the canon for the selection', '',
              f'The root is `{root}`: `{entries[root]["statement"]}`.', '',
              '## Declarations whose proof formally settles the root', '']
     under = set()
-    for proof in settlement['proofs']:
+    for proof in knowledge.root_settlement(model)['proofs']:
         reached = rests_from(index, proof)
         under |= reached
         modules = sorted({entries[name]['module'] for name in reached})
@@ -1780,8 +1781,7 @@ def fill(text, facts):
 def registry_sources(path):
     """How many sources `formalization.yaml` names; the registry asks for one at the least."""
     import yaml
-    path = Path(path)
-    return len((yaml.safe_load(read_text(path)) or {}).get('sources') or []) if path.is_file() else 0
+    return len(yaml.safe_load(read_text(path))['sources'])
 
 
 def package_facts(package, name, library, root, main, index, freeze, archive, timeline_entries, correspondence, cited,
@@ -1819,9 +1819,9 @@ def provenance(registry, path):
     The two texts are the selection's; the sources and the earlier formalisations are read from the
     frozen `formalization.yaml`, so the README lists them as the registry's file does."""
     import yaml
-    data = yaml.safe_load(read_text(path)) or {}
+    data = yaml.safe_load(read_text(path))
     return {'settles': registry['settles'], 'novelty': registry['novelty'], 'origin': registry['origin'],
-            'sources': data.get('sources') or [], 'related': data.get('related_formalizations') or []}
+            'sources': data['sources'], 'related': data['related_formalizations']}
 
 
 def provenance_lines(given):

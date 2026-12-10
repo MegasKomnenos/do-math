@@ -4,12 +4,12 @@ Run as `paper_cli.py session <scenario folder>` this file reads session.json in 
 the files the scenario scripts for that kind of session, and records what the session was given. Run
 as `paper_cli.py tex paper.tex` it is the TeX command: it fails on `\\undefinedmacro` and otherwise
 leaves paper.log and a paper.pdf that carries the SHA-256 of the manuscript it was given, so that a
-test can tell the PDF of one text from that of another. In the log, a line of the manuscript with
-`% wide` is reported as set
-69pt wider than the text block and one with `% nearly` as 2.5pt wider, in the words of TeX. A line with
-`% tight` is reported as 12.5pt too wide only when the manuscript carries the lines with which the paper
-command measures the room of the displays. A line with `% squeezed` is reported as 2.5pt too wide without
-those lines and as 12.5pt too wide with them.
+test can tell the PDF of one text from that of another. The log reports, in the words of TeX, a line of
+the manuscript with `% wide` as 69pt wider than the text block and one with `% nearly` as 2.5pt wider. A
+line with `% tight` stands for a display that fits its line only with its spaces closed up: it is reported,
+as 12.5pt too wide, only when the manuscript carries the lines with which the paper command measures the
+room of the displays. A line with `% squeezed` stands for a display that is too wide even so: it is
+reported as 2.5pt too wide without those lines and as 12.5pt too wide with them.
 
 The script of a scenario gives, for a key, what the sessions with that key write, one entry for each
 session in turn and the last entry for every later one. A session looks for `<kind>:<section>`, then,
@@ -132,12 +132,9 @@ def stand_in_tex(arguments):
             log += [f'Overfull \\hbox (69.23543pt too wide) detected at line {number}', '[]']
         if '% nearly' in line:
             log += [f'Overfull \\hbox (2.5pt too wide) in paragraph at lines {number}--{number + 1}', '[]']
-        # A display that fits its line only with its spaces closed up shows in the typesetting that measures the
-        # displays and not in the manuscript's own; the lines the script adds for the measuring name \paper@equation.
+        # The lines with which the paper command measures the displays name \paper@equation.
         if '% tight' in line and '\\paper@equation' in text:
             log += [f'Overfull \\hbox (12.5pt too wide) detected at line {number}', '[]']
-        # A display that still stands out a little with its spaces closed up shows in both, by less in the
-        # manuscript's own.
         if '% squeezed' in line:
             width = '12.5pt' if '\\paper@equation' in text else '2.5pt'
             log += [f'Overfull \\hbox ({width} too wide) detected at line {number}', '[]']

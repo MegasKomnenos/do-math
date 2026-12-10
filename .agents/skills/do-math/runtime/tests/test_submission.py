@@ -20,7 +20,7 @@ from check import check_session, tree_hashes
 from coordination import board, main as coordination_main, question_availability, updates
 from ending import authorize
 from knowledge import replay
-from runner import Runner, main
+from runner import Runner
 from runtime_support import read_json, write_json
 import search
 from support import ScenarioCase, comprehensive, session_record, take
@@ -59,12 +59,6 @@ class SubmissionCase(ScenarioCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding='utf-8')
         return folder
-
-    def operator(self, *argv):
-        """One command of the operator (runner.main): its exit code and what it printed."""
-        with patch('builtins.print') as shown:
-            code = main([str(argument) for argument in argv])
-        return code, json.loads(shown.call_args.args[0])
 
     def coordination(self, *argv):
         """One coordination command through the entry point of the program (coordination.main), with the arguments

@@ -314,8 +314,11 @@ class ConnectionTests(SharedFixture):
                 engine.advance_build(publication)
 
     def test_start_serves_the_clients_and_stop_holds_until_the_next_start(self):
+        runtime_support.remove_tree(self.folder)  # the command makes the folder here, and not the fixture
         started = self.cli("shared", "start", self.folder)
         self.assertEqual(started.returncode, 0, started.stderr)
+        self.assertEqual(set(runtime_support.read_json(self.shared.settings)), set(lean_broker.POOL_KEYS))
+        self.write_pool()  # an edit while the broker runs: the defaults would have it wait for free memory of the machine
         path = source(self.instance / "sessions/s1/work/A.lean", marker="SHARED")
         command = ("run", self.instance, path, "--session", "s1", "--expect-mb", "60")
         ran = self.cli(*command)

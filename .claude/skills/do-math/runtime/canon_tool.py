@@ -359,6 +359,7 @@ def question_view(instance, model, qid, history=False):
 
 def whole_change(change):
     return [f"{change['id']} · revision {change['sequence']} · {change['role']} · {change['title']}",
+            *([f"  Question explored: {change['question']}"] if change['question'] else []),
             f"  {change['description']}", f"  Review: {change['contribution']}",
             f"  Added: {', '.join(change['added']) or '(none)'}; proofs replaced: "
             f"{', '.join(change['replaced']) or '(none)'}", '']

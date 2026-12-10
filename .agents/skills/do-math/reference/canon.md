@@ -30,11 +30,9 @@ canon/
 
 `<Module>` and `<Folder>` follow the name of the module or the folder in the same way, one path component for each part of the name.
 
-Four derived views are in the folder `knowledge/` of the instance: `frontier.md`, the frontier followed by the concerns not yet cleared and the questions; `folders.md`, the folder level of the index of the canon, which is the text the command `index` prints; `index.md`, the self-description of every record in the order of the Lean structure, each with its current standing, with the line of each module under the module's heading; and `board.md`, the work underway. The runner renders them.
+The folder `knowledge/` of the instance holds the published judgments: `changes/<id>/` one published change with review's assessment and feedback, `reviews/<id>/` a comprehensive review, and `organizations/<id>/` an organizer's output.
 
-The folder also holds `state.json`, the same state in structured form, and the published judgments: `changes/<id>/` holds one published change with review's assessment and feedback, `reviews/<id>/` a comprehensive review, `organizations/<id>/` an organizer's output, `questions/<id>/` questions the operator placed, and `descriptions/<id>/` the record of descriptions the operator published.
-
-Your starting context carries the frontier, the folder level and the board as they stood at your launch. The `frontier` and `index` commands below return the frontier and the folder level as they are now, the files can be read at any time, and `commands.updates`, which [Tools and working files](tools.md) describes, returns the current board, the questions and the concerns.
+Your starting context carries the frontier, the folder level and the board as they stood at your launch. The `frontier` and `index` commands below return the first two as they are now, and `commands.updates`, which [Tools and working files](tools.md) describes, returns the current board, the questions and the concerns.
 
 You read all of these files and write none of them. The commands below are the way to read the canon, because a view joins what Lean knows of an element with what its record says and a descent or a traversal returns the whole of what its rule selects. A session changes the canon only through a candidate, which a peer or an organizer assembles in its own `output/` and the runner applies at publication. `index.json`, `records.json` and `descriptions.json` are made by machine, each at the publications that change what it is made from. The history is kept apart from the other folders so that a text search of `records/` or `lean/` returns the canon as it is and not the texts that were replaced.
 
@@ -107,7 +105,6 @@ An element is named by its declaration name as the canon shows it, as `Tri.two_m
 | `index` | The folder level of the index as it is now: every folder directly under the library with its description and its counts, and the modules directly under the library, each with its line. |
 | `index <folder>` | One folder: its description, the folders directly inside it with their descriptions and counts, and the modules directly inside it, each with its line and its number of elements. |
 | `index <module>` | One module: its line, and one line for each of its elements. A name that is both a module and a folder returns the module and then the folder. |
-| `index --due` | What the index lacks and what has been reported about it, for the organizer, who brings it up to date. |
 | `list` | Every element of the canon. |
 | `list --module <module>` | The elements of the named module and of every module under it: `Tri.Bounds` returns the elements of `Tri.Bounds` and of `Tri.Bounds.Upper`. The name is matched by whole components, so `Tri.Bound` returns the elements of neither. |
 | `list --uses <element>` | The elements that the proof of the given statement names; for a definition, the elements its body uses. |
@@ -118,11 +115,11 @@ An element is named by its declaration name as the canon shows it, as `Tri.two_m
 | `questions --resolved` | The resolved questions, each with its statement, its source and what resolved it. |
 | `questions --proposals` | The proposals of questions that review did not admit: for each its statement, review's verdict, which is `revise` or `declined`, the reason review gave and the change that proposed it. |
 | `log` | The most recent changes published through a review, twenty unless `--last <number>` says otherwise: for each a line with its ID, its revision, the role of its producing session (`submission` for a submission) and its title. The changes that one organizer studied stand together, under what it says they meant for the research. |
-| `log <change>` | One change whole: that line, and then the description of the change, review's assessment of what it contributed, the elements it added and the proofs it replaced. |
+| `log <change>` | One change whole: that line, for a change from an exploration the question that was explored, and then the description of the change, review's assessment of what it contributed, the elements it added and the proofs it replaced. |
 
 A `list` takes at most one of the selectors `--module`, `--uses`, `--used-by`, `--about` and `--remaining`. With `--uses` or `--used-by`, the option `--deep` follows the use all the way, so `list --uses <element> --deep` returns everything the statement rests on within the canon, at any depth. The option `--units` restricts any list to the units.
 
-A list returns one line for each element it selects and ends with the count, and so does each listing of `index`, for the folders, the modules or the elements of its level. The lines come in a fixed order, by name, or in the order in which the elements are reached from the starting element, so the same command on the same canon returns the same lines. These commands start no Lean process. They read the structural index, the records and the summary of the descriptions, which describe the canon as of its latest publication.
+The lines of a `list` come in the order of the names or, with `--uses` or `--used-by`, in the order in which the elements are reached from the starting element. These commands start no Lean process. They read the structural index, the records and the summary of the descriptions, which describe the canon as of its latest publication.
 
 The same array has a further command, `checkout <folder>`, which copies the library, `canon/lean`, for your own Lean work; [Lean](lean.md) describes it under "Building against the canon and your own modules".
 
@@ -192,11 +189,7 @@ The Lean source of a statement is opened in two situations. One is to read or ch
 
 ### The listings of the index
 
-`index` prints the folder level, in the form in which your starting context holds it. The first line gives the revision, which is the number of the latest publication, and after the name of the library the number of folders at this level and the numbers of modules and of elements in the whole canon. The line of a folder gives its counts, the modules and the elements beneath it at any depth, and its description stands under that line. A module shows its number of elements and its line.
-
-`index <folder>` prints one folder: its name with its counts, the description as it was written, and then the folders and the modules directly inside it in the same form. `index <module>` prints one module: its name with its number of elements, its line, and each of its elements in the one-line form shown at the head of "What the views show".
-
-The name of the library, given to `index`, prints the folder level. A name that is neither a folder nor a module, the name of an element included, is an error.
+The first line of `index` gives the revision, which is the number of the latest publication, and then, after the name of the library, the number of folders directly under the library and the numbers of modules and of elements in the whole canon. The name of the library, given to `index`, prints the folder level. A name that is neither a folder nor a module, the name of an element included, is an error.
 
 ## Searching the canon by meaning
 
@@ -222,7 +215,7 @@ Give the paths with forward slashes, as here. The shell of a Claude session is G
 
 ### What is read, and by whom
 
-The search reads the index itself, in full for its scope: for each folder its description, for each module its line, and for each element the one-line form that every listing prints. It cuts this text into parts and gives each part to one **light session**: a single call of a Claude model that has no tools, is given the part and the questions and nothing else, and names every element of its part that bears on a question.
+The search reads the index itself, in full for its scope: for each folder its description, for each module its line, and for each element the one-line form that every listing prints. It cuts this text into parts and gives each part to one **light session**: a single call of a model that has no tools, is given the part and the questions and nothing else, and names every element of its part that bears on a question.
 
 Further light sessions read the approaches tried on the statements of the scope, every entry whole, and, in a search of the whole canon, the understanding so far of every question but `q0`, which you received when you started.
 
@@ -230,64 +223,9 @@ Others read the unpublished work of other sessions, in a narrowed search as well
 
 The work of your own pipeline is not read, since you have it before you: the reports of your task and the parts it has submitted that are still with a peer or a review or, when you are a peer or a review yourself, the work you were given. A submission has a pipeline of its own. When you are the peer or the review of a submission that a task made, the report of that task is therefore read, and a hit there on what the submission holds is the task's own account of it and no second finding of the result. When you are the peer or the review of a task, a part that the task submitted and that is still with a peer or a review is read in the same way.
 
-The first line of the answer names the model and the effort of the light sessions. A question about a part that this reader could not read is asked of a second reader, a model of the other CLI, and the first line then names both readers.
-
 ### The answer
 
-The command prints the answer in a short form, and the file that a line at its head names holds the whole answer. The values in this example are invented.
-
-```text
-Search of the canon · revision 41 · read by claude/<model> at <effort> effort · 2026-03-02 14:07
-
-The whole answer, with the line of every element and the reason for every hit: <instance>/runner/search/s-5c1e0a9b2f7d4e61-r41/answer.txt
-
-A hit among the approaches gives the key, the statement and the length of an entry and none of its text: `view <statement> --approach <key>` prints the entry whole, with its idea, what it established, where it stops and review's assessment.
-
-Hits in the canon (4): 1 direct, 3 related
-
-Direct: these state or decide what the request asks for, in this or another formulation, more generally, as a special case, or by showing that it fails.
-
-- Tri.tri_le_sq · theorem · unit · accepted — The n-th triangular number is at most the square of n.
-  filed in Tri.Bounds.Squares
-  why: [Tri.tri_le_sq] It bounds a triangular number by a square, which is the comparison the request asks for.
-
-Hits in approaches tried on statements of the canon (2): 1 direct, 1 related
-
-Direct: these tried what the request describes or asks for: the same idea, method or construction, on the statement the request asks about or on another, or a proof or a refutation of that statement.
-
-- approach pairing on Tri.tri_le_half_sq: Pairing the first and the last term
-  the entry, 2140 characters: view Tri.tri_le_half_sq --approach pairing
-  why: [approach pairing on Tri.tri_le_half_sq] It tried the comparison the request describes, by pairing terms, and stopped at odd n, where the middle term has no partner.
-
-Hits in unpublished work (1), not reviewed: 0 direct, 1 related
-
-This work is not in the canon and no review has judged it. A hit says that the work exists; check it yourself before you rest anything on it.
-
-Related hits in the canon (3): definitions, lemmas, steps and neighbouring statements that the request would use or that do part of its work.
-
-- Tri.two_mul_tri · correct, held back · in Tri.Closed — the closed form, from which the bound follows by algebra
-- Tri.tri_succ · accepted · in Tri.Defs — the step an induction on n would use
-
-Named in your request, and so not repeated here: `Tri.tri` (related).
-
-Related hits in approaches tried on statements of the canon (1): neighbouring ideas, stops at a step that is also part of the work the request describes, and what an approach established that the request would use.
-
-- approach telescoping on Tri.two_mul_tri · 1830 characters — the closed form as a telescoping sum, ended at the definition of the squares
-
-Related hits in unpublished work (1), not reviewed: definitions, lemmas, steps and neighbouring statements that the request would use or that do part of its work.
-
-- session s4e6ac5ea8ad04389a3d9d44ec7877dc5 · attempt · still being produced · at Part 2 of the report — a sharper bound of the same kind for even n
-
-Read:
-- 31 of 31 elements in 9 of 9 modules: the whole canon
-- the approaches tried on 3 elements of that scope
-- the unpublished work of 2 sessions: s4e6ac5ea8ad04389a3d9d44ec7877dc5 and s77a2b0c41d5e4f6a8b9c0d1e2f3a4b5c
-Not read:
-- the work of session s9d0b6c2e14a54f7e8a3b1c9d2e4f6a8b, which belongs to the pipeline of the session that asked: it is left out, since that session has it before it
-- the canon's history, which holds the replaced texts and the approaches that were set aside when their statement was settled: not asked for; --history adds it
-
-A search can miss: that it found nothing is no evidence that the canon holds nothing on the matter. The descent returns the whole of a scope: `index`, then `index <folder>` and `index <module>`.
-```
+The command prints the answer in a short form, and the file that a line at its head names holds the whole answer.
 
 The answer has a section for the canon, one for the approaches tried, one for the understanding so far of questions where it was read, one for the unpublished work, and with `--history` one for the history of the canon. The **direct** hits of all the sections come first and the **related** hits follow. Each group stands under a sentence that says what it holds, and within it the hits that their readers judged closest come first. An answer to several request files is laid out in this way for one question after another, in the order of the files. The file with the whole answer holds the same hits and gives the related ones in full as well.
 
@@ -302,7 +240,7 @@ A hit in unpublished work names the producing session, its role, the stage of it
 The command starts the search in a process of its own and waits until the answer is there, however long that takes; then it prints the answer and exits with 0. A search of the whole canon takes a few minutes, and longer when many searches are asked at once. Its own wait has no limit, so what can end it before the answer is the time limit of the shell that runs it, and you give the command in a way that keeps the shell waiting as well:
 
 - In a Claude session, give the Bash tool the longest `timeout` its description allows; the description of the tool states it, as two hours (7200000). A command that runs past its timeout is not ended: the tool moves it to the background, where it goes on waiting, and tells you when it has ended, with the file that holds what it printed. Read the answer there when you are told, or give the same command again, which waits on the same search and prints the answer.
-- In a Codex session, the shell tool returns from a command after a short wait while the command goes on, and gives you the session of the running command. Wait on that session, without input, until the command has exited and printed the answer; each wait can be as long as the tool allows, and a wait that returns with nothing printed means that the search goes on, so you wait again.
+- In a Codex session, send what the command prints to a file, with the command itself, because the shell tool shows the beginning and the end of a long output and keeps nothing of what stood between them. The tool returns from a command after a short wait while the command goes on, and gives you the session of the running command. Wait on that session, without input, until the command has exited, and then read the file; each wait can be as long as the tool allows, and where one returns while the command is still running, you wait again.
 
 Until you have the answer, do not begin on the matter you asked about: the answer is what tells you whether that work, or part of it, is already done.
 
@@ -310,7 +248,7 @@ A command that the shell or an interruption ends before the answer leaves the se
 
 The same request files, holding the same questions, with the same `--folder` names and the same `--history`, asked again from your session, are the same search. While that search is at work, the command waits on it. Once it has ended, and as long as nothing has been published since it began, the command prints its answer again and reads nothing. An incomplete answer is printed once, and the command given after that reads only the parts that were not read and prints the answer with them.
 
-After a publication the same request is a new search of the canon as it then stands, which reads from the provider's cache the parts that the publication left as they were. There is one exception: an answer that no command has printed yet, as when your command was ended before the answer came, is printed by the next command, and it then says under its first line when it was made and how many publications came since its search began. A request in other words is a new search at any time.
+After a publication the same request is a new search of the canon as it then stands. There is one exception: an answer that no command has printed yet, as when your command was ended before the answer came, is printed by the next command, and it then says under its first line when it was made and how many publications came since its search began. A request in other words is a new search at any time.
 
 The command exits with 0 when it has printed an answer, a complete one or an incomplete one, and with 1 on an error, which it prints as a JSON object with the key `error`. Two of these errors are no fault of your request. One says that a publication is being put in place and that no runner of the instance is at work to end it: the same command ends in this error until a runner is at work again, and starting one is the operator's part. The other says that the process doing the search ended without an answer: the same command starts the search again, and that search keeps what had been read.
 
@@ -318,7 +256,7 @@ The command exits with 0 when it has printed an answer, a complete one or an inc
 
 A search costs little in money, as the common introduction says under "Reading the canon". What it adds to your conversation is its printed answer, which goes there as your shell gives it to you. The answer holds every hit with its reader's sentence, so its length follows from how much bears on your questions: an answer to one question often runs to tens of thousands of characters, and a command of several questions prints as much for each.
 
-A shell shows a long output only in part. The shell tool of a Claude session keeps the whole in a file and shows you its beginning with the path of that file. The shell tool of a Codex session shows the beginning and the end and keeps nothing of what stood between them, so there you send the answer to a file with the command that asks for it. `answer.txt` in the search's folder holds the whole answer as well, at the path that a line at the head of the printed answer names.
+A shell shows a long output only in part. The shell tool of a Claude session keeps the whole in a file and shows you its beginning with the path of that file; a Codex session has the whole in the file to which it sent the answer. `answer.txt` in the search's folder holds the whole answer as well, at the path that a line at the head of the printed answer names.
 
 Where you read a long answer through a filter of your own, such as the direct hits alone or the first line of each hit, the filter can hide what matters most to you: a related hit in unpublished work can be another session's refutation of a conjecture you are working on.
 

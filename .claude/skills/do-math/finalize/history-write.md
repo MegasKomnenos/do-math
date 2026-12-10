@@ -69,38 +69,7 @@ In the archive, the account name of the machine's user was replaced by `<account
 
 ## How an entry stands in the timeline
 
-The program lays the entries out under headings, so that a reader can find a date or a publication at a glance.
-
-```markdown
-## Publications
-
-### 2 · 2026-11-21 · change
-
-<text>
-
-- **<group>**            (the line is left out when the group is empty)
-  - `Lib.x`: <clause>
-
-Record: `knowledge/changes/<id>/change.json`
-
-## What was tried on each statement
-
-### `Lib.statement`: <title of the approach>
-
-<text>
-
-Record: `canon/approaches/...`
-
-## What was understood of each question
-
-### Question `q0`
-
-<text>
-
-Record: `canon/questions/q0.md`
-```
-
-You supply `<text>` and, for a publication with many elements, the list under it. An entry repeats nothing that its heading or the last line gives: the number, date and kind of a publication, the statement and title of an approach, the name of a question, the path of the record.
+The program lays the entries out in one file, in three parts: the publications, what was tried on each statement, and what was understood of each question. You supply the text of each entry and, for a publication with many elements, the list under it. Over each entry the program puts a heading, which gives the number, the date and the kind of a publication, the statement and the title of an approach, or the name of a question, and under the entry a line with the path of its record. An entry repeats nothing that these give.
 
 A reader who has looked up one heading reads the entry under it by itself. Each entry therefore says what happened in terms that need no other entry.
 

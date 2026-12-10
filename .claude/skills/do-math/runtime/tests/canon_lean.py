@@ -28,7 +28,7 @@ A line `-- fail: <message>` makes the compile fail with that message.
 What the real compiler answers, which this file imitates, is tested with Lean itself in test_formal.py.
 
 Run as `canon_lean.py serve <instance>` this file is no compiler: it runs the real Lean broker of the instance
-(lean_broker.py) with a shorter pause between its looks, as support.InstanceCase has it started.
+(lean_broker.py) with a shorter pause between its looks, as support.shorten_pauses has it started.
 """
 import hashlib
 import json

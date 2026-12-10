@@ -9,6 +9,7 @@ helpers below; nothing here writes the index or the model by hand.
 import atexit
 import functools
 import io
+import json
 import os
 from pathlib import Path
 import shutil
@@ -253,21 +254,27 @@ def template(variant='default'):
     return _TEMPLATES[variant]
 
 
+def shorten_pauses(case):
+    """Shorten the pauses of every build that the test `case` waits for.
+
+    A client that waits for a build looks for its result at pauses that grow to a second
+    (lean_broker.await_record), and the broker looks four times a second for what it has to do and starts one
+    compile at a look. That suits a compile of minutes. A build of the stand-in compiler ends within seconds,
+    and much of what a test waits for it would be those pauses, so both are shortened here: the broker is
+    started through canon_lean.py, which runs the real one with a shorter pause. The pauses of a client are
+    tested on a stand-in clock in test_waiting.py."""
+    pauses = patch.multiple('lean_broker', WAIT_FIRST=0.05, WAIT_CAP=0.05, SCRIPT=HERE / 'canon_lean.py')
+    pauses.start()
+    case.addCleanup(pauses.stop)
+
+
 class InstanceCase(unittest.TestCase):
     root_variant = 'default'  # 'closed' states the root without binders, so that its negation can be stated
     expect_mb, patience = 64, 120  # of a build: the memory expected for one compile in MiB, the seconds it may take
     changes_guides = False  # set by a class or a test that writes into the guides; it then works on a copy of them
 
     def setUp(self):
-        # A client that waits for a build looks for its result at pauses that grow to a second
-        # (lean_broker.await_record), and the broker looks four times a second for what it has to do and starts one
-        # compile at a look. That suits a compile of minutes. A build of the stand-in compiler ends within seconds,
-        # and much of what a test waits for it would be those pauses, so both are shortened here: the broker is
-        # started through canon_lean.py, which runs the real one with a shorter pause. The pauses of a client are
-        # tested on a stand-in clock in test_waiting.py.
-        pauses = patch.multiple('lean_broker', WAIT_FIRST=0.05, WAIT_CAP=0.05, SCRIPT=HERE / 'canon_lean.py')
-        pauses.start()
-        self.addCleanup(pauses.stop)
+        shorten_pauses(self)
         # The folder is removed by remove_tree, as the folders this fixture keeps are. The host of a compile holds
         # its log for a moment after it has recorded the exit, and that removal waits for the file.
         self.root = Path(tempfile.mkdtemp())
@@ -590,6 +597,12 @@ class InstanceCase(unittest.TestCase):
             returned = program([str(argument) for argument in argv])
         stream.flush()
         return returned, stream.buffer.getvalue().decode('utf-8')
+
+    def operator(self, *argv):
+        """One command of the operator (runner.main): its exit code and what it printed."""
+        with patch('builtins.print') as shown:
+            code = main([str(argument) for argument in argv])
+        return code, json.loads(shown.call_args.args[0])
 
     def session(self, engine, sid, role='attempt'):
         """A producing session as dispatch leaves it: its pipeline on the board and its input.json in place."""

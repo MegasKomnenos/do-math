@@ -503,9 +503,7 @@ class OperatorQuestionTests(QuestionCase):
         """Run the questions command on a file with the given JSON value, or raw text when a str is given."""
         source = self.root / 'operator-questions.json'
         source.write_text(content if isinstance(content, str) else json.dumps(content), encoding='utf-8')
-        with patch('builtins.print') as shown:
-            code = main(['questions', str(self.instance), '--file', str(source)])
-        return code, json.loads(shown.call_args.args[0])
+        return self.operator('questions', self.instance, '--file', source)
 
     def requests(self):
         return sorted(p.name for p in (self.instance / 'control/requests').glob('*.json'))

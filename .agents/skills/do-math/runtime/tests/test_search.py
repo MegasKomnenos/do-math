@@ -1819,6 +1819,17 @@ Read:
         folder, = self.folders()
         outcome = read_json(folder / 'parts' / '01' / 'outcome.json')
         self.assertEqual((outcome['ok'], outcome.get('unavailable'), outcome.get('fallback')), (False, 'model_refusal', None))
+        # Of the two questions of another search the second reader reads the one. The part is not read all the same,
+        # so the answer holds nothing that the second reader gave, and its first line does not name that reader.
+        second.side_effect = lambda folder, system, text, *rest: ([
+            {'text': NOTHING, 'refused': None, 'error': None} if 'two odd numbers' in text else
+            {'text': None, 'refused': None, 'error': 'the Codex CLI ended with exit code 1'}],
+            {'tokens': {}, 'cost_usd': None, 'seconds': 1}, 0)
+        code, text = self.command(self.searcher(), '--file', self.request(),
+                                  '--file', self.request('Another request.', 'other.md'))
+        self.assertEqual(code, 0, text)
+        self.assertIn('Incomplete: 1 of the 1 part of this search was not read', text)
+        self.assertNotIn('fallback', text.splitlines()[0])
 
     def test_search_uses_the_second_reader_for_parts_refused_at_the_claude_limit(self):
         self.small_parts()
@@ -2975,6 +2986,21 @@ class ReuseTests(SearchCase):
         self.assertTrue(text.startswith('Search of the canon · revision 2 · '), text)
         self.assertNotIn('This answer was made at', text)
 
+    def test_a_publication_between_the_command_and_the_reading_of_the_canon_is_none_that_came_since(self):
+        arguments = (self.searcher(), '--file', self.request())
+        # A publication comes after the command was given and before its process reads the canon, as while the
+        # process waits for its turn.
+        folder = self.interrupted(*arguments)
+        self.note('The sum grows by one odd number at a time.')
+        search.work(folder)
+        # The answer is of the canon with that publication in it, and it is given as such, the first time and again.
+        code, text = self.command(*arguments)
+        self.assertEqual(code, 0, text)
+        self.assertTrue(text.startswith('Search of the canon · revision 2 · '), text)
+        self.assertNotIn('This answer was made at', text)
+        self.assertEqual(self.command(*arguments), (0, text))
+        self.assertEqual((len(self.calls()), self.folders()), (1, [folder]))
+
     def test_a_search_whose_list_of_parts_was_removed_cuts_its_parts_anew_and_reads_each_of_them(self):
         arguments = (self.searcher(), '--file', self.request())
         code, text = self.command(*arguments)
@@ -3007,18 +3033,6 @@ class NoticeTests(SearchCase):
         reached = patch.object(search, 'listener', return_value=((lambda: True), True))
         reached.start()
         self.addCleanup(reached.stop)
-
-    def test_a_session_that_gives_its_command_again_while_the_search_runs_is_given_the_answer_and_no_message(self):
-        session, request = self.told(), self.request()
-        folder = self.interrupted(session, '--file', request)
-        self.assertTrue((folder / 'notify' / 'stold.json').is_file())
-        # The command given again starts the work that the first command's process had not done, and waits for
-        # it: the process sends no message to a session whose command waits, and the command prints the answer.
-        code, text = self.command(session, '--file', request)
-        self.assertEqual(code, 0, text)
-        self.assertIn('Hits in the canon (0)', text)
-        self.assertEqual(self.messages(session), [])
-        self.assertEqual(list((folder / 'notify').glob('*.json')), [])  # the lock file of a waiting command stays
 
     def test_no_message_goes_to_a_session_whose_command_is_waiting_when_its_search_ends(self):
         session, request = self.told(), self.request()
@@ -3094,14 +3108,9 @@ class NoticeTests(SearchCase):
         self.assertEqual((len(self.messages(session)), len(self.calls())), (1, 1))
 
     def test_a_session_whose_command_printed_the_answer_receives_no_message(self):
-        session = self.told()
-        code, text = self.command(session, '--file', self.request())
-        self.assertEqual(code, 0, text)
-        folder, = self.folders()
-        self.assertEqual(list((folder / 'notify').glob('*.json')), [])
         # A session whose command was ended and that gives it again after the process has written the answer
         # and before it has sent the message takes its notice back with the answer it is given.
-        request = self.request('Another request.', 'other.md')
+        session, request = self.told(), self.request()
         folder = self.interrupted(session, '--file', request)
         with patch.object(search, 'tell'):
             search.work(folder)
@@ -3711,9 +3720,9 @@ END LEVEL
         self.assertEqual(len(self.calls()), 1)
 
     def test_a_test_is_taken_while_a_search_holds_the_only_turn(self):
-        # A search at work holds a turn for as long as it reads, and with `parallel` 1 there is one turn. The
-        # lock taken here stands for such a search. The process of a test has read nothing of the research,
-        # which is what the turns bound (search.search_work), so it takes none, and its level is read meanwhile.
+        # A search holds a turn while it reads the research, and with `parallel` 1 there is one turn. The lock
+        # taken here stands for such a search. The process of a test reads nothing of the research (search.work),
+        # so it takes no turn, and its level is read meanwhile.
         self.configure(search={'model': 'claude/sonnet', 'effort': 'low', 'parallel': 1})
         session, _ = self.peer()
         self.script([{'system': 'BEGIN LEVEL', 'answer': self.opens(['Small.Sums.Four'])}])

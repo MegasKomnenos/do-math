@@ -16,6 +16,6 @@ The third basis of that format, `handed_over`, is what passes the task to a new 
 
 A turn that ends without a decision passes the task to no one: the runner asks again in this same conversation, and after the number of such turns that the instance allows, `settings.max_end_resumptions` in `input.json`, the session ends and its work is passed on as it then stands: to a peer, or, where you are a peer, to review if your output passes the transport check and to another peer if it does not.
 
-The runner checks this decision for the current request only. Your judgment does not constitute independent review, and it does not change the standing of any statement in the canon. Your original assignment, instructions, working directory, and registered sections or occupied question remain in force.
+Your original assignment, instructions, working directory, and registered sections or occupied question remain in force.
 
 Problem in the previous turn: {{previous_error}}

@@ -6,7 +6,7 @@ Everything after this step is built from your choice. The library is cut down to
 
 ## Why the choice is a step of its own
 
-Where the proof to present is not decided as a question of its own, before the work on the library begins, the proof that settled the root is the one packaged, and a better proof recognised afterwards costs a second package beside the first. The texts of such a second package describe their proof by contrast with the first, and they have to be rewritten for a package that stands by itself. The user's words for what this step should be are these: "I want its decision to be part of the pipeline; taking a deep, good look at what proof to build, among options, then picking the one that is best".
+Where the proof to present is not decided as a question of its own, before the work on the library begins, the proof that settled the root is the one packaged, and a better proof recognised afterwards costs a second package beside the first. The user's words for what this step should be are these: "I want its decision to be part of the pipeline; taking a deep, good look at what proof to build, among options, then picking the one that is best".
 
 ## What "best" means
 

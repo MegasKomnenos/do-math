@@ -1,8 +1,6 @@
 # Writing review's assessment
 
-Your review leaves a feedback document, `output/assessment.json` and, when there is something to repair, the folder `output/repairs/`. The feedback document explains the examination and its mathematical grounds for later readers. `output/assessment.json` states the judgments the runner applies: a verdict for each element, what the work contributed, the fate of proposed questions, and any concerns and findings. The structured assessment should point into the explanation, so that each recorded judgment can be understood in its actual scope. `output/repairs/` is for the peer that repairs what you found, as "Having what you found repaired" below describes.
-
-Write all of them in your own session folder. The candidate you assess and the canon remain unchanged. A comprehensive review uses concerns and findings without assessing a candidate.
+Your review leaves a feedback document, `output/assessment.json` and, when there is something to repair, the folder `output/repairs/`, all in your own session folder. The feedback document explains the examination and its mathematical grounds for later readers. `output/assessment.json` states the judgments the runner applies, and it should point into that explanation, so that each recorded judgment can be understood in its actual scope. `output/repairs/` is for the peer that repairs what you found, as "Having what you found repaired" below describes.
 
 ## The assessment of a candidate
 
@@ -123,17 +121,9 @@ If the compile cannot be completed, do not confirm a proof on the strength of it
 
 ## Excluding a candidate
 
-`publish: false` is for a candidate with nothing worth keeping, and for one whose Lean text the canon's modules do not take in whatever the candidate's value, as your role guide explains under "Publication". If `publish` is false, nothing of the candidate enters the canon. The assessment may then admit no question, accept no resolution, and report no concern and no finding, because an excluded candidate cannot change shared state; the transport check rejects an exclusion that contains any of these.
+`publish: false` is for a candidate with nothing worth keeping, and for one whose Lean text the canon's modules do not take in whatever the candidate's value, as your role guide explains under "Publication". If `publish` is false, nothing of the candidate enters the canon, and an excluded candidate cannot change shared state: give each proposed question the verdict `declined` or `revise` and each proposed resolution `resolved: false`, and report no concern and no finding. The transport check rejects an exclusion that does otherwise.
 
-In every other respect an exclusion is checked like any assessment, so it is as complete as one. It holds:
-
-- `reason`, `contribution` and `feedback`;
-- one entry for each element, with `replaces` for each replaced one that already has a proof in the canon, although these entries then change nothing;
-- one entry for each proposed question, with the verdict `declined` or `revise`;
-- one entry for each proposed resolution, with `resolved: false`;
-- `formal_check` if an entry confirms a proof that is complete in Lean.
-
-Preserve your grounds in the feedback.
+In every other respect an exclusion is checked like any assessment, so it is as complete as one, with an entry for each element, although these entries then change nothing, and with `formal_check` where one of them confirms a proof that is complete in Lean. Preserve your grounds in the feedback.
 
 ## Having what you found repaired
 

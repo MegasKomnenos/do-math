@@ -479,8 +479,8 @@ class Run:
         """The exit check of every step that writes Lean, on a library put together in stage/<label>/lean.
 
         The library is the folder `base`, or exactly `files` (path to text), with `replace` written
-        over it and `delete` removed. Checked: every file is a module of at most 10,000 lines; each
-        definition module has its first bytes; the build of all modules through the run's broker
+        over it and `delete` removed. Checked: every file is a module of the library, of at most 10,000
+        lines; each definition module has its first bytes; the build of all modules through the run's broker
         succeeds. With `extract` the build includes the extraction, and the index is checked: the root's
         statement, complete proofs from the allowed axioms, names that differ only in case, and
         `canon.check_applied` with an empty record for every element. `records` are the records whose
@@ -499,8 +499,14 @@ class Run:
         for relative in delete:
             (stage / relative).unlink(missing_ok=True)
         try:
+            # The run builds the modules of the library, and the Lake project of the package knows no others. A file
+            # beside them would be published without a compile, or stop the run at the freeze where a module imports it.
+            inside = {path for _, path in canon.library_modules(stage, self.library)}
             problems = package.lean_form_problems(stage) + package.definition_problems(
-                stage, self.work / 'first' / 'lean', self.definitions)
+                stage, self.work / 'first' / 'lean', self.definitions) + [
+                f'{relative} is no module of the library: its modules are {self.library}.lean and the files under '
+                f'{self.library}/' for relative, path in package.files_under(stage).items()
+                if relative.endswith('.lean') and path not in inside]
             index = None
             if not problems:
                 problems, index = self.build(stage, extract, records, modules, onto)
@@ -1742,7 +1748,9 @@ class Run:
         by_part, outcome = {}, []
         for item in items:
             entry = entries.get(item['declaration'])
-            if entry is None or entry['module'] in self.definitions:
+            # What the writer of a record found in a definition module is no item for a session, since the module stays
+            # as it was posed. What the paper wants said near a declaration of one is stated in another module.
+            if entry is None or (item['from'] == 'records' and entry['module'] in self.definitions):
                 outcome.append({**item, 'part': None, 'closed': False, 'declarations': [],
                                 'note': 'The declaration it concerns is in no part: it is not in the library, or it '
                                         'stands in a definition module, which stays as it was posed.'})

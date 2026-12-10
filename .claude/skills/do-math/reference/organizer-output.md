@@ -1,6 +1,6 @@
 # Organizer output
 
-Your work leaves `output/organization.json` and, when you add elements, rearrange modules, write descriptions or write the account of `q0`, a change of your own in the same folder. `organization.json` says which published changes this session answers for, what they meant for the research, and which questions ask the same thing. The change carries the Lean: elements stating that two definitions or two statements agree, each with a proof that is complete in Lean, and modules rearranged so that a proof can stand under its statement's own name. It also carries the descriptions you write for the index of the canon, the descriptions of folders and the lines of modules, and the account of `q0`.
+Your work leaves `output/organization.json` and, when you add elements, rearrange modules, write descriptions or write the account of `q0`, a change of your own in the same folder.
 
 ## `organization.json`
 

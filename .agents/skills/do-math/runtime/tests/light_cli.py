@@ -62,9 +62,12 @@ def result(text, turns=1, error=False, **more):
 
 
 def wait_for(path):
-    """Wait until the file `path` is there, up to a minute."""
+    """Wait until the file `path` is there, up to a minute, or until the script beside it has been removed.
+
+    On Windows light.py ends the process of the command file (support.light_command_file), and this one goes on. The
+    test then removes its folder, which waits for this process to end, and `path` can have gone with it unseen."""
     deadline = time.time() + 60
-    while not path.exists() and time.time() < deadline:
+    while not path.exists() and (path.parent / 'script.json').exists() and time.time() < deadline:
         time.sleep(0.02)
 
 

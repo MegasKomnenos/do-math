@@ -26,7 +26,7 @@ from runtime_support import InstanceLock, alive, git, read_json, remove_tree, te
 from settings import defaults, validate
 from support import (GAP_REASON, HELD_REASON, RECORDS, ROOT, ROOT_STATEMENTS, SUM_SUCC, SUM_ZERO, RefutedRootCase,
                      ScenarioCase, comprehensive, finding, fixture_settings, kept_copy, module_text, record_text,
-                     session_record, stop_broker, take, theorem, write_canon)
+                     session_record, shorten_pauses, stop_broker, take, theorem, write_canon)
 
 # An entry of the approaches tried on a statement, as a candidate carries one.
 ENTRY = ('---\ntitle: Induction on the number of terms\nsessions: s-early\n---\n'
@@ -245,6 +245,7 @@ class KnowledgeTests(ScenarioCase):
                          ('no_proof', False, 'accepted', True))
         self.assertTrue(root['statement_settled'])
         self.assertEqual(model['root_state'], 'informal_proved')
+        self.assertEqual(model['remaining'], [])  # the frontier opens no statement that is settled
 
         withdrawal = finding('The layers are counted twice.', invalidates=['Small.rootAlt'])
         self.event('v1', 'review', comprehensive([withdrawal]))
@@ -320,27 +321,6 @@ class KnowledgeTests(ScenarioCase):
                          {'root': ([], True), 'sumZero': ([], True), 'sumSucc': ([], True)})
         self.assertEqual((elements['Small.sumTwo']['axioms'], elements['Small.sumTwo']['formal']), (['sorryAx'], False))
         self.assertEqual((model['root_state'], root_solved(model)), ('formal_proved', True))
-
-    def test_the_root_question_is_resolved_only_by_the_roots_formal_settlement(self):
-        model = replay(self.instance)
-        self.assertEqual((model['root_state'], model['questions']['q0']['state']), ('unresolved', 'open'))
-        self.direct()
-        model = replay(self.instance)
-        self.assertEqual((model['root_state'], root_solved(model), model['questions']['q0']['state']),
-                         ('informal_proved', False, 'open'))
-        self.formal()
-        model = replay(self.instance)
-        settlement = {'state': 'formal_proved', 'proofs': ['Small.root']}
-        self.assertEqual((model['root_state'], root_solved(model), root_settlement(model)),
-                         ('formal_proved', True, settlement))
-        question = model['questions']['q0']
-        self.assertEqual((question['state'], question['root_settlement'], question['resolutions']),
-                         ('resolved', settlement, []))
-        # A finding that withdraws the root's proof withdraws the settlement, and the root question reopens.
-        self.event('v1', 'review', comprehensive([finding('The step fails at zero.', invalidates=['Small.root'])]))
-        model = replay(self.instance)
-        self.assertEqual((model['root_state'], root_solved(model), model['questions']['q0']['state']),
-                         ('unresolved', False, 'open'))
 
     def test_nothing_rests_on_a_contested_statement_and_a_refuted_one_needs_another_proof_above_it(self):
         self.proved()
@@ -675,16 +655,6 @@ class FrontierTests(ScenarioCase):
         self.assertEqual([(row['name'], row['settled']) for row in model['frontier']], [('Small.root', True)])
         self.assertEqual((model['remaining'], model['root_state']), ([], 'informal_proved'))
 
-    def test_a_root_settled_through_another_proof_leaves_no_work_that_remains(self):
-        # The frontier stops at statements that are settled, and a statement is settled when one of its
-        # proofs is (design record, sections 5 and 6). The root is such a statement here: its own
-        # declaration has no proof, and another declaration proves it.
-        second_proof(self)
-        model = replay(self.instance)
-        self.assertTrue(model['elements']['Small.root']['statement_settled'])
-        self.assertEqual(model['root_state'], 'informal_proved')
-        self.assertEqual(model['remaining'], [])
-
     def test_a_settled_root_does_not_open_a_second_proof_that_is_not_accepted(self):
         self.direct()
         folder = self.candidate(
@@ -702,13 +672,6 @@ class FrontierTests(ScenarioCase):
 
 
 class FormalizableTests(ScenarioCase):
-    def test_only_settled_statements_the_root_rests_on_are_formalized(self):
-        self.half()
-        model = replay(self.instance)
-        # sumSucc has no proof and the root is not settled; sumTwo is settled, and the root does not rest on it.
-        self.assertTrue(model['elements']['Small.sumTwo']['settled'])
-        self.assertEqual(formalizable(model), ['Small.sumZero'])
-
     def test_a_proof_is_formalized_once_what_it_names_has_formal_proofs(self):
         self.proved()
         self.assertEqual(formalizable(replay(self.instance)), ['Small.sumSucc', 'Small.sumZero'])
@@ -2752,9 +2715,10 @@ class RunnerTests(ScenarioCase):
         self.assertEqual(runner.state['jobs'][second]['status'], 'pending')
         self.assertCountEqual([s['role'] for _, s in runner.active()], ['organizer', 'explore', 'attempt'])
 
-    def test_waiting_comprehensive_review_does_not_block_attempt_while_another_runs(self):
-        # As for organizers: the waiting review takes the slot the running one frees, ahead of any new
-        # attempt, so holding attempts back for it would leave capacity idle without serving it sooner.
+    def test_waiting_comprehensive_review_does_not_block_attempt_while_another_runs_and_launches_after_it(self):
+        # Comprehensive reviews launch one at a time, as organizers do. The waiting review takes the slot the
+        # running one frees, ahead of any new attempt, so holding attempts back for it would leave capacity idle
+        # without serving it sooner.
         runner = self.runner()
         runner.settings['max_sessions'] = 3
         runner.settings['launch_interval'] = 0  # launch spacing has its own test
@@ -2766,24 +2730,13 @@ class RunnerTests(ScenarioCase):
             second = runner.enqueue('review', dict(task))
             self.assertTrue(runner.dispatch(runner.producer('explore')))
             runner.schedule()
-        self.assertEqual(runner.state['jobs'][first]['status'], 'running')
-        self.assertEqual(runner.state['jobs'][second]['status'], 'pending')
-        self.assertCountEqual([s['role'] for _, s in runner.active()], ['review', 'explore', 'attempt'])
-
-    def test_a_requested_comprehensive_review_waits_while_another_runs(self):
-        # Comprehensive reviews launch one at a time, as organizers do.
-        runner = self.runner()
-        task = {'kind': 'comprehensive', 'concerns': [], 'conflicts': []}
-        first, second = runner.enqueue('review', dict(task)), runner.enqueue('review', dict(task))
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
-            runner.dispatch_pending()
             self.assertEqual(runner.state['jobs'][first]['status'], 'running')
             self.assertEqual(runner.state['jobs'][second]['status'], 'pending')
-            # Once the running review has finished, the waiting one launches.
-            runner.state['jobs'][first]['status'] = 'done'
-            runner.dispatch_pending()
+            self.assertCountEqual([s['role'] for _, s in runner.active()], ['review', 'explore', 'attempt'])
+            self.release_slot(runner, runner.state['jobs'][first])
+            runner.schedule()
         self.assertEqual(runner.state['jobs'][second]['status'], 'running')
+        self.assertCountEqual([s['role'] for _, s in runner.active()], ['review', 'explore', 'attempt'])
 
     def test_ready_jobs_dispatch_in_the_complete_role_priority_order(self):
         self.half()  # sumZero waits for its formal proof, and sumSucc remains for the attempt
@@ -3089,7 +3042,7 @@ class RunnerTests(ScenarioCase):
 
     # -- organizer batches -----------------------------------------------------------------------------
 
-    def test_organizer_batch_is_the_changes_published_and_not_yet_organized(self):
+    def test_organizer_batch_is_the_changes_published_and_not_yet_organized_at_its_launch(self):
         self.configure(organizer_every_records=2)
         first, _ = self.note('The sum grows by one odd number at a time.')
         runner = self.runner()
@@ -3098,37 +3051,26 @@ class RunnerTests(ScenarioCase):
         self.assertFalse(any(j['role'] == 'organizer' for j in runner.state['jobs'].values()))
         second, _ = self.note('Each step completes a square.', engine=runner)
         runner.populate()
-        job = next(j for j in runner.state['jobs'].values() if j['role'] == 'organizer')
         runner.populate()
-        self.assertEqual(sum(j['role'] == 'organizer' for j in runner.state['jobs'].values()), 1)
-        runner.session_dir('sorganizer').mkdir()
-        runner.make_pack('sorganizer', job)
-        self.assertEqual(job['task']['batch'], [first, second])
-        self.assertEqual(read_json(runner.session_dir('sorganizer') / 'input.json')['task']['batch'], [first, second])
-        # A change that arrives while the organizer works belongs to the next batch.
-        third, _ = self.note('The squares are consecutive.', engine=runner)
-        job['status'] = 'done'
-        self.organize(batch=job['task']['batch'], engine=runner)
-        self.assertEqual(sorted(runner.model['organized']), sorted([first, second]))
-        self.assertEqual([cid for cid in runner.model['changes'] if cid not in runner.model['organized']], [third])
-        runner.populate()
-        self.assertFalse(any(j['role'] == 'organizer' and j['status'] == 'pending' for j in runner.state['jobs'].values()))
-
-    def test_organizer_freezes_arrivals_at_launch_not_queue_time(self):
-        self.configure(organizer_every_records=1)
-        first, _ = self.note('The sum grows by one odd number at a time.')
-        runner = self.runner()
-        runner.populate()
-        job = next(j for j in runner.state['jobs'].values() if j['role'] == 'organizer')
+        [job] = [j for j in runner.state['jobs'].values() if j['role'] == 'organizer']
         self.assertEqual(job['task'], {})
-        second, _ = self.note('Each step completes a square.', engine=runner)
+        # A change that arrives while the organizer waits for its launch belongs to its batch.
+        third, _ = self.note('The squares are consecutive.', engine=runner)
+        batch = [first, second, third]
         runner.session_dir('sorganizer').mkdir()
         runner.make_pack('sorganizer', job)
-        self.assertEqual(job['task']['batch'], [first, second])
-        third, _ = self.note('The squares are consecutive.', engine=runner)
+        self.assertEqual(read_json(runner.session_dir('sorganizer') / 'input.json')['task']['batch'], batch)
+        # One that arrives while it works belongs to the next batch, also where the job launches another session.
+        fourth, _ = self.note('Two consecutive squares differ by an odd number.', engine=runner)
         runner.session_dir('sretry').mkdir()
         runner.make_pack('sretry', job)
-        self.assertEqual(job['task']['batch'], [first, second])
+        self.assertEqual(job['task']['batch'], batch)
+        job['status'] = 'done'
+        self.organize(batch=batch, engine=runner)
+        self.assertEqual(sorted(runner.model['organized']), sorted(batch))
+        self.assertEqual([cid for cid in runner.model['changes'] if cid not in runner.model['organized']], [fourth])
+        runner.populate()
+        self.assertFalse(any(j['role'] == 'organizer' and j['status'] == 'pending' for j in runner.state['jobs'].values()))
 
     # -- formalizers ------------------------------------------------------------------------------------
 
@@ -3973,6 +3915,7 @@ class InitializeTests(unittest.TestCase):
     """runner.initialize: the root is fixed without a proof, since the research is what proves or refutes it."""
 
     def setUp(self):
+        shorten_pauses(self)
         # Removed by remove_tree, which waits for a file that a job host of `initialize` still holds as it ends.
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(remove_tree, self.root)

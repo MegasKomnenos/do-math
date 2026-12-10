@@ -299,8 +299,7 @@ def organization_event(model, event, files):
         # of the subinstance what that of q0 is for all.
         goal = item['goal']
         qid, statement = subinstance_question(goal)
-        model['subinstances'].setdefault(goal, {'goal': goal, 'question': qid, 'reason': item['reason'],
-                                                'organization': oid, 'sequence': event['sequence']})
+        model['subinstances'].setdefault(goal, {'goal': goal, 'question': qid})
         model['questions'].setdefault(qid, {
             'id': qid, 'statement': statement,
             'grounds': item['reason'], 'source': oid, 'origin': 'organizer', 'resolutions': []})
