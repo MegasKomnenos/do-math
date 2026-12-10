@@ -275,6 +275,12 @@ def change_event(model, event, files):
     apply_findings(model, assessment.get('findings', []), cid)
 
 
+def subinstance_question(goal):
+    """The ID and the statement of the question that is opened with a subinstance about this goal."""
+    return ('goal-' + name_path(goal).replace('/', '-'),
+            f'What holds up the statement `{goal}`, and what would get past it?')
+
+
 def organization_event(model, event, files):
     """An organizer's change. A statement it adds was proved in Lean from the allowed axioms and enters accepted.
     A definition it adds has no proof, and its verdict says so."""
@@ -291,11 +297,12 @@ def organization_event(model, event, files):
     for item in data.get('subinstances', []):
         # A subinstance is opened with a question about its goal, whose understanding so far is for the sessions
         # of the subinstance what that of q0 is for all.
-        goal, qid = item['goal'], 'goal-' + name_path(item['goal']).replace('/', '-')
+        goal = item['goal']
+        qid, statement = subinstance_question(goal)
         model['subinstances'].setdefault(goal, {'goal': goal, 'question': qid, 'reason': item['reason'],
                                                 'organization': oid, 'sequence': event['sequence']})
         model['questions'].setdefault(qid, {
-            'id': qid, 'statement': f'What holds up the statement `{goal}`, and what would get past it?',
+            'id': qid, 'statement': statement,
             'grounds': item['reason'], 'source': oid, 'origin': 'organizer', 'resolutions': []})
     for name in applied['added']:
         # Lean's check of a proof stands where review's judgment of it would. A definition has no proof, so it

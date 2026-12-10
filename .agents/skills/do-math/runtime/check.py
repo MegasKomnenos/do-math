@@ -712,13 +712,10 @@ def organization_check(data, root, model, batch, reread=()):
              'question q0 keeps its identity: it is not merged into another question, and no question is merged into it')
         text(merge.get('reason'), 'question merge reason')
     if not (Path(root) / 'change.json').exists():
-        need(not (Path(root) / 'rewrite').exists() and not (Path(root) / 'lean').exists() and not data.get('delete'),
-             'Lean files and "delete" take effect only as part of a change; write change.json with them')
-        need(not (Path(root) / 'descriptions').exists(),
-             'descriptions take effect only as part of a change; write change.json beside them and prepare the change')
-        need(not (Path(root) / 'questions').exists(),
-             'the account of q0 takes effect only as part of a change; write change.json beside it and prepare '
-             'the change')
+        held = [name for name in ('lean', 'rewrite', 'replace', 'records', 'questions', 'descriptions')
+                if (Path(root) / name).exists()] + (['"delete" of organization.json'] if data.get('delete') else [])
+        need(not held, ', '.join(held) + ': this takes effect only as part of a change; write change.json and prepare '
+                       'the change')
     else:
         try:
             change = load_change(root)

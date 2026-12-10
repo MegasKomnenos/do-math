@@ -54,7 +54,7 @@ PLACEHOLDER = re.compile(r'\{\{([a-z_]+)\}\}')
 # The sections of finalize/common.md that concern the library's Lean files, and the instructions whose sessions
 # work on the history, on the README or on the finished package: their prompts carry the common text without
 # those sections. Of the other instructions, those whose step writes Lean are the only ones that compile, and the
-# only ones given the section on compiling.
+# only ones given more of these sections than the first.
 LEAN_SECTIONS = ('Reading the imported library', 'Compiling', 'What every Lean file of the library keeps')
 WITHOUT_LEAN = ('history-write', 'history-read', 'readme-write', 'package-read')
 COMPILING = ('selection', 'restore', 'simplify', 'arrange', 'foldback')
@@ -260,11 +260,11 @@ class Run:
         """`finalize/common.md` followed by the instruction file, with every `{{name}}` replaced.
 
         An instruction of WITHOUT_LEAN is given the common text without its LEAN_SECTIONS, and any other
-        instruction that is not of COMPILING without the section "Compiling". A section runs from its heading
+        instruction that is not of COMPILING with the first of them alone. A section runs from its heading
         to the next line that begins with `## `."""
         folder = SKILL / 'finalize'
         common = package.read_text(folder / 'common.md')
-        left_out = LEAN_SECTIONS if instruction in WITHOUT_LEAN else () if instruction in COMPILING else ('Compiling',)
+        left_out = LEAN_SECTIONS if instruction in WITHOUT_LEAN else () if instruction in COMPILING else LEAN_SECTIONS[1:]
         if left_out:
             common = re.sub(r'^## (?:' + '|'.join(map(re.escape, left_out)) + r')\n.*?(?=^## |\Z)', '',
                             common, flags=re.M | re.S)

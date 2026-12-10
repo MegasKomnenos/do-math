@@ -188,10 +188,6 @@ def finished_before_reconsideration(session, end_check):
         report = output / outcome.get('report', 'report.md')
         if not report.is_file() or output.resolve() not in report.resolve().parents:
             return False
-        # A session that continues a task carries over the output/ of the session before it, the outcome of
-        # that session with it, and the copy carries the time at which it was made. An outcome that says what
-        # the outcome in a folder under `continues` says is that earlier session's: this session ended its
-        # turn without writing one.
         for folder in read_json(session / 'input.json')['task'].get('continues', ()):
             earlier = Path(folder) / 'output/outcome.json'
             if earlier.is_file() and read_json(earlier) == outcome:
@@ -355,6 +351,7 @@ class Runner:
         self.broker = None
         self.broker_attempt = 0
         self.build_seen = None  # the build of a publication whose record this runner has read (advance_build)
+        self.no_broker = None  # the event of a publication that found no broker for its build (advance_build)
         self.reserve = None
         self.stamp_research()
         self.model = replay(self.instance)
@@ -419,13 +416,15 @@ class Runner:
         return self.enqueue(role, task or {}, pid, pid + ':producer')
 
     def submission_source(self, name, folder, submission):
-        """The folder that holds a submission for its peer: sessions/<ID>/ with a new session ID, holding a copy of
-        `folder` as output/, an empty inbox/ and submission.json (take_submission). Returns the ID.
+        """The folder that holds a submission for its peer: sessions/<ID>/ with a new session ID, laid out as the
+        folder of a producing session is. It holds a copy of `folder` as output/, an empty inbox/, and
+        submission.json, which says who submitted the work, of which task, why, under which `name`
+        (take_submission) and when. Returns the ID.
 
         The copy is made through to the disk as a candidate is frozen (copy_to_disk). Where any of the three
         fails, as the copy does on a full disk or a file that another process holds past the retries of the copy,
-        the folder made here is removed and the error goes on: the caller refuses the request (ingest_inputs),
-        and a folder left behind would be one more under sessions/ at each request so refused."""
+        the folder made here is removed and the error goes on: left behind, it would be one more under sessions/
+        at each try."""
         sid = uid('s')
         source = self.session_dir(sid)
         source.mkdir()
@@ -439,30 +438,27 @@ class Runner:
         return sid
 
     def take_submission(self, name, sid, submission):
-        """Give the folder of a request of the kind `submission` to a peer of a pipeline of its own, which then
-        goes the way of every other: the peer makes a candidate, a review judges it, and the runner publishes it.
+        """Give a submission to a peer of a pipeline of its own, which then goes the way of every other: the peer
+        makes a candidate, a review judges it, and the runner publishes it.
 
         A submission is work that a producing session gave a peer while its task goes on (coordination.submit),
         what a review wants repaired (queue_repairs), or work that the operator gave one (main, `submit`). The
         pipeline that a producing task's work reaches a peer by stays with the task until the task ends (finish),
-        so the submission has a pipeline of its own, and the task of the session that submitted it is not touched: it stays at the stage `producing` and
-        keeps its sections or its question.
+        so a submission has a pipeline of its own, and the task that it comes from is not touched.
 
-        The request's folder is the copy that the command made. It is copied once more into output/ of the folder
-        `sid` (submission_source), and that folder is the source of the peer, laid out as the folder of a
-        producing session is. No session ran there, and the
-        state has no session of that ID: the folder holds submission.json, which says who submitted the work, of
-        which task, why, by which request and when, and an empty inbox/, beside the copy. The pipeline names the
-        folder as its producer and is at the stage `peer` from the start. Its producing job is done from the
-        start, with no session, so that what reads the producing job of a pipeline finds one
-        (coordination.board, coordination.updates). Its role `submission` becomes the `producer_role` of the
-        change that is published from it (prepare_publication).
+        The source of the peer is the folder `sid`, which submission_source made. No session ran there, and the
+        state has no session of that ID. The pipeline names the folder as its producer and is at the stage `peer`
+        from the start. Its producing job is done from the start, with no session, so that what reads the
+        producing job of a pipeline finds one (coordination.board, coordination.updates). Its role `submission`
+        becomes the `producer_role` of the change that is published from it (prepare_publication).
 
-        The pipeline, its two jobs and the request recorded as seen go to the disk in one save, made by enqueue. A
-        runner that ends before that save collects the request again, and the folder that it made for it is left
+        The pipeline, its two jobs and `name` recorded as seen go to the disk in one save, made by enqueue. A
+        runner that ends before that save takes the submission again, and the folder that it made for it is left
         unnamed beside the others under sessions/.
 
-        `submission` holds the request's `by`, `role`, `task` and `reason`."""
+        `name` is the file name of the request, or the name that queue_repairs gives what a review wants
+        repaired. `submission` holds `by`, `role`, `task` and `reason`: who submitted the work, in which role,
+        the pipeline of the task it comes from, and why."""
         pid = uid('p')
         self.state['pipelines'][pid] = {'id': pid, 'role': 'submission', 'stage': 'peer', 'producer': sid,
                                          'peer': None, 'review': None, 'record': None, 'element': None,
@@ -860,15 +856,8 @@ class Runner:
                 # own judgment ends its task, so the task goes on in a new session of the role from its files,
                 # as after a hand-over, and nothing goes to a peer. A cancellation is the operator's decision,
                 # and the work of a session that kill-session ended goes to a peer below. So does the work of a
-                # session that reached max_end_resumptions, the operator's bound on its turns. So does the work
-                # of a session that had finished before it was cut off (finished_before_reconsideration): it
-                # had ended a turn itself with the outcome of a normal ending, the cut-off came in the turn in
-                # which it was asked to judge that ending again, or before that turn began, and nothing under
-                # its output/ has been written since. Its output/ is then what the session itself ended a turn
-                # on, and whatever it did in the turn that was cut off stands under work/ and in its
-                # conversation, which the peer reads as well. A session that wrote under output/ in the
-                # resumed turn had taken its results up again, and its task goes on like that of any other
-                # session that was cut off.
+                # session that reached max_end_resumptions, the operator's bound on its turns, and of one that
+                # had finished before it was cut off (finished_before_reconsideration).
                 self.hand_over(job, s, (s.get('refusal') or {}).get('reason') or
                                f"{authorization['explanation']} (exit_code={s.get('exit_code')!r})",
                                availability=refused)
@@ -1371,11 +1360,18 @@ class Runner:
             from lean_broker import Paths, result_file
             if not result_file(Paths(self.instance), publication['build']).exists():
                 return False
+        if publication['stage'] == 'apply':
+            # Asked on every pass until a broker comes. Until then a publication that needs a build would read the
+            # index, and make the copy that the build is made from, in vain. One without a build goes on.
+            from lean_broker import NoBroker, Paths, broker_alive, stopped_by_operator
+            paths = Paths(self.instance)
+            if self.no_broker == event['id'] and not broker_alive(paths):
+                return False
+            if (any((candidate / name).is_dir() for name in ('lean', 'replace', 'rewrite'))
+                    and stopped_by_operator(paths)):
+                return False
         index = canon.load_index()
         if publication['stage'] == 'apply':
-            from lean_broker import NoBroker, Paths, stopped_by_operator
-            if stopped_by_operator(Paths(self.instance)):
-                return False  # no broker comes, and the copy that the build is made from would be made in vain
             job = self.state['jobs'][publication['job']]
             if not organizer:
                 # What Python left beside a script of the candidate is no change to the candidate (canon.DERIVED).
@@ -1414,12 +1410,8 @@ class Runner:
                 change, records = self.effective_change(publication)
                 receipt = read_json(candidate / PREPARED)
                 check_written_bases(canon, change, receipt['written_bases'])
-                # The written texts are tied to what they were written against as the proofs are. A candidate
-                # that was prepared before the receipt named these texts was frozen without the key, and it is
-                # applied as such a candidate was until then.
-                if 'text_bases' in receipt:
-                    check_text_bases(canon, change, records, receipt['text_bases'],
-                                     lambda qid: canonical_question(self.model, qid))
+                check_text_bases(canon, change, records, receipt['text_bases'],
+                                 lambda qid: canonical_question(self.model, qid))
                 changed = apply_lean(stage / 'lean', candidate, change, index, receipt.get('bases'),
                                      self.model['library'])
                 if not organizer:
@@ -1491,7 +1483,8 @@ class Runner:
                     build = start_build(self.instance, stage / 'lean', self.model['library'], 'runner',
                                         self.settings['lean']['calibration_expect_mb'], extracted,
                                         required_pairs(records), index=index)
-                except NoBroker as exc:  # the publication waits for one
+                except NoBroker as exc:  # the publication waits for one, above
+                    self.no_broker = event['id']
                     self.state['last_error'] = {'at': time.time(), 'error': str(exc)}
                     self.save()
                     return False
@@ -2045,26 +2038,26 @@ class Runner:
                                                    'here are not cleared and the statements listed under '
                                                    'conflicts are contested.'})
         # One formalizer at a time holds a statement whole, whichever of its proofs it was given, so a formalizer
-        # still at work keeps the statement when the proof to formalize becomes another declaration of it. It keeps
-        # the statement as well when an organizer retires the declaration it was given: that name is then no element,
-        # and its proof stands under the declaration it was retired into (knowledge.organization_event).
-        moved = {alternative: into for into, alternatives in model['retired'].items() for alternative in alternatives}
-        present = lambda name: name if name in model['elements'] else moved.get(name, name)
-        statement = lambda name: model['elements'].get(present(name), {}).get('statement_of') or name
-        active = {statement(p['element']) for p in self.state['pipelines'].values()
+        # still at work keeps the statement when the proof to formalize becomes another declaration of it, and when
+        # an organizer retires the declaration it was given into another (knowledge.statement_now).
+        active = {statement_now(model, p['element']) for p in self.state['pipelines'].values()
                   if p['role'] == 'formalizer' and p['stage'] != 'done'}
         for name in formalizable(model):
-            if statement(name) not in active:
+            if statement_now(model, name) not in active:
                 # The changes of the formalizers that were given this proof, also under the name of a declaration
                 # that an organizer has since retired into this one (knowledge.organization_event). What such a
-                # formalizer submitted while its task went on was published from a pipeline of its own, which
-                # names the pipeline of that task under `submission` (take_submission), and the changes
-                # published from those pipelines are among them.
+                # formalizer submitted while its task went on, and what a review wanted repaired in any of these
+                # changes, was published from a pipeline of its own, which was made later and names the pipeline
+                # it came from under `submission` (take_submission). The changes published from those pipelines
+                # are among them.
                 given = {name, *model['retired'].get(name, [])}
-                tasks = {pid for pid, p in self.state['pipelines'].items()
-                         if p['role'] == 'formalizer' and p['element'] in given}
-                previous = [p['record'] for pid, p in self.state['pipelines'].items()
-                            if (pid in tasks or (p.get('submission') or {}).get('task') in tasks) and p['record']]
+                tasks, previous = set(), []
+                for pid, p in self.state['pipelines'].items():
+                    if ((p['role'] == 'formalizer' and p['element'] in given)
+                            or (p.get('submission') or {}).get('task') in tasks):
+                        tasks.add(pid)
+                        if p['record']:
+                            previous.append(p['record'])
                 self.producer('formalizer', {'element': name, 'previous_changes': previous})
         due = [cid for cid in model['changes'] if cid not in model['organized']]
         if len(due) >= self.settings['organizer_every_records'] and not any(j['role'] == 'organizer' for j in pending):
@@ -2440,11 +2433,11 @@ class Runner:
 
     def schedule_subinstance(self, goal):
         """Fill the free slots of a running subinstance with attempts on its goal and, after every explore_every-th
-        attempt and whenever no attempt is due, with an exploration of the question about it."""
+        attempt and whenever no attempt is due, with an exploration of the question about it. Where a job of the
+        role waits already, no other is made: that one is launched first (dispatch_pending)."""
         one = self.state['subinstances'][goal]
-        if any(job['status'] == 'pending' and job['role'] in PRODUCERS and self.pool(job) == goal
-               for job in self.state['jobs'].values()):
-            return  # it is launched first (dispatch_pending)
+        waiting = {job['role'] for job in self.state['jobs'].values()
+                   if job['status'] == 'pending' and self.pool(job) == goal}
         while self.room(goal) > 0 and self.launch_due():
             due = self.attempt_due(goal) and self.selection('attempt')
             if (one['explore_requested'] or not due) and self.selection('explore') and self.goal_question_free(goal):
@@ -2453,7 +2446,7 @@ class Runner:
                 role = 'attempt'
             else:
                 return
-            if not self.dispatch(self.producer(role, subinstance=goal)):
+            if role in waiting or not self.dispatch(self.producer(role, subinstance=goal)):
                 return
 
     def schedule_research(self):
@@ -2721,16 +2714,10 @@ class Runner:
                 try:
                     if self.reserve.buffer is None:
                         # What the 512 MiB have to cover is the pass that starts again. It takes back the reserve
-                        # of 64 MiB (EmergencyMemory) and reads the state and the research again, and that
-                        # reading needs memory beyond what the waiting runner holds. Measured on 29 November 2026
-                        # under Windows, on a research of 349 publications and about 7,400 elements
-                        # (canon/index.json 22 MB), in a runner that still held the model of its earlier reading
-                        # while it read: the reading added between 150 and 272 MiB to the memory the process had
-                        # committed, so the pass needed between about 214 and 336 MiB, which 512 MiB cover one
-                        # and a half to two and a half times. What the reading adds grows with the research, so a
-                        # research several times that size calls for the number to be measured again. A threshold
-                        # that is too low does not end the runner: the pass fails for lack of memory again, the
-                        # reserve is given up again, and the runner comes back to this condition.
+                        # (EmergencyMemory) and reads the state and the research again, and what that reading
+                        # adds to the memory the runner holds grows with the research. A threshold that is too
+                        # low does not end the runner: the pass fails for lack of memory again, the reserve is
+                        # given up again, and the runner comes back to this condition.
                         if available_memory() < 512 * 1024 * 1024:
                             time.sleep(5)
                             continue
@@ -3117,8 +3104,8 @@ def main(argv=None):
             result.update(request=str(path), modules=len(described['modules']), folders=len(described['folders']),
                           revision=revision)
         elif args.command == 'submit':
-            # The operator's material, such as approach entries or repairs of texts that reviews asked for, reaches
-            # the canon only through a peer and a review, as a producing session's work does (Runner.take_submission).
+            # The operator's material, such as things that sessions left in their reports, reaches the canon
+            # only through a peer and a review, as a producing session's work does (Runner.take_submission).
             if args.folder is None or args.reason is None:
                 raise ValueError('submit needs --folder and --reason')
             if not args.reason.strip():

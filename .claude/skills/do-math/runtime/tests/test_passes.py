@@ -9,7 +9,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).res
 import canon_index
 from knowledge import replay
 from runner import Runner
-from runtime_support import read_json, write_json
+from runtime_support import write_json
 from support import PASS, InstanceCase
 
 
@@ -43,7 +43,6 @@ class StudyTests(InstanceCase):
 
     def test_the_lists_are_those_that_were_assigned(self):
         from check import Invalid, organization_check
-        self.changes(1)
         model, folder = replay(self.instance), self.root / 'out'
         folder.mkdir()
         organization_check({**PASS, 'batch': [], 'reread': ['c1']}, folder, model, [], ['c1'])
@@ -97,12 +96,15 @@ class StudyTests(InstanceCase):
                          'The sum grows by one odd number.\n')  # no `## Review` stands beneath it
 
     def test_the_due_list_names_a_folder_whose_listing_is_very_long(self):
-        heading = 'Folders whose listing is longer than {:,} characters ({})'
-        self.assertIn(heading.format(50_000, 0), self.command_line('index', self.reader(), '--due')[1])
-        with patch.object(canon_index, 'LONG_LISTING', 10):
-            due = canon_index.due_text(replay(self.instance), canon_index.read_summary(self.instance))
-        folders = canon_index.counts(canon_index.modules_of(replay(self.instance)))
-        self.assertIn(heading.format(10, len(folders)), due)
+        model, summary = replay(self.instance), canon_index.read_summary(self.instance)
+        model['modules'].append('Small.Sums.Zero')  # the canon of the fixture has no folder
+        length = len(canon_index.folder_listing(model, summary, 'Small.Sums'))
+        line = f'- Small.Sums · 1 module · 0 elements · {length:,} characters'
+        for limit, named in ((length, []), (length - 1, [line])):
+            with self.subTest(limit=limit), patch.object(canon_index, 'LONG_LISTING', limit):
+                lines = canon_index.due_text(model, summary).splitlines()
+                heading = f'Folders whose listing is longer than {limit:,} characters ({len(named)})'
+                self.assertEqual(lines[lines.index(heading) + 2:], named)
 
 
 if __name__ == '__main__':

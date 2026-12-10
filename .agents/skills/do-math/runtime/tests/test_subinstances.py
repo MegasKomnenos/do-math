@@ -8,9 +8,10 @@ from unittest.mock import patch
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
 from check import Invalid, organization_check
+from coordination import updates
 from knowledge import replay
 from runner import Runner, main, status
-from runtime_support import read_json, write_json
+from runtime_support import read_json
 from settings import defaults, validate
 from support import PASS, ScenarioCase
 
@@ -19,13 +20,14 @@ QUESTION = 'goal-Small-sumZero'
 
 
 class SubinstanceCase(ScenarioCase):
-    def setUp(self):
-        super().setUp()
-        self.split()
-
     def launch(self, *goals):
-        """The runner after an organizer launched a subinstance for each goal, with an empty slate of its own."""
-        self.organize(subinstances=[{'goal': goal, 'reason': f'Every line of work stops at {goal}.'} for goal in goals])
+        """The runner after an organizer launched a subinstance for each goal in the research of ScenarioCase.split."""
+        def build():
+            self.split()
+            self.organize(subinstances=[{'goal': goal, 'reason': f'Every line of work stops at {goal}.'}
+                                        for goal in goals])
+
+        self.scenario(' '.join(['launched', *goals]), build)
         engine = Runner(self.instance, self.skill)
         engine.settings.update(launch_interval=0)
         engine.oversee()
@@ -46,6 +48,7 @@ class SubinstanceCase(ScenarioCase):
 
 class LaunchTests(SubinstanceCase):
     def test_the_goal_is_an_open_statement_of_the_canon_other_than_the_root(self):
+        self.split()
         model = replay(self.instance)
         output = self.root / 'organizer-output'
         output.mkdir()
@@ -125,6 +128,8 @@ class LaunchTests(SubinstanceCase):
         [shown] = status(self.instance)['subinstances']
         self.assertEqual((shown['goal'], shown['status'], shown['active']), (ZERO, 'running', []))
 
+
+class SettingsTests(unittest.TestCase):
     def test_the_settings_are_whole_numbers(self):
         self.assertEqual(defaults()['subinstances'], {'max': 1, 'sessions': 1})
         self.assertEqual(validate({'subinstances': {'max': 0}})['subinstances'], {'max': 0, 'sessions': 1})
@@ -220,12 +225,30 @@ class SlotTests(SubinstanceCase):
                 self.assertEqual(engine.attempt_registered_since(
                     {'elements': {ZERO: []}}, {'elements': {ZERO: ['sone-1']}}), says)
 
-    def test_a_launch_that_fails_does_not_pile_up_others(self):
+    def test_a_launch_that_fails_does_not_pile_up_others_and_is_made_again(self):
         engine = self.launch(ZERO)
         with patch.object(engine, 'dispatch', return_value=False):
             for _ in range(3):
                 engine.schedule_subinstance(ZERO)
         self.assertEqual(len([j for j in engine.state['jobs'].values() if j['status'] == 'pending']), 1)
+        self.hosts(engine)
+        engine.dispatch_pending()
+        self.assertEqual(self.sessions(engine, ZERO), ['attempt'])
+
+    def test_a_waiting_job_that_cannot_launch_does_not_hold_back_the_other_role(self):
+        # The job waits as after a launch that failed. No attempt is due, or the question about the goal is not free.
+        engine = self.launch(ZERO)
+        self.hosts(engine)
+        for waits, launched, condition in (('attempt', 'explore', 'attempt_due'),
+                                           ('explore', 'attempt', 'goal_question_free')):
+            with self.subTest(waits=waits):
+                for key in ('sessions', 'jobs', 'pipelines'):
+                    engine.state[key].clear()
+                engine.producer(waits, subinstance=ZERO)
+                with patch.object(engine, condition, return_value=False):
+                    engine.dispatch_pending()
+                    engine.schedule_subinstance(ZERO)
+                self.assertEqual(self.sessions(engine, ZERO), [launched])
 
 
 class GoalTests(SubinstanceCase):
@@ -264,6 +287,8 @@ class ViewTests(SubinstanceCase):
         self.assertEqual(code, 0, shown)
         self.assertIn('Root: Small.sumZero · state: unresolved', shown)
         self.assertEqual(self.command_line('list', folder, '--remaining')[1].splitlines()[0].split(' ·')[0], ZERO)
+        snapshot = updates(folder)['availability_snapshot']
+        self.assertEqual(list(read_json(folder / 'availability' / (snapshot + '.json'))['elements']), [ZERO])
         # A session of the research sees it from the root, before and after.
         self.assertIn('Root: Small.root', self.command_line('frontier', self.reader())[1])
         self.assertIn('Root: `Small.root`', (self.instance / 'knowledge/frontier.md').read_text(encoding='utf-8'))

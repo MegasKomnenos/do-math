@@ -735,11 +735,10 @@ def check_text_bases(canon, change, records, bases, question_id=lambda qid: qid)
     bases names as empty, the text came there after the candidate was prepared, from another publication or
     back from the history (restore_approaches), and the candidate's text was written without it. Put over the
     present text in either case, the candidate's would leave that text in the history alone, where no session
-    that takes the statement or the question up reads it. A place that bases does not name is not asked: the
-    place of a record that was empty, and every empty place of a candidate that was prepared before receipts
-    named the empty ones. A place that is empty now has nothing to replace: the entries of a statement that
-    was settled since went to its history (retire_approaches), and the candidate's entry follows them at the
-    end of its publication."""
+    that takes the statement or the question up reads it. A place that bases does not name is that of a record
+    and was empty (text_bases), and it is not asked. A place that is empty now has nothing to replace: the
+    entries of a statement that was settled since went to its history (retire_approaches), and the candidate's
+    entry follows them at the end of its publication."""
     places = ([('records/' + path + '.md', canon.records / (path + '.md')) for path in records]
               + [('approaches/' + relative, canon.approaches / relative) for relative in change['approaches']]
               + [('questions/' + relative, canon.questions / (question_id(PurePosixPath(relative).stem) + '.md'))

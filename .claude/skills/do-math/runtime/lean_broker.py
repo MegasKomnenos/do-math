@@ -222,16 +222,16 @@ def discover_modules(root, targets):
         header = read_header(data)
         imports = header["imports"]
         local = [i for i in imports if module_path(root, i).is_file()]
-        needs = []
+        needs = {}  # its keys, each module once and in the order in which the imports reach it
         for dep in local:
             visit(dep)
-            needs += [n for n in modules[dep]["needs"] + [dep] if n not in needs]
+            needs.update(dict.fromkeys([*modules[dep]["needs"], dep]))
         visiting.pop()
         # A `module` file reads the public output of what it imports. A plain file reads the private
         # data too, and so does a module with an `import all`; the full identity covers both.
         modules[name] = {"source": str(source), "source_sha256": hashlib.sha256(data).hexdigest(),
                          "imports": imports, "local": local, "external": [i for i in imports if i not in local],
-                         "needs": needs, "reads": reads_of(header)}
+                         "needs": list(needs), "reads": reads_of(header)}
         order.append(name)
 
     for target in targets:
@@ -1329,7 +1329,6 @@ class Broker:
                     listed.append(identity)
             tree = self.trees[job["id"]] = (job["pid"], time.monotonic(), listed)
         current = round(private_memory_mb([member["pid"] for member in tree[2] if alive(member)]), 1)
-        measured["sampled_at"] = time.time()
         if current != measured["current_mb"]:
             measured["current_mb"] = current
             measured["peak_mb"] = max(measured["peak_mb"], current)
@@ -1640,7 +1639,7 @@ class Broker:
 
     def waiting(self):
         """Bring the queued jobs up to date with the settings and the calibration table, and return those that can
-        start once there is room for them (start_next)."""
+        start once there is room for them (next_start)."""
         jobs = self.state["jobs"]
         queued = sorted((j for j in jobs.values() if j["status"] == "queued"), key=queue_place)
         stale = [j for j in queued if j['environment_key'] != self.state['environment_key']]
@@ -1947,6 +1946,12 @@ def stopped_by_operator(paths):
     return folder is not None and SharedPaths(folder).stop.exists()
 
 
+def start_log(paths):
+    """The log that says why the instance has no broker: the shared broker's, where its settings name one."""
+    folder = shared_folder(paths)
+    return paths.log if folder is None else SharedPaths(folder).log
+
+
 def pool_settings(shared):
     """The resource settings of a shared broker, checked, with the defaults of those its file leaves out."""
     given = read_json(shared.settings)
@@ -2141,6 +2146,8 @@ class SharedBroker:
         with InstanceLock(self.paths.lock, refusal="A shared Lean broker already runs for this folder"):
             self.reload_settings()
             if self.settings is None:
+                # This broker exits now; state.json keeps the rejection, which is where `shared status` reports it.
+                write_json(self.paths.state, {"config": None, "config_error": self.config_error})
                 raise ValueError("settings.json rejected: " + self.config_error)
             write_json(self.paths.process, {"process": self.identity, "started_at": time.time()})
             self.log(event="started", process=self.identity)
@@ -2339,10 +2346,11 @@ def ensure_broker(paths):
         return info
     try:
         launch_broker(paths, breakaway=True)
-        missing = f"No Lean broker became ready; read {paths.log}"
+        missing = f"No Lean broker became ready; read {start_log(paths)}"
         if stopped_by_operator(paths):
             missing = (f"The shared Lean broker that serves this instance, in {shared_folder(paths)}, has been "
-                       "stopped by the operator. Submit again once it runs")
+                       "stopped by the operator. Submit again once it runs; a job already submitted keeps its "
+                       "place, so wait on it again instead of submitting it anew.")
     except PermissionError:
         missing = (f"No Lean broker is alive, and none appeared within {READY_SECONDS:g} seconds. This process "
                    "runs inside a job that nothing can leave, as every process of a session does, so it cannot "
@@ -2637,7 +2645,7 @@ def version(paths):
         if "version" in state and (state["version"] is not None or state.get("version_error")):
             return {"version": state["version"], "error": state.get("version_error")}
         if not live:
-            raise RuntimeError(f"the Lean broker ended before it had read the Lean version; read {paths.log}")
+            raise RuntimeError(f"the Lean broker ended before it had read the Lean version; read {start_log(paths)}")
         time.sleep(POLL)
 
 

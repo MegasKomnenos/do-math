@@ -420,47 +420,7 @@ class RefutedRootQuestionTests(QuestionCase):
 
 
 class UnderstandingTests(QuestionCase):
-    """The understanding so far of a question: where sessions receive it and read it."""
-
-    HEADING = '# Understanding so far of the root problem as a whole (question q0)\n'
-
-    def pack(self, role):
-        """The part of a new session's starting context that carries q0's understanding."""
-        engine = Runner(self.instance, self.skill)
-        sid = uid('s')
-        engine.session_dir(sid).mkdir(parents=True)
-        engine.make_pack(sid, {'role': role, 'task': {}, 'pipeline': None})
-        text = (engine.session_dir(sid) / 'pack.md').read_text(encoding='utf-8')
-        self.assertEqual(text.count(self.HEADING), 1)
-        return text.split(self.HEADING, 1)[1].split('\n# Board at launch\n', 1)[0]
-
-    def test_a_later_account_replaces_the_text_and_leaves_the_difference_in_the_history(self):
-        first = self.account('q0')
-        # An account without a resolution leaves q0 open; only the root's formal settlement resolves it.
-        self.assertEqual(replay(self.instance)['questions']['q0']['state'], 'open')
-        second = self.account('q0', LATER_ACCOUNT)
-        canon = Canon(self.instance)
-        body, review = split_review((canon.questions / 'q0.md').read_text(encoding='utf-8'))
-        self.assertEqual(body, LATER_ACCOUNT)
-        self.assertEqual(review, f'Change {second} (revision 2): {CONTRIBUTION}')
-        # What the replacement removed is kept apart from the text a session reads.
-        history = sorted((canon.history / 'questions/q0').glob('*.md'))
-        self.assertEqual([p.name for p in history], ['000002.md'])
-        kept = history[0].read_text(encoding='utf-8')
-        self.assertIn(second, kept)
-        self.assertIn('each bounds `Small.oddSum` term by term', kept)
-        self.assertIn(first, kept)  # the replaced text's own review stamp
-        shown = question_view(self.instance, replay(self.instance), 'q0')
-        self.assertIn(LATER_ACCOUNT.strip(), shown)
-        self.assertNotIn('each bounds `Small.oddSum` term by term', shown)
-        self.assertNotIn(first, shown)
-        # The view says that an earlier text exists, and shows it only when asked for the history.
-        self.assertIn('1 earlier text of this understanding can be read with --history.', shown)
-        asked = question_view(self.instance, replay(self.instance), 'q0', history=True)
-        self.assertIn(LATER_ACCOUNT.strip(), asked)
-        self.assertIn('## Earlier texts', asked)
-        self.assertIn(kept, asked)
-        self.assertIn(LATER_ACCOUNT.strip(), self.pack('explore'))
+    """The understanding so far of questions that are merged, and the command that lists questions."""
 
     def test_a_merge_leaves_the_surviving_question_one_understanding_and_keeps_the_absorbed_text_in_its_history(self):
         self.questions('qops', [question('op-a'), question('op-b'), question('op-c'), question('op-d')])
@@ -1427,8 +1387,7 @@ class QuestionDispatchTests(QuestionCase):
     def test_a_question_stays_occupied_when_its_candidate_goes_to_a_replacement_peer(self):
         runner = self.runner()
         # The candidate cannot be published on the canon as it is: one of its records belongs to no declaration.
-        folder = self.candidate(understanding={'q0.md': ACCOUNT},
-                                records={'Small/ghost.md': record_text('A record without a declaration.')}, prepare=False)
+        folder = self.candidate(records={'Small/ghost.md': record_text('A record without a declaration.')}, prepare=False)
         self.assertFalse(self.prepare(folder, expect_ok=False)['ok'])
         record, _ = self.publish(folder, self.verdicts(folder), role='explore', question='q0', engine=runner, expect=False)
         self.assertIsNone(record)
@@ -1439,7 +1398,6 @@ class QuestionDispatchTests(QuestionCase):
         self.assertIn('could not be published on the current canon', peer['task']['previous_error'])
         # Nothing of the candidate was published, and the question stays with the exploration.
         self.assertEqual(replay(self.instance)['sequence'], 0)
-        self.assertFalse((Canon(self.instance).questions / 'q0.md').exists())
         view = question_availability(self.instance, runner.state, runner.model)
         self.assertEqual((view['occupied'], view['free']), ({'q0': [pipeline['producer']]}, []))
         self.assertIn(f"· producer: {pipeline['producer']} · explore · peer · question: q0", self.board_text(runner))

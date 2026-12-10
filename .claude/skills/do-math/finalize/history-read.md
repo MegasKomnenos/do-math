@@ -42,8 +42,9 @@ The records name the sessions of the research in the research's own words. The t
 | peer | The second session, which prepared a change for publication from the work of the first or, for a submission, from the work that was handed in. Every change had one. |
 | review | The reviewing session that judged a change before it was published. Also a reviewing session that examined published proofs once more, whose result is a publication of its own. |
 | organizer | A session that studies what was published, writes the account of the problem as a whole, joins what is the same, rearranges the library and keeps the descriptions of its modules and folders current. |
+| subinstance | Sessions that the research keeps at one open statement, the goal, until it is settled or refuted. An organizer launches a subinstance, and the launch opens a question about the goal. The name of that question is `goal-` followed by the goal's name with a hyphen in the place of each dot. |
 | operator | The person or agent who runs the research. |
-| submission | Work that the operator handed in for publication, or that an attempt, an exploration or a formalizer handed in while its task went on. In the record of the publication, the file `provenance.json` says who handed it in, under `submission`. |
+| submission | Work that the operator handed in for publication, or that an attempt, an exploration or a formalizer handed in while its task went on, or repairs that a reviewing session asked for. In the record of the publication, the file `provenance.json` says which, under `submission`: for repairs, `role` there is `review`. |
 
 The program lays the entries out under headings, so that a reader can find a date or a publication at a glance.
 
@@ -82,7 +83,7 @@ The heading and the last line come from the program. An entry therefore carries 
 
 An entry is two to four sentences.
 
-**The entry of a publication** says what was published and whose work it was, names each element, and gives the reviewing session's judgment. Where the publication proposed a question that the reviewing session admitted, resolved a question with a resolution that the reviewing session accepted, or reopened or merged a question, it names the question between backticks, by the name the record gives it, and says in a few words what the question asks.
+**The entry of a publication** says what was published and whose work it was, names each element, and gives the reviewing session's judgment. Where the publication proposed a question that the reviewing session admitted, resolved a question with a resolution that the reviewing session accepted, or opened, reopened or merged a question, it names the question between backticks, by the name the record gives it, and says in a few words what the question asks.
 
 - *Whose work it was* is said in plain words, as in the table above. That a second session prepared the change holds for every change and is not repeated.
 - *Each element* that the publication added or replaced is named by its Lean name between backticks, with one clause in words that says what the element is: what a definition defines, what a statement asserts. The clause is a name that a mathematical reader understands without the library, such as "the triangular numbers" or "that two sequences with the same first value and the same increments are equal". It is not the statement in full, whose hypotheses, constants and exact form are in the record. A formula stands in a clause only where words cannot name the statement, which is the case when a clause in words would fit a neighbouring statement equally well. In a publication that is the result of a review of published proofs, the elements are those whose proofs that review found valid or invalid. In a publication by which an organizer rearranged the library, the elements are those that were added; a declaration whose proof was changed only to name another declaration in the place of one that the organizer removed is not one of them.
@@ -137,11 +138,12 @@ A corrected entry is held to the same standard as a written one.
 `output/verdicts.json`, with one verdict for each entry of `entries.json`, in the same order, in this form:
 
 ```json
-[{"event": 17, "verdict": "stands", "text": "...", "list": [{"group": "", "items": ["..."]}]}]
+[{"event": 17, "verdict": "stands"},
+ {"event": 18, "verdict": "corrected", "text": "...", "list": [{"group": "", "items": ["..."]}]}]
 ```
 
-`verdict` is `stands` or `corrected`. `text` and `list` are the entry as the timeline is to carry it: unchanged for `stands`, your corrected text and list for `corrected`. In `list`, `group` holds the name of a group; a list that is not divided has one group with an empty `group`; and `list` is an empty array where the sentences name the elements themselves.
+`verdict` is `stands` or `corrected`. A corrected entry has `text` and `list` as the timeline is to carry them, both complete, also where only one of them changed. In `list`, `group` holds the name of a group; a list that is not divided has one group with an empty `group`; and `list` is an empty array where the sentences name the elements themselves.
 
 The program counts as a word whatever stands between two spaces. It refuses a corrected `text` of more than 120 words and a corrected item of more than 30 words. Both numbers are ceilings, and neither is a length to reach.
 
-The program requires a verdict for every entry. If the record of an entry is not in `archive/`, the entry cannot be checked: give that entry no verdict. The program then launches one more session for the task, and when that session gives the entry no verdict either, the run stops and reports the entry, which is the right outcome. A verdict of `stands` on an entry whose record you did not read would pass an unchecked text into the package.
+The program requires a verdict for every entry. A verdict of `stands` on an entry whose record you did not read would pass an unchecked text into the package.

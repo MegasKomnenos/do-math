@@ -4,13 +4,12 @@ A session cannot read the index of the canon whole: the lines of all elements ar
 session works in. The search reads it on the session's behalf. It cuts the index of the canon into parts,
 gives each part that holds something of its scope to one light session (light.py) together with the
 session's need in its own words, and returns the elements of the scope that those sessions named, each with
-what the canon itself says of it. It also reads the
-approaches tried on the statements of its scope, the work that is still being produced or is with a peer or
-a review, and on request the history of the canon: the texts that later texts replaced, and the approaches
-that were set aside when their statement was settled. A search
-can miss: a light session judges what bears on the request, and it can overlook an element. The answer
-therefore says what was read and what was not, and the descent (canon_tool `index`) stays the reading that
-returns the whole of a scope.
+what the canon itself says of it. It also reads the approaches tried on the statements of its scope, the
+accounts of the questions where its scope is the whole canon, the work that is still being produced or is
+with a peer or a review, and on request the history of the canon: the texts that later texts replaced, and
+the approaches that were set aside when their statement was settled. A search can miss: a light session
+judges what bears on the request, and it can overlook an element. The answer therefore says what was read
+and what was not, and the descent (canon_tool `index`) stays the reading that returns the whole of a scope.
 
 The blind descent test gives a light session the names and descriptions of one level of the index and
 purposes in plain words, and records which items that reader would open. A description passes for a
@@ -372,8 +371,7 @@ SET_ASIDE = 'set aside into the history since this search read it, when its stat
 # the summary of the records, and then marks the publication as installed (Runner.publish); on a canon of
 # several thousand elements that takes seconds. A search with --history waits on, to the end of the
 # publication: for the approaches that the publication sets aside into the history, the views and the commit.
-# In one research that end came 68 seconds after the event at the median of 120 publications and 293 seconds
-# after it at the most. The wait has no number of seconds of its own: it lasts while a runner of the instance
+# That can take minutes. The wait has no number of seconds of its own: it lasts while a runner of the instance
 # lives, since a runner carries a publication from its event to its end within one pass (runner_at_work).
 INDEX_POLL_SECONDS = 2
 # What the answer says of the two groups of hits of a section (section): `direct` is the line above its direct
@@ -389,9 +387,8 @@ GROUPS = {'direct': 'Direct: these state or decide what the request asks for, in
 
 # The second reader of a search: the model and the effort that read a question about a part which the reader of
 # the settings did not read (read_joint). The reader of the settings is a call of the Claude CLI, and it can be
-# out of reach for longer than a session can wait: on one day the account it runs on reached its limit three
-# times, for half an hour to two hours each, and in the last of those spans 136 searches of two researches came
-# back with parts not read. The second reader runs on the other CLI and so on another account. With None here a
+# out of reach for longer than a session can wait, as while its account stands at a usage limit. The second
+# reader runs on the other CLI and so on another account. With None here a
 # search has the first reader alone.
 SEARCH_FALLBACK = 'codex/gpt-6.1-terra'
 SEARCH_FALLBACK_EFFORT = 'medium'
@@ -588,8 +585,7 @@ def own_pipeline(state, caller):
     """The pipeline of the session that asks, whose work a search leaves out of what it reads; None for the
     operator and for a session the state does not know. A peer's pipeline holds the work of its producer, a
     review's the candidate it judges, and a producing session's its own report: what such a session already
-    has before it, and what a search would otherwise name first among the unpublished work (in one research,
-    143 of 145 direct hits in unpublished work were of the asking session's own pipeline)."""
+    has before it, and what a search would otherwise name first among the unpublished work."""
     job = (state.get('jobs') or {}).get(((state.get('sessions') or {}).get(caller) or {}).get('job')) or {}
     return job.get('pipeline')
 
@@ -619,10 +615,8 @@ def unpublished_work(instance, state, own=None):
     and its role is `submission`. `sessions` maps the ID of each such producer to its role, its stage and the
     files that were found.
 
-    Work that is still being produced is read because the board shows only what a session occupies, and
-    in one research two sessions built the same class of families 25 minutes apart, ran the same checks and
-    made the same conjecture, while the search, which read only work with a peer or a review, could show
-    neither to the other.
+    Work that is still being produced is read because the board shows only what a session occupies: without
+    it, neither of two sessions that build the same thing at the same time would learn of the other.
 
     A review that ends with the decision to publish leaves its pipeline at the stage `review` until the
     change has been published: the change waits for its turn, and the review session has the status
@@ -721,9 +715,7 @@ def approach_units(instance, model, modules):
     inside only where it is longer than a part (pack), so entries and the assessment they share stand in one
     part otherwise.
 
-    The entries are read whole. Cut to their first few hundred characters, as they once were, an entry that
-    tried what a session was about to do could stand among the hits without what it established or only among
-    the related ones (two such cases in one afternoon of one research)."""
+    The entries are read whole, because what bears on a question can stand in any part of one."""
     canon = Canon(instance)
     elements = model['elements']
     # The approaches tried on a statement that is settled, by a proof under any of its declarations, go to its
@@ -796,8 +788,7 @@ def build_parts(instance, request, model, state):
     cache, at a twentieth of the price, only when it has read the same text within the hour (light.py), and
     the parts of the whole cut stay in the cache because the searches of the whole canon keep reading them. A
     part cut from the scope alone would be a text that no other search reads, written afresh for each new scope
-    and again after each publication or idle hour: of $30 that the 50 narrowed searches of one afternoon cost,
-    $10 were such writes.
+    and again after each publication or idle hour.
 
     What parts.json says of a part that a narrowed search reads is what the part holds of the scope: under
     `modules` the modules of the scope, each with the number of its element lines in the part, and under
@@ -1100,8 +1091,7 @@ def read_joint(home, sha, base, kind, request, refused):
     A question that the reader of the settings did not read, for whatever reason, is then asked of the second
     reader (SEARCH_FALLBACK), one call of the other CLI for each question. An outcome that holds an answer of
     the second reader says so (`fallback`), and the first line of the answer then names both readers (render).
-    A request that carries no path of that CLI, as one written before the second reader existed, has the first
-    reader alone, and so has every search where SEARCH_FALLBACK names none.
+    Where the settings name no Codex CLI, or SEARCH_FALLBACK no model, a search has the first reader alone.
 
     The outcome of each search lists the hits for its own questions, numbered as its own request files are.
     Where a question of a search was not read, the outcome of that search is not ok, with the reason; the
@@ -1316,8 +1306,8 @@ def section(place, hits, entry, after='', preface=(), brief=None, aside=None, ki
     of its part closest first, and a hit that decided a session's course has stood among the related hits, so
     the closest of every part come before the rest of any one. `entry` gives the lines of one hit.
 
-    `brief`, for the answer a command prints, gives each related hit on one line, with the reader's whole
-    sentence. The hits for which `aside` is true are not printed one by one: one line names them, after the
+    `brief`, for the answer a command prints, gives each related hit on one line, with what its reader said of
+    it. The hits for which `aside` is true are not printed one by one: one line names them, after the
     related hits where any are printed and otherwise after the direct ones. No hit is left out of either form."""
     order = sorted(hits, key=lambda hit: (hit['rank'], hit['part']))
     groups = {kind: [hit for hit in order if (hit['match'] == 'direct') == (kind == 'direct')]
@@ -1397,16 +1387,15 @@ def render(request, corpus, outcomes, model, whole):
     question has. What was read and what was not stand once, at the end.
 
     For each question the sections come first, in their order (the canon, the approaches, the accounts of the
-    questions where the search read any, the unpublished work not reviewed, the work accepted by its review where it has a hit, the history where it was asked for), each
-    with its heading and its direct hits alone; the related hits of the sections follow, in the same order, each
-    group under a line that names its section (section). Sessions often read only the first lines of an answer,
-    and with the related hits of the canon second, the direct hits among the approaches and in unpublished work
-    stood below where they read: in one case the most exact answer to a session's question, another session's
-    refutation, was a direct hit in unpublished work beyond the 28 lines that session printed.
+    questions where the search read any, the unpublished work not reviewed, the work accepted by its review
+    where it has a hit, the history where it was asked for), each with its heading and its direct hits alone;
+    the related hits of the sections follow, in the same order, each group under a line that names its section
+    (section). Sessions often read only the first lines of an answer, so the direct hits of every section
+    stand there.
 
     The whole answer gives every hit in full: of an element its line, its module and its reader's reason. The
     printed answer gives the direct hits of every section in the same form, and every related hit on one line,
-    with the reader's whole sentence (section); the hits of the canon that a question names stand on one line
+    with what its reader said of it (section); the hits of the canon that a question names stand on one line
     after the last group of the canon that is printed (named_in), where the whole answer marks them. No hit is
     left out of either form. `whole` is the path of the file that holds the whole answer, which the printed
     answer names. `model` is what the search kept of the research for its answer (compact).
@@ -1481,20 +1470,17 @@ def render(request, corpus, outcomes, model, whole):
                 # Only an approach whose entry stood in the part. The entries of one statement can stand in several
                 # parts, and a light session can name one of another part, whose key it has from an entry it read:
                 # such a hit would carry the sentence and the kind of a session that did not read the entry, and
-                # would keep out the hit of the session that did. A search whose parts were cut before parts.json
-                # listed the entries of a part has none listed, and every key of the statement counts for it. The
-                # entry is then read from the canon as it stands now, and a key the canon does not hold is no hit.
-                # An entry that parts.json lists stood in the part. Where the canon no longer holds it, a
-                # publication has settled its statement since the part was cut and has moved the entry into the
-                # history (Runner.publish): the hit stays and says where the entry is now (in_approaches).
+                # would keep out the hit of the session that did. Where the canon no longer holds an entry that
+                # stood in the part, a publication has settled its statement since the part was cut and has moved
+                # the entry into the history (Runner.publish): the hit stays and says where the entry is now
+                # (in_approaches).
                 name, key = hit['name'], hit['approach']
-                if (name in part['elements'] and name in elements and (asked, kind, name, key) not in seen
-                        and key in part.get('entries', {name: [key]})[name]):
+                if (name in elements and (asked, kind, name, key) not in seen
+                        and key in part['entries'].get(name, ())):
                     if name not in approaches:
                         approaches[name] = entries_of(canon, name)
-                    if key in approaches[name] or 'entries' in part:
-                        seen.add((asked, kind, name, key))
-                        tried_hits.append(hit)
+                    seen.add((asked, kind, name, key))
+                    tried_hits.append(hit)
             # Only an element that stood in the part and belongs to the scope: for the canon one whose module
             # parts.json lists for the part, for the history one whose texts it held. A light session can name an
             # element it knows from elsewhere, as from the request, and the reader of a part that a narrowed search
@@ -1509,8 +1495,7 @@ def render(request, corpus, outcomes, model, whole):
                     # component of an element's name: `Lib.Sums.Low.sumTwo` for the element `Lib.sumTwo` of the
                     # module `Lib.Sums.Low`. It read the line of that element, so the name is taken for the
                     # element of the part that ends in that component, where exactly one does (last_components).
-                    # In one research 855 of the 40,812 names that the readers gave for parts of the canon had
-                    # this form, and the answers held 831 of those elements nowhere. The part is the whole text
+                    # Left out, such an element would stand nowhere in the answer. The part is the whole text
                     # the session read, with the modules outside the scope that a narrowed search's part holds:
                     # a component that one element of the scope and one outside it end in names neither.
                     if short is None:
@@ -1676,14 +1661,14 @@ def render(request, corpus, outcomes, model, whole):
     if corpus['own']:
         later.append(f"- the work of {corpus['own']}, which belongs to the pipeline of the session that asked: it is "
                      'left out, since that session has it before it')
-    # A parts.json without the key names no submission here (build_parts writes it).
-    submitted = corpus.get('own_submissions')
+    submitted = corpus['own_submissions']
     if submitted:
         later.append(f"- the work that the task of the session that asked submitted to a peer, in the "
                      f"folder{'s' if len(submitted) > 1 else ''} {listed(submitted)} under sessions/: it is left out, "
                      'since that session has it before it')
     if request['folders']:
-        later.append('- the canon outside that scope: the search was narrowed with --folder')
+        later.append('- the canon outside that scope and the understanding so far of questions: the search was '
+                     'narrowed with --folder')
     if not request['history']:
         later.append("- the canon's history, which holds the replaced texts and the approaches that were set aside "
                      'when their statement was settled: not asked for; --history adds it')
@@ -2257,11 +2242,10 @@ def tell(folder, result):
     """Send each session that asked for it (ask_notice) the message that the search of `folder` has ended.
 
     The message goes through the session's message folder, which the session's hook reads after its tool
-    calls (launch.send_message), so it reaches a session that is at work on something else. In one research sessions that were told to come back for an answer came back up to 21 minutes after
-    asking, while the answer had been there after four. A notice is taken back when the session's command
-    gives it the answer (withdraw_notice), and no message is sent while a command of the session waits for the
-    answer and so will print it (waiting_on). An incomplete result that a message announced counts as given, so
-    that the next command reads again what was not read (submit)."""
+    calls (launch.send_message), so it reaches a session that is at work on something else. A notice is taken
+    back when the session's command gives it the answer (withdraw_notice), and no message is sent while a
+    command of the session waits for the answer and so will print it (waiting_on). An incomplete result that a
+    message announced counts as given, so that the next command reads again what was not read (submit)."""
     box = folder / 'notify'
     try:
         asked = read_json(folder / 'request.json')
@@ -2433,10 +2417,8 @@ def descent_work(folder, request):
     A reader often names an item without the name of the level before it, as `Low` for `Lib.Sums.Low` at the
     level `Lib.Sums`, although it is asked to copy the name. Every item of a level is the name of the level
     with one more component (canon_index.parent), so a name that is no item as it stands is read with the name
-    of the level before it, and is left out where that is no item either. In two researches 385 of the 386
-    names that were no item of their level were such names, and 246 of the 282 results that said a purpose
-    had failed said so for that reason alone: the writer was told that the reader had opened nothing, and
-    `prepare` refused a line that had led the reader to its module (canon_tool.description_errors).
+    of the level before it, and is left out where that is no item either. Left out at once, it would have
+    `prepare` refuse a line that had led the reader to its module (canon_tool.description_errors).
 
     When the reader of a level could not be had after its tries, for whatever reason, every purpose of the
     level gets a result that says so, with `unavailable` and the reason: a refusal of the provider by its

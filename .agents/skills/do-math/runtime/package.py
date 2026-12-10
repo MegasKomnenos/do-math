@@ -297,16 +297,9 @@ def take(index, lean_root, library, root, definitions, allowed):
     not be with a definition that kept its theorem in; for what the term of the root uses, Lean reports
     no such axiom, since it reports none for the root. When a file then no longer compiles, the build
     of step 1 says so, and the restore session deletes the declaration that named the element
-    (restored_files). An element that stays can be one whose proof the index calls open although Lean
-    reports no axiom beyond the allowed ones for it: the index counts to an element the open proof of a
-    declaration that is no element and is declared under its name, whether or not the element's own
-    term uses that declaration (canon.update_index). Such a declaration stays in its file. `open_under`
-    names these elements among those kept, and the restore session deletes the declarations
-    (finalize.Run.take). A declaration that is no element and is declared under the name of a removed
-    element stays in its file as well, since the take removes the span of the element and nothing else.
-    The index given here counts it to that element and has no line for it. The index that the build of
-    step 1 extracts from the taken library has it as a declaration of its own, and where its proof is
-    open the restore session deletes it too (finalize.Run.take). A module stays when it holds a
+    (restored_files). A declaration that is no element stays in its file even where its proof is open or
+    where it is declared under the name of a removed element; the restore session deletes those with an
+    open proof (open_under, finalize.Run.take). A module stays when it holds a
     kept element, is a definition module or the root's module, or is imported by a module that stays;
     every other module is deleted.
 
@@ -324,9 +317,7 @@ def take(index, lean_root, library, root, definitions, allowed):
     seeds = {root}
     open_ = {name for name, entry in entries.items()
              if entry['module'] not in definitions and canon.beyond_allowed(entry, allowed)}
-    # Those of them for which Lean itself reports an axiom beyond the allowed ones. No term of a proved element
-    # uses one, so the take does not keep one that the index lists under a proved element, as it lists an
-    # element under each user of a declaration that is no element and is declared under its name.
+    # Those of them for which Lean itself reports an axiom beyond the allowed ones.
     unproved = {name for name in open_ if set(entries[name]['axioms']) - set(allowed)}
     for name, entry in entries.items():
         if entry['file'] not in texts:
@@ -1581,14 +1572,17 @@ def knowledge_archive(repository, commit, folder, name, names):
             'archive_bytes': archive.stat().st_size, 'sha256': digest, 'touched': len(touched)}
 
 
-def archive_members(archive, wanted=lambda name: True):
-    """The members of a knowledge archive that `wanted` accepts, as bytes by path."""
-    found = {}
+def each_member(archive, wanted=lambda name: True):
+    """The members of a knowledge archive that `wanted` accepts, one at a time, as (path, bytes)."""
     with lzma.open(archive, 'rb') as packed, tarfile.open(fileobj=packed, mode='r|') as stream:
         for member in stream:
             if member.isreg() and wanted(member.name):
-                found[member.name] = stream.extractfile(member).read()
-    return found
+                yield member.name, stream.extractfile(member).read()
+
+
+def archive_members(archive, wanted=lambda name: True):
+    """The members of a knowledge archive that `wanted` accepts, as bytes by path."""
+    return dict(each_member(archive, wanted))
 
 
 def manifest_sha(manifest):
@@ -1610,6 +1604,7 @@ def ledger(members):
     `by` the kind of session whose work it carries, or `submission` for work that was handed in to a
     peer (Runner.take_submission). Then what was tried on each statement and what was understood of
     each question, numbered after the events."""
+    import knowledge
     load = lambda name: json.loads(members[name].decode('utf-8-sig')) if name in members else {}
     events = sorted((json.loads(data.decode('utf-8-sig')) for name, data in members.items()
                      if re.fullmatch(r'knowledge/events/[^/]+\.json', name)), key=lambda event: event['sequence'])
@@ -1655,7 +1650,9 @@ def ledger(members):
         elif event['kind'] == 'organization':
             data, applied = load(folder + '/organization.json'), load(folder + '/applied.json')
             row.update(title=data['title'], description=data['description'], elements=applied.get('added', []),
-                       questions=[f"merges {m['from']} into {m['into']}" for m in data.get('merge_questions', [])],
+                       questions=[f"merges {m['from']} into {m['into']}" for m in data.get('merge_questions', [])]
+                       + ['opens {}: {}'.format(*knowledge.subinstance_question(item['goal']))
+                          for item in data.get('subinstances', [])],
                        record=folder + '/organization.json')
         elif event['kind'] == 'questions':
             data = load(folder + '/questions.json')
@@ -2102,9 +2099,10 @@ def standalone_problems(package, work, names, freeze):
         for relative, path in files.items():
             # The archive is read by its members. In its packed bytes a name can stand only by chance.
             if relative.endswith('-knowledge.tar.xz'):
-                where = {name: account_place(data, named) for name, data in archive_members(path).items()}
-                problems += [f'{relative}: the member {name} holds {held}, {place}'
-                             for name, place in where.items() if place]
+                for name, data in each_member(path):
+                    place = account_place(data, named)
+                    if place:
+                        problems.append(f'{relative}: the member {name} holds {held}, {place}')
             else:
                 place = account_place(path.read_bytes(), named)
                 if place:
@@ -2165,7 +2163,7 @@ def account_words(package, names):
     found = []
     for relative, path in files_under(package).items():
         if relative.endswith('-knowledge.tar.xz'):
-            found += [f'{relative}, member {name}' for name, data in archive_members(path).items() if holds(data)]
+            found += [f'{relative}, member {name}' for name, data in each_member(path) if holds(data)]
         elif holds(path.read_bytes()):
             found.append(relative)
     return found

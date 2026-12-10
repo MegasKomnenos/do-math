@@ -517,7 +517,7 @@ def supervise(session, launch):
                 authorize(session, state, 'worker', decision['basis'], decision['explanation'])
             else:
                 authorize(session, state, 'runner', CONTEXT_LIMIT,
-                          'The conversation reached the limit of its context window; the CLI refused its next request.')
+                          'The conversation reached the limit of its context window.')
             return result
         if cancelled or signal or (result['exit_code'] != 0 and limit is None):
             # A turn can fail, or its provider or model refuse a request, after the session has answered the

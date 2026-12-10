@@ -31,7 +31,7 @@ import paper
 from cli_adapter import Command, provider_for_model
 from knowledge import replay, rests_on
 from runtime_support import read_json, write_json
-from support import (HELD_REASON, InstanceCase, RefutedRootCase, comprehensive, finding, kept_copy, module_text,
+from support import (HELD_REASON, PASS, InstanceCase, RefutedRootCase, comprehensive, finding, kept_copy, module_text,
                      record_text, theorem)
 
 TEX = [sys.executable, '-B', str(STAND_IN), 'tex']
@@ -350,10 +350,21 @@ class PaperCase(InstanceCase):
                          'Small/Extra.lean': EXTRA},
                 replace={'Small.root': ROOT_PROOF.replace('{square}', 'sq_step')},
                 imports={'Small.root': ['Small.Step', 'Small.Square']},
-                records=RECORDS, understanding={'q0.md': UNDERSTANDING}, prepare=False)
+                records=RECORDS, prepare=False)
             (folder / 'bibliography.bib').write_text(BIBLIOGRAPHY, encoding='utf-8')
             self.prepare(folder)
-            self.publish(folder)
+            _, engine = self.publish(folder)
+            # The account of the problem as a whole is the organizer's: the check of a peer's change refuses it.
+            session = engine.session_dir('saccount')
+            output = session / 'output'
+            (output / 'questions').mkdir(parents=True)
+            (output / 'questions/q0.md').write_text(UNDERSTANDING, encoding='utf-8', newline='\n')
+            write_json(output / 'change.json', {})
+            write_json(output / 'organization.json', {**PASS, 'batch': []})
+            write_json(session / 'input.json', {'instance': str(self.instance), 'session': 'saccount', 'role': 'organizer',
+                                                'pipeline': None, 'task': {'batch': [], 'reread': []}})
+            self.prepare(output, role='organizer')
+            self.publish_organization(session, engine)
             _SETTLED = kept_copy(self.instance, 'do-math-paper-')
         self.out = self.root / 'paper'
         self.scenario = self.root / 'scenario'
@@ -410,7 +421,7 @@ class PaperCase(InstanceCase):
         """Start the test from a run that was made without TeX and typeset later, where the repair of the LaTeX
         changed a lemma: the run leaves open that the present text of that lemma was not compared.
 
-        Two tests start from this run, so it is made once (taken_up). Returns the script of its sessions."""
+        The run is made once for the tests that start from it (taken_up). Returns the script of its sessions."""
         script = good()
         broken = TOOLS.replace('For every natural number $k$, we have', 'For every natural number $k$, \\undefinedmacro we have')
         self.assertNotEqual(broken, TOOLS)
@@ -2439,7 +2450,7 @@ class BriefTests(PaperCase):
         settles = digest[digest.index('## The declaration that settles the root, with its record in full'):
                          digest.index('## The elements of the materials')]
         self.assertIn('**Proof.**\n\nBy induction on $n$; the step is `Small.sq_step`.', settles)
-        # The root, the account of the problem with its review, and the bibliography are there as in the materials.
+        # The root, the account of the problem, and the bibliography are there as in the materials.
         whole = paper.render_materials(self.found)
         head = whole[whole.index('## The root'):whole.index('## The elements of the materials')]
         self.assertIn(head, digest)
@@ -3178,12 +3189,10 @@ class SideBySideTests(PaperCase):
 class OpenFindingsTests(PaperCase):
     """A run that came to its end, taken up again with --open-findings.
 
-    Five of these tests start from the run of `leave_open`, which leaves three findings open: a statement
+    Most of these tests start from the run of `leave_open`, which leaves three findings open: a statement
     that differs from its element, and two sentences of the running text that no element covers. The option
     acts on the findings that are chosen, and after a pass it compares the running text of the sections that
-    the pass changed. The other three start from other runs: one that was typeset later, in one test, and in
-    two a run that ended with nothing open, which one of them takes up with --typeset-only for what the
-    command prints at its end."""
+    the pass changed."""
 
     # The difference is longer than a line of a terminal: the list of the open findings gives it whole.
     DIFFERENCE = ('The manuscript has k^2 + 2k = (k + 1)^2. The element has k^2 + (2k + 1) = (k + 1)^2, so the statement '
@@ -3216,7 +3225,6 @@ class OpenFindingsTests(PaperCase):
         script['compare:tools'] = [{'output/comparison.json': json.dumps(differs[1:])}]
         script['repair:comparison'] = [{'output/response.json': answered('The statement is that of the record.', 'kept')}]
         script['cover:intro'] = [{'output/coverage.json': json.dumps([self.PARITY])}]
-        # Five tests start from this run: it is made once.
         self.taken_up('findings left open', lambda: self.assertEqual(self.run_paper(script), 2))
         self.kept = paper.KEPT + self.REASON
         self.left = [{'check': paper.COMPARISON, 'after_repairs': paper.COMPARISON_ROUNDS - 1,
@@ -5227,7 +5235,6 @@ class CoverageTests(PaperCase):
         script['write:tools'] = [{'output/tools.tex': off}]
         script['compare:tools'] = [{'output/comparison.json': json.dumps(differs[1:])}]
         script['repair:comparison'] = [{'output/response.json': answered('The statement is that of the record.', 'kept')}]
-        # Four tests start from this run: it is made once.
         self.taken_up('a statement that differs', lambda: self.assertEqual(self.run_paper(script), 2))
         return difference, off
 

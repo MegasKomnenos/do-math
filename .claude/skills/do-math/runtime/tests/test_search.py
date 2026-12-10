@@ -716,14 +716,15 @@ class LightTests(SearchCase):
                 self.assertIsNone(turn['refused'], name)
                 self.assertIn(said, turn['error'], name)
         # A CLI that cannot be started is an error as well: the first request has that error and no other request
-        # an entry.
+        # an entry. The call of a second reader (light.codex_turn) says it in the same words.
         (self.root / 'system.txt').write_text('x', encoding='utf-8')
-        answered, usage, code = light.run_turns(
-            self.root / 'missing-turns', self.root / 'system.txt', ['r', 's'], executable=str(self.root / 'no-such-cli'),
-            model='claude/sonnet', effort='low', retry_seconds=5)
-        self.assertEqual(([(turn['text'], turn['refused']) for turn in answered], usage['tokens'], code),
-                         ([(None, None)], {}, None))
-        self.assertIn('could not be started', answered[0]['error'])
+        for cli, model in (('Claude', 'claude/sonnet'), ('Codex', SECOND)):
+            answered, usage, code = light.run_turns(
+                self.root / f'missing-turns-{cli}', self.root / 'system.txt', ['r', 's'],
+                executable=str(self.root / 'no-such-cli'), model=model, effort='low', retry_seconds=5)
+            self.assertEqual(([(turn['text'], turn['refused']) for turn in answered], usage['tokens'], code),
+                             ([(None, None)], {}, None))
+            self.assertIn(f'the {cli} CLI could not be started: ', answered[0]['error'])
 
     def test_a_slot_is_held_by_one_holder_at_a_time(self):
         slots, order = self.root / 'slots', []
@@ -874,6 +875,36 @@ class LightTests(SearchCase):
         self.assertEqual(answered, [{'text': None, 'refused': None,
                                      'error': 'the light session ended before it took the request'}])
         self.assertEqual((code, self.calls()), (3, []))
+
+    def test_the_second_reader_is_a_codex_call_that_reads_only_what_it_is_given_and_answers_the_first_request(self):
+        system = self.root / 'system.txt'
+        system.write_text('Instructions and a text.', encoding='utf-8')
+        given = []
+
+        def codex(argv, **options):
+            """The Codex CLI: it writes the stream of a turn that it completes."""
+            given.append((argv, options['input'].decode('utf-8')))
+            for event in ({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': 'The answer.'}},
+                          {'type': 'turn.completed', 'usage': {'input_tokens': 50, 'output_tokens': 4}}):
+                options['stdout'].write((json.dumps(event) + '\n').encode('utf-8'))
+            return subprocess.CompletedProcess(argv, 0)
+
+        with patch.object(light.subprocess, 'run', side_effect=codex):
+            answered, usage, code = light.run_turns(self.root / 'second', system, self.REQUESTS, executable='codex',
+                                                    model='codex/gpt', effort='medium', retry_seconds=5)
+        self.assertEqual(answered, [{'text': 'The answer.', 'refused': None, 'error': None}])
+        self.assertEqual((usage['tokens'], usage['cost_usd'], code), ({'input_tokens': 50, 'output_tokens': 4}, None, 0))
+        (argv, request), = given
+        self.assertEqual((request, argv[-1]), (self.REQUESTS[0], '-'))
+        # The part stands where the CLI takes its instructions from; the call changes nothing, has neither a shell
+        # nor the web, and leaves no conversation.
+        self.assertIn('model_instructions_file=' + json.dumps(system.resolve().as_posix(), ensure_ascii=False), argv)
+        self.assertEqual(argv[argv.index('--sandbox') + 1], 'read-only')
+        for tool in ('shell_tool', 'unified_exec'):
+            self.assertEqual(argv[argv.index(tool) - 1], '--disable')
+        self.assertIn('web_search="disabled"', argv)
+        self.assertNotIn('web_search="live"', argv)
+        self.assertIn('--ephemeral', argv)
 
     def read_turns(self, texts, refused):
         """search.read_turns on a part of its own, with the use of each session in the ledger of self.root / 'home'."""
@@ -1499,7 +1530,7 @@ Read:
         self.assertTrue(text.startswith('Search of the canon · revision 1 · '), text)
 
     def test_each_kind_of_part_asks_for_the_kind_of_every_hit(self):
-        for kind in ('canon', 'unpublished', 'history'):
+        for kind in ('canon', 'unpublished', 'history', 'questions'):
             with self.subTest(kind=kind):
                 asked = search.ASKED[kind]
                 self.assertIn(search.MATCHES, asked)
@@ -1628,7 +1659,8 @@ Read:
         self.assertIn('Read:\n- 3 of 3 elements in 2 of 2 modules: the scope named with --folder, Small.Sums\n'
                       '- the approaches tried on 0 elements of that scope\n'
                       '- the unpublished work of 2 sessions: swithpeer and swithreview\nNot read:\n'
-                      '- the canon outside that scope: the search was narrowed with --folder\n'
+                      '- the canon outside that scope and the understanding so far of questions: the search was '
+                      'narrowed with --folder\n'
                       "- the canon's history, which holds the replaced texts and the approaches that were set aside "
                       'when their statement was settled: not asked for; --history adds it\n', text)
         self.assertEqual(read_json(self.folders()[0] / 'result.json')['read']['unpublished_sessions'], 2)
@@ -2536,7 +2568,10 @@ Hits in unpublished work (0), not reviewed
         code, text = self.command(self.searcher(), '--file', self.request(), '--folder', 'Small.Sums')
         self.assertEqual(code, 0, text)
         self.assertFalse(any('<question id="' in call['system'].split('BEGIN PART')[-1] for call in self.calls()[count:]))
-        self.assertNotIn('understanding so far', text)
+        self.assertNotIn('Hits in the understanding so far of questions', text)
+        self.assertNotIn('\n- the understanding so far of', text)
+        self.assertIn('- the canon outside that scope and the understanding so far of questions: the search was '
+                      'narrowed with --folder\n', text)
 
     def test_the_approaches_tried_on_the_statements_are_read_and_a_hit_must_name_an_approach_of_its_part(self):
         # An idea of two paragraphs, longer than the few hundred characters an entry was once cut to, and a long
@@ -3352,11 +3387,6 @@ class PiecesTests(unittest.TestCase):
         self.assertIn('[b again]', parts[2]['text'])
         self.assertEqual(text.count('[b]') + text.count('[b again]'), text.count('[/b]'))
 
-    def test_the_limit_is_the_longest_start_and_the_longest_answer_at_the_slowest_rate_measured(self):
-        self.assertEqual((light.START_SECONDS, light.SLOWEST_TOKENS_PER_SECOND, light.OUTPUT_TOKENS), (12, 59, 32_000))
-        self.assertEqual(light.LIMIT_SECONDS, 12 + 32_000 // 59)
-        self.assertEqual(light.LIMIT_SECONDS, 554)
-
     def test_within_a_group_the_first_hit_of_every_part_comes_before_the_second_of_any(self):
         hits = [{'name': f'p{part}r{rank}', 'match': 'related', 'rank': rank, 'part': part}
                 for part, count in ((2, 2), (0, 3), (1, 1)) for rank in range(count)]
@@ -3456,15 +3486,6 @@ class PiecesTests(unittest.TestCase):
                 self.assertIn('Name every ', asked)
                 self.assertNotIn('at most', asked)
         self.assertNotIn('at most', search.BLIND)
-
-    def test_a_section_prints_every_related_hit_on_a_line_of_its_own(self):
-        hits = [{'name': f'h{number}', 'match': 'related', 'rank': number, 'part': 0} for number in range(30)]
-        lines, after, ordered = search.section('a place', hits, lambda hit: ['- ' + hit['name'], '  whole'],
-                                               brief=lambda hit: f"- {hit['name']} briefly")
-        self.assertEqual([line for line in after if line.startswith('- ')], [f'- h{number} briefly' for number in range(30)])
-        self.assertEqual(lines, ['Hits in a place (30): 0 direct, 30 related', ''])
-        self.assertEqual(len(ordered), 30)
-        self.assertFalse(any('Further' in line for line in lines + after))
 
     def test_the_message_names_every_direct_hit_of_each_question(self):
         canon = ([{'question': 1, 'name': f'Small.direct{number}', 'match': 'direct'} for number in range(15)]

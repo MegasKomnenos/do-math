@@ -25,8 +25,8 @@ from runner import Runner, archive_finished, initialize, main, start, status
 from runtime_support import InstanceLock, alive, git, read_json, remove_tree, terminate_process, write_json
 from settings import defaults, validate
 from support import (GAP_REASON, HELD_REASON, RECORDS, ROOT, ROOT_STATEMENTS, SUM_SUCC, SUM_ZERO, RefutedRootCase,
-                     ScenarioCase, comprehensive, finding, fixture_settings, module_text, record_text, session_record,
-                     stop_broker, take, theorem, write_canon)
+                     ScenarioCase, comprehensive, finding, fixture_settings, kept_copy, module_text, record_text,
+                     session_record, stop_broker, take, theorem, write_canon)
 
 
 def concern(cid, *targets):
@@ -1455,14 +1455,21 @@ class CoordinationTests(ScenarioCase):
         self.assertFalse((peer / 'availability').exists())
 
 
+_SCHEDULED = None  # the instance that RunnerTests starts from
+
+
 class RunnerTests(ScenarioCase):
-    def setUp(self):
-        super().setUp()
-        # The scheduling settings as installed; the shared fixture shortens them for tests that wait on them.
-        installed = defaults()
-        self.configure(**{key: installed[key] for key in (
-            'max_sessions', 'explore_every', 'organizer_every_records', 'launch_interval', 'roles',
-            'retry_seconds', 'retry_max_seconds')})
+    def starting_instance(self):
+        """The instance `init` created, with the scheduling settings as installed; the shared fixture shortens them
+        for tests that wait on them."""
+        global _SCHEDULED
+        if _SCHEDULED is None:
+            kept, installed = kept_copy(super().starting_instance(), 'do-math-scheduled-'), defaults()
+            write_json(kept / 'settings.json', {**read_json(kept / 'settings.json'), **{key: installed[key] for key in (
+                'max_sessions', 'explore_every', 'organizer_every_records', 'launch_interval', 'roles',
+                'retry_seconds', 'retry_max_seconds')}})
+            _SCHEDULED = kept
+        return _SCHEDULED
 
     def runner(self):
         return Runner(self.instance, self.skill)
@@ -3261,10 +3268,15 @@ class RunnerTests(ScenarioCase):
             if record:
                 # As the publication of its change leaves the pipeline (Runner.publish).
                 list(runner.state['pipelines'].values())[-1].update(stage='done', record=record)
+        # A review wanted something repaired in the submitted change, and what a peer made of it is among them too.
+        submitted = next(pid for pid, p in runner.state['pipelines'].items() if p['record'] == 'csubmitted')
+        runner.take_submission('sreview:repairs', 'ssubmitted4',
+                               {'by': 'sreview', 'role': 'review', 'task': submitted, 'reason': None})
+        list(runner.state['pipelines'].values())[-1].update(stage='done', record='crepaired')
         runner.populate()
         job = next(j for j in runner.state['jobs'].values() if j['role'] == 'formalizer' and j['status'] == 'pending')
         self.assertEqual(job['task'], {'element': 'Small.root',
-                                       'previous_changes': ['c' + str(i) for i in range(30)] + ['csubmitted']})
+                                       'previous_changes': ['c' + str(i) for i in range(30)] + ['csubmitted', 'crepaired']})
 
     # -- comprehensive review ---------------------------------------------------------------------------
 

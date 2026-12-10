@@ -389,10 +389,12 @@ class RetentionTests(unittest.TestCase):
             session = Path(tmp)
             rows = (self.read('call1', session / 'pack.md', '501\tTHE GUIDES OF THE PACK', offset=501)
                     + self.read('call2', session / 'output/report.md', '501\tThe bound holds for every n up to 7.',
-                                offset=501))
+                                offset=501)
+                    # A path that is not absolute is one in the session's folder, and not in the runner's.
+                    + self.read('call3', 'pack.md', '501\tTHE GUIDES OF THE PACK', offset=501))
             source = session / 'transcript.jsonl'
             source.write_text('\n'.join(json.dumps(row) for row in rows), encoding='utf-8')
-            self.assertEqual(conversation(source, session / 'conversation.md', True), 4)
+            self.assertEqual(conversation(source, session / 'conversation.md', True), 6)
             body = (session / 'conversation.md').read_text(encoding='utf-8')
             # The call stays, with the file and the range it read; what it returned of the pack stands beside
             # the conversation as pack.md. What the other call returned is retained: no file holds it.

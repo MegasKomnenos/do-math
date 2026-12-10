@@ -159,13 +159,8 @@ elif role == 'peer':
         change.update(title='The root proved in Lean', description='The induction written as a Lean proof.',
                       replace=[{'declaration': 'Small.root', 'file': 'replace/root.lean'}])
     else:
-        question = task.get('question')
         change.update(title='What the sum of odd numbers shows', description='Each step completes a square.')
-        if question and question != 'q0':  # whose text the organizer writes
-            write(output / 'questions' / (question + '.md'),
-                  'The sum grows by one odd number at a time, and each step completes a square. '
-                  'The elements `Small.oddSum` and `Small.root` carry the exact statements.\n')
-        if question == 'q0':
+        if task.get('question') == 'q0':
             # An exploration of the whole problem leaves a question that later explorers can take up.
             change['questions'] = [{'id': session.name + '-squares',
                                     'statement': 'Why does adding consecutive odd numbers complete a square at every step?',

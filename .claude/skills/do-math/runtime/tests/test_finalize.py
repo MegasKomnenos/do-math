@@ -1281,7 +1281,8 @@ class ArchiveTests(FinalizeCase):
             'knowledge/events/3.json': {'sequence': 3, 'kind': 'organization', 'folder': 'organizations/o1'},
             'knowledge/organizations/o1/organization.json': {
                 'title': 'Two bounds are one', 'description': 'The batch showed it.',
-                'merge_questions': [{'from': 'q2', 'into': 'q1'}]},
+                'merge_questions': [{'from': 'q2', 'into': 'q1'}],
+                'subinstances': [{'goal': 'Small.hard', 'reason': 'The work on it stops at one step.'}]},
             'knowledge/organizations/o1/applied.json': {'added': ['Small.joined']},
             'knowledge/events/4.json': {'sequence': 4, 'kind': 'questions', 'folder': 'questions/e1'},
             'knowledge/questions/e1/questions.json': {'reason': 'The user asked.',
@@ -1308,7 +1309,8 @@ class ArchiveTests(FinalizeCase):
                          [('review', 'review', 'A comprehensive review', ['Small.a', 'Small.b'], ['reopens q1'],
                            'knowledge/reviews/v1/assessment.json'),
                           ('organization', 'organizer', 'Two bounds are one', ['Small.joined'],
-                           ['merges q2 into q1'], 'knowledge/organizations/o1/organization.json'),
+                           ['merges q2 into q1', 'opens goal-Small-hard: What holds up the statement `Small.hard`, '
+                            'and what would get past it?'], 'knowledge/organizations/o1/organization.json'),
                           ('questions', 'operator', 'Questions placed by the operator', [], ['q3: Is it sharp?'],
                            'knowledge/questions/e1/questions.json'),
                           ('descriptions', 'operator', 'Descriptions of modules and folders published by the operator',
@@ -2104,24 +2106,24 @@ class PromptTests(FinalizeCase):
     def test_every_instruction_file_of_the_skill_is_filled_with_the_names_the_command_gives(self):
         run = self.prepared()
         common = package.read_text(INSTALLED / 'finalize' / 'common.md')
-        # The two sections on Lean that every session has except those that work on the history, on the README or on
-        # the finished package, and what only the section on compiling holds, which only a session whose step writes
-        # Lean has.
-        lean = ('## Reading the imported library\n', '## What every Lean file of the library keeps\n')
-        compiling = ('## Compiling\n', INSTALLED.as_posix() + '/runtime/lean_broker.py', '--expect-mb 64')
+        # The section on Lean that every session has except those that work on the history, on the README or on the
+        # finished package, and what the two sections hold that only a session whose step writes Lean has.
+        reading = '## Reading the imported library\n'
+        writing = ('## Compiling\n', INSTALLED.as_posix() + '/runtime/lean_broker.py', '--expect-mb 64',
+                   '## What every Lean file of the library keeps\n')
         for name in INSTRUCTIONS:
             text = run.prompt(name, {'part': 'core'} if name in ('simplify', 'foldback') else None)
             self.assertTrue(text.startswith(common.split('{{')[0]), name)
             self.assertIn('\n## One proof, presented by itself\n', text, name)
             given = name not in ('history-write', 'history-read', 'readme-write', 'package-read')
-            self.assertEqual([part in text for part in lean], [given] * len(lean), name)
+            self.assertEqual(reading in text, given, name)
             compiles = name in ('selection', 'restore', 'simplify', 'arrange', 'foldback')
-            self.assertEqual([part in text for part in compiling], [compiles] * len(compiling), name)
+            self.assertEqual([part in text for part in writing], [compiles] * len(writing), name)
             if compiles:
                 self.assertIn(Path(sys.executable).as_posix(), text, name)
         self.assertIn('There is none', run.prompt('review'))
         # The axioms a theorem may rest on are those the research allows, as the run read them from its settings.
-        self.assertIn('`propext`, `Lean.ofReduceBool`', run.prompt('review'))
+        self.assertIn('`propext`, `Lean.ofReduceBool`', run.prompt('arrange'))
         run.settings = {'lean': {'cwd': 'C:/toolchains/mathlib'}}
         self.assertIn('C:/toolchains/mathlib', run.prompt('review'))
 

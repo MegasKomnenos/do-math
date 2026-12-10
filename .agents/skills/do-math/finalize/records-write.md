@@ -36,7 +36,7 @@ One further value of `why` concerns a record whose declaration did not change: `
 
 Another value also concerns a record whose declaration did not change: `the source that its header named was taken out`. The session that checks the cited sources found that the work does not state the result in the form the library has, or could not find or open the work, and took the header key `source` out of the record. With the key, the paper would have cited the work in the place of a proof; without it, the paper proves the result from this record's `## Proof`, which in a record of the research can be no more than the reference to the work. The session that checks the sources has ended, and nothing holds a sentence against a cited work after you: a sentence that cites a work in brackets stays word for word or is left out.
 
-- `lean/`: the whole library. Read in full the modules of your declarations, proofs included, with their private declarations.
+- `lean/`: the whole library. Read in full the modules of your declarations, proofs included, with their private declarations. You write no Lean and compile nothing.
 - `records/`: all records as they stand. Some belong to declarations on a list like yours and are being rewritten by another session; for those, trust the Lean statement and not the record.
 - `bibliography.bib`: the sources the records may cite, by key.
 - `records-format.md`: the form of a record, which a program checks, and the criteria for the weight. It was written for the sessions of the research and also covers texts that this run does not write; its sections "The record" and "Weight: units and steps" are yours. Read those in full before you write.

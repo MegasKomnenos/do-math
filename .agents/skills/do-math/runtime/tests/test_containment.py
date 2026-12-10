@@ -1,5 +1,5 @@
 """A session host takes every process its session started with it when it exits, and nothing the
-session starts can leave its job; the shared Lean broker is therefore never started from inside one."""
+session starts can leave its job; the Lean broker is therefore never started from inside one."""
 import os
 from pathlib import Path
 import shutil

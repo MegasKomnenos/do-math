@@ -23,7 +23,7 @@ from knowledge import replay
 from runner import Runner, main
 from runtime_support import read_json, write_json
 import search
-from support import ScenarioCase, session_record, take
+from support import ScenarioCase, comprehensive, session_record, take
 
 REPORT = '# What the work establishes\n\nThe sum of the first two odd numbers is four, by adding one and three.\n'
 ENTRY = ('---\ntitle: Induction on the number of terms\nsessions: sproducer\n---\n## Idea\n\n'
@@ -591,7 +591,14 @@ class RepairTests(SubmissionCase):
 
     def test_what_a_review_wants_repaired_goes_to_one_peer_once_its_change_is_published(self):
         engine, pid, review = self.review(repairs='# To repair\n\nThe entry leaves out the case of no terms.\n')
-        engine.finish('sreview', engine.state['sessions']['sreview'])
+        # The runner ends after it has sent the peer and before it closes the publication. The one that follows comes
+        # to the same review again, closes the publication and sends no second peer.
+        with patch.object(Runner, 'notify', side_effect=RuntimeError('simulated end of the runner')), \
+                self.assertRaisesRegex(RuntimeError, 'simulated'):
+            engine.finish('sreview', engine.state['sessions']['sreview'])
+            self.drain(engine)
+        engine = Runner(self.instance, self.skill)
+        self.assertIsNotNone(engine.state['publication'])
         self.drain(engine)
         self.assertIsNotNone(engine.state['pipelines'][pid]['record'])
         repair, = self.submissions(engine)
@@ -603,10 +610,6 @@ class RepairTests(SubmissionCase):
         source = Path(job['task']['source'])
         self.assertEqual({path.name: path.read_bytes() for path in (source / 'output').iterdir()},
                          {path.name: path.read_bytes() for path in (review / 'output/repairs').iterdir()})
-        # A runner that starts now finds the one pipeline and makes no other.
-        later = Runner(self.instance, self.skill)
-        self.drain(later)
-        self.assertEqual(self.submissions(later), [repair])
 
     def test_what_a_review_that_excludes_its_candidate_wants_repaired_goes_to_a_peer_as_well(self):
         engine, pid, _ = self.review(publish=False, repairs='# To repair\n\nThe record of the root misstates it.\n')
@@ -614,6 +617,33 @@ class RepairTests(SubmissionCase):
         self.assertEqual((engine.state['pipelines'][pid]['stage'], engine.state['pipelines'][pid]['record']),
                          ('done', None))
         self.assertEqual(len(self.submissions(Runner(self.instance, self.skill))), 1)
+
+    def test_what_a_comprehensive_review_wants_repaired_goes_to_a_peer_as_well(self):
+        # Such a review examines the canon and has no pipeline, so the submission names no task.
+        engine = Runner(self.instance, self.skill)
+        task = {'kind': 'comprehensive', 'concerns': [], 'conflicts': [], 'requested_elements': ['Small.root'],
+                'purpose': 'A check of the root.'}
+        key = engine.enqueue('review', task)
+        review = engine.session_dir('sreview')
+        (review / 'output').mkdir(parents=True)
+        write_json(review / 'input.json', {'instance': str(self.instance), 'session': 'sreview', 'role': 'review',
+                                           'pipeline': None, 'task': task})
+        write_json(review / 'output/assessment.json', comprehensive())
+        (review / 'output/feedback.md').write_text('Traced the root to its definitions.', encoding='utf-8')
+        self.work(review / 'output/repairs', '# To repair\n\nThe record of the root misstates it.\n')
+        authorize(review, {'maximum': 3, 'resumptions': 0, 'request': None}, 'runner', 'output_checked',
+                  'The output passed the transport check.')
+        engine.state['sessions']['sreview'] = session_record(
+            'sreview', 'review', key, exit_code=0, retained=True,
+            retention={'cli_activity': True, 'native_activity': False})
+        engine.state['jobs'][key].update(status='running', session='sreview')
+        engine.save()
+        engine.finish('sreview', engine.state['sessions']['sreview'])
+        self.drain(engine)
+        repair, = self.submissions(engine)
+        self.assertEqual(engine.state['pipelines'][repair]['submission'],
+                         {'by': 'sreview', 'role': 'review', 'task': None, 'reason': None})
+        self.assertEqual(engine.state['jobs'][repair + ':peer']['status'], 'pending')
 
     def test_a_copy_that_fails_leaves_the_review_to_the_next_runner_which_sends_the_peer(self):
         for publish in (True, False):

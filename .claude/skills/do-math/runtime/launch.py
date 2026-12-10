@@ -26,16 +26,13 @@ WINDOW_SUFFIX = re.compile(r'\[(?:1m|200k)\]$', re.IGNORECASE)
 AUTO_COMPACT_TOKENS = 950_000
 # The size of a Claude session's context, in tokens, at which its host sends it the message that asks it to
 # decide its ending and, where its work is to go on, to hand its task over to a new session (ending.run_turn).
-# Such a session runs with compaction off, so the room it has for that is the rest of CONTEXT_WINDOW. In the
-# running research the context of the 186 sessions that were sent the present text grew by at most 133,196
-# tokens from 800,000 to their end, so 840,000 would have left each of them at least 26,804 tokens of the window.
+# Such a session runs with compaction off, so the room it has for that is the rest of CONTEXT_WINDOW. The
+# context of sessions that were sent the message grew by at most 133,196 tokens from 800,000 to their end.
 CONTEXT_MESSAGE_TOKENS = 840_000
 # The same size for a Codex session, which the user who runs these researches set. What such a session has
-# after it is what its provider still accepts. The provider's list gave the models 872,000 tokens when this
-# was written; on 3 December 2026 a conversation of gpt-6.2-astra, at low effort, went on through a request of
-# 909,007 tokens and was refused one of about 950,100. That leaves 92,000 tokens by the list and at least
-# 129,007 by that run, beside the 133,196 of the comment above. The run was not repeated at the effort the
-# sessions work at.
+# after it is what its provider still accepts: the provider's list gave the models 872,000 tokens when this
+# was written, and the one conversation tried beyond that, at low effort, went on through a request of 909,007
+# tokens and was refused one of about 950,100.
 CODEX_CONTEXT_MESSAGE_TOKENS = 780_000
 # What the largest window in the Codex CLI's model list is multiplied by for a session that receives messages
 # (codex_model_list). The CLI compacts a conversation that is about to pass nine tenths of that window, however
@@ -53,13 +50,11 @@ MAX_OUTPUT_TOKENS = 128_000
 MCP_STARTUP_MS = 180_000
 # The limit, in milliseconds, after which the Claude CLI in print mode stops background tasks that are
 # still running once the main agent's turn has ended; the CLI's message names this variable, and its
-# default is ten minutes. In the sessions of two instances the CLI did so when sub-agents were the only
-# background work the main agent had left (32 of 35 stops). A main agent that had left a shell command
-# of its own running was not stopped, twelve times for up to 45 minutes. 16 of 22 failed reviews ended
-# this way: the reviewer ended its turn to wait, and ten minutes later its three sub-reviewers were
-# stopped. A sub-agent that finishes while the CLI still runs starts the main agent's next turn (120
-# cases), so two hours is meant to give sub-agents that time. Whether the CLI honours a value other
-# than 0 has not been observed.
+# default is ten minutes. The CLI was seen to do so where sub-agents were the only background work left, as
+# where a reviewer had ended its turn to wait for its sub-reviewers, and not where a shell command of the main
+# agent was still running. A sub-agent that finishes while the CLI still runs starts the main agent's next
+# turn, so two hours is meant to give sub-agents that time. Whether the CLI honours a value other than 0 has
+# not been observed.
 BACKGROUND_WAIT_MS = 7_200_000
 # The longest time limit, in milliseconds, that a Claude worker may give one command of its Bash tool. The
 # CLI's own is ten minutes, and a command that runs longer is moved to the background (measured on CLI

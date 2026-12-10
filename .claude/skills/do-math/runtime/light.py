@@ -1,11 +1,13 @@
-"""One light session: a call of the Claude CLI in print mode that reads a text and answers requests about it.
+"""One light session: a call of the Claude CLI in print mode, or for the second reader of a search a call of the
+Codex CLI (codex_turn), that reads a text and answers requests about it.
 
 The search over the index of the canon and the blind descent test (search.py) read on a session's behalf
 through such calls. A light session is no session of the research. The runner does not know it, it has no
 folder under sessions/, it does not count against `max_sessions`, and nothing resumes it. It has no tools
 and no MCP servers, so it can read nothing but what it is given and can change nothing. What it is given is
 a system prompt, which holds the instructions and the text to read, and its requests on its standard input,
-each as a message of its own, which it answers in a turn of its own (run_turns).
+each as a message of its own, which it answers in a turn of its own (run_turns). The second reader of a
+search is a call of the Codex CLI that is bound in the same way and answers one request (codex_turn).
 
 The text to read stands in the system prompt because the provider keeps a system prompt it has read in a
 cache. Measured on this CLI (2.1.332): a second call with the same system prompt read it from that cache,
@@ -192,8 +194,10 @@ def codex_turn(folder, system, text, executable, model, effort, retry_seconds):
             result = subprocess.run(argv, cwd=command.cwd, env=environment(), input=text.encode('utf-8'),
                                     stdout=out, stderr=err, timeout=LIMIT_SECONDS, **popen_options())
             code = result.returncode
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        error = str(exc)
+    except OSError as exc:
+        error = f'the Codex CLI could not be started: {exc}'
+    except subprocess.TimeoutExpired:
+        error = f'the light session had not answered after {LIMIT_SECONDS} seconds and was ended'
     denied = refusal(folder, 'codex', model, started, retry_seconds)
     answer, report = None, {}
     for event in events(stdout):

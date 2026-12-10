@@ -5,6 +5,7 @@ checks by machine what changed, and only then puts it in place (design record, s
 tests publish small real candidates and then read the canon, the event and the Git history. A
 candidate that cannot be published is followed to the replacement peer that receives it.
 """
+import functools
 import hashlib
 import json
 import os
@@ -705,9 +706,10 @@ class PublicationTests(PublicationCase):
         # prepared against the same text and the first is published. Put over it, the second would leave what the
         # first wrote in the history alone, where no session that takes the statement or the question up reads
         # it. The runner finds this as it applies the candidate, and a new peer receives the reason.
-        explored = {'role': 'explore', 'question': 'q0'}
+        self.questions('qops', [{'id': 'op-a', 'statement': 'What does op-a ask?', 'grounds': 'Unexplained.'}])
+        explored = {'role': 'explore', 'question': 'op-a'}
         _, engine = self.publish(self.candidate(approaches={'Small/root/induction.md': APPROACH},
-                                                understanding={'q0.md': UNDERSTANDING}), **explored)
+                                                understanding={'op-a.md': UNDERSTANDING}), **explored)
         reworded = record_text('The first n odd numbers add up to the square of n.', weight='unit')
         restated = record_text('Adding the first n odd numbers gives n times n.', weight='unit')
         cases = (
@@ -715,8 +717,8 @@ class PublicationTests(PublicationCase):
              {'records': {'Small/root.md': restated}}),
             ('approaches/Small/root/induction.md', {}, {'approaches': {'Small/root/induction.md': FURTHER}},
              {'approaches': {'Small/root/induction.md': APPROACH.replace('Compare the sum', 'Relate the sum')}}),
-            ('questions/q0.md', explored, {'understanding': {'q0.md': UNDERSTOOD}},
-             {'understanding': {'q0.md': UNDERSTANDING.replace('grows', 'increases')}}),
+            ('questions/op-a.md', explored, {'understanding': {'op-a.md': UNDERSTOOD}},
+             {'understanding': {'op-a.md': UNDERSTANDING.replace('grows', 'increases')}}),
         )
         for place, pipeline, earlier, later in cases:
             with self.subTest(place=place):
@@ -732,7 +734,7 @@ class PublicationTests(PublicationCase):
                 self.assertEqual((list(bases), bases), ([place], read_json(first / 'prepared.json')['text_bases']))
 
     def test_a_written_text_takes_its_place_where_no_publication_replaced_the_text_it_was_prepared_against(self):
-        # The counterpart of the test before this one: three candidates that replace an approach entry and are
+        # The counterpart of the test before this one: two candidates that carry an approach entry and are
         # published, although the canon changed between their preparation and their turn.
         held = self.canon().approaches / 'Small/root/induction.md'
         _, engine = self.publish(self.candidate(approaches={'Small/root/induction.md': APPROACH}))
@@ -743,26 +745,18 @@ class PublicationTests(PublicationCase):
         self.publish(self.candidate(approaches={'Small/root/pairing.md': pairing}), engine=engine)
         self.publish(waiting, engine=engine)
         self.assertTrue(held.read_text(encoding='utf-8').startswith(FURTHER))
-        # A candidate that was prepared before receipts named these texts has no such key. Nothing is compared
-        # for it, and its text is put in place as the text of such a candidate was until then.
-        unnamed = self.candidate(approaches={'Small/root/induction.md': APPROACH})
-        receipt = read_json(unnamed / 'prepared.json')
-        write_json(unnamed / 'prepared.json', {key: value for key, value in receipt.items() if key != 'text_bases'})
-        related = FURTHER.replace('Compare the sum', 'Relate the sum')
-        self.publish(self.candidate(approaches={'Small/root/induction.md': related}), engine=engine)
-        self.publish(unnamed, engine=engine)
-        self.assertTrue(held.read_text(encoding='utf-8').startswith(APPROACH))
         # The statement was settled in between, and its entries went to its history. The place of the candidate's
         # entry is empty, so the entry replaces nothing, and it follows the others at the end of its publication.
-        waiting = self.candidate(approaches={'Small/root/induction.md': FURTHER})
+        related = FURTHER.replace('Compare the sum', 'Relate the sum')
+        waiting = self.candidate(approaches={'Small/root/induction.md': related})
         self.publish(self.candidate(replace={'Small.root': SKETCH}, records={'Small/root.md': ROOT_RECORD}), engine=engine)
         self.assertFalse(held.exists())
         self.publish(waiting, engine=engine)
         self.assertFalse(held.exists())
         aside = sorted(self.canon().history.glob('Small/root/*-approaches/induction.md'))
         self.assertEqual(len(aside), 2)
-        self.assertTrue(aside[0].read_text(encoding='utf-8').startswith(APPROACH))
-        self.assertTrue(aside[1].read_text(encoding='utf-8').startswith(FURTHER))
+        self.assertTrue(aside[0].read_text(encoding='utf-8').startswith(FURTHER))
+        self.assertTrue(aside[1].read_text(encoding='utf-8').startswith(related))
 
     def test_a_written_text_goes_to_a_replacement_peer_once_another_publication_filled_the_place_it_found_empty(self):
         # An approach entry under a new key and the first understanding text of a question each take a place that
@@ -771,13 +765,14 @@ class PublicationTests(PublicationCase):
         # the first is published. Put over it, the second would leave what the first wrote in the history alone.
         # The runner finds this as it applies the candidate, and a new peer receives the reason, which names the
         # place.
-        explored = {'role': 'explore', 'question': 'q0'}
+        self.questions('qops', [{'id': 'op-a', 'statement': 'What does op-a ask?', 'grounds': 'Unexplained.'}])
+        explored = {'role': 'explore', 'question': 'op-a'}
         engine = runtime.Runner(self.instance, self.skill)
         cases = (
             ('approaches/Small/root/induction.md', {}, {'approaches': {'Small/root/induction.md': APPROACH}},
              {'approaches': {'Small/root/induction.md': APPROACH.replace('Compare the sum', 'Relate the sum')}}),
-            ('questions/q0.md', explored, {'understanding': {'q0.md': UNDERSTANDING}},
-             {'understanding': {'q0.md': UNDERSTOOD}}),
+            ('questions/op-a.md', explored, {'understanding': {'op-a.md': UNDERSTANDING}},
+             {'understanding': {'op-a.md': UNDERSTOOD}}),
         )
         for place, pipeline, earlier, later in cases:
             with self.subTest(place=place):
@@ -790,15 +785,6 @@ class PublicationTests(PublicationCase):
                 self.assert_sent_to_a_replacement_peer(
                     engine, second, place + ' held no text when this candidate was prepared and holds one now',
                     before, events)
-        # A candidate that was prepared before receipts named the empty places has no such entry in its receipt.
-        # Nothing is asked of the place, and its text is put there as the text of such a candidate was until then.
-        pairing = APPROACH.replace('Induction on the number of terms', 'Pairing each odd number with a gnomon')
-        unnamed = self.candidate(approaches={'Small/root/pairing.md': pairing})
-        write_json(unnamed / 'prepared.json', {**read_json(unnamed / 'prepared.json'), 'text_bases': {}})
-        self.publish(self.candidate(approaches={'Small/root/pairing.md': FURTHER}), engine=engine)
-        self.publish(unnamed, engine=engine)
-        held = self.canon().approaches / 'Small/root/pairing.md'
-        self.assertTrue(held.read_text(encoding='utf-8').startswith(pairing))
 
     def test_a_text_written_under_the_name_of_a_merged_question_is_tied_to_the_text_of_the_question_that_remains(self):
         # An organizer merged op-a into op-b, whose understanding text the canon holds. A text that a candidate
@@ -836,24 +822,24 @@ class PublicationTests(PublicationCase):
         # the candidate whose place the canon fills, for the peer to hold against what it meant to replace. An
         # entry under a key that the canon does not have is not named, and neither is a record, whose place
         # follows from the name of its declaration.
-        explored = {'role': 'explore', 'question': 'q0'}
+        self.questions('qops', [{'id': 'op-a', 'statement': 'What does op-a ask?', 'grounds': 'Unexplained.'}])
         self.publish(self.candidate(approaches={'Small/root/induction.md': APPROACH},
-                                    understanding={'q0.md': UNDERSTANDING}), **explored)
+                                    understanding={'op-a.md': UNDERSTANDING}), role='explore', question='op-a')
         session = self.reader('speer', role='peer')
         pairing = APPROACH.replace('Induction on the number of terms', 'Pairing each odd number with a gnomon')
         reworded = record_text('The first n odd numbers add up to the square of n.', weight='unit')
-        folder = self.candidate(records={'Small/root.md': reworded}, understanding={'q0.md': UNDERSTOOD},
+        folder = self.candidate(records={'Small/root.md': reworded}, understanding={'op-a.md': UNDERSTOOD},
                                 approaches={'Small/root/induction.md': FURTHER, 'Small/root/pairing.md': pairing},
                                 prepare=False)
         folder.rename(session / 'output')
         code, text = self.command_line('prepare', session, '--timeout', self.patience)
         self.assertEqual(code, 0, text)
-        self.assertEqual(json.loads(text)['replaced_texts'], ['approaches/Small/root/induction.md', 'questions/q0.md'])
+        self.assertEqual(json.loads(text)['replaced_texts'], ['approaches/Small/root/induction.md', 'questions/op-a.md'])
         # The receipt holds what the list is made from: the identity of each text the canon held, and that the
         # place of the new entry was empty.
         bases = read_json(session / 'output/prepared.json')['text_bases']
         self.assertEqual(sorted(bases), ['approaches/Small/root/induction.md', 'approaches/Small/root/pairing.md',
-                                         'questions/q0.md', 'records/Small/root.md'])
+                                         'questions/op-a.md', 'records/Small/root.md'])
         self.assertIsNone(bases['approaches/Small/root/pairing.md'])
 
     def test_a_candidate_that_does_not_build_on_the_current_canon_goes_to_a_replacement_peer(self):
@@ -980,44 +966,45 @@ class PublicationTests(PublicationCase):
         self.assertEqual(self.leftovers(), [])
 
     def test_review_s_contribution_is_written_into_approach_entries_and_understanding_texts(self):
+        self.questions('qops', [{'id': 'op-a', 'statement': 'What does op-a ask?', 'grounds': 'Unexplained.'}])
         canon, library = self.canon(), self.canon().load_index()
-        first = self.candidate(approaches={'Small/root/induction.md': APPROACH}, understanding={'q0.md': UNDERSTANDING})
+        first = self.candidate(approaches={'Small/root/induction.md': APPROACH}, understanding={'op-a.md': UNDERSTANDING})
         assessment = {**self.verdicts(first), 'contribution': 'Let the research see where the induction stops.'}
-        one, engine = self.publish(first, assessment, role='explore', question='q0')
-        stamp = f'\n## Review\n\nChange {one} (revision 1): Let the research see where the induction stops.\n'
-        self.assertEqual((canon.questions / 'q0.md').read_text(encoding='utf-8'), UNDERSTANDING + stamp)
+        one, engine = self.publish(first, assessment, role='explore', question='op-a')
+        stamp = f'\n## Review\n\nChange {one} (revision 2): Let the research see where the induction stops.\n'
+        self.assertEqual((canon.questions / 'op-a.md').read_text(encoding='utf-8'), UNDERSTANDING + stamp)
         self.assertEqual((canon.approaches / 'Small/root/induction.md').read_text(encoding='utf-8'), APPROACH + stamp)
         self.assertFalse(canon.history.exists())
         model = replay(self.instance)
         self.assertEqual((model['changes'][one]['question'], model['changes'][one]['contribution']),
-                         ('q0', 'Let the research see where the induction stops.'))
+                         ('op-a', 'Let the research see where the induction stops.'))
         self.assertEqual(model['elements']['Small.root']['approaches'], ['induction'])
         # A later change carries the approach further and replaces the understanding. Each text holds the
         # assessment of the change that wrote it, and what the new text removed is in the history.
-        second = self.candidate(approaches={'Small/root/induction.md': FURTHER}, understanding={'q0.md': UNDERSTOOD})
+        second = self.candidate(approaches={'Small/root/induction.md': FURTHER}, understanding={'op-a.md': UNDERSTOOD})
         # The assessment of this change has several parts and a heading of its own, as a review may write one that
         # speaks of a statement and of a question. Everything after `## Review` is review's text, so the entry is
         # still read as an approach tried on the root.
         closed = 'Closed the arithmetic of the inductive step.\n\n## On the question\n\nEach step is now a gnomon.'
         assessment = {**self.verdicts(second), 'contribution': closed}
-        two, _ = self.publish(second, assessment, role='explore', question='q0', engine=engine)
-        stamp = f'\n## Review\n\nChange {two} (revision 2): {closed}\n'
-        self.assertEqual((canon.questions / 'q0.md').read_text(encoding='utf-8'), UNDERSTOOD + stamp)
+        two, _ = self.publish(second, assessment, role='explore', question='op-a', engine=engine)
+        stamp = f'\n## Review\n\nChange {two} (revision 3): {closed}\n'
+        self.assertEqual((canon.questions / 'op-a.md').read_text(encoding='utf-8'), UNDERSTOOD + stamp)
         self.assertEqual((canon.approaches / 'Small/root/induction.md').read_text(encoding='utf-8'), FURTHER + stamp)
         self.assertEqual(replay(self.instance)['elements']['Small.root']['approaches'], ['induction'])
-        left = (canon.history / 'questions/q0/000002.md').read_text(encoding='utf-8')
+        left = (canon.history / 'questions/op-a/000003.md').read_text(encoding='utf-8')
         self.assertIn(two, left)
         self.assertIn('+The sum grows by one odd number at a time. What is not understood is why each step', left)
         self.assertIn(one, left)  # the replaced text ended with the assessment of the change that wrote it
-        left = (canon.history / 'Small/root/000002-approach-induction.md').read_text(encoding='utf-8')
+        left = (canon.history / 'Small/root/000003-approach-induction.md').read_text(encoding='utf-8')
         self.assertIn('`approaches/Small/root/induction.md`', left)
         self.assertIn('+The inductive step is stated; the arithmetic identity has not been checked in Lean.', left)
-        self.assertEqual(sorted(p.name for p in (canon.history / 'Small/root').iterdir()), ['000002-approach-induction.md'])
+        self.assertEqual(sorted(p.name for p in (canon.history / 'Small/root').iterdir()), ['000003-approach-induction.md'])
         # Neither change touched Lean: the library stands as it was, and so does what the index says of it.
         self.assertEqual(self.root_source(), ROOT)
         index = canon.load_index()
         self.assertEqual((index['entries'], index['modules']), (library['entries'], library['modules']))
-        self.assertEqual(replay(self.instance)['sequence'], 2)
+        self.assertEqual(replay(self.instance)['sequence'], 3)
         self.assertEqual(git(self.instance, 'status', '--porcelain', '--', 'knowledge', 'canon'), '')
 
     def test_the_commit_takes_in_a_file_that_an_ignore_rule_names_and_leaves_out_what_python_left(self):
@@ -1151,6 +1138,8 @@ class InterruptedPublicationTests(PublicationCase):
         def start(*args, **kwargs):
             calls.append(args)
             if len(calls) == 1:
+                # One is alive by the next pass; without it the publication would go on waiting.
+                lean_broker.ensure_broker(lean_broker.Paths(self.instance))
                 raise lean_broker.NoBroker('No Lean broker became ready')
             return started(*args, **kwargs)
 
@@ -2367,25 +2356,26 @@ theorem twice (n : Nat) : oddSum n + oddSum n = 2 * (n * n) := by
 class TransportCheckTests(PublicationCase):
     """check.py judges no mathematics: it decides whether a session's output can be carried further."""
 
-    def setUp(self):
-        super().setUp()
-        self.start_pipeline()
+    @functools.cached_property
+    def engine(self):
+        """A runner on the test's instance, with a pipeline whose producer and peer the tests install.
 
-    def start_pipeline(self):
-        """A runner on the instance as it stands, and a pipeline whose producer and peer the tests install."""
-        self.engine = runtime.Runner(self.instance, self.skill)
-        producer = self.engine.producer('attempt')
-        self.pipeline = self.engine.state['jobs'][producer]['pipeline']
-        self.engine.state['pipelines'][self.pipeline].update(producer='sauthor', peer='speer', stage='peer')
-        self.engine.session_dir('sauthor').mkdir(parents=True)
-        self.engine.save()
+        It is made when the test first asks for it. A test that begins with a scenario or with published
+        questions asks for those first: the runner then reads them, and a scenario is the one copy of an
+        instance that the test is given (InstanceCase.instance)."""
+        engine = runtime.Runner(self.instance, self.skill)
+        producer = engine.producer('attempt')
+        self.pipeline = engine.state['jobs'][producer]['pipeline']
+        engine.state['pipelines'][self.pipeline].update(producer='sauthor', peer='speer', stage='peer')
+        engine.session_dir('sauthor').mkdir(parents=True)
+        engine.save()
+        return engine
 
     def operator_questions(self):
         """The two questions the operator placed on the frontier, for a test whose output names a question."""
         self.questions('qops', [
             {'id': 'op-scale', 'statement': 'Why do the sums complete squares?', 'grounds': 'Unexplained so far.'},
             {'id': 'speer-taken', 'statement': 'What makes each step a square?', 'grounds': 'Unexplained so far.'}])
-        self.engine = runtime.Runner(self.instance, self.skill)  # the runner as it stands after their publication
 
     def install(self, sid, role, task, folder=None):
         """A session of the pipeline whose output is the given folder."""
@@ -2520,8 +2510,6 @@ class TransportCheckTests(PublicationCase):
                 'Small.heldS': {'accepted': False, 'reason': 'Correct; the five terms can be added at once.'}}))
 
         self.scenario('settled statements', build)
-        # The scenario stands in place of the instance that setUp prepared, so the pipeline starts again on it.
-        self.start_pipeline()
         elements = replay(self.instance)['elements']
         self.assertEqual({name: (elements['Small.' + name]['standing'], elements['Small.' + name]['statement_settled'],
                                  elements['Small.' + name]['statement_formal']) for name in SETTLED},
@@ -2862,7 +2850,6 @@ class TransportCheckTests(PublicationCase):
         already has a proof of the root, so the new one would take its place."""
         if proved:
             self.held_sketch()
-            self.start_pipeline()  # the scenario stands in place of the instance that setUp prepared
         more = module_text('''/-- The sum of the first `n` even numbers. -/
 def evenSum : Nat → Nat
   | 0 => 0
@@ -2963,7 +2950,6 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
         # The canon has a proof of the root. A declaration that proves the root under another name is an
         # addition all the same: it enters beside that proof with review's verdict, so "replaces" is not asked of it.
         self.held_sketch()
-        self.start_pipeline()  # the scenario stands in place of the instance that setUp prepared
         alternative = module_text('/-- Another proof of the root, by pairing terms. -/\n'
                                   'theorem root_alt (n : Nat) : oddSum n = n * n := by\n  sorry')
         folder = self.candidate(modules={'Small/Alt.lean': alternative},
@@ -3287,14 +3273,15 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
                 self.assert_refused(self.organizer_errors(organization, {**change, 'retire': [item]}, receipt=passed), message)
         self.assert_refused(self.organizer_errors(organization, {**change, 'retire': [retire]}), 'prepare reported errors: retiring')
 
-    def test_lean_files_and_deletions_of_an_organizer_take_effect_only_with_a_change(self):
+    def test_what_the_change_of_an_organizer_holds_takes_effect_only_with_a_change(self):
         organization = {'batch': ['c1', 'c2'], 'merge_questions': []}
         self.assertEqual(self.organizer_errors({**organization, 'delete': []}), [])
-        message = 'Lean files and "delete" take effect only as part of a change; write change.json with them'
+        message = ': this takes effect only as part of a change; write change.json and prepare the change'
         cases = (
             ('delete', {**organization, 'delete': ['Small.Root']}, {}),
             ('rewrite/lean', organization, {'rewrite/lean/Small/Root.lean': ROOT}),
             ('lean', organization, {'lean/Small/Zero.lean': ZERO}),
+            ('records', organization, {'records/Small/root.md': ROOT_RECORD}),
         )
         for label, data, files in cases:
             with self.subTest(label):

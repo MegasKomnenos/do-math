@@ -60,7 +60,7 @@ The folders mirror the canon, so a file's place in the candidate is its place in
 }
 ```
 
-`title` and `description` are required and nonempty. The description says what the change contributes to the research and where its limits are; the log of published changes shows it beside review's assessment. `replace`, `questions` and `resolutions` are arrays and may be omitted when empty. Any other key is rejected, except `retire`, which only the change of an organizer carries and [Organizer output](organizer-output.md) describes.
+`title` and `description` are required and nonempty. The description says what the change contributes to the research and where its limits are. The log of published changes lists a change by its title, and prints the description with review's assessment for a session that asks for that change. `replace`, `questions` and `resolutions` are arrays and may be omitted when empty. Any other key is rejected, except `retire`, which only the change of an organizer carries and [Organizer output](organizer-output.md) describes.
 
 ## New elements
 
@@ -238,7 +238,7 @@ When one of these fails, nothing is compiled: the summary has `"ok": false` and 
 The command then applies the candidate to a copy of the current library in your `work/` folder, compiles the result through the Lean broker, extracts the structural index of the modules that changed and of every module that imports one of them, and checks what a machine can decide:
 
 - the library compiles with the candidate applied;
-- no statement of an existing declaration changed, and no existing declaration changed other than the ones the manifest replaces. A statement can change although its text did not: "A statement that changes although its text did not" below says how that happens and what to do then;
+- no statement of an existing declaration changed, and no existing declaration changed other than the ones the manifest replaces. A statement can change although its text did not, as when an import that your change adds has Lean read the same text as another term; the error then says in which ways this happens and what to do;
 - no declaration disappeared;
 - every declaration the candidate adds has a record, and every record belongs to a declaration;
 - every declaration the candidate adds stands in a new module, and no name it adds differs from another name of the canon only in the case of its letters, since the records of two such names would be one file where the file system ignores case;
@@ -262,21 +262,9 @@ Read `replaced_texts` against your intention as well. It names, by their paths i
 
 `prepared.json` is a receipt for the files the command saw. You do not write or edit it, and it is valid only for those files: after any change to the candidate, including a file added or removed, prepare again. The transport check, `commands.check`, refuses a candidate that was not prepared, that changed after it was prepared, or whose preparation reported errors. For a peer it also confirms that the manifest and the written files are well formed, that every replaced declaration whose statement is not settled is one your pipeline holds a section on, that approach folders follow the names of elements and understanding files the identifiers of questions, and that the identifiers of proposals carry your session prefix. Neither command judges mathematics.
 
-### A statement that changes although its text did not
+### The compile that extracts the index
 
-The preparation checks that no statement of an existing declaration changed. A statement can change although its text did not, in two ways. Lean reads a declaration in the environment its module imports, so when your change enlarges what an existing module imports, directly or through a module it imports, Lean can turn the same text into another term. An added Mathlib import has made `C ^ k` on natural numbers elaborate through `Monoid.npow`, with the text and the printed form of the statement unchanged.
-
-The second way needs no import. Where the text of a statement leaves a binder without a name, as in `[Field K]` or in the `_` of `fun _ => 1`, Lean gives the binder a name made from the module and from the place of the declaration in its file, and the check takes the names of the binders as part of the statement. Such a statement differs once its declaration stands in another module, and the same text at another place of one file differs as well, so a change of the text before the declaration, such as a proof you replace there, can change it.
-
-The check compares the terms and cannot say whether the meaning differs; in the case of the import it did not, and the name of a binder never changes it. It reports such a statement by name, in the module that changed and in every module that imports it.
-
-The remedy is to leave the existing module as it is, its imports and the text before the declaration: put what the new proof needs into a new module and enter the proof there as a separate declaration, as the section "Another proof of a statement, and a refutation" describes, or declare an instance or a notation of your own `local` or `scoped`. An organizer leaves a declaration that has such a binder in the module where it stands.
-
-### The builds that `commands.prepare` and `commands.verify` make
-
-Review compiles a candidate with `commands.verify`, which [Review output](review-output.md) describes, and the two commands build in the same way apart from which modules they compile. Each applies the candidate to a fresh copy of the canon as it is at that moment and, when the candidate changes any Lean source, queues one build through the broker. The build waits in the same queue and counts against the same budgets as your other compiles. `commands.prepare` builds every module of the canon with the candidate applied. `commands.verify` builds the modules the candidate changed, with fresh targets, so the reviewing session compiles them itself and takes from the cache only what they import. Both add one further compile to the build, which extracts the entries of the structural index from the compiled modules and appears in the build's summary as the module `DoMathExtract`.
-
-That compile is often the largest compile of the build, which is the one the estimate given with `--expect-mb` is for. It imports the Lean metaprogramming library, which on Windows is a commit charge of about 2 GB before anything else. Without `--expect-mb` the commands use the instance's `calibration_expect_mb` setting. [Lean](lean.md) explains under "Estimating what a compile will need" how to arrive at an estimate.
+`commands.prepare`, and `commands.verify`, with which review compiles a candidate, add one further compile to the build, which extracts the entries of the structural index from the compiled modules and appears in the build's summary as the module `DoMathExtract`. That compile is often the largest compile of the build, which is the one the estimate given with `--expect-mb` is for. It imports the Lean metaprogramming library, which on Windows is a commit charge of about 2 GB before anything else. Without `--expect-mb` the commands use the instance's `calibration_expect_mb` setting. [Lean](lean.md) explains under "Estimating what a compile will need" how to arrive at an estimate.
 
 ## A small candidate
 
@@ -418,7 +406,3 @@ The work ended at the Lean check of the inductive step, and nothing was shown to
 ```
 
 Review will judge two elements. For `Small.oddSum_succ` it judges the statement and its Lean proof. For `Small.root` it judges the proof in the record, which is the root's first proof and enters with that verdict whatever it is. If both proofs are confirmed and accepted, the root is settled. It is not yet formal, because its Lean proof ends in `sorry`, and since the one statement its proof names has a formal proof, a formalizer is launched for it.
-
-## After your session
-
-When your session has ended the candidate is frozen: nothing in it changes during review, which writes its assessment in its own folder. At publication the runner runs the same checks as the preparation, on the canon as it then is and without the replacements that review declined. It asks nothing of the descriptions then. It writes the line of each module that exists after the change into `canon/descriptions/modules/`, and the summary of the descriptions records with the line the revision of the canon against which the candidate was prepared and whether a blind descent test of the line passed. What happens when the candidate cannot be applied or does not build is described in the common introduction under "Turning a session's work into the canon".

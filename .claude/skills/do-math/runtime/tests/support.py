@@ -531,8 +531,9 @@ class InstanceCase(unittest.TestCase):
         folder = self.candidate(records={'Small/oddSum.md': record})
         return self.publish(folder, role='explore', question='q0', engine=engine)
 
-    def organize(self, batch=None, merge_questions=(), engine=None, **more):
-        """Publish an organizer's output that carries no change of its own, as the runner publishes one."""
+    def organize(self, batch=None, merge_questions=(), engine=None, account=None, **more):
+        """Publish an organizer's output, as the runner publishes one. With `account`, it carries that text as its
+        account of q0, in a change of its own; otherwise it carries no change."""
         engine = engine or Runner(self.instance, self.skill)
         sid = uid('s')
         session = engine.session_dir(sid)
@@ -544,6 +545,11 @@ class InstanceCase(unittest.TestCase):
                                             'pipeline': None, 'task': {'batch': batch, 'batch_frozen': True,
                                                                        'reread': more.get('reread', [])}})
         write_json(output / 'organization.json', {**PASS, 'batch': batch, 'merge_questions': list(merge_questions), **more})
+        if account is not None:
+            (output / 'questions').mkdir()
+            (output / 'questions/q0.md').write_text(account, encoding='utf-8', newline='\n')
+            write_json(output / 'change.json', {})
+            self.prepare(output, role='organizer')
         return self.publish_organization(session, engine)
 
     def publish_organization(self, session, engine=None):

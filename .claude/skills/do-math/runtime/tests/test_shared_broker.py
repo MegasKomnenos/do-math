@@ -259,24 +259,45 @@ class ConnectionTests(SharedFixture):
         self.assertEqual(self.cli("shared", "start", self.instance).returncode, 1)
         self.assertFalse((self.instance / "instances").exists())
 
+    def test_why_a_shared_broker_does_not_start_stands_where_its_readers_are_sent(self):
+        self.shared.settings.write_text('{"memory_budget": 5}', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "memory_budget"):
+            self.shared_broker().serve()
+        self.assertIn("memory_budget", lean_broker.shared_status(self.folder)["config_error"])
+        # A client of a connected instance is sent to the log of the shared broker, where its output goes.
+        with patch.object(lean_broker, "launch_shared", return_value=None), \
+                patch.object(lean_broker, "READY_SECONDS", 0.3), self.assertRaises(lean_broker.NoBroker) as raised:
+            lean_broker.ensure_broker(self.paths)
+        self.assertIn(str(self.shared.log), str(raised.exception))
+
     def test_a_broker_of_the_instance_alone_ends_when_its_settings_come_to_name_a_shared_one(self):
         with patch("builtins.print"):
             self.assertEqual(lean_broker.Broker(self.instance, log_path=self.paths.log).serve(), 0)
         self.paths.process.unlink()  # it names this process, which the fixture would end as a detached broker
         self.assertIn("names a shared broker", self.paths.log.read_text(encoding="utf-8"))
 
-    def test_a_publication_waits_while_the_operator_has_the_shared_broker_stopped(self):
+    def test_a_publication_that_needs_a_build_waits_without_reading_the_canon_while_there_is_no_broker(self):
         self.shared.stop.touch()
         engine = runner.Runner.__new__(runner.Runner)
-        engine.instance, engine.build_seen = self.instance, None
+        engine.instance, engine.build_seen, engine.no_broker = self.instance, None, None
+        engine.state = {"jobs": {"j1": {"task": {"candidate_hashes": {}}}}}
         publication = {"event": {"kind": "change", "id": "c1"}, "stage": "apply", "job": "j1"}
-        with patch.object(engine, "publication_candidate", return_value=self.root), \
-                patch.object(runner.Canon, "load_index", return_value={}):
-            self.assertFalse(engine.advance_build(publication))
+        candidate = self.root / "candidate"
+        candidate.mkdir()
+        with patch.object(engine, "publication_candidate", return_value=candidate), \
+                patch.object(runner.Canon, "load_index", return_value={}) as read, \
+                patch.object(runner, "remove_derived", side_effect=InterruptedRun):
+            with self.assertRaises(InterruptedRun):  # a change of written texts alone goes on to the candidate
+                engine.advance_build(publication)
+            read.reset_mock()
+            (candidate / "lean").mkdir()
+            self.assertFalse(engine.advance_build(publication))  # the operator has stopped the shared broker
             self.shared.stop.unlink()
-            engine.state = {"jobs": {"j1": {"task": {"candidate_hashes": {}}}}}
-            with patch.object(runner, "remove_derived", side_effect=InterruptedRun), \
-                    self.assertRaises(InterruptedRun):  # it goes on to the candidate
+            engine.no_broker = "c1"  # an earlier pass found no broker, and none is alive
+            self.assertFalse(engine.advance_build(publication))
+            read.assert_not_called()
+            with patch.object(lean_broker, "broker_alive", return_value={"process": {}}), \
+                    self.assertRaises(InterruptedRun):
                 engine.advance_build(publication)
 
     def test_start_serves_the_clients_and_stop_holds_until_the_next_start(self):

@@ -41,14 +41,11 @@ def available_memory():
 class EmergencyMemory:
     """Committed headroom for the runner, released before a failed save retry.
 
-    What the 64 MiB have to cover is that retry (Runner.save): the state is encoded whole, as one text,
+    What the reserve has to cover is that retry (Runner.save): the state is encoded whole, as one text,
     before it is written (write_json_compact), and Python holds such a text at two bytes a character once
-    a character of it lies outside Latin-1. Measured on 29 November 2026 on a research of 349 publications
-    and 1,127 sessions: runner/state.json held 5.98 million characters, about 12 MB as that text, and the
-    reserve is some five times that. The state grows with the number of sessions the instance has had, so
-    a research several times that size calls for the number to be measured again. A reserve that is too
-    small does not end the runner: the retry fails for lack of memory as well, the pass is given up, and
-    the runner waits for memory and reads its state again (Runner.run)."""
+    a character of it lies outside Latin-1. The state grows with the number of sessions the instance has
+    had. A reserve that is too small does not end the runner: the retry fails for lack of memory as well,
+    the pass is given up, and the runner waits for memory and reads its state again (Runner.run)."""
     def __init__(self, size=64 * 1024 * 1024):
         self.size = size
         self.buffer = bytearray(size)
@@ -619,7 +616,7 @@ def contain_session_processes():
     the session starts can leave it. A job that permits breakaway does not hold a session's
     computations: Git Bash asks to leave on every program it starts whenever its job permits that,
     so the job that once let the Lean broker leave let every computation run from the session's
-    shell leave too. The shared broker is therefore never started from inside a session
+    shell leave too. The Lean broker is therefore never started from inside a session
     (lean_broker.ensure_broker); the runner starts it outside every session's job.
     The paper command and the finalize pipeline call this for their own process as well, where paper.py and
     finalize.py are run as programs: the sessions such a command launches then end with the command, and so

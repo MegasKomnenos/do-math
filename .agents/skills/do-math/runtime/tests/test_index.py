@@ -575,7 +575,7 @@ class OrganizerDescriptionTests(IndexCase):
         session = self.described()
         (session / 'output/change.json').unlink()
         self.assertEqual(check_session(session), [
-            'descriptions take effect only as part of a change; write change.json beside them and prepare the change'])
+            'descriptions: this takes effect only as part of a change; write change.json and prepare the change'])
         session = self.organizer('sreporting', {
             'descriptions/modules/Small/Sums/Zero.md': ZERO_LINE,
             'descriptions/reports.json': json.dumps([

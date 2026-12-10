@@ -22,7 +22,7 @@ from message_hook import HANDED, HELD, WHOLE
 from retention import context_limit
 from runner import Runner, main
 from runtime_support import process_identity, read_json, write_json
-from support import (CODEX_LISTED, CODEX_REFRESH, RECORDS, InstanceCase, codex_models, comprehensive, finding, module_text,
+from support import (CODEX_LISTED, CODEX_REFRESH, InstanceCase, codex_models, comprehensive, finding, module_text,
                      record_text, session_record, take)
 
 INSTALLED = Path(__file__).resolve().parents[2]
@@ -264,14 +264,12 @@ class ContextTests(InstanceCase):
                     self.assertNotIn('\n# Index of the canon\n', delivered)
                     self.assertNotIn('- `Small.root` · unit', delivered)
 
-        # An exploration's change writes the understanding so far of q0. Later launches receive it with the
-        # frontier as it then is; the packs of sessions already launched stay as they were.
-        folder = self.candidate(understanding={'q0.md': UNDERSTANDING}, title='What the sum of odd numbers shows')
-        self.publish(folder, role='explore', question='q0')
+        # An organizer writes the account of q0. Later launches receive it with the frontier as it then is; the
+        # packs of sessions already launched stay as they were.
+        self.organize(account=UNDERSTANDING)
         current = (knowledge / 'frontier.md').read_text(encoding='utf-8')
         self.assertNotEqual(current, frontier)
         written = (self.instance / 'canon/questions/q0.md').read_text(encoding='utf-8')
-        self.assertIn('## Review', written)
         for role in ROLES:
             with self.subTest(role=role, launch='later'):
                 old = self.instance / 'sessions' / ('initial-' + role)
@@ -405,37 +403,29 @@ class ContextTests(InstanceCase):
         self.assertIn(f'The last report of the task is {handed / "output/report.md"}, which an earlier session left.',
                       text)
         self.assertNotIn('cut off as well', text)
-        # The check that the paragraph names covers the first and the last two of the earlier sessions; the report
-        # that is the hand-over here is not itself checked (reference/retained-work.md).
-        self.assertIn('your sub-agents check against it what the first and the last two of the earlier sessions '
-                      'left, other than that report, and what the last one left', text)
         # Three sessions were cut off one after another, and only the first of them left a report.
         text = lead('after-three', handed, wrote, early, again)
         self.assertIn(f'so no file stands at {again / "output/report.md"},', text)
         self.assertIn(f'The last report of the task is {wrote / "output/report.md"}, which an earlier session left.',
                       text)
-        self.assertIn('The 2 sessions before it were cut off as well', text)
+        self.assertIn('The 2 sessions before the last were cut off as well', text)
         # The last session left a report, and the one before it was cut off as well.
         text = lead('after-two', handed, early, wrote)
         self.assertIn(f'The last of them was cut off. Its report, {wrote / "output/report.md"},', text)
-        self.assertIn('The session before it was cut off as well', text)
+        self.assertIn('The session before the last was cut off as well', text)
         self.assertNotIn('The last report of the task is', text)
-        self.assertIn('your sub-agents check against it what the first and the last two of the earlier sessions '
-                      'left and what the last one left in its work/', text)
         # No folder of the task holds a report: no file is named as the place to start.
         text = lead('after-none', early, again)
-        self.assertIn('what they bring you shows where the task stands', text)
-        self.assertIn('The session before it was cut off as well', text)
+        self.assertIn('No folder of the task holds a report.', text)
+        self.assertIn('The session before the last was cut off as well', text)
         self.assertNotIn('The last report of the task is', text)
         # A session that handed the task over was not cut off, whatever the sessions before it were.
         text = lead('after-handed', early, handed)
         self.assertIn(f'is in its report, {handed / "output/report.md"},', text)
         self.assertNotIn('The last of them was cut off', text)
         self.assertNotIn('cut off as well', text)
-        # The paragraph names the folders of the check, and the guide says which further folders it covers.
-        self.assertIn('your sub-agents check against that hand-over what the first and the last two of the '
-                      'earlier sessions left,', text)
-        self.assertIn('which folders that check covers', text)
+        # What is read of the folders, and what the sub-agents check, the guide says that the paragraph names.
+        self.assertIn('"Handing a task over to a new session" in context/reference/retained-work.md', text)
 
     def test_the_commands_of_input_json_run_once_their_placeholders_are_replaced(self):
         # A session has nothing but these argument arrays, so each kind is run as a session runs it.
@@ -1199,11 +1189,11 @@ class ContextTests(InstanceCase):
                 self.assertEqual([p.name for p in (folder / 'context/roles').iterdir()],
                                  [role + '.md'])
                 # The snapshot holds every reference that a guide of the pack links, so such a link leads to a
-                # copy. The operator's guide, the method of the paper command and the operator's entry point are
+                # copy. The operator's guides, the method of the paper command and the operator's entry point are
                 # not copied: no guide of the pack names them (context.assemble).
                 self.assertEqual(sorted(p.name for p in (folder / 'context/reference').iterdir()),
                                  sorted(p.name for p in (self.skill / 'reference').glob('*.md')
-                                        if p.name not in ('operations.md', 'paper-method.md')))
+                                        if p.name not in ('operations.md', 'lean-broker.md', 'paper-method.md')))
                 self.assertFalse((folder / 'context/SKILL.md').exists())
 
 

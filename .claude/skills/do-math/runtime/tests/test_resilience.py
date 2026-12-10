@@ -622,8 +622,8 @@ class MemoryReserveTests(InstanceCase):
         # failures and installation updates). It releases its reserve and makes no pass while free memory
         # stays below 512 MiB; once free memory reaches 512 MiB it takes the reserve back, reloads its
         # saved state and the published research, and continues without recording last_error. What the
-        # 512 MiB have to cover, and the measurement they answer, is said where Runner.run compares free
-        # memory with them. Runner.run is the runner's own loop; only the failing pass and the machine's
+        # 512 MiB have to cover is said where Runner.run compares free memory with them. Runner.run is the
+        # runner's own loop; only the failing pass and the machine's
         # free memory are injected.
         engine = runtime.Runner(self.instance, self.skill)
         free = iter([256 * 1024 * 1024, 512 * 1024 * 1024])

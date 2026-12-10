@@ -808,9 +808,9 @@ def element_files(materials):
 def record_files(materials):
     """What a session that works from the records finds in its folder besides the files of its own task.
 
-    `root.md` is the head of the materials: the root, its record and the account of the problem as a
-    whole. `elements/` holds the full record of every element, one file each, and `elements.md` lists
-    them with their files."""
+    `root.md` is the head of the materials (head_lines): the root and how it was settled, and the account of
+    the problem as a whole. `elements/` holds the full record of every element, one file each, and
+    `elements.md` lists them with their files."""
     files, note = element_files(materials), lean_names_note(materials)
     listed = ['# The elements of the materials', '', note, '',
               order_note(materials) + ' Each line gives the name, the kind, the weight, the short '
@@ -2328,8 +2328,8 @@ Use no source other than the files in this folder. Write no part of the paper it
 BRIEF_FILE ='''- `brief.md` is what this section {tense} written from. The script made it from the plan and from the records of \
 the research. It is the source of the mathematics of this section. Read it in full.'''
 
-RESEARCH_FILES = '''- `root.md` holds the root in words and in Lean, the record of the root, and the account of the \
-problem as a whole that the research kept. {root}
+RESEARCH_FILES = '''- `root.md` holds the root in words and in Lean, the name of the declaration that settles it, the record of \
+the root when that is another declaration, and the account of the problem as a whole that the research kept. {root}
 - `elements/` holds the full record of every element of the materials, one file each, and \
 `elements.md` lists the elements with their files. {elements}
 - `references.bib` is the bibliography of the research. The paper cites works that are in it, by their keys, and no \
@@ -2401,7 +2401,7 @@ The script checks afterwards that the numbered statements of your part are those
 resolves, that your part contains no Lean name of the canon and neither of the words Lean and Mathlib, its comments \
 and labels included, and that TeX typesets the whole. Later sessions compare each numbered statement with its element, \
 and the text outside the statements and the proofs with the records: a sentence there that asserts mathematics which no \
-element states is cut or reworded, as the method's section "What the running text asserts" describes. That section \
+element states, in the sense of the method's section "What the running text asserts", is cut or reworded. That section \
 also says where a derivation belongs that a proof uses: inside that proof, at the place where the proof uses it. Before \
 you finish, read your part from its first line as the reader of the method would, and correct what that reader could not \
 follow. Use no source other than the files in this folder.

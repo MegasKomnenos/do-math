@@ -302,24 +302,16 @@ def select(model, args):
     if args.module:
         prefix = args.module
         return sorted(n for n, e in elements.items() if e['module'] == prefix or e['module'].startswith(prefix + '.'))
-    if args.uses:
-        closure, pending = [], list(elements[args.uses]['uses'])
-        while pending:
-            name = pending.pop(0)
-            if name in elements and name not in closure:
-                closure.append(name)
-                if args.deep:
-                    pending += elements[name]['uses']
-        return closure
-    if args.used_by:
-        closure, pending = [], list(elements[args.used_by]['used_by'])
-        while pending:
-            name = pending.pop(0)
-            if name not in closure:
-                closure.append(name)
-                if args.deep:
-                    pending += elements[name]['used_by']
-        return closure
+    for start, key in ((args.uses, 'uses'), (args.used_by, 'used_by')):
+        if start:
+            # The keys of a dict, in the order in which the elements are reached.
+            closure, pending = {}, list(elements[start][key])
+            for name in pending:  # which grows while it is gone through
+                if name in elements and name not in closure:
+                    closure[name] = None
+                    if args.deep:
+                        pending += elements[name][key]
+            return list(closure)
     if args.about:
         return sorted(set(elements[args.about]['mentioned_by']) | set(elements[args.about]['used_by']))
     if args.remaining:

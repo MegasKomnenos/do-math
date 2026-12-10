@@ -45,9 +45,9 @@ Give a verdict to every row, also after you have found a difference in one. Do n
 `output/verdicts.json`, with one entry for each row, in this form:
 
 ```json
-[{"id": "g1", "verdict": "same", "text": "..."}]
+[{"id": "g1", "verdict": "rewritten", "text": "..."}]
 ```
 
-`verdict` is `same`, `rewritten` or `cut`. `text` is the text the paper is to carry: for `same` the drafted text unchanged, for `rewritten` your text, for `cut` the empty string. Inside a JSON string a backslash of LaTeX is written twice.
+`verdict` is `same`, `rewritten` or `cut`. `text` is your text for `rewritten`, and the empty string for the other two. Inside a JSON string a backslash of LaTeX is written twice.
 
 The program then holds every statement and formula of the draft to a declaration and to a text that was found to say the same. Before you end, read each rewritten text once more against the Lean statement alone, as a new comparison.

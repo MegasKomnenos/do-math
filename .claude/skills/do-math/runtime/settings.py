@@ -45,12 +45,10 @@ def defaults():
             'acceptance': {'decline_reducible_proofs': True,
                            'decline_uncomprehended_computation': True},
             # The light sessions that read the index of the canon for a search or a blind descent test
-            # (search.py): their model, which is a Claude model, their effort, and how many of them run at one
-            # time in the instance. `parallel` bounds the light sessions that run at one time and the searches
-            # that read the research into memory at one time. The user who runs these researches asked for at least
-            # eight. A light session is a call that waits on the provider, about 10 seconds for a part; measured on
-            # one machine, it took at most 337 MB of committed memory and about 170 MB of physical memory, so eight
-            # take under 3 GB, and the slots of one research at four were in use three quarters of an hour.
+            # (search.py): their model, which is a Claude model, and their effort. `parallel` bounds how many of
+            # them, and how many searches that read the research into memory, run at one time in the instance. The
+            # user who runs these researches asked for at least eight. A light session is a call that waits on the
+            # provider, and it takes a few hundred megabytes.
             'search': {'model': 'claude/sonnet', 'effort': 'medium', 'parallel': 8},
             'lean': {**LEAN_DEFAULTS, 'command': ['lean'],
                      'version_command': ['lean', '--version'], 'cwd': None,
@@ -116,7 +114,7 @@ def validate(raw):
         raise ValueError('retry_max_seconds must be at least retry_seconds')
     search = value['search']
     if not isinstance(search['model'], str) or not search['model'].startswith('claude/'):
-        # A light session is a call of the Claude CLI without tools (light.py); there is no such call of Codex.
+        # The reader that the settings name is a call of the Claude CLI without tools (light.command).
         raise ValueError(f"search.model must be a Claude model, claude/<model>; got: {search['model']!r}")
     # Refuses an effort the Claude CLI does not take. The executable is asked for only where a light session
     # is run, so settings without a Claude CLI stay valid for an instance that searches nothing.

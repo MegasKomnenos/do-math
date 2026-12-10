@@ -90,8 +90,8 @@ def output_read(path, returned, session):
 def shown(block, pack, reads):
     """One block of a Claude message as the readable conversation shows it.
 
-    A session has its pack from its first prompt (context.assemble), and it reads pack.md with its Read tool
-    where its conversation no longer holds that prompt, as after a compaction. What the tool returns of the
+    A session has its pack from its first prompt (context.assemble), and it can read pack.md with its Read tool
+    all the same. What the tool returns of the
     pack stands in the session folder already, so the result of a call that read `pack` shows PACK_READ in
     place of that text. The result of a call that read another file shows the line of `output_read` where that
     gives one. The call, with the range it read, and every other block are shown as they are.
@@ -105,7 +105,7 @@ def shown(block, pack, reads):
     elif (block.get('type') == 'tool_result' and isinstance(block.get('tool_use_id'), str)
           and block['tool_use_id'] in reads):
         path = reads[block['tool_use_id']]
-        line = (PACK_READ if Path(os.path.abspath(path)) == pack
+        line = (PACK_READ if Path(os.path.abspath(os.path.join(pack.parent, path))) == pack
                 else output_read(path, block.get('content'), pack.parent))
         if line:
             return {**block, 'content': line}
