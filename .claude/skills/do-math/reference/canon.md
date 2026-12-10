@@ -126,7 +126,7 @@ A list returns one line for each element it selects and ends with the count, and
 
 The same array has a further command, `checkout <folder>`, which copies the library, `canon/lean`, for your own Lean work; [Lean](lean.md) describes it under "Building against the canon and your own modules".
 
-The commands correspond to the ways of reading that the common introduction names under "Reading the canon". The descent is `index`, then `index <folder>`, `index <module>` and `view <element>`; it follows containment, and `list --module` returns the elements of a module and of every module under it in one list, without the descriptions. Use is `list --uses` and `list --used-by`, and the view of an element shows one step of each. Object is `list --about` with a definition. Standing is `frontier` and `list --remaining`. The search has a command of its own, which the section "Searching the canon by meaning" below describes.
+The commands correspond to the ways of reading that the common introduction names under "Reading the canon". The descent is `index`, then `index <folder>`, `index <module>` and `view <element>`; `list --module` returns the elements of a module and of every module under it in one list, without the descriptions. The traversals are `list --uses` and `list --used-by`, of which the view of an element shows one step each; `list --about` with a definition; and `frontier` and `list --remaining`, which go downward from the root. The search has a command of its own, which the section "Searching the canon by meaning" below describes.
 
 ## What the views show
 
@@ -337,9 +337,7 @@ The command starts the search in a process of its own and waits until the answer
 
 Until you have the answer, do not begin on the matter you asked about: the answer is what tells you whether that work, or part of it, is already done.
 
-A command that the shell or an interruption ends before the answer leaves the search running. The runner then hands you a message when the search has ended. It arrives with the results of your tool calls, as [Tools and working files](tools.md) describes runner messages, and it comes into your own conversation, also for a search that a sub-agent of yours gave from your session folder. It names the request files, counts the hits of each section, names every direct hit in the canon and in unpublished work, and says where the whole answer is. A search that ended with an error has no answer, and the message then names the request files and gives the error. It asks nothing else of you in either case.
-
-The same command, given again, prints the answer whether or not that message has come.
+A command that the shell or an interruption ends before the answer leaves the search running. When the search has ended, the runner hands you a message that says where the answer is or with what error the search ended, as [Tools and working files](tools.md) describes such messages; it comes into your own conversation also for a search that a sub-agent of yours gave from your session folder. The same command, given again, prints the answer whether or not that message has come.
 
 The same request files, holding the same questions, with the same `--folder` names and the same `--history`, asked again from your session, are the same search. While that search is at work, the command waits on it. Once it has ended, and as long as nothing has been published since it began, the command prints its answer again and reads nothing. An incomplete answer is printed once, and the command given after that reads only the parts that were not read and prints the answer with them.
 

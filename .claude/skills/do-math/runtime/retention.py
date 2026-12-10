@@ -417,11 +417,15 @@ def output_limit(folder, provider):
     """The CLI message when Claude's output-token cap ended the turn whose folder is `folder`, or None.
 
     The CLI discards the response that reached the cap; the conversation and files remain,
-    so the session host can resume the same conversation instead of ending it."""
+    so the session host can resume the same conversation instead of ending it. The cap counts where a usage
+    limit counts (cli_adapter.detect_usage_limit): no response of a model to the session itself follows it in
+    the stream. A sub-agent can reach the cap as well, and the turn goes on after it."""
     if provider != 'claude':
         return None
     message = None
     for event in events(Path(folder) / 'cli.stdout.jsonl'):
+        if claude_answer(event):
+            message = None
         if event.get('api_error') != 'max_output_tokens':
             continue
         if event.get('type') == 'result':

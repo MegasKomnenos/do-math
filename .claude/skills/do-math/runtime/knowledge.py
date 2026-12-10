@@ -278,7 +278,7 @@ def change_event(model, event, files):
 def subinstance_question(goal):
     """The ID and the statement of the question that is opened with a subinstance about this goal."""
     return ('goal-' + name_path(goal).replace('/', '-'),
-            f'What holds up the statement `{goal}`, and what would get past it?')
+            f'What keeps the statement `{goal}` from being proved or refuted, and what would get past that?')
 
 
 def organization_event(model, event, files):
@@ -514,6 +514,8 @@ def replay(instance, index=None):
         model['sequence'] = event['sequence']
     model['module_since'] = {module: model['module_since'].get(module, 0) for module in model['modules']}
     settle(model)
+    # The runner asks for these on every pass (Runner.populate), and they change only with the research.
+    model['formalizable'] = formalizable(model)
     return model
 
 

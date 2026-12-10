@@ -47,8 +47,6 @@ A new element goes into a new module under `lean/`, with its record under `recor
 
 Every statement you add must have a proof that is complete in Lean and depends, through everything of the canon it uses, only on the allowed axioms. `commands.prepare` reports any statement you add for which this fails, and such a change is not published. A proof that names an element whose own Lean proof ends in `sorry` fails in this way, because `sorryAx` is then among its axioms.
 
-A one-line derivation of one statement from another that agrees with it, put in the place of the statement's own proof, is a replacement that changes what the proof names, so it enters through a peer's change and review. A derivation you add as a declaration of its own, another proof of an existing statement with `proves:` in its record, is an added element like every statement you add; your role guide says under "Join what is the same" when you can add it.
-
 ### Rearranging modules
 
 A rearrangement, which your role guide explains under "Rearrange modules so that a proof stands under its statement", is written in four parts of your output.
@@ -138,7 +136,7 @@ When your change carries the description of a folder or the line of a module tha
 
 ## What happens to your output
 
-The transport check, which you run on your session folder before you end, confirms the structure. In `organization.json` it confirms the exact lists of changes, the title and the description, and that each question merge names existing questions, leaves `q0` alone and has a reason. When there is a change, it confirms that the change is well formed, was prepared for exactly these files without errors and holds only what an organizer's change may hold. Of each entry of `retire` it confirms that the alternative is another proof of its `into` and that its proof does not stand lower than the proof it displaces: its standing is not the lower of the two, and where the two standings are the same, it is complete in Lean if the displaced proof is. It also refuses a retirement into a statement that is settled, or formal, through the proof under its own name alone: the alternative's proof is then not settled, or not formal, and the statement would stop being so.
+The transport check, which you run on your session folder before you end, holds your output to the form that the sections above give. Of each entry of `retire` it confirms that the alternative is another proof of its `into` and that its proof does not stand lower than the proof it displaces: its standing is not the lower of the two, and where the two standings are the same, it is complete in Lean if the displaced proof is. It also refuses a retirement into a statement that is settled, or formal, through the proof under its own name alone: the alternative's proof is then not settled, or not formal, and the statement would stop being so.
 
 The runner then publishes your output without review, in its turn in the publication queue. It applies the change to the canon as it is at that moment, builds it and repeats the machine checks. Other changes may have been published while you worked. If your change no longer applies or does not build, a replacement organizer receives your output and the reason and makes the change again.
 

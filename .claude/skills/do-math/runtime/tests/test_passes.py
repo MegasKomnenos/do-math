@@ -76,6 +76,11 @@ class StudyTests(InstanceCase):
         self.assertTrue(cut.startswith('1 earlier change not printed'))
         self.assertIn('Organized at revision 3', cut)
         self.assertNotIn(one, cut)
+        # What an organizer wrote for which no change was waiting stands in its turn.
+        self.organize()
+        self.organize(title='The account', description='It is built around that lemma now.')
+        self.assertEqual(self.command_line('log', self.reader())[1].splitlines()[-3:],
+                         ['', 'Organized at revision 6 · The account', '  It is built around that lemma now.'])
 
     def test_the_organizers_account_of_q0_is_published_without_a_build_or_a_review(self):
         engine = Runner(self.instance, self.skill)

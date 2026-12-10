@@ -1,5 +1,4 @@
-"""One light session: a call of the Claude CLI in print mode, or for the second reader of a search a call of the
-Codex CLI (codex_turn), that reads a text and answers requests about it.
+"""One light session: a call of the Claude CLI in print mode that reads a text and answers requests about it.
 
 The search over the index of the canon and the blind descent test (search.py) read on a session's behalf
 through such calls. A light session is no session of the research. The runner does not know it, it has no
@@ -30,19 +29,11 @@ from runtime_support import InstanceLock, popen_options, write_text
 # 128,000 (launch.MAX_OUTPUT_TOKENS). A light session is launched without the `[1m]` suffix, and a provider
 # that holds such a model to a window of 200,000 tokens refuses a request whose text and whose permitted
 # answer together exceed the window. The text of a part is cut so that it and this number fit (search.PART_CHARS).
-# An answer is a short JSON object, and the reasoning before it has stayed below 2,000 tokens at low effort.
 OUTPUT_TOKENS = 32_000
 # Seconds after a request was given to a light session at which the session is ended when it has not answered
-# the request (run_turns): the longest that a session which writes all it may write (OUTPUT_TOKENS) takes at
-# the slowest rate measured, after the longest start measured. A session that hangs would otherwise hold its
-# slot, and with it the searches of the whole instance, for as long as it hangs. Measured on the 7,149 light
-# sessions of one research (CLI 2.1.332, sonnet at medium effort): a session took 2 seconds and one more for
-# each 144 tokens it wrote; the slowest wrote 59 tokens a second (one in a thousand was slower than 60), and
-# the longest took 27 seconds; the slowest start, a part of 156,000 tokens read without the cache, took 12
-# seconds. A session that has taken longer than this over a request is stuck, whatever it was given to write.
-START_SECONDS = 12
-SLOWEST_TOKENS_PER_SECOND = 59
-LIMIT_SECONDS = START_SECONDS + OUTPUT_TOKENS // SLOWEST_TOKENS_PER_SECOND
+# the request (run_turns), well beyond the time that an answer takes. A session that hangs would otherwise hold
+# its slot, and with it the searches of the whole instance, for as long as it hangs.
+LIMIT_SECONDS = 554
 SLOT_POLL_SECONDS = 0.5
 
 
@@ -91,20 +82,12 @@ def slot(folder, parallel, name='slot'):
     Under the name `slot` these are the slots of the light sessions: the process that has a part read holds
     one while the light sessions of that part run (search.read_joint, search.read_parts). Under the name
     `turn` the processes that do the work of the searches take their turns from the same folder by the same
-    means (search.work), so that no more than `parallel` of them hold the research of the instance in
+    means (search.search_work), so that no more than `parallel` of them hold the research of the instance in
     memory at one time.
 
-    What the number bounds is the light sessions whose slots are held, and the slot is held by the process
-    that started the CLI, not by the CLI. When that process is ended from outside while a CLI runs, the
-    system frees its slot, and the CLI runs on to the end of its call unless something else ends it. One
-    thing does: a research session has a job on Windows, in which every process it starts runs
-    (runtime_support.contain_session_processes), and when the session ends the system ends every process
-    of the job together, the CLI among them. That holds when the session ends. It does not hold when the
-    process that started the CLI is ended alone while its session lives, and it does not hold for a
-    process in no such job, as one started by a command of the operator. In both cases the CLI is left
-    running, and for that time one light session more than `parallel` allows can run for each CLI so left.
-    Nothing here ends such a CLI, and nothing ends it at LIMIT_SECONDS, which the process that is gone
-    would have enforced."""
+    A slot is held by the process that started the CLI and not by the CLI. So a CLI whose process was ended from
+    outside runs on to the end of its call without a slot and without LIMIT_SECONDS, unless it runs in the job
+    of a research session on Windows and that session ends (runtime_support.contain_session_processes)."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     while True:
@@ -143,10 +126,9 @@ def error_said(event):
 
 
 # The window of the model a light session reads with, in tokens, and how many characters a token is taken to
-# be where a text is measured before it is sent: 2.5, the densest measured on the index of one research
-# (search.PART_CHARS). A session that answers several requests in turns of its own holds the part, every
-# request asked so far and every answer given so far; run_turns asks no further request where that, the next
-# request and the most it may write (OUTPUT_TOKENS) would no longer fit.
+# be where a text is measured before it is sent. A session that answers several requests in turns of its own
+# holds the part, every request asked so far and every answer given so far; run_turns asks no further request
+# where that, the next request and the most it may write (OUTPUT_TOKENS) would no longer fit.
 WINDOW_TOKENS = 200_000
 CHARS_PER_TOKEN = 2.5
 TURN_POLL_SECONDS = 0.2
@@ -186,12 +168,15 @@ def codex_turn(folder, system, text, executable, model, effort, retry_seconds):
     argv[argv.index('web_search="live"')] = 'web_search="disabled"'
     argv[-1:-1] = ['--ephemeral', '--disable', 'shell_tool', '--disable', 'unified_exec',
                    '-c', 'model_instructions_file=' + json.dumps(system.resolve().as_posix(), ensure_ascii=False)]
-    stdout = folder / 'cli.stdout.jsonl'
+    # The request goes to the CLI as a file. Into a pipe subprocess.run would write it on Windows before it looks
+    # at its time limit, and that write waits for as long as a CLI that hangs does not read.
+    request, stdout = folder / 'request.txt', folder / 'cli.stdout.jsonl'
+    write_text(request, text)
     started = time.time()
     error, code = None, None
     try:
-        with stdout.open('wb') as out, (folder / 'cli.stderr.log').open('wb') as err:
-            result = subprocess.run(argv, cwd=command.cwd, env=environment(), input=text.encode('utf-8'),
+        with request.open('rb') as given, stdout.open('wb') as out, (folder / 'cli.stderr.log').open('wb') as err:
+            result = subprocess.run(argv, cwd=command.cwd, env=environment(), stdin=given,
                                     stdout=out, stderr=err, timeout=LIMIT_SECONDS, **popen_options())
             code = result.returncode
     except OSError as exc:
@@ -244,12 +229,11 @@ def run_turns(folder, system, requests, *, executable, model, effort, retry_seco
     not been answered LIMIT_SECONDS after it was asked ends the session.
 
     For a model of the Codex CLI, the second reader of a search, the session is one call that answers the first
-    request alone (codex_turn); the caller asks the others in calls of their own, as it asks a request that a
-    session did not come to (search.read_turns)."""
+    request alone, which request.txt then holds as it is (codex_turn); the caller asks the others in calls of
+    their own, as it asks a request that a session did not come to (search.read_turns)."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     if provider_for_model(model) == 'codex':
-        write_text(folder / 'request.txt', json.dumps(requests[0]) + '\n')
         return codex_turn(folder, system, requests[0], executable, model, effort, retry_seconds)
     write_text(folder / 'request.txt', '\n'.join(json.dumps(text) for text in requests) + '\n')
     line = command(executable, model, effort, folder, system)

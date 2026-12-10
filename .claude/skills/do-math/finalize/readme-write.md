@@ -2,11 +2,9 @@
 
 The package is nearly complete: the library is frozen, the paper is typeset, the history is written. Its `README.md` is the first file a visitor opens. Most of that file is written by the program from the finished products: the title, the result in a sentence, as the record of the root states it and as Lean states it, what was checked and what was not, how to build, what each folder holds. Two sections need prose that no script can assemble, and this session writes them: an outline of the proof, and an account of how the result was obtained.
 
-## Why the README is written last, and why you write no figure
+## Why you write no figure
 
-A README that is written beside the work, before what it describes has settled, has its counts of modules, declarations and lines rewritten each time the library changes. Here the documents come after everything they describe, and every figure in them is read by the program from the finished products.
-
-For your two sections this means that you write no figure yourself. Wherever a count, a size, a duration, a date or a version number would stand, you write a placeholder of this form:
+Every figure in the README is read by the program from the finished products, so you write none yourself. Wherever a count, a size, a duration, a date or a version number would stand, you write a placeholder of this form:
 
 ```text
 {{facts.<key>}}

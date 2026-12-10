@@ -606,7 +606,7 @@ def updates(session):
     with claims_lock(instance):
         model = research.held()
         goal = inp.get('task', {}).get('goal')  # of a subinstance's session, for which it stands for the root
-        model = look_from({**model}, goal) if goal in model['elements'] else model
+        model = look_from({**model}, goal) if goal else model
         state = read_json(instance / 'runner/state.json')
         rows = board(instance, state, model)
         snapshot = (retain_snapshot(session, availability_view(

@@ -1597,10 +1597,11 @@ def ledger(members):
     `members` are the archive's files under `knowledge/`, `canon/approaches/`, `canon/questions/` and
     `canon/history/`. Of the last, the lines are the approaches of statements that were settled
     later: the research moves those to `canon/history/<statement>/<number>-approaches/`.
-    First the published events by their sequence numbers, each with the change's own title and
-    description, the elements it added or replaced, review's reason and its judgment of what the
-    change contributed, the questions it proposed that review admitted, the questions that review
-    accepted as resolved by it and the questions that a finding of that review reopened, and under
+    First the published events by their sequence numbers, each with the title and the description of
+    the change or the organization, the elements it added or replaced, review's reason and its
+    judgment of what the change contributed, the questions it proposed that review admitted, the
+    questions that review accepted as resolved by it, the questions that a finding of that review
+    reopened, the questions that an organization merged or opened with a subinstance, and under
     `by` the kind of session whose work it carries, or `submission` for work that was handed in to a
     peer (Runner.take_submission). Then what was tried on each statement and what was understood of
     each question, numbered after the events."""

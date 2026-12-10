@@ -1092,7 +1092,8 @@ def row(name, kind='theorem', module='Small.A', span=None, user=None, private=Fa
     user = user or name
     return {'name': name, 'kind': kind, 'module': module, 'private': private, 'internal': internal, 'user': user,
             'span': span, 'sig': user + ' : statement', 'prop': kind in ('theorem', 'axiom'),
-            'statement': 'hash-of-' + user, 'type_uses': list(type_uses), 'value_uses': list(value_uses),
+            'statement': 'hash-of-' + user, 'term': 'hash-of-' + user, 'type_uses': list(type_uses),
+            'value_uses': list(value_uses),
             'library': list(library), 'sorry': sorry, 'collected': list(collected)}
 
 
@@ -2652,8 +2653,7 @@ class CandidateToolTests(InstanceCase):
     def test_a_candidate_without_lean_needs_no_build(self):
         reworded = record_text('The first n odd numbers add up to the square of n.', weight='unit', short='odd sum',
                                statement='For every natural number $n$, the sum of the first $n$ odd numbers is $n^2$.')
-        folder = self.candidate(records={'Small/root.md': reworded}, understanding={'q0.md': UNDERSTANDING},
-                                prepare=False)
+        folder = self.candidate(records={'Small/root.md': reworded}, prepare=False)
         result = canon_tool.build_candidate(self.instance, 'test', folder, self.root / 'work', 64, 5, 'peer')
         self.assertEqual({key: result[key] for key in ('ok', 'errors', 'build', 'changed_modules', 'added', 'replaced',
                                                        'records', 'entries', 'bases')},
@@ -2912,7 +2912,7 @@ class CandidateToolTests(InstanceCase):
         # the answer says so in words, and no receipt is written.
         session = self.session('organizer', {'batch': []})
         output = session / 'output'
-        self.fill(output)
+        write_json(output / 'change.json', {})  # the form reference/organizer-output.md gives an organizer's file
         code, answer = self.tool('prepare', session)
         self.assertEqual(code, 1, answer)
         self.assertIn('organization.json is not in the output folder yet', answer['error'])

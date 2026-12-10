@@ -71,10 +71,10 @@ class BrokerFixture(unittest.TestCase):
         self.settings["lean"].update(lean)
         runtime_support.write_json(self.instance / "settings.json", self.settings)
 
-    def tearDown(self):
-        # Every Lean process a job folder records is terminated, whichever broker started it (this one
-        # or a detached one): on Windows a live compile holds its working folder against the cleanup.
-        for directory in self.paths.jobs.iterdir() if self.paths.jobs.is_dir() else []:
+    def end_compiles(self, paths):
+        """Terminate every Lean process that a job folder of an instance records, whichever broker started it
+        (this one or a detached one): on Windows a live compile holds its working folder against the cleanup."""
+        for directory in paths.jobs.iterdir() if paths.jobs.is_dir() else []:
             (directory / "CANCEL").touch()
             receipt = directory / "process.json"
             if receipt.exists():
@@ -82,6 +82,9 @@ class BrokerFixture(unittest.TestCase):
                 if runtime_support.alive(lean["process"]):
                     lean_broker.terminate_tree(lean["pid"])
                     self.wait_gone(lean["process"])
+
+    def tearDown(self):
+        self.end_compiles(self.paths)
         hosts = self.previous_hosts + (list(self.broker.hosts.values()) if self.broker is not None else [])
         for host in hosts:
             host.wait(timeout=10)
@@ -192,7 +195,7 @@ class BrokerFixture(unittest.TestCase):
         The broker runs in this process and has written no receipt, so the client is given the
         receipt that a served broker writes. The client runs in a thread while this thread makes the
         broker's polls."""
-        receipt = {"process": runtime_support.process_identity(os.getpid()), "state_seconds": lean_broker.STATE_SECONDS}
+        receipt = {"process": runtime_support.process_identity(os.getpid())}
         outcome = []
 
         def client():

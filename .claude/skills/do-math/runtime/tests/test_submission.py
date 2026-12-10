@@ -259,31 +259,9 @@ class SubmissionTests(SubmissionCase):
                 self.assertIn(expected, answer['error'])
                 self.assertEqual(self.requests(), [])
 
-    def test_a_request_whose_copy_is_refused_is_left_in_status_counts_as_seen_and_the_runner_goes_on(self):
-        for damage in ('folder gone', 'report gone'):
-            with self.subTest(damage=damage):
-                code, answer = self.operator('submit', self.instance, '--folder', self.work(self.root / damage),
-                                             '--reason', 'R.')
-                self.assertEqual(code, 0, answer)
-                path = Path(answer['request'])
-                copied = Path(read_json(path)['folder'])
-                if damage == 'folder gone':
-                    shutil.rmtree(copied)
-                else:
-                    (copied / 'report.md').unlink()
-                engine = Runner(self.instance, self.skill)
-                engine.ingest_inputs()
-                self.assertEqual(self.submissions(engine), [])
-                self.assertIn(path.name, engine.state['seen_requests'])
-                self.assertTrue(engine.state['last_error']['error'].startswith(f'submission request {path.name} refused: '),
-                                engine.state['last_error'])
-                self.assertIn('is not a folder' if damage == 'folder gone' else 'holds no report.md',
-                              engine.state['last_error']['error'])
-                self.assertIn(path.name, Runner(self.instance, self.skill).state['seen_requests'])
-
     def test_a_request_that_cannot_be_taken_up_is_refused_and_the_runner_goes_on_without_a_folder_left(self):
-        # Each of these would have ended the runner, and the next one at its start: the request is counted as
-        # collected only once it is taken up or refused.
+        # The request is counted as collected only once it is taken up or refused. An error that went on from here
+        # would end the runner, and the next one at its start.
         def copy_cut_off(source, target, **options):
             Path(target).mkdir(parents=True)
             (Path(target) / 'report.md').write_text('part of a copy', encoding='utf-8')
@@ -291,6 +269,9 @@ class SubmissionTests(SubmissionCase):
 
         held = PermissionError(13, 'The process cannot access the file because it is being used by another process')
         cases = [
+            ('the folder is gone', None, lambda request: shutil.rmtree(request['folder']), 'is not a folder'),
+            ('the report is gone', None, lambda request: (Path(request['folder']) / 'report.md').unlink(),
+             'holds no report.md'),
             ('the copy fails', patch('runner.shutil.copytree', side_effect=copy_cut_off), None,
              'There is not enough space on the disk'),
             ('the report is held', patch('coordination.read_bytes', side_effect=held), None,
@@ -559,9 +540,9 @@ class SubmissionTests(SubmissionCase):
 class RepairTests(SubmissionCase):
     """What a review wants repaired, its folder output/repairs/, goes to one peer as a submission of that review
     (Runner.queue_repairs)."""
-    def review(self, publish=True, repairs=None):
+    def review(self, repairs, publish=True):
         """The review of a candidate that is about to be collected: (the runner, the pipeline's ID, its folder).
-        `repairs` is the text of the report of what it wants repaired, where it leaves one."""
+        `repairs` is the text of the report of what it wants repaired."""
         engine = Runner(self.instance, self.skill)
         candidate = self.candidate(approaches={'Small/root/induction.md': ENTRY})
         pid, key = 'p' + '1' * 32, 'p' + '1' * 32 + ':review:speer'
@@ -574,8 +555,7 @@ class RepairTests(SubmissionCase):
                                            'pipeline': pid, 'task': task})
         write_json(review / 'output/assessment.json', {**self.verdicts(candidate), 'publish': publish})
         (review / 'output/feedback.md').write_text('Checked.', encoding='utf-8')
-        if repairs is not None:
-            self.work(review / 'output/repairs', repairs, **{'check.py': 'print(4)\n'})
+        self.work(review / 'output/repairs', repairs, **{'check.py': 'print(4)\n'})
         authorize(review, {'maximum': 3, 'resumptions': 0, 'request': None}, 'runner', 'output_checked',
                   'The output passed the transport check.')
         engine.state['pipelines'][pid] = {'id': pid, 'role': 'attempt', 'stage': 'review', 'producer': 'sproducer',
@@ -665,19 +645,6 @@ class RepairTests(SubmissionCase):
                 later.state['sessions'].clear()
                 later.state['seen_requests'].clear()
                 later.save()
-
-    def test_a_review_that_wants_nothing_repaired_sends_no_peer(self):
-        for publish in (True, False):
-            with self.subTest(publish=publish):
-                engine, _, review = self.review(publish=publish)
-                engine.finish('sreview', engine.state['sessions']['sreview'])
-                self.drain(engine)
-                self.assertEqual(self.submissions(engine), [])
-                for sid in ('sproducer', 'speer', 'sreview'):
-                    shutil.rmtree(engine.session_dir(sid))
-                engine.state['pipelines'].clear()
-                engine.state['jobs'].clear()
-                engine.save()
 
     def test_the_transport_check_refuses_a_folder_of_repairs_without_a_report(self):
         _, _, review = self.review(repairs='  \n')

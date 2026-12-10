@@ -31,7 +31,7 @@ import paper
 from cli_adapter import Command, provider_for_model
 from knowledge import replay, rests_on
 from runtime_support import read_json, write_json
-from support import (HELD_REASON, PASS, InstanceCase, RefutedRootCase, comprehensive, finding, kept_copy, module_text,
+from support import (HELD_REASON, InstanceCase, RefutedRootCase, comprehensive, finding, kept_copy, module_text,
                      record_text, theorem)
 
 TEX = [sys.executable, '-B', str(STAND_IN), 'tex']
@@ -355,16 +355,7 @@ class PaperCase(InstanceCase):
             self.prepare(folder)
             _, engine = self.publish(folder)
             # The account of the problem as a whole is the organizer's: the check of a peer's change refuses it.
-            session = engine.session_dir('saccount')
-            output = session / 'output'
-            (output / 'questions').mkdir(parents=True)
-            (output / 'questions/q0.md').write_text(UNDERSTANDING, encoding='utf-8', newline='\n')
-            write_json(output / 'change.json', {})
-            write_json(output / 'organization.json', {**PASS, 'batch': []})
-            write_json(session / 'input.json', {'instance': str(self.instance), 'session': 'saccount', 'role': 'organizer',
-                                                'pipeline': None, 'task': {'batch': [], 'reread': []}})
-            self.prepare(output, role='organizer')
-            self.publish_organization(session, engine)
+            self.organize(batch=[], account=UNDERSTANDING, engine=engine)
             _SETTLED = kept_copy(self.instance, 'do-math-paper-')
         self.out = self.root / 'paper'
         self.scenario = self.root / 'scenario'
@@ -709,6 +700,10 @@ class PlanTests(PaperCase):
         self.assertIn('"section" \'nowhere\' is not the id of a section',
                       self.problems(lambda plan: plan['statements'][2].update(section='nowhere')))
         self.assertEqual(paper.check_plan(self.found, ['not', 'an', 'object'], KEYS), ['plan.json holds one JSON object'])
+        # A "proof" that is null is one that was left out: the proof follows its statement, and a definition has none.
+        self.assertEqual(paper.proof_place({'section': 'tools', 'proof': None}, {'kind': 'statement'}), 'tools')
+        self.assertNotIn('has no "proof"',
+                         self.problems(lambda plan: (define_late(plan), plan['statements'][1].update(proof=None))))
         # A plan whose form the later steps cannot carry out goes back as well. A part is a file named by the id of
         # its section, and the abstract is one of the parts; a proof stands with its statement or after it, and a
         # statement is cited only from a source; an element without a number is absorbed, cited or not stated, into
@@ -1201,10 +1196,8 @@ class CollectionTests(PaperCase):
         # After its first line the stand-in prints a line for each of twenty papers, as fetch.py does for its papers.
         with (self.exemplars / 'fetch.py').open('a', encoding='utf-8') as stream:
             stream.write("for number in range(20):\n    print('paper %d: FAILED' % number)\n")
-        write_json(self.scenario / 'script.json', good())
-        with patch('command_sessions.worker_command', side_effect=self.command), patch('builtins.print'):
-            with self.assertRaises(paper.Stop) as stopped:
-                paper.produce(self.read_from, self.out, TEX)
+        with self.assertRaises(paper.Stop) as stopped:
+            self.run_paper(good())
         self.assertEqual(self.runs(), ['run '])
         message = str(stopped.exception)
         self.assertIn('after fetch.py ran (exit code 0): gamma.', message)
@@ -1585,9 +1578,7 @@ class RunTests(PaperCase):
         script = good()
         script['plan'] = [{}]  # the planning session leaves nothing
         write_json(self.scenario / 'script.json', script)
-        with patch('command_sessions.worker_command', side_effect=self.command), patch('builtins.print'):
-            self.assertEqual(paper.main([str(self.instance), '--out', str(self.out), '--model', 'claude/sonnet',
-                                         '--effort', 'low', '--tex', *TEX]), 1)
+        self.assertEqual(self.said(['--model', 'claude/sonnet', '--effort', 'low', '--tex', *TEX])[0], 1)
         self.assertEqual([tuple(read_json(self.folder(call) / 'session.json')[key] for key in ('kind', 'model', 'effort'))
                           for call in self.calls()], [('plan', 'claude/sonnet', 'low')] * paper.PLAN_ATTEMPTS)
 
@@ -1871,22 +1862,6 @@ class RunTests(PaperCase):
         self.assertEqual(self.events('note'), [])
         self.assertTrue((self.out / 'paper.pdf').is_file())
 
-    def test_a_difference_that_the_bounded_repairs_leave_is_reported(self):
-        script = good()
-        differs = [dict(row) for row in SAME]
-        differs[2].update(verdict='differs', difference='The manuscript has k^2 + 2k = (k + 1)^2.')
-        script['write:tools'] = [{'output/tools.tex': TOOLS.replace('k^2 + (2k + 1)', 'k^2 + 2k')}]
-        script['compare:tools'] = [{'output/comparison.json': json.dumps(differs[1:])}]
-        script['repair:comparison'] = [{'output/tools.tex': TOOLS.replace('k^2 + (2k + 1)', 'k^2 + 2k + 0'),
-                                        'output/response.json': answered('A term was added.')}]
-        self.assertEqual(self.run_paper(script), 2)
-        self.assertEqual([(c['kind'], c['section']) for c in self.calls('compare')], COMPARED * paper.COMPARISON_ROUNDS)
-        self.assertEqual(len(self.calls('repair')), paper.COMPARISON_ROUNDS - 1)
-        rows = read_json(self.out / 'correspondence.json')['statements']
-        self.assertEqual(rows[2]['comparison'], {'verdict': 'differs', 'difference': differs[2]['difference'],
-                                                 'record_disagreement': ''})
-        self.assertEqual(self.events('end')[0]['open'][0]['problems'][0]['label'], 'lem:square')
-
     def test_a_disagreement_inside_the_record_of_an_element_is_reported_beside_the_paper(self):
         script = good()
         noted = [dict(row) for row in SAME]
@@ -1942,6 +1917,13 @@ class RunTests(PaperCase):
         with patch('paper.shutil.which', return_value=None):
             self.assertEqual(self.run_paper(script, tex=None), 2)
         self.assertFalse((self.out / 'paper.pdf').exists())
+        # The statement still differs after the comparisons and the repair that the bound allows, and that is reported.
+        self.assertEqual([(c['kind'], c['section']) for c in self.calls('compare')], COMPARED * paper.COMPARISON_ROUNDS)
+        self.assertEqual(len(self.calls('repair')), paper.COMPARISON_ROUNDS - 1)
+        rows = read_json(self.out / 'correspondence.json')['statements']
+        self.assertEqual(rows[2]['comparison'], {'verdict': 'differs', 'difference': differs[2]['difference'],
+                                                 'record_disagreement': ''})
+        self.assertEqual(self.events('end')[0]['open'][0]['problems'][0]['label'], 'lem:square')
         # Typesetting does not compare again, so the difference the comparison left stays open.
         self.assertEqual(self.run_paper(script, only=True), 2)
         self.assertTrue((self.out / 'paper.pdf').is_file())
@@ -2714,9 +2696,8 @@ class SideBySideTests(PaperCase):
         with self.assertRaisesRegex(paper.Stop, 'is not empty; give a new folder to --out'):
             self.run_paper(good())
         before = sorted((path.relative_to(self.out).as_posix(), path.stat().st_mtime_ns) for path in self.out.rglob('*'))
-        with patch('command_sessions.worker_command', side_effect=self.command), patch('builtins.print') as shown:
-            self.assertEqual(paper.main([str(self.read_from), '--out', str(self.out), '--resume', '--dry-run', '--tex', *TEX]), 0)
-        said = shown.call_args.args[0]
+        code, said = self.said(['--resume', '--dry-run', '--tex', *TEX])
+        self.assertEqual(code, 0)
         self.assertIn('Dry run: no session is launched and nothing is written.', said)
         self.assertIn('The materials of the canon are those of materials.json: 7 elements.', said)
         self.assertIn('Parts that are written: abstract, intro, proof.', said)
@@ -2868,26 +2849,27 @@ class SideBySideTests(PaperCase):
         self.assertTrue((self.out / 'paper.pdf').is_file())
         self.assertFalse((self.out / 'typeset' / 'parts').exists())
 
-    def test_a_manuscript_that_passes_when_the_run_is_continued_carries_no_failure_of_an_earlier_settling(self):
+    def test_a_run_stopped_in_the_first_reading_is_continued_with_that_reading_and_with_no_failure_of_an_earlier_settling(self):
         script = good()
         script['read'] = [{}]
         self.stop(script)
-        # A run that ended between a settling that failed and the record of its stage has that failure in its state.
+        launched = len(self.calls())
         state = read_json(self.out / 'state.json')
+        self.assertEqual((state['done'], state['open']), ({}, []))
+        # A run that has not come to its end has no list of open findings to act on.
+        with self.assertRaisesRegex(paper.Stop, 'has not come to its end.*continued with --resume'):
+            self.run_paper(good(), open_findings='all')
+        # A run that ended between a settling that failed and the record of its stage has that failure in its state.
+        # The manuscript passes when the run is continued, so nothing of it is left.
         state['open'] = [{'check': paper.TYPESETTING, 'after_repairs': paper.REPAIR_ROUNDS, 'problems': ['an error']}]
         write_json(self.out / 'state.json', state)
         self.assertEqual(self.run_paper(good(), resume=True), 0)
-        end = self.events('end')[-1]
-        self.assertEqual((end['status'], end['open']), ('complete', []))
-
-    def test_a_run_stopped_in_the_first_reading_is_continued_with_that_reading(self):
-        script = good()
-        script['read'] = [{}]
-        state = self.continued(script, [('read', None), ('likeness', None), ('likeness', None), *COMPARED, *COVERED])
-        self.assertEqual((state['done'], state['open']), ({}, []))
+        self.assertEqual(self.kinds(launched), [('read', None), ('likeness', None), ('likeness', None), *COMPARED, *COVERED])
         self.assertEqual((len(self.calls('plan')), len(self.calls('write'))), (1, 3))
         # The readings are counted over the run and its continuation.
         self.assertEqual([e['round'] for e in self.events('reading')], [2])
+        end = self.events('end')[-1]
+        self.assertEqual((end['status'], end['open']), ('complete', []))
 
     def test_a_run_stopped_in_the_readings_beside_real_papers_makes_them_again_and_not_the_reading_before(self):
         script = good()
@@ -3150,9 +3132,8 @@ class SideBySideTests(PaperCase):
     def test_a_dry_run_of_a_new_paper_launches_nothing_and_writes_nothing(self):
         write_json(self.scenario / 'script.json', good())
         (self.exemplars / 'gamma.tex').unlink()
-        with patch('command_sessions.worker_command', side_effect=self.command), patch('builtins.print') as shown:
-            self.assertEqual(paper.main([str(self.read_from), '--out', str(self.out), '--dry-run', '--tex', *TEX]), 0)
-        said = shown.call_args.args[0]
+        code, said = self.said(['--dry-run', '--tex', *TEX])
+        self.assertEqual(code, 0)
         for words in ('Dry run: no session is launched and nothing is written.',
                       'Papers of the collection that are missing or differ from its manifest, which a run would fetch: gamma.',
                       'The materials: 7 elements that the paper is written from.',
@@ -3366,9 +3347,8 @@ class OpenFindingsTests(PaperCase):
         script['repair:narrow-coverage-intro'] = [{'output/intro.tex': INTRO, 'output/response.json': answered('The sentence is cut.')}]
         script['repair:narrow-coverage-tools'] = [{'output/response.json': answered('The proof of the theorem uses the bound.', 'kept')}]
         script['changes'] = [{}]
-        write_json(self.scenario / 'script.json', script)
-        with patch('command_sessions.worker_command', side_effect=self.command), patch('builtins.print'), self.assertRaises(paper.Stop):
-            paper.act_on_open(self.read_from, self.out, TEX, parallel=1, numbers='2-3')
+        with self.assertRaises(paper.Stop):
+            self.run_paper(script, open_findings='2-3')
         self.assertEqual(self.kinds(launched), [('repair', 'narrow-coverage-intro'), ('repair', 'narrow-coverage-tools'),
                                                 ('changes', None), ('changes', None)])
         self.assertEqual(self.events('end')[-1]['status'], 'failed')
@@ -3424,7 +3404,7 @@ class OpenFindingsTests(PaperCase):
         self.assertEqual(code, 0)
         self.assertIn(b'paper\\xb2', shown.buffer.getvalue())
 
-    def test_a_run_without_open_findings_and_a_run_that_has_not_ended_are_refused(self):
+    def test_a_run_without_open_findings_and_a_folder_without_a_run_are_refused(self):
         self.taken_up('complete', lambda: self.assertEqual(self.run_paper(good()), 0))
         launched = len(self.calls())
         with self.assertRaisesRegex(paper.Stop, 'came to its end with no finding left open \\(complete\\); there is nothing to act on'):
@@ -3439,14 +3419,7 @@ class OpenFindingsTests(PaperCase):
             self.assertEqual(code, 1)
             self.assertIn('it goes with neither --typeset-only nor --resume', said)
         self.assertEqual(len(self.calls()), launched)
-        # A run that was stopped has no list of open findings yet, and a folder without a run has none.
-        self.out = self.root / 'paper-stopped'
-        script = good()
-        script['read'] = [{}]
-        with self.assertRaises(paper.Stop):
-            self.run_paper(script)
-        with self.assertRaisesRegex(paper.Stop, 'has not come to its end.*continued with --resume'):
-            self.run_paper(good(), open_findings='all')
+        # A folder without a run has no list of open findings.
         with self.assertRaisesRegex(paper.Stop, 'holds no run of this command that came to its end'):
             paper.act_on_open(self.read_from, self.root / 'elsewhere', TEX)
 
@@ -3807,8 +3780,7 @@ class DraftTests(PaperCase):
         script['plan'].insert(0, {'output/plan.json': json.dumps(PLAN), 'output/study.md': STUDY})
         script['sketch:proof'].insert(0, {'output/sketch.json': json.dumps({**SKETCHES['proof'], 'statements': SKETCHES['intro']['statements']})})
         write_json(self.scenario / 'script.json', script)
-        with patch('command_sessions.worker_command', side_effect=self.command), patch('builtins.print'):
-            self.assertEqual(paper.main([str(self.read_from), '--out', str(self.out), '--parallel', '1', '--draft', '--tex', *TEX]), 0)
+        self.assertEqual(self.said(['--parallel', '1', '--draft', '--tex', *TEX])[0], 0)
         calls = self.calls()
         self.assertEqual([(c['kind'], c['section']) for c in calls],
                          [('plan', None), ('plan', None), ('sketch', 'intro'), ('sketch', 'tools'), ('sketch', 'proof'),
@@ -5460,6 +5432,8 @@ class PlacementTests(PaperCase):
                           ('Small.oddSum_succ', 'absorbed', ['thm:main', 'lem:increasing']),
                           ('Small.expand', 'cited', ['sec:tools'])])
         self.assertTrue(all(entry['statement'].strip() for entry in listed))
+        # The definition has no statement in words, so it is given by its Lean text, which says what it defines.
+        self.assertIn('oddSum n + (2 * n + 1)', listed[0]['statement'])
         # The correspondence file carries what was found beside what the plan did; an element that the paper does
         # not state has no place to look at.
         others = {item['element']: item for item in read_json(self.out / 'correspondence.json')['others']}

@@ -45,17 +45,10 @@ class SharedFixture(BrokerFixture):
         self.served = None
 
     def tearDown(self):
-        if self.shared.process.exists():
-            info = lean_broker.broker_alive(self.shared)
-            if info and info["process"] != runtime_support.process_identity(lean_broker.os.getpid()):
-                lean_broker.stop_shared(self.folder)
-        for instance, paths in self.places.items():
-            for directory in paths.jobs.iterdir() if paths.jobs.is_dir() else []:
-                (directory / "CANCEL").touch()
-                if (directory / "process.json").exists():
-                    lean = runtime_support.read_json(directory / "process.json")
-                    if runtime_support.alive(lean["process"]):
-                        lean_broker.terminate_tree(lean["pid"])
+        if lean_broker.broker_alive(self.shared):
+            lean_broker.stop_shared(self.folder)
+        for paths in self.places.values():
+            self.end_compiles(paths)
         if self.served is not None:
             for instance, one in list(self.served.served.items()):
                 one["starting"].join()
@@ -140,6 +133,21 @@ class SharedBrokerTests(SharedFixture):
         self.turn(lambda: sorted(self.running(brokers)) == sorted(jobs))
         self.turn(lambda: all(self.result(i, j) for i, j in zip(self.places, jobs)))
 
+    def test_the_state_of_an_instance_shows_that_its_compile_was_passed_by_one_of_another_instance(self):
+        # Nothing else of the instance changes then, and `status` reads its state from the file.
+        self.write_pool(memory_budget_mb=400)
+        brokers = self.join()
+        big = self.ask(self.other, "Big.lean", imports=(), expect_mb=150, sleep=60)
+        self.turn(lambda: big in self.running(brokers))
+        head = self.ask(self.instance, "Head.lean", imports=(), expect_mb=380)
+        self.turn(lambda: brokers[0].state["jobs"].get(head, {}).get("reserve"))
+        brokers[0].save(now=True)
+        small = self.ask(self.other, "Small.lean", imports=(), expect_mb=40)
+        self.turn(lambda: small in self.running(brokers))
+        brokers[0].save(now=True)  # as a broker does when a client asks for its state
+        written = runtime_support.read_json(self.paths.state)["jobs"][head]
+        self.assertEqual((written["status"], written["passed"]), ("queued", 1))
+
     def test_each_instance_keeps_its_files_and_its_lean_to_itself(self):
         runtime_support.write_json(self.other / "settings.json",
                                    {**self.settings, "lean": {**self.settings["lean"], "cache_epoch": "another"}})
@@ -173,9 +181,11 @@ class SharedBrokerTests(SharedFixture):
         self.turn(lambda: self.result(self.instance, job))  # taken up again, it carries the request on
 
     def test_a_broker_that_did_not_start_is_let_go_and_ends_no_others_service(self):
-        with patch.object(lean_broker.Broker, "read_version", side_effect=[RuntimeError("a defect"), None, None]), \
-                patch.object(lean_broker, "REJOIN_SECONDS", 0.0):
+        with patch.object(lean_broker.Broker, "read_version", side_effect=[KeyError("a defect"), None, None]), \
+                patch.object(lean_broker, "REJOIN_SECONDS", 0.0), \
+                patch.object(lean_broker.traceback, "print_exc") as shown:
             self.join()
+        shown.assert_called_once_with()  # the message of a defect does not say where it is; the log does
 
     def test_an_instance_is_let_go_when_its_settings_name_another_broker_and_its_own_takes_over(self):
         self.join()
@@ -199,10 +209,13 @@ class SharedBrokerTests(SharedFixture):
 
     def test_ending_an_instances_broker_lets_go_of_that_instance_alone(self):
         self.join()
-        ended = []
+        ended, remove = [], lean_broker.remove_request
+        refused = [False]  # the first removal of the entry meets the shared broker as it reads that file
         client = threading.Thread(target=lambda: ended.append(lean_broker.stop_broker(self.paths)))
-        client.start()
-        self.turn(lambda: not client.is_alive())
+        with patch.object(lean_broker, "remove_request",
+                          side_effect=lambda path: refused.pop() if refused else remove(path)):
+            client.start()
+            self.turn(lambda: not client.is_alive())
         self.assertEqual(ended, [True])
         self.assertEqual(list(self.served.served), [self.other])
 

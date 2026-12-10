@@ -1208,7 +1208,7 @@ class InterruptedPublicationTests(PublicationCase):
         # A change that touches no module stages a copy of the canon's module root and changes nothing in it. The
         # copy is not sent to the disk when it is made, so after a loss of power the runner that follows can find
         # its files without their content, as they are left here. It puts none of them over the canon's modules.
-        folder = self.candidate(approaches={'Small/root/induction.md': APPROACH}, understanding={'q0.md': UNDERSTANDING})
+        folder = self.candidate(approaches={'Small/root/induction.md': APPROACH})
         ended = RuntimeError('simulated end of the runner')
         with patch('runner.Runner.install_canon', side_effect=ended), self.assertRaisesRegex(RuntimeError, 'simulated'):
             self.publish(folder, role='explore', question='q0', expect=False)
@@ -1387,7 +1387,7 @@ class CarriedEventsTests(PublicationCase):
         """Have a runner publish an event of every kind in the test's instance: a change whose folder holds the
         peer's reports of the index, a change whose folder holds none, an organizer's publication, an operator
         publication of questions and a comprehensive review."""
-        folder = self.candidate(understanding={'q0.md': 'The sum grows by one odd number at a time.\n'}, prepare=False)
+        folder = self.candidate(approaches={'Small/root/induction.md': APPROACH}, prepare=False)
         (folder / 'descriptions').mkdir()
         write_json(folder / 'descriptions/reports.json', [self.REPORT])
         self.prepare(folder)

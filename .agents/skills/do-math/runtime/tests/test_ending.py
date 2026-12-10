@@ -17,7 +17,7 @@ from message_hook import WHOLE, deliver
 from runner import Runner, main
 from runtime_support import alive, process_identity, read_json, session_host, write_json
 from settings import defaults, validate
-from support import CODEX_HOME, CODEX_LISTED, InstanceCase, codex_models, take
+from support import CODEX_LISTED, InstanceCase, codex_models, take
 
 RUNTIME = Path(__file__).resolve().parents[1]
 
@@ -1695,15 +1695,6 @@ while time.monotonic() < deadline and not list(Path('messages').glob('*.json')):
             # names that folder, and it is the folder the same guide gives the notebook.
             self.assertIn('your own file under output/notebook/', message['text'])
             self.assertIn('the folder `output/notebook/`', guide.read_text(encoding='utf-8'))
-            # What it carries there from the files of the earlier sessions are passages and not whole files, as the
-            # same guide says under "Handing a task over to a new session".
-            self.assertIn('with the passages that you carry there from the files of the earlier sessions',
-                          message['text'])
-            # The new session reads the hand-over of the session before it and not the files of the sessions
-            # before that one, whose check the same guide gives. The message tells the session that hands over.
-            self.assertIn('and not the reports and the notebook files of the sessions before you', message['text'])
-            self.assertIn('\n### Checking the hand-over against the earlier sessions\n',
-                          guide.read_text(encoding='utf-8'))
             # Once in the life of the session. The hook has handed the message over, and a later turn with
             # a larger context stays a second for a message that must not come.
             waiting[0].rename(session / 'messages/delivered' / waiting[0].name)

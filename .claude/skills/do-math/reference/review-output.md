@@ -1,8 +1,8 @@
 # Writing review's assessment
 
-Your review leaves two connected outputs. The feedback document explains the examination and its mathematical grounds for later readers. `output/assessment.json` states the judgments the runner applies: a verdict for each element, what the work contributed, the fate of proposed questions, and any concerns and findings. The structured assessment should point into the explanation, so that each recorded judgment can be understood in its actual scope.
+Your review leaves a feedback document, `output/assessment.json` and, when there is something to repair, the folder `output/repairs/`. The feedback document explains the examination and its mathematical grounds for later readers. `output/assessment.json` states the judgments the runner applies: a verdict for each element, what the work contributed, the fate of proposed questions, and any concerns and findings. The structured assessment should point into the explanation, so that each recorded judgment can be understood in its actual scope. `output/repairs/` is for the peer that repairs what you found, as "Having what you found repaired" below describes.
 
-Write both outputs in your own session folder. The candidate you assess and the canon remain unchanged. A comprehensive review uses concerns and findings without assessing a candidate.
+Write all of them in your own session folder. The candidate you assess and the canon remain unchanged. A comprehensive review uses concerns and findings without assessing a candidate.
 
 ## The assessment of a candidate
 
@@ -71,7 +71,7 @@ Your role guide describes this judgment under "Whether a new proof takes the pla
 
 When the canon's declaration has no proof at all, there is nothing to keep in its place: the candidate's proof is the first, and it enters with your verdict whatever that verdict is. `replaces` is not asked for such an element: omit it or write `true`. The transport check rejects `false` there, since a first proof that did not enter would leave no trace of the work in the element.
 
-The transport check also takes together the proofs you put in place. It computes what would be settled with them under your verdicts, and rejects the assessment when a settled statement whose proof is replaced would not be settled although it would be if every proof of the candidate were accepted. This is the case where the statement would stay settled only through a proof you did not accept: a further proof of it that the candidate adds with `proves`, while its new proofs name one another's statements; or the new proof itself, where the statement's other proof rests on the proof being replaced and so does not keep the statement settled. The check names the statement, and `"replaces": false` for a proof of it lets the assessment pass.
+The transport check also takes together the proofs you put in place. It rejects the assessment when a settled statement whose proof is replaced would not stay settled under your verdicts, although it would if every proof of the candidate were accepted. The check names the statement, and `"replaces": false` for a proof of it lets the assessment pass.
 
 A proof that enters as a separate declaration, marked in its record as another proof of an existing statement, is among the added elements. It receives a verdict like any other, and `replaces` is not written for it: the transport check rejects the field on an added element, because nothing in the canon would be replaced. The statement then has both proofs, each with its own standing, and a proof you find correct and no better than the one the canon has is published beside it with that judgment in its reason.
 
@@ -101,7 +101,7 @@ An entry of `resolutions` has `proposal`, the ID of the proposed resolution, `re
 
 An entry of `index_reports` says that a description in the index of the canon does not lead a session to an element. It has exactly three fields, each nonempty text: `description`, the name of the folder or the module whose description falls short; `element`, the name of the element that a session would not be led to; and `purpose`, what such a session is looking for, in plain words. Your role guide names the two occasions under "What you judge of each element". One is the line of a module that the candidate adds, which you have judged against the module: `description` is then that module and `element` one of its elements. The other is a description the canon already holds, where your own reading of the canon came to an element that the description had not led you to: `description` is then a folder or a module of the canon, and `element` an element of the canon or one the candidate adds. The transport check refuses a name that is none of these.
 
-The reports reach the organizers whether you publish the candidate or exclude it. At publication they go with the change. When you exclude the candidate nothing is published, and the runner keeps the reports of your assessment apart from the canon. It keeps them in the same way when you decide to publish and the runner then cannot publish the candidate on the canon as the canon has become. In each of these cases the canon command `index --due` lists each report whose description the canon holds. The organizer reads a report as a finding about the level of the index at which a session was not led on, and rewrites the description there. When the candidate is not published, a report about the line of one of its new modules names a module the canon does not have, and the report is not listed as long as the canon has no module of that name.
+The reports reach the organizers whether you publish the candidate or exclude it.
 
 ## Evidence for a proof that is complete in Lean
 

@@ -225,7 +225,8 @@ def session_record(sid, role, job, status='running', **fields):
 
     `fields` replace a value given here or add a key that a later step of the runner writes, such as `exit_code`."""
     return {'id': sid, 'role': role, 'job': job, 'status': status, 'model': 'codex/gpt-6.1-sol', 'effort': 'xhigh',
-            'provider': 'codex', 'started_at': time.time(), 'host': None, 'cli': None, 'record': None, **fields}
+            'provider': 'codex', 'started_at': time.time(), 'host': None, 'cli': None, 'record': None, 'pool': None,
+            **fields}
 
 
 _TEMPLATES = {}
@@ -523,13 +524,15 @@ class InstanceCase(unittest.TestCase):
         event = self.instance / 'knowledge/events' / (eid + '.json')
         self.assertTrue(event.is_file(), engine.state['last_error'])
 
-    def note(self, text, engine=None):
-        """Publish a change that touches no Lean: the work of an exploration of q0, which replaces a record.
-
-        Nothing is built for it, so it serves where a test needs a published change and not its mathematics."""
+    def note_candidate(self, text):
+        """The candidate of a change that touches no Lean: it replaces a record, and nothing is built for it."""
         record = RECORDS['Small/oddSum.md'] + '\n## Explanation\n\n' + text + '\n'
-        folder = self.candidate(records={'Small/oddSum.md': record})
-        return self.publish(folder, role='explore', question='q0', engine=engine)
+        return self.candidate(records={'Small/oddSum.md': record})
+
+    def note(self, text, engine=None):
+        """Publish a note_candidate as the work of an exploration of q0, where a test needs a published change
+        and not its mathematics."""
+        return self.publish(self.note_candidate(text), role='explore', question='q0', engine=engine)
 
     def organize(self, batch=None, merge_questions=(), engine=None, account=None, **more):
         """Publish an organizer's output, as the runner publishes one. With `account`, it carries that text as its

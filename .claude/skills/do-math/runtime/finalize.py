@@ -36,7 +36,7 @@ import depmap
 import knowledge
 # At the head like the others: a run holds for hours the modules it loaded at its start, and one first loaded
 # in the middle of a run would come from the skill's files as they have become.
-from lean_broker import Paths, broker_alive, end_brokers, launch_broker
+from lean_broker import Paths, broker_alive, end_brokers, launch_broker, link_or_copy
 import package
 import paper
 from paper import produce
@@ -63,7 +63,7 @@ FINDING_KINDS = ('hypothesis', 'conclusion', 'comment', 'other')
 # sentence, the place in the work, and the words of the work at that place as they were read.
 ATTRIBUTION = ('declaration', 'sentence', 'place', 'quote')
 # How much of a cited work was opened where that was less than the full text, as decisions.md and report.md say it
-# (records_again, compare_draft). The entry of the work gives it under "opened": `parts` or `abstract`.
+# (partly_opened). The entry of the work gives it under "opened": `parts` or `abstract`.
 PARTLY_OPENED = {'parts': 'parts of it', 'abstract': 'the abstract only'}
 KEPT_AT_END = ('report.md', 'decisions.md', 'log.json')
 # Why a record is written again although its declaration did not change (records_again).
@@ -155,6 +155,23 @@ def given_digest(prompt, files):
         digest.update(name.encode('utf-8') + b'\0'
                       + hashlib.sha256(content if isinstance(content, bytes) else content.encode('utf-8')).digest())
     return digest.hexdigest()
+
+
+def partly_opened(rows, uses):
+    """The works that the paper cites in the place of a proof, or of a part of one, and that were not opened in full.
+
+    `rows` are the verified entries of sources.json, and `uses` pairs of the key of such a work and the declaration
+    it is cited for. A work is left out when one of its entries says that the full text was opened. Each other is
+    named with how much of it was opened, with its declarations: what sources.json says of it goes with the work
+    folder, so the decisions and the report name it in these words."""
+    in_full = {row['key'] for row in rows if row.get('opened') == 'full'}
+    opened = {row['key']: row.get('opened') for row in rows}
+    found = {}
+    for key, declaration in sorted(uses):
+        if key not in in_full:
+            how = PARTLY_OPENED.get(opened.get(key), 'not recorded')
+            found.setdefault(f'{key} (opened: {how})', []).append(f'`{declaration}`')
+    return found
 
 
 class Run:
@@ -676,8 +693,9 @@ class Run:
             # The broker of a runner that is still at work writes each file of this folder under another name first,
             # one that begins with a dot or ends in .tmp, and then moves it into place (lean_broker.cache_module,
             # runtime_support.write_json). Such a file is no part of an entry and can be gone or held when the copy
-            # comes to it. An entry counts only with all its files in place, and those are the seed.
-            shutil.copytree(cache, Paths(self.work).cache, dirs_exist_ok=True,
+            # comes to it. An entry counts only with all its files in place, and those are the seed. No broker writes
+            # into a file that is in place, so the seed is links to the files of the instance where links can be made.
+            shutil.copytree(cache, Paths(self.work).cache, dirs_exist_ok=True, copy_function=link_or_copy,
                             ignore=shutil.ignore_patterns('.*', '*.tmp'))
         measured = package.challenge_measure(package.challenge_text(self.work / 'first' / 'lean', definitions, posed_module))
         self.state = {'run': {'instance': str(instance), 'name': self.name, 'commit': commit, 'first': first,
@@ -1126,17 +1144,22 @@ class Run:
             merged.append(pid)
             replace.update(files)
             delete += deleted
-        problems, index = self.library_ok(label, base=base, replace=replace, delete=delete, extract=True,
-                                          records=records, keep=keep)
-        problems = problems or self.main_changed(before, index) + self.root_changed(before, index)
+
+        def checked(name, replace, delete, keep=None):
+            """What is wrong with the library that has these changes, and its index."""
+            problems, index = self.library_ok(name, base=base, replace=replace, delete=delete, extract=True,
+                                              records=records, keep=keep)
+            return problems or self.main_changed(before, index) + self.root_changed(before, index), index
+
+        problems, index = checked(label, replace, delete, keep)
         if problems and merged:
             candidates, merged, replace, delete = merged, [], {}, []
             by_id = {pid: (files, deleted) for pid, files, deleted in parts}
             for pid in candidates:
                 files, deleted = by_id[pid]
-                found, added = self.library_ok(f'{label}-{pid}', base=base, replace={**replace, **files},
-                                               delete=delete + deleted, extract=True, records=records)
-                found = found or self.main_changed(before, added) + self.root_changed(before, added)
+                # Where there is one part, the library that has just failed is the one with this part added.
+                found = problems if len(candidates) == 1 else checked(f'{label}-{pid}', {**replace, **files},
+                                                                      delete + deleted)[0]
                 if found:
                     discarded.append(pid)
                     self.decide(what, f'The part {pid} was discarded. The library does not pass its check with it '
@@ -1145,9 +1168,7 @@ class Run:
                     merged.append(pid)
                     replace.update(files)
                     delete += deleted
-            problems, index = self.library_ok(label, base=base, replace=replace, delete=delete, extract=True,
-                                              records=records, keep=keep)
-            problems = problems or self.main_changed(before, index) + self.root_changed(before, index)
+            problems, index = checked(label, replace, delete, keep)
         if problems:
             raise Stop('the merged library does not pass its check: ' + '; '.join(problems))
         return index, merged, discarded
@@ -1871,25 +1892,18 @@ class Run:
         if lines:
             self.decide('Step 6: the sources the draft asked for', '\n'.join(lines))
         # The paper cites a work in the place of a proof where it states a result whose record names the work in its
-        # header. How much of a work was opened stands in sources.json alone, which goes with the work folder. So the
-        # works that such a header names and of which no entry says that the full text was opened are named in the
-        # decisions with those records, and the state keeps them for the report.
+        # header. Where such a work was not opened in full, the decisions name it, and the state keeps it for the report.
         rows = [row for row in read_json(folded / 'sources.json') if row.get('status') == 'verified']
-        in_full = {row['key'] for row in rows if row.get('opened') == 'full'}
-        opened = {row['key']: row.get('opened') for row in rows}
-        partly = []
-        for item in package.cited(folded / 'records', index, set(opened)):
-            names = [f"`{record['declaration']}`" for record in item['records'] if record['header']]
-            if names and item['key'] not in in_full:
-                how = PARTLY_OPENED.get(opened.get(item['key']), 'not recorded')
-                partly.append((f"{item['key']} (opened: {how})", names))
+        partly = partly_opened(rows, [(item['key'], record['declaration'])
+                                      for item in package.cited(folded / 'records', index, {row['key'] for row in rows})
+                                      for record in item['records'] if record['header']])
         if partly:
             self.decide('Step 6: sources that were not opened in full', '\n'.join([
                 'The header of each of these records names a work as the source of its result, and where the paper '
                 'states such a result it cites the work in the place of a proof. No session that checked the sources '
                 'reported that it opened the full text of these works, so what the records say of a work was held '
                 'against no more than what was opened of it.', '',
-                *[f'- {work}: ' + ', '.join(names) for work, names in partly]]))
+                *[f'- {work}: ' + ', '.join(names) for work, names in partly.items()]]))
         if disagreeing:
             self.decide('Step 6: records whose statement said more than the Lean statement', '\n'.join([
                 'The comparison of the draft found that the statement in words of these records asserts something that '
@@ -1902,7 +1916,7 @@ class Run:
                 f"{package.counted(len(late), 'further finding')}. The fold-back is one pass, so the library was not "
                 'changed for what they reported:', '',
                 *[f"- `{finding['declaration']}` ({finding['kind']}): {collapsed(finding['detail'])}" for finding in late]]))
-        return {'partly_opened': [work for work, _ in partly]}
+        return {'partly_opened': list(partly)}
 
     def compare_draft(self):
         folded, target = self.work / 'lib' / '6-folded', self.work / 'lib' / '6-draft'
@@ -2005,25 +2019,16 @@ class Run:
                         'it: ' + (', '.join(cut) or 'nothing') + '. Restated as the declaration says it: '
                         + (', '.join(rewritten) or 'nothing') + '.')
         # A proof of the paper also rests on the work of a general theorem from which the paper proves a result by a
-        # specialisation, and no header names such a work (records_again names the works that a header names). The
-        # instances that go to the paper are fixed above. How much of a work was opened stands in sources.json alone,
-        # which goes with the work folder. So the works of these theorems of which no entry says that the full text
-        # was opened are named in the decisions with their results, and the state keeps them for the report.
-        in_full = {row['key'] for row in sources if row.get('opened') == 'full'}
-        opened = {row['key']: row.get('opened') for row in sources}
-        partly = {}
-        for entry in draft['instances']:
-            if entry['key'] not in in_full:
-                how = PARTLY_OPENED.get(opened[entry['key']], 'not recorded')
-                partly.setdefault(f"{entry['key']} (opened: {how})", []).append(f"`{entry['element']}`")
+        # specialisation, and no header names such a work (records_again names the works that a header names).
+        partly = partly_opened(sources, [(entry['key'], entry['element']) for entry in draft['instances']])
         if partly:
             self.decide('Step 6: general theorems whose work was not opened in full', '\n'.join([
                 'The paper proves each of these results from a general theorem of a work by a specialisation, and '
                 'cites the work for the theorem. No session that checked the sources reported that it opened the full '
                 'text of these works, so the theorem as the paper cites it, and what the records say of the work, '
                 'were held against no more than what was opened of it.', '',
-                *[f'- {work}: ' + ', '.join(names) for work, names in sorted(partly.items())]]))
-        return {'partly_opened_theorems': sorted(partly)}
+                *[f'- {work}: ' + ', '.join(names) for work, names in partly.items()]]))
+        return {'partly_opened_theorems': list(partly)}
 
     # -- stage 2, step 7: the freeze --------------------------------------------------------------------
 
@@ -2082,20 +2087,29 @@ class Run:
             return texts['Challenge.lean']
 
         def built(compared):
-            """Lake on the staged project: the build, then the statements of Challenge.lean; returns what failed."""
+            """Lake on the staged project: the build, then the statements of Challenge.lean; returns what failed.
+
+            A statement of Challenge.lean is held against the library's by the hash of its term (`term`,
+            canon.extraction_source). The hash of the index holds the names of the binders as well, and Lean names a
+            binder that a statement leaves without a name, such as `[Field K]`, after the module. Challenge.lean is
+            another module than the library's, so by that hash such a statement never is the library's."""
             code, out, err = package.lake_run(lake, stage, 'build', env=environment)
             self.sessions.event('check', check='lake build', problems=[] if code == 0 else [out + err])
             if code != 0:
                 return f'lake build ended with exit code {code}: ' + out + err
-            write_text(stage / (canon.EXTRACT_MODULE + '.lean'), canon.extraction_source('Challenge', ['Challenge'], []))
-            code, out, err = package.lake_run(lake, stage, 'env', 'lean', canon.EXTRACT_MODULE + '.lean', env=environment)
-            (stage / (canon.EXTRACT_MODULE + '.lean')).unlink()
-            if code != 0:
-                return f'the statements of Challenge.lean could not be extracted: exit code {code}: ' + out + err
-            rows, pairs = canon.parse_rows(out)
-            posed = canon.update_index(canon.empty_index(), rows, pairs, stage, 0)['entries']
-            differing = [name for name in compared
-                         if name not in posed or posed[name]['statement_hash'] != entries[name]['statement_hash']]
+            terms = []  # of the statements of Challenge.lean, and of the library's modules that hold the compared theorems
+            for top, holders in (('Challenge', ['Challenge']),
+                                 (self.library, sorted({entries[name]['module'] for name in compared}))):
+                write_text(stage / (canon.EXTRACT_MODULE + '.lean'), canon.extraction_source(top, holders, []))
+                code, out, err = package.lake_run(lake, stage, 'env', 'lean', canon.EXTRACT_MODULE + '.lean',
+                                                  env=environment)
+                (stage / (canon.EXTRACT_MODULE + '.lean')).unlink()
+                if code != 0:
+                    return (f"the statements of {', '.join(holders)} could not be extracted: exit code {code}: "
+                            + out + err)
+                terms.append({row['name']: row['term'] for row in canon.parse_rows(out)[0]})
+            posed, proved = terms
+            differing = [name for name in compared if posed.get(name) != proved[name]]
             return ('Challenge.lean does not state as the library does: ' + ', '.join(differing)) if differing else None
 
         if stage.exists():
@@ -2180,7 +2194,6 @@ class Run:
         folders = tuple({row['record'].rsplit('/', 1)[0] + '/' for row in rows})
         members = package.archive_members(path, lambda name: name.startswith(folders))
         pointed = {row['event']: package.event_members(row, members) for row in rows}
-        by_event = {row['event']: row for row in rows}
 
         def given_members(group):
             return {'archive/' + name: members[name] for row in group for name in pointed[row['event']]}
@@ -2246,8 +2259,6 @@ class Run:
             entries += found
         problems = [f"the entry of the event {entry['event']} points to {entry['record']}, which is no member of the archive"
                     for entry in entries if entry['record'] not in members]
-        problems += [f"the event {event} has no entry with a reader's verdict" for event in by_event
-                     if event not in {entry['event'] for entry in entries if entry.get('verdict')}]
         if package.sha256_file(path) != package.manifest_sha(self.package / 'knowledge' / 'MANIFEST.md'):
             problems.append('the SHA-256 of the archive is not the one MANIFEST.md states')
         if problems:

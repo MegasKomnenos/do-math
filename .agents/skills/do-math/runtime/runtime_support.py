@@ -37,6 +37,16 @@ def available_memory():
     return memory_status()[1]
 
 
+def out_of_memory(error):
+    """Whether an error says that the system has no memory to give.
+
+    An allocation of Python's own says so with MemoryError. Where a call of the system is refused memory, as
+    the start of a process is, the error is an OSError: ENOMEM or, where Windows has reached its commit limit,
+    the code 1455, which Python gives no errno of its own."""
+    return isinstance(error, MemoryError) or isinstance(error, OSError) and (
+        error.errno == errno.ENOMEM or getattr(error, "winerror", None) == 1455)
+
+
 
 class EmergencyMemory:
     """Committed headroom for the runner, released before a failed save retry.

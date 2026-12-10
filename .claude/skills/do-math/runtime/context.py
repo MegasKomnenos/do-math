@@ -74,8 +74,9 @@ def goal_section(goal, role):
             f"You work in a **subinstance**: a part of this research that is kept at one statement of the canon, its goal, "
             f"until that statement is settled or refuted. The goal of yours is `{goal['name']}`.", '',
             'The goal is your root. Where the guides speak of settling the root, of what the root rests on or of where it '
-            'is held up, they speak to you of the goal. The frontier below begins at it, and `commands.canon` and '
-            '`commands.updates` show the frontier and the work that remains from there. Everything else is the '
+            'is held up, they speak to you of the goal. The frontier below begins at it, `commands.canon` shows the '
+            'frontier and the work that remains from there, and the `root_state` that `commands.updates` returns is '
+            'the state of the goal. Everything else is the '
             "research's: the canon, the board with the sections and questions that other sessions hold, the user's "
             'conditions, and the account of `q0`. What the sessions have come to understand of the goal is in the text '
             f"of question `{goal['question']}`, which follows that account below."

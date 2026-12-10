@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import sys
+import time
 import unittest
 from unittest.mock import patch
 
@@ -11,7 +12,7 @@ from check import Invalid, organization_check
 from coordination import updates
 from knowledge import replay
 from runner import Runner, main, status
-from runtime_support import read_json
+from runtime_support import read_json, write_json
 from settings import defaults, validate
 from support import PASS, ScenarioCase
 
@@ -155,6 +156,16 @@ class SlotTests(SubinstanceCase):
         # The launches of the subinstance are none of the research's, whose counter asks for its explorations.
         self.assertEqual(engine.state['attempt_launches'], self.sessions(engine, None).count('attempt'))
 
+    def test_a_job_that_waits_out_a_delay_keeps_a_slot_of_the_side_on_which_it_will_run(self):
+        engine = self.launch(ZERO)
+        engine.settings['max_sessions'] = 1
+        job = engine.state['jobs'][engine.producer('attempt', subinstance=ZERO)]
+        job['not_before'] = time.time() + 600
+        self.assertEqual((engine.room(), engine.room(ZERO)), (1, 0))
+        # What a stopped subinstance left is carried on in the slots of the research.
+        engine.state['subinstances'][ZERO]['status'] = 'stopped'
+        self.assertEqual((engine.room(), engine.room(ZERO)), (0, 1))
+
     def test_the_explorer_of_a_subinstance_holds_the_question_about_its_goal(self):
         engine = self.launch(ZERO)
         self.hosts(engine)
@@ -266,6 +277,11 @@ class GoalTests(SubinstanceCase):
         engine.model['retired'][SUCC] = [ZERO]
         engine.oversee()
         self.assertEqual(self.statuses(engine), {ZERO: 'settled'})
+        # So do the commands of a session that was launched under the earlier name.
+        session = self.reader()
+        write_json(session / 'input.json', {**read_json(session / 'input.json'), 'task': {'goal': ZERO}})
+        with patch('canon_tool.replay', return_value=engine.model):
+            self.assertIn(f'Root: {SUCC} ', self.command_line('frontier', session)[1])
 
 
 class ViewTests(SubinstanceCase):

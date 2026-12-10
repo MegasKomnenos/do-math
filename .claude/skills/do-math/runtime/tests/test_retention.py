@@ -647,6 +647,13 @@ class RetentionTests(unittest.TestCase):
             self.assertIsNone(output_limit(folder, 'codex'))
             stream.write_text('\n'.join(map(json.dumps, other)), encoding='utf-8')
             self.assertIsNone(output_limit(folder, 'claude'))
+            # A sub-agent reached the cap, the session was answered after it, and the turn then failed for another
+            # reason: the cap did not end that turn.
+            answer = {'type': 'assistant', 'parent_tool_use_id': None,
+                      'message': {'model': 'claude-model', 'content': [{'type': 'text', 'text': 'A step.'}]}}
+            stream.write_text('\n'.join(map(json.dumps, [{**limited[1], 'parent_tool_use_id': 'toolu_1'}, answer, *other])),
+                              encoding='utf-8')
+            self.assertIsNone(output_limit(folder, 'claude'))
             stream.unlink()
             self.assertIsNone(output_limit(folder, 'claude'))
 

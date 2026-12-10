@@ -18,6 +18,7 @@ Four roles live in this file.
 import argparse
 from collections import defaultdict
 import ctypes
+import functools
 import hashlib
 import json
 import math
@@ -51,6 +52,7 @@ WAIT_CAP = 1.0  # the longest pause between two looks for the result file
 STATE_SECONDS = 10.0  # the broker writes state.json at most this often, and at once in the cases Broker.save names
 STATE_REQUEST = ".state"  # an empty file with this suffix in the queue asks the broker to write its state now
 TREE_SECONDS = 1.0  # a running compile's processes are listed again at most this often
+UNREAD_SECONDS = 5.0  # a calibration compile whose memory went unread for this long gives no baseline (Broker.sample)
 ESTIMATE_BASIS = 5  # the fewest measured import sets from which the baseline of a new set is estimated
 ACTIVE = ("queued", "running")
 FINISHED = ("finished", "failed", "cancelled")
@@ -210,6 +212,10 @@ def discover_modules(root, targets):
     root = Path(root).resolve()
     modules, order, visiting = {}, [], []
 
+    @functools.cache  # the modules of a canon share most of their imports
+    def is_local(name):
+        return module_path(root, name).is_file()
+
     def visit(name):
         if name in modules:
             return
@@ -221,7 +227,7 @@ def discover_modules(root, targets):
         data = source.read_bytes()  # OSError if the file cannot be read
         header = read_header(data)
         imports = header["imports"]
-        local = [i for i in imports if module_path(root, i).is_file()]
+        local = [i for i in imports if is_local(i)]
         needs = {}  # its keys, each module once and in the order in which the imports reach it
         for dep in local:
             visit(dep)
@@ -1198,7 +1204,7 @@ class Broker:
             joined = time.time()
         return {"id": job_id, "kind": "compile", "session": session, "source": source,
                 "source_sha256": source_sha256,
-                'lean_version': self.state['version'], 'environment_key': self.state['environment_key'],
+                'environment_key': self.state['environment_key'],
                 "cwd": self.lean_cwd(session), "expect_mb": request["expect_mb"], "imports": imports,
                 "external": external, "reads": reads,
                 "closure": closure_key(self.environment_identity(), external, self.direct is not None, reads),
@@ -1315,9 +1321,13 @@ class Broker:
         holds: one that has ended since counts as nothing, and so does a process to which the system
         has given its PID since. One started since is counted from the next listing."""
         measured = job["measured"]
+        tree = self.trees.get(job["id"])
+        if job["kind"] == "calibration" and tree is not None and time.monotonic() - tree[1] >= UNREAD_SECONDS:
+            # The broker made no poll meanwhile, as while it asks lake for Lean's environment (capture_environment).
+            # The compile can have reached its peak in that time, so finish() records no baseline, as in adopt().
+            job["unmeasured"] = True
         if not job.get("pid") or not alive(job.get("lean")):
             return
-        tree = self.trees.get(job["id"])
         if tree is None or tree[0] != job["pid"] or time.monotonic() - tree[1] >= TREE_SECONDS:
             listed = []
             for pid in process_tree(job["pid"]):
@@ -1405,7 +1415,7 @@ class Broker:
                 # A launch error, a cancellation or a crash records nothing, so the next compile calibrates
                 # again. A crash is a negative code (a POSIX signal) or a Windows code of 2**31 and above
                 # (0xC0000005 and the like): an execution failure, not Lean's verdict on the imports.
-                # A success that no broker measured (adopt) records nothing either: its peak is a stale one.
+                # A success that went unmeasured for a time (adopt, sample) records nothing either: its peak is a stale one.
                 # Nor does a success whose memory this broker never read, as one that began and ended
                 # between two polls: its peak of 0.0 is no measurement, and as a baseline it would leave
                 # every later compile of the imports without a certain part and be fitted to (estimate_baseline).
@@ -1611,11 +1621,11 @@ class Broker:
                           "mean_mb": round(mean, 1), "sd_mb": round(sd, 1)}
         return certain, mean, sd
 
-    def fits(self, job, running, free_mb, others=()):
+    def fits(self, job, running, free_mb):
         """The memory rule, the thread budget and the machine gate, all at once.
 
-        `running` are the running jobs of this broker. `others` are those of the other instances of a
-        shared broker, each as (its broker, the job): what a job reserves is reckoned by its own broker.
+        `running` are the running jobs, each as (the job, what its own broker reserves for it); in a
+        shared broker those of the other instances are among them.
 
         A job that exceeds a budget on its own still runs, alone: refusing it
         forever would be a kill policy by another name (reference/lean-broker.md).
@@ -1625,16 +1635,15 @@ class Broker:
         part as taken already; otherwise compiles started a tick apart would each be admitted
         against the same free memory."""
         config = self.config
-        rows = [self.reserve(r) for r in running] + [broker.reserve(r) for broker, r in others]
-        running = [*running, *(r for _, r in others)]
         certain, mean, sd = self.reserve(job)
-        ok, total = admission(rows, (certain, mean, sd), config["memory_budget_mb"], config["confidence"])
+        ok, total = admission([row for _, row in running], (certain, mean, sd), config["memory_budget_mb"],
+                              config["confidence"])
         job["reserve"]["total_mb"] = round(total, 1)
         if running and not ok:
             return False
-        if running and sum(r["threads"] for r in running) + job["threads"] > config["cpu_threads_budget"]:
+        if running and sum(r["threads"] for r, _ in running) + job["threads"] > config["cpu_threads_budget"]:
             return False
-        owed = sum(row[0] - (r["measured"] or {}).get("current_mb", 0.0) for r, row in zip(running, rows))
+        owed = sum(row[0] - (r["measured"] or {}).get("current_mb", 0.0) for r, row in running)
         return free_mb - owed - certain >= config["min_free_memory_mb"]
 
     def waiting(self):
@@ -1684,7 +1693,12 @@ class Broker:
             job["waiting_for"] = pending_calibration[job["closure"]]
         # Calibrations created here join the queue in creation order, behind those already waiting,
         # as they will on the next tick.
-        return [j for j in queued + created if not j.get("waiting_for")]
+        ready = [j for j in queued + created if not j.get("waiting_for")]
+        if ready:
+            # The look at these jobs that follows (next_start) sets what `status` shows of each: what it reserves and
+            # how often it was passed. In a shared broker the compiles of the other instances change both.
+            self.dirty = True
+        return ready
 
     def running(self):
         return [j for j in self.state["jobs"].values() if j["status"] == "running"]
@@ -1838,10 +1852,8 @@ class Broker:
 
     def announce(self, **more):
         """Write the receipt by which clients know the instance's broker. It is alive from this moment: they may
-        queue requests while it finishes starting. `state_seconds` is the interval at which it writes its state
-        when no client asks for it sooner (save, saved_state); `status` shows the receipt under `broker`."""
-        write_json(self.paths.process, {"process": self.identity, "started_at": time.time(),
-                                        "state_seconds": STATE_SECONDS, **more})
+        queue requests while it finishes starting. `status` shows the receipt under `broker`."""
+        write_json(self.paths.process, {"process": self.identity, "started_at": time.time(), **more})
 
     def idle(self):
         """Whether nothing of the instance can ask for a compile: it is at rest, and no runner of it is alive."""
@@ -1892,10 +1904,10 @@ def next_start(waiting, log):
     except OSError as exc:
         log(event="memory_unreadable", error=str(exc))
         return []
-    running = {broker: broker.running() for broker in waiting}
+    # Reckoned once for all the jobs of the queue, which can hold every module of a large build.
+    running = [(job, broker.reserve(job)) for broker in waiting for job in broker.running()]
     for index, (broker, job) in enumerate(queue):
-        others = [(other, j) for other, jobs in running.items() if other is not broker for j in jobs]
-        if broker.fits(job, running[broker], free_mb, others):
+        if broker.fits(job, running, free_mb):
             for _, passed in queue[:index]:
                 passed["passed"] += 1
             return [(broker, job)]
@@ -2064,6 +2076,8 @@ class SharedBroker:
             try:
                 broker.start()
             except Exception as exc:  # the instance is let go at the next poll (tick)
+                if not isinstance(exc, (OSError, ValueError, RuntimeError)):
+                    traceback.print_exc()  # a defect of the program, whose message does not say where (main)
                 one["error"] = exc
 
         # In a thread, because a start asks lake for Lean's environment, which can take minutes
@@ -2291,8 +2305,9 @@ def stop_broker(paths):
     if not info:
         return False
     if info.get("shared"):
-        remove_request(SharedPaths(info["shared"]).entry(paths.instance))
-        serving = lambda: broker_alive(paths)
+        # The shared broker reads the entry at each poll, so a removal that Windows refused meanwhile is made again.
+        entry = SharedPaths(info["shared"]).entry(paths.instance)
+        serving = lambda: not remove_request(entry) or broker_alive(paths)
     else:
         try:
             terminate_process(info["process"])

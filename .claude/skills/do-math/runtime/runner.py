@@ -29,14 +29,14 @@ from coordination import (ACTIVE_STATUSES, board, claims_lock, copy_submission, 
                           question_entry, section_entries, submission_folder)
 from availability import (availability_view, no_research_outcome, opening_since,
                           reported_availability)
-from knowledge import (ROOT_QUESTION, canonical_question, carry_events, formalizable, frontier_text,
+from knowledge import (ROOT_QUESTION, canonical_question, carry_events, frontier_text,
                        instance_metadata, look_from, record_summary, refuting_proofs, render, replay, replay_stamp,
                        root_settlement, root_solved, settled_statements, statement_now)
 from retention import capture, model_blocked, refusal, usage
 from ending import CONTEXT_LIMIT, HANDED_OVER, authorize, turn_directory
 from runtime_support import (EmergencyMemory, InstanceLock, alive, append_lines, appended_objects, archive_raw,
                              archive_subagents, archive_work, available_memory,
-                             copy_to_disk, file_stamp, first_commit, git,
+                             copy_to_disk, file_stamp, first_commit, git, out_of_memory,
                              popen_options, process_identity, read_json, read_json_cached, remove_tree,
                              remove_unfinished_writes, rename_directory, replace_file, runner_alive, session_host,
                              terminate_process, write_json, write_json_compact, write_text)
@@ -352,29 +352,32 @@ class Runner:
         self.broker_attempt = 0
         self.build_seen = None  # the build of a publication whose record this runner has read (advance_build)
         self.no_broker = None  # the event of a publication that found no broker for its build (advance_build)
+        self.unknown_requests = set()  # the requests of a kind that this runner does not know (ingest_inputs)
         self.reserve = None
-        self.stamp_research()
-        self.model = replay(self.instance)
+        self.read_research()
         self.last_board = None
         self.settings_stamp = None
         self.archiver = None
         self.archive_due = False
 
-    def stamp_research(self):
-        """Note, before a reading of the research begins, the value by which it is told later whether anything
-        that a replay reads has changed since (knowledge.replay_stamp).
+    def read_research(self, index=None):
+        """Read the research anew (knowledge.replay). `index` is the canon's index where the caller holds it.
 
-        The runner notes it before each of its readings. For as long as a value taken later equals it, the
-        model that the reading gave is the one a replay would return (held_research). Where the value cannot
-        be taken it is None, which no value taken later equals."""
+        The model from before is let go first: held through the reading, the runner would carry two models of
+        the research at once. Before the reading begins, the runner notes the value by which it is told later
+        whether anything that a replay reads has changed since (knowledge.replay_stamp). For as long as a value
+        taken later equals it, the model is the one a replay would return (held_research). Where the value
+        cannot be taken it is None, which no value taken later equals."""
+        self.model = None
         try:
             self.read_at = replay_stamp(self.instance)
         except OSError:
             self.read_at = None
+        self.model = replay(self.instance, index)
 
     def held_research(self):
         """The model this runner holds, where it is still what a replay would return. None otherwise: where
-        something that a replay reads has changed since the reading of that model began (stamp_research), or
+        something that a replay reads has changed since the reading of that model began (read_research), or
         where that cannot be told."""
         try:
             return self.model if replay_stamp(self.instance) == self.read_at else None
@@ -660,6 +663,8 @@ class Runner:
             self.save()
             (session / 'GO').write_bytes(b'go\n')
         except (OSError, ValueError) as exc:
+            if out_of_memory(exc):
+                raise  # the runner gives the pass up (run); collect ends a session that has no GO
             s['launch_error'] = str(exc)
             (session / 'CANCEL').touch()
             self.save()
@@ -1031,9 +1036,9 @@ class Runner:
                 # earlier write was cut inside a line, the write begins with a line end, so that the first of
                 # these lines does not stand on the cut one (append_lines).
                 append_lines(self.instance / 'runner' / 'index-reports.jsonl', ''.join(lines).encode('utf-8'))
-        except MemoryError:
-            raise
         except Exception as exc:  # an optional note stops nothing
+            if out_of_memory(exc):
+                raise
             self.state['last_error'] = {'at': time.time(), 'error': 'the reports about the index of the candidate '
                                         f'that the review {sid} judged were not kept: {exc}'}
 
@@ -1463,6 +1468,8 @@ class Runner:
                 # from no receipt.
                 check_definition_modules(self.instance, stage / 'lean', [*changed, *removed])
             except (CanonError, OSError, ValueError) as exc:
+                if out_of_memory(exc):
+                    raise  # says nothing about the candidate; the runner gives the pass up (run)
                 return self.publication_failed(publication, str(exc))
             if changed or removed:
                 # The stage is sent to the disk before the state names its build. From then on a runner that starts
@@ -1762,11 +1769,7 @@ class Runner:
         staged = self.instance / 'runner' / ('stage-' + event['id'])
         if staged.exists():
             remove_tree(staged)
-        # The model from before the publication is let go first, as where the runner reads the research again
-        # (run): held through the reading, the runner would carry two models of the research at once.
-        self.model = None
-        self.stamp_research()
-        self.model = replay(self.instance, current)
+        self.read_research(current)
         # When a statement is settled, by a proof under any of its declarations, the approaches tried on it
         # go to its history (settled_statements). An accepted proof that rests on a statement without a
         # settled proof does not do this: a derivation of a statement from an open conjecture leaves the
@@ -1820,10 +1823,7 @@ class Runner:
             else:
                 summary = record_summary(self.instance, canon.load_index())
             write_json(summary_file, summary)
-            # Let go first, as above.
-            self.model = None
-            self.stamp_research()
-            self.model = replay(self.instance, current)
+            self.read_research(current)
         self.attempt_dispatch_ready()
         render(self.instance, self.model, board(self.instance, self.state, self.model),
                lease_table(self.instance, self.state, self.model), state=self.state)
@@ -2042,7 +2042,7 @@ class Runner:
         # an organizer retires the declaration it was given into another (knowledge.statement_now).
         active = {statement_now(model, p['element']) for p in self.state['pipelines'].values()
                   if p['role'] == 'formalizer' and p['stage'] != 'done'}
-        for name in formalizable(model):
+        for name in model['formalizable']:
             if statement_now(model, name) not in active:
                 # The changes of the formalizers that were given this proof, also under the name of a declaration
                 # that an organizer has since retired into this one (knowledge.organization_event). What such a
@@ -2351,7 +2351,7 @@ class Runner:
                     self.question_slot(launching=True) if pool is None
                     else self.goal_question_free(pool, launching=True))):
                 continue
-            if job['role'] == 'formalizer' and fresh and job['task']['element'] not in formalizable(self.model):
+            if job['role'] == 'formalizer' and fresh and job['task']['element'] not in self.model['formalizable']:
                 job['status'] = 'cancelled'
                 self.state['pipelines'][job['pipeline']]['stage'] = 'done'
                 changed = True
@@ -2498,7 +2498,7 @@ class Runner:
 
     def ingest_inputs(self):
         waiting = [path for path in (self.instance / 'control/requests').glob('*.json')
-                   if path.name not in self.state['seen_requests']]
+                   if path.name not in self.state['seen_requests'] and path.name not in self.unknown_requests]
         # In the order in which the requests were made, which the time of each file gives. The name of a
         # request is random, and requests wait together when they were made while no runner was alive. In
         # the order of the names, the correction of a description could be published before the text it
@@ -2602,7 +2602,16 @@ class Runner:
                             and key.partition(':')[2].partition('/')[0] == request['provider']]:
                     del self.state['blocks'][key]
             else:
-                raise ValueError('unknown operator request')
+                # The command that left it came with an update of the installation made after this runner started.
+                # The request is not counted as collected, so the runner that is started next, on the updated code,
+                # takes it up.
+                self.unknown_requests.add(path.name)
+                self.state['last_error'] = {'at': time.time(),
+                                            'error': f'request {path.name} is of the kind {request["kind"]!r}, which this '
+                                                     'runner does not know; the runner that is started next takes it '
+                                                     'up where the installation knows that kind'}
+                self.save()
+                continue
             self.state['seen_requests'].append(path.name)
             self.save()
 
@@ -2642,11 +2651,8 @@ class Runner:
             self.state['settings_error'] = None
             self.save()
         if self.settings['lean']['allowed_axioms'] != self.model['allowed_axioms']:
-            # The model from before is let go first, as where the runner reads the research again (run). The
-            # views that hold the research alone are written again from the new model at the next refresh.
-            self.model = None
-            self.stamp_research()
-            self.model = replay(self.instance)
+            self.read_research()
+            # The views that hold the research alone are written again from the new model at the next refresh.
             self.last_board = None
 
     def tick(self):
@@ -2687,25 +2693,22 @@ class Runner:
     def run(self, token=None):
         with InstanceLock(self.instance / 'runner/lock'):
             # This runner was built before it asked for the lock (main), and until it holds the lock another
-            # runner can still publish and save its state. The state and the research are read again here, so
-            # that the runner works from what the instance holds once no other runner can change it. The model
-            # of the first reading is let go before the second is made: held through it, the runner would
-            # carry two models of the research at once.
+            # runner can still publish and save its state. So that the runner works from what the instance holds
+            # once no other runner can change it, the state is read again here, and so is the research where it
+            # has changed since this runner read it (held_research).
             self.state = read_json(self.state_path)
-            self.model = None
-            # The file from which the commands read the published events is brought up with them first
+            # The file from which the commands read the published events is brought up with them here
             # (knowledge.carried_events): it lacks the last event where the runner before this one ended
-            # between writing an event and appending it (publish). The reading below then takes the events
-            # from the file.
+            # between writing an event and appending it (publish).
             # The time of the start record is taken before the file of the events is written. An error of
             # that writing is recorded under last_error with its own time (carry_events), and the operator
             # tells what this runner recorded from what an earlier runner left by comparing that time with
             # the `at` of the start record (reference/operations.md). Taken where the record is written,
-            # after the research has been read, `at` would be later than such an error.
+            # `at` would be later than such an error.
             started = time.time()
             self.carry_events()
-            self.stamp_research()
-            self.model = replay(self.instance)
+            if self.held_research() is None:
+                self.read_research()
             self.reserve = EmergencyMemory()
             self.archive_due = True
             write_json(self.instance / 'runner/process.json', {'process': self.identity, 'token': token, 'at': started})
@@ -2723,23 +2726,20 @@ class Runner:
                             continue
                         self.reserve.restore()
                         self.state = read_json(self.state_path)
-                        # The model of the pass that failed is let go first, as at the start above: memory has
-                        # just run short, and the reading would otherwise hold two models at once.
-                        self.model = None
-                        self.stamp_research()
-                        self.model = replay(self.instance)
+                        self.read_research()
                         self.last_board = None
                     if self.tick():
                         return
-                except MemoryError:
-                    self.reserve.release()
                 except Exception as exc:
-                    # Log before saving: a second storage error must not erase
-                    # the original failure's operation and call stack.
-                    traceback.print_exc(file=sys.stderr)
-                    self.state['last_error'] = {'at': time.time(), 'error': str(exc)}
-                    self.save()
-                    raise
+                    if out_of_memory(exc):
+                        self.reserve.release()
+                    else:
+                        # Log before saving: a second storage error must not erase
+                        # the original failure's operation and call stack.
+                        traceback.print_exc(file=sys.stderr)
+                        self.state['last_error'] = {'at': time.time(), 'error': str(exc)}
+                        self.save()
+                        raise
                 time.sleep(0.25)
 
 

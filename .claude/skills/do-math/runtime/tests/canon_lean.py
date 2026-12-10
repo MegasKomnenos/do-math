@@ -21,6 +21,8 @@ and a body. A declaration ends where the next one begins. What a declaration use
 declaration name that occurs in it. A row says whether the declaration's own body contains `sorry`.
 As the axioms Lean would collect for the declaration it gives `sorryAx` when its body, or the body of
 anything it reaches through what it uses, contains `sorry`, and every `axiom` declaration it reaches.
+A statement with a binder in brackets that has no name, such as `[Inhabited Nat]`, has another hash
+`statement` in another module and the same hash `term`, since Lean names such a binder after the module.
 A line `-- fail: <message>` makes the compile fail with that message.
 
 What the real compiler answers, which this file imitates, is tested with Lean itself in test_formal.py.
@@ -36,6 +38,7 @@ START = re.compile(r'^(private\s+)?(theorem|def|axiom|structure|inductive)\s+([^
 IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_'.]*")
 IMPORT = re.compile(r'^(?:public\s+)?(?:meta\s+)?import\s+(?:all\s+)?(\S+)')
 SUFFIXES = ('.olean', '.olean.private', '.olean.server', '.ir')
+UNNAMED = re.compile(r'\[[^\]:]*\]')  # a binder in brackets that has no name
 
 
 def module_of(root, path):
@@ -170,7 +173,9 @@ def extract(root, source):
                'private': declaration['private'], 'internal': False, 'user': declaration['user'],
                'span': declaration['span'], 'sig': (declaration['user'] + ' ' + declaration['statement']).strip(),
                'prop': declaration['kind'] in ('theorem', 'axiom'),
-               'statement': statement_hash(declaration['statement']),
+               'statement': statement_hash(declaration['statement'] + (
+                   ' in ' + declaration['module'] if UNNAMED.search(declaration['statement']) else '')),
+               'term': statement_hash(declaration['statement']),
                'type_uses': uses(declaration['statement'], declaration, names),
                'value_uses': uses(declaration['body'], declaration, names),
                'library': [], 'sorry': bool(re.search(r'\bsorry\b', declaration['body'])),

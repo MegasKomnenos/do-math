@@ -112,7 +112,7 @@ The reader can be out of reach: the provider can refuse the light session, for i
 
 Where a level holds a folder and a module of the same name, the reader is shown them as two items, with `(folder)` or `(module)` after the name, and each description is judged by its own item: the line of the module passes when the reader names the module. A `target` can say which of the two it means in the same way, as `Small.Sums (module)`.
 
-You do not write or edit `tests.json`. It names, under `work`, the test that produced it, and the preparation counts it only as the receipt of a test that this session had taken, with the results that test gave. It records with each result which text was tested, as a hash of the line and not the line itself, so a result counts only for the line as it then read: after any change to a line, run `descent-test` again and then prepare again. Neither `purposes.json` nor `tests.json` enters the canon.
+You do not write or edit `tests.json`. The preparation counts it only as the receipt of a test that this session had taken, and each result only for the line as it read in that test: after any change to a line, run `descent-test` again and then prepare again. Neither `purposes.json` nor `tests.json` enters the canon.
 
 ## Replacing a proof
 
@@ -135,13 +135,11 @@ Where a statement is settled, or formal, through one proof alone, a replacement 
 - Every statement of the canon it names is settled without counting the proof being replaced, so that the statement does not come to rest on itself.
 - Where the old proof made the statement formal, the new proof is formal as well.
 
-`commands.prepare` does not test these conditions, so a replacement that fails one is prepared without an error and refused only by the transport check.
+`commands.prepare` does not test these conditions, so a replacement that fails one is prepared without an error and refused only by the transport check. That check also refuses a candidate whose new proofs, taken together, would leave a settled statement unsettled, as where two of them each name the other's statement.
 
 The new proof in such a replacement may also name theorems that the candidate itself adds, as a formalizer's proof names its lemmas. Such a theorem has no verdict when the check runs, and two things stand in for one. The check asks of each added theorem that the new proof names, and of each added theorem which the proof of one of them names in turn, that it has a proof, complete in Lean or written in its record, and that the statements of the canon this proof names are settled, again without counting the proof being replaced. And review lets the new proof take the place of the old one only when the same assessment confirms and accepts it and each of those theorems. When review holds one of them back or does not confirm it, the added elements are published with their verdicts and the proof the canon has stays; the Lean text of the new proof is then in no publication and remains in your `output/replace/`.
 
 Where you judge that review may not accept one of those theorems, the proof can enter as a new declaration with `proves` naming the statement it proves, as the next section describes, in a module that imports the modules of the added theorems. Review judges it together with the added theorems, its Lean text is published whatever their verdicts, and the statement it proves is formal through the new declaration once that proof is settled and formal, while the statement's own declaration keeps the proof it has.
-
-The transport check also takes the new proofs of a candidate together. It computes what would be settled with all of them in place, each proof the candidate brings counted as accepted, and refuses the candidate when a settled statement whose proof it replaces would then not be settled. That happens, for instance, where two new proofs each name the other's statement, or where both proofs of one statement come to name a statement that is settled only through it. A further proof of such a statement that the same candidate adds as a declaration with `proves`, as the next section describes, counts in that computation and can keep the statement settled. `commands.prepare` does not test this condition either.
 
 A new proof of a declaration of the canon always enters through an entry of `replace`, because the elements review judges are those the candidate adds and those it names there. This holds also for an argument that names no statement of the canon: the declaration's text is then the one the canon already has, and the entry is what puts the new proof before review.
 
@@ -221,7 +219,7 @@ A report says that a description of the canon did not lead a session to an eleme
 
 A report has exactly these three fields, each nonempty text. `description` is the name of the folder or the module whose description fell short; a folder is named like a Lean name, as [The canon](canon.md) says under "Where the canon is". `element` is the name of the element that the session came to by another way. `purpose` says in plain words what the session was looking for when it read that level of the index. Both names have to exist in the canon as it is when you prepare: the report is about a description that sessions are reading now, so it does not name a module or an element that your own candidate adds.
 
-The runner carries the reports to the organizers when the change is published, when review excludes the candidate, and when review accepts it and the runner then cannot publish it on the canon as the canon has become, so that the work goes to a new peer. A report therefore does not depend on what review decides about the rest of the candidate. From then on `index --due` lists each report for the organizer, who reads it as a finding about the level at which the session was not led on and rewrites the description there.
+The reports reach the organizers whatever becomes of the candidate.
 
 ## Preparing the candidate
 

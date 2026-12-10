@@ -77,22 +77,18 @@ from runtime_support import (InstanceLock, alive, append_lines, popen_options, p
 from settings import load_settings, validate
 
 # The most characters of one part of what a search reads, the text that one light session is given (build_parts).
-# Measured on the lines of the canon of one research, a token is 2.5 to 2.9 characters: 2.9 on the first
-# lines of the canon in name order, 2.5 in a folder whose descriptions are full of Lean names. So this is
-# 125,000 to 145,000 tokens, and with the instructions, the request and what the session may write
-# (light.OUTPUT_TOKENS) a part stays below 200,000 tokens also where its text is denser still by a tenth.
+# The part, the instructions, the request and what the session may write (light.OUTPUT_TOKENS) are to fit together
+# in the window of the reading model (light.WINDOW_TOKENS). A text that is full of Lean names has the fewest
+# characters to a token.
 PART_CHARS = 360_000
 # How full a part of the index or of the approaches is made with whole top-level folders, as a fraction of PART_CHARS
 # (build_parts). PART_CHARS stays the most a part holds: a folder that stands alone in its part is cut
 # inside only when it is longer than that. The fraction makes the parts smaller. A publication has the
 # part that holds its folder read afresh, at about twenty times the price of a cached reading, so smaller
 # parts cost less for each publication, and each further part costs one more light session for each
-# search. Replayed over the last 195 publications of one research's canon (2.4 million characters in 53
-# top-level folders at the end), a publication had on average 489,000 characters read afresh at 1.0 (10
-# parts at the end), 386,000 at 0.8 (11 parts) and 325,000 at 0.6 (14 parts), against 948,000 for parts
-# cut where a module ends without regard to folders (7 parts). The cut is made from the canon as it
-# stands and remembers no earlier cut. So the fraction does not hold a folder in its part: when the
-# folders of a part outgrow the fraction, the last of them moves to the next part.
+# search. The cut is made from the canon as it stands and remembers no earlier cut. So the fraction does not
+# hold a folder in its part: when the folders of a part outgrow the fraction, the last of them moves to the
+# next part.
 PART_FILL = 0.8
 # The longest question. A question is sent with a part, and a part (PART_CHARS), the question and what the
 # session may write (light.OUTPUT_TOKENS) together stay within the window of the reading model: at 2.5
@@ -1926,9 +1922,10 @@ def listener():
     A Claude session's shell moves a command that passes its time limit to the background, and a background
     command that runs ten minutes more is stopped by ending the shell the CLI started, which leaves this process
     running (measured on CLI 2.1.332). The shell tool of a Codex session goes on holding a command it has
-    stopped waiting for, and ends it when the turn ends. Between the two can stand further shells, as Git Bash starts one to run a
-    command followed by another, and programs that wait for what they start, as `env` or `timeout`; each of these
-    lives as long as this process does. So the processes are followed up from the parent of this one, through
+    stopped waiting for, and ends it when the turn ends. Between the shell that the CLI started and this process
+    can stand further shells, as Git Bash starts one to run a command followed by another, and programs that
+    wait for what they start, as `env` or `timeout`; each of these lives as long as this process does. So the
+    processes are followed up from the parent of this one, through
     every such program (GO_BETWEENS), to the CLI (CLIS). A process whose parent has ended, or whose parent's
     number now belongs to a process younger than it, ends the way up: the CLI cannot be reached from there. The
     function answers whether every process found on the way still lives; once one of them has ended, the
@@ -2649,19 +2646,9 @@ def submit(folder, request, listening=None):
 def work(folder):
     """The process that does the work of a folder: one at a time, by the lock it holds until it ends.
 
-    Each search has a process of its own, started by the command that asked for it, and a search reads the
-    whole research of the instance into memory before it cuts its parts: on a canon of several thousand
-    elements about a hundred megabytes, and twice that while it reads. So the processes of the searches
-    take turns for that reading (search_work): of all the searches whose files are kept in the instance, no
-    more than `parallel` read the research at one time, the number that also bounds the light sessions
-    (light.slot). A command that the operator gives with `--out` keeps its files in the folder it names, and
-    its turn and its slots with them (home_of): it takes its turn among the work kept in that folder and
-    stands outside the bound of the instance. A process takes its turn before it reads anything of the
-    research, and until then it waits holding its request alone. The turn is a lock of the operating system
-    on turn-<n>.lock beside the slots. The system frees it when its process ends or dies, without stating a
-    time by which, and a process that waits for a turn finds it free at one of its next looks. While the
-    process waits for its turn, the command that waits for its answer finds it at work: it holds the lock of
-    its folder.
+    Each search has a process of its own, started by the command that asked for it, which takes a turn before it
+    reads the research of the instance into memory (search_work). While it waits for its turn it holds its
+    request alone, and the command that waits for its answer finds it at work by the lock of its folder.
 
     The process of a blind test takes no turn. It reads nothing of the research: the command that asked
     for the test read it and put the levels into the request (descent_test_command), so the process

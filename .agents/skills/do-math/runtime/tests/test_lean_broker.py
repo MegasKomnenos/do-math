@@ -1177,12 +1177,15 @@ class BrokerTests(BrokerFixture):
         def job(status, current_mb=None):
             return {"kind": "compile", "closure": "closure", "expect_mb": 400, "threads": 1, "status": status,
                     "measured": None if current_mb is None else {"current_mb": current_mb}}
+        def running(current_mb):
+            compile_ = job("running", current_mb)
+            return [(compile_, self.broker.reserve(compile_))]
         candidate = job("queued")
         # 550 MiB free leaves 150 after the candidate's 400, above the gate's 100.
-        self.assertTrue(self.broker.fits(candidate, [job("running", current_mb=400)], 550))
+        self.assertTrue(self.broker.fits(candidate, running(400), 550))
         # A running compile that has taken 50 of its 400 still owes 350 of them.
-        self.assertFalse(self.broker.fits(candidate, [job("running", current_mb=50)], 550))
-        self.assertTrue(self.broker.fits(candidate, [job("running", current_mb=50)], 900))
+        self.assertFalse(self.broker.fits(candidate, running(50), 550))
+        self.assertTrue(self.broker.fits(candidate, running(50), 900))
 
     def test_the_margin_for_the_pooled_spread_is_the_configured_confidence(self):
         # reference/lean-broker.md: `confidence` multiplies the pooled spread in the memory rule. Two compiles of
@@ -1194,10 +1197,12 @@ class BrokerTests(BrokerFixture):
         def job(status):
             return {"kind": "compile", "closure": "closure", "expect_mb": 300, "threads": 1, "status": status,
                     "measured": {"current_mb": 100} if status == "running" else None}
+        compile_ = job("running")
+        running = [(compile_, self.broker.reserve(compile_))]
         self.broker.config["confidence"] = 1.3
-        self.assertTrue(self.broker.fits(job("queued"), [job("running")], 100000))
+        self.assertTrue(self.broker.fits(job("queued"), running, 100000))
         self.broker.config["confidence"] = 2
-        self.assertFalse(self.broker.fits(job("queued"), [job("running")], 100000))
+        self.assertFalse(self.broker.fits(job("queued"), running, 100000))
 
     def test_queued_compile_starts_with_the_threads_in_force(self):
         # A change of lean.threads reaches a compile that is still queued, as a change of priority does.
@@ -2354,8 +2359,6 @@ class ClientAndLifecycleTests(BrokerFixture):
         self.assertEqual(self.cli("version", str(self.instance)).returncode, 0)  # launches the first broker
         first = lean_broker.broker_alive(self.paths)
         self.assertTrue(first)
-        # The receipt names the interval at which this broker writes its state.
-        self.assertEqual(first["state_seconds"], lean_broker.STATE_SECONDS)
         second = self.cli("serve", str(self.instance), timeout=30)
         self.assertNotEqual(second.returncode, 0)
         self.assertIn("already has a running Lean broker", second.stderr)

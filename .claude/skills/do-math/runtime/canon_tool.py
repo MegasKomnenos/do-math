@@ -363,7 +363,8 @@ def whole_change(change):
 
 def log(model, last, full=False, name=None):
     """The published changes, each under the organizer's pass that answered for it, with what that organizer wrote
-    of its batch. A change is one line or, with `full`, whole; with `name`, that one change is printed whole."""
+    of its batch; a pass without a batch stands in its turn among them. A change is one line or, with `full`, whole;
+    with `name`, that one change is printed whole."""
     if name is not None:
         if name not in model['changes']:
             raise CanonError(f'no published change has the ID {name}')
@@ -379,16 +380,20 @@ def log(model, last, full=False, name=None):
     lines = [canon_index.plural(earlier, 'earlier change') + ' not printed; '
              f"--last {len(published)} prints every change.", ''] if earlier else []
     covered = {cid: one for one in model['passes'] for cid in one['batch']}
+    # The operator can ask for an organizer when no change waits for one. That organizer has no batch.
+    alone = [one for one in model['passes']
+             if not one['batch'] and (not earlier or one['sequence'] > changes[0]['sequence'])]
     shown = None
-    for number, change in enumerate(changes):
-        one = covered.get(change['id'])
+    for number, row in enumerate(sorted(changes + alone, key=lambda row: row['sequence'])):
+        one = row if 'batch' in row else covered.get(row['id'])
         if number == 0 or one is not shown:
             if lines and lines[-1]:
                 lines.append('')
             lines += ([f"Organized at revision {one['sequence']} · {one['title']}", f"  {one['description']}", '']
                       if one else ['No organizer has written of these changes yet', ''])
             shown = one
-        lines += whole_change(change) if full else [whole_change(change)[0]]
+        if one is not row:
+            lines += whole_change(row) if full else [whole_change(row)[0]]
     return '\n'.join(lines).rstrip('\n') or 'No change has been published yet.'
 
 
@@ -512,21 +517,24 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
     result = {'ok': False, 'tree': tree, 'revision': index['revision'], 'build': None, 'errors': [],
               'changed_modules': [], 'added': [], 'replaced': [], 'records': [], 'retired': [], 'entries': {},
               'bases': {}, 'written_bases': {}, 'text_bases': {}}
+    organizer = role == 'organizer'
+    if organizer and not (candidate / 'organization.json').is_file():
+        # Said in words: reading the missing file would answer the session with the system's error text and a path.
+        # And said before change.json is read: without this file beside it, load_change takes the change for a
+        # peer's and asks change.json for the title and the description, which an organizer gives in this file.
+        raise CanonError('organization.json is not in the output folder yet; write it before you prepare the '
+                         'change, since its "delete" is part of the change and the receipt is bound to the file')
     try:
         change = load_change(candidate)
     except (CanonError, OSError, ValueError) as exc:
         result['errors'] = [str(exc)]
         return result
-    organizer = role == 'organizer'
-    if organizer and not (candidate / 'organization.json').is_file():
-        # Said in words: reading the missing file would answer the session with the system's error text and a path.
-        raise CanonError('organization.json is not in the output folder yet; write it before you prepare the '
-                         'change, since its "delete" is part of the change and the receipt is bound to the file')
     organization = read_json(candidate / 'organization.json') if organizer else {}
     if not isinstance(organization, dict):
         result['errors'] = ['organization.json is an object']
         return result
     records = candidate_records(candidate, change)
+    model = None  # the research, read once where a part of the change asks for it
     if descriptions:
         result['descriptions'] = {'modules': change['module_lines'], 'folders': change['folder_descriptions']}
         if change['module_lines'] or change['folder_descriptions']:
@@ -580,8 +588,9 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
     # merged into another has no text of its own (Runner.join_question_texts), so the research is read where
     # the candidate carries such a text.
     written_before = {item['declaration']: written_base(canon, item['declaration']) for item in change['replace']}
-    research = replay(instance, index) if change['understanding'] else None
-    texts_before = text_bases(canon, change, lambda qid: canonical_question(research, qid))
+    if change['understanding'] and model is None:
+        model = replay(instance, index)
+    texts_before = text_bases(canon, change, lambda qid: canonical_question(model, qid))
     state_path = folder / 'state.json'
     state = read_json(state_path) if state_path.exists() else {}
     lean_root = folder / 'lean'
@@ -810,8 +819,8 @@ def main(argv=None):
         # Read once: the model is made from the index, and `view` takes an element's place in the source from it.
         index = Canon(instance).load_index()
         model = replay(instance, index)
-        if inp.get('task', {}).get('goal') in model['elements']:
-            look_from(model, inp['task']['goal'])  # a session of a subinstance
+        if goal := inp.get('task', {}).get('goal'):
+            look_from(model, goal)  # a session of a subinstance
         if args.command == 'frontier':
             text = '\n'.join([f"Root: {model['root']} · state: {model['root_state']} · revision {model['sequence']}", '']
                              + frontier_lines(model, board(instance, model=model)) + frontier_notes(model)

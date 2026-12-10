@@ -238,7 +238,7 @@ class WhenTheStateIsWritten(BrokerFixture):
     def test_a_broker_that_does_not_answer_never_holds_the_client(self):
         self.blocked()
         job_id = self.waiting("Unanswered.lean")
-        receipt = {"process": runtime_support.process_identity(os.getpid()), "state_seconds": INTERVAL}
+        receipt = {"process": runtime_support.process_identity(os.getpid())}
         # Alive and silent: the client waits READY_SECONDS, withdraws its request and reports the file as it is.
         started = time.monotonic()
         with patch.object(lean_broker, "broker_alive", return_value=receipt), patch.object(lean_broker, "READY_SECONDS", 0.4):
@@ -261,7 +261,7 @@ class WhenTheStateIsWritten(BrokerFixture):
     def test_a_client_that_cannot_write_into_the_queue_reads_the_file_as_it_is(self):
         # `status` only reads the instance where it may not write: it then shows the file without asking.
         self.start_broker()
-        receipt = {"process": runtime_support.process_identity(os.getpid()), "state_seconds": INTERVAL}
+        receipt = {"process": runtime_support.process_identity(os.getpid())}
         with patch.object(lean_broker, "broker_alive", return_value=receipt), \
                 patch.object(Path, "touch", side_effect=PermissionError("the instance is read-only")):
             status = lean_broker.broker_status(self.paths)
@@ -368,7 +368,6 @@ class WhenTheStateIsWritten(BrokerFixture):
             with patch.object(lean_broker.Broker, "should_exit", exits_at_the_second_look), \
                     contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(broker.serve(), 0)
-            self.assertEqual(runtime_support.read_json(self.paths.process)["state_seconds"], lean_broker.STATE_SECONDS)
         finally:
             self.paths.process.unlink(missing_ok=True)  # this process is no broker for tearDown to stop
         self.assertEqual(broker.config["memory_budget_mb"], 4321)

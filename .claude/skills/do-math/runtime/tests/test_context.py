@@ -1074,7 +1074,7 @@ class ContextTests(InstanceCase):
         with patch.dict(os.environ, {'CLAUDE_CODE_MAX_OUTPUT_TOKENS': '32000'}):
             # The worker's output cap is explicit, not the operator's or the CLI default.
             self.assertEqual(worker_environment()['CLAUDE_CODE_MAX_OUTPUT_TOKENS'], '128000')
-        # A configured MCP server that starts slowly under load must still be attached (reference/operations.md).
+        # A configured MCP server that starts slowly under load must still be attached (launch.MCP_STARTUP_MS).
         with patch.dict(os.environ, {'MCP_TIMEOUT': '5000'}):
             self.assertEqual(worker_environment()['MCP_TIMEOUT'], '180000')
         # Sub-agents a worker left running when its turn ended get two hours, not the CLI's default ten

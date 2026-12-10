@@ -32,7 +32,7 @@ class SamplingOfARunningCompile(BrokerFixture):
             patch.object(lean_broker, "private_memory_mb", side_effect=lambda pids: read.append(list(pids)) or real_memory(pids)))
 
     def test_the_memory_is_read_at_every_poll_and_the_tree_is_listed_only_when_a_listing_is_due(self):
-        # One running compile serves the four cases: each sets the listing that the broker holds for the job and
+        # One running compile serves the five cases: each sets the listing that the broker holds for the job and
         # counts from nothing. The compile outlasts them on any machine, and the fixture ends it after the test.
         job_id, job = self.running_job(sleep=30)
         with self.subTest("the tree is listed once and the memory read at every poll"):
@@ -70,6 +70,12 @@ class SamplingOfARunningCompile(BrokerFixture):
             with patch.object(lean_broker, "TREE_SECONDS", 3600), tree, memory:
                 self.broker.sample(job)
             self.assertEqual((listed, read), ([], [[job["pid"]]]))
+        with self.subTest("a calibration compile whose memory went unread for some seconds gives no baseline"):
+            with patch.dict(job, {"kind": "calibration"}):
+                for unread, unmeasured in ((0, None), (lean_broker.UNREAD_SECONDS, True)):
+                    self.broker.trees[job_id] = (job["pid"], lean_broker.time.monotonic() - unread, [job["lean"]])
+                    self.broker.sample(job)
+                    self.assertEqual(job.get("unmeasured"), unmeasured)
 
     def test_nothing_is_kept_for_a_job_that_has_ended(self):
         job_id, job = self.running_job()

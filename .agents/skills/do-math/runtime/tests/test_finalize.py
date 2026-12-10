@@ -38,7 +38,8 @@ from support import (DEFS, ROOT, InstanceCase, fixture_settings, kept_copy, modu
 
 INSTALLED = THIS.parents[2]
 ROOT_STATEMENT = '(n : Nat) : oddSum n = n * n'
-STEP = module_text(theorem('sq_step', '(n : Nat) : oddSum (n + 1) = oddSum n + (2 * n + 1)', proof='rfl'))
+# The statement has a binder without a name, which Lean names after the module that holds the statement.
+STEP = module_text(theorem('sq_step', '(n : Nat) [Inhabited Nat] : oddSum (n + 1) = oddSum n + (2 * n + 1)', proof='rfl'))
 UNUSED = theorem('unused_two', ': oddSum 2 = 4', proof='rfl')
 HELPER_PARTS = [
     'def twice (n : Nat) : Nat := oddSum n + oddSum n',
@@ -165,12 +166,14 @@ def script(**changes):
                                                                 'text': 'For every $n$, $s(n) < s(n+1)$.'}])}],
         'history-write': [{'output/entries.json': json.dumps([
             {'event': 1, 'date': '', 'text': 'A change gave the root its proof.'},
-            {'event': 2, 'date': '', 'text': 'The root question was understood.'}])}],
+            {'event': 2, 'date': '', 'text': 'An organizer studied that change.'},
+            {'event': 3, 'date': '', 'text': 'The root question was understood.'}])}],
         'history-read': [{'output/verdicts.json': json.dumps([{'event': 1, 'verdict': 'stands', 'text': ''},
-                                                              {'event': 2, 'verdict': 'corrected',
+                                                              {'event': 2, 'verdict': 'stands', 'text': ''},
+                                                              {'event': 3, 'verdict': 'corrected',
                                                                'text': 'The account of the root question was written.'}])}],
         'readme-write': [{'output/outline.md': 'The proof is by induction, in {{facts.modules}} modules.\n',
-                          'output/obtained.md': 'The research made {{facts.publications}} publication.\n'}],
+                          'output/obtained.md': 'The research made {{facts.publications}} publications.\n'}],
         'package-read': [{'output/findings.json': '[]'}],
     }
     plain.update({key.replace('_', '-'): value for key, value in changes.items()})
@@ -228,10 +231,11 @@ class FinalizeCase(InstanceCase):
             folder = self.candidate(
                 modules={'Small/Step.lean': STEP, 'Small/Helper.lean': HELPER, 'Small/Extra.lean': EXTRA},
                 replace={'Small.root': ROOT_PROOF}, imports={'Small.root': ['Small.Step', 'Small.Helper']},
-                records=RECORDS, understanding={'q0.md': 'The step from n to n + 1 is the whole proof.\n'}, prepare=False)
+                records=RECORDS, prepare=False)
             (folder / 'bibliography.bib').write_text(BIBLIOGRAPHY, encoding='utf-8')
             self.prepare(folder)
             self.publish(folder)
+            self.organize(account='The step from n to n + 1 is the whole proof.\n')
             self.configure(lean={'version_command': [sys.executable, '-B', str(CLI), 'version']})
             _SETTLED = kept_copy(self.instance, 'do-math-finalize-')
         if self.reads_the_instance:
@@ -616,7 +620,8 @@ class TakeTests(FinalizeCase):
         self.assertNotIn('Small.stray', rests)
         # The declarations by module, each with its statement; the module of the step is the last by name.
         self.assertTrue(package.declarations_text(self.index).endswith(
-            '\n## `Small.Step`\n\n- theorem `Small.sq_step (n : Nat) : oddSum (n + 1) = oddSum n + (2 * n + 1)`\n'))
+            '\n## `Small.Step`\n\n- theorem `Small.sq_step (n : Nat) [Inhabited Nat] : oddSum (n + 1) = oddSum n + '
+            '(2 * n + 1)`\n'))
 
 
 class LibraryCheckTests(FinalizeCase):
@@ -1228,18 +1233,19 @@ class ArchiveTests(FinalizeCase):
         members = package.archive_members(self.root / 'knowledge' / 'odd-knowledge.tar.xz')
         rows = package.ledger({path: data for path, data in members.items()
                                if path.startswith(('knowledge/', 'canon/approaches/', 'canon/questions/'))})
-        self.assertEqual([(row['event'], row['kind']) for row in rows], [(1, 'change'), (2, 'question')])
+        self.assertEqual([(row['event'], row['kind']) for row in rows],
+                         [(1, 'change'), (2, 'organization'), (3, 'question')])
         self.assertEqual(rows[0]['title'], 'A contribution')
         self.assertEqual(rows[0]['review'], 'Useful work.')
         self.assertEqual(rows[0]['contribution'], 'Closed what it took on.')
         self.assertIn('Small.sq_step', rows[0]['elements'])
         self.assertTrue(all(row['record'] in members for row in rows))
-        self.assertEqual(rows[1]['record'], 'canon/questions/q0.md')
+        self.assertEqual(rows[2]['record'], 'canon/questions/q0.md')
         beside = package.event_members(rows[0], list(members))
         self.assertIn(rows[0]['record'], beside)
         self.assertTrue(all(name.startswith(rows[0]['record'].rsplit('/', 1)[0] + '/') for name in beside))
         self.assertEqual(rows[0]['by'], 'attempt')  # the kind of session whose work the publication carries
-        self.assertEqual(rows[1]['by'], '')
+        self.assertEqual([row['by'] for row in rows[1:]], ['organizer', ''])
         # What was tried on a statement that was settled later stands in the canon's history, and is a line too,
         # after the line of the publication.
         published = {'knowledge/events/1.json': json.dumps({'sequence': 1, 'kind': 'questions',
@@ -1309,8 +1315,9 @@ class ArchiveTests(FinalizeCase):
                          [('review', 'review', 'A comprehensive review', ['Small.a', 'Small.b'], ['reopens q1'],
                            'knowledge/reviews/v1/assessment.json'),
                           ('organization', 'organizer', 'Two bounds are one', ['Small.joined'],
-                           ['merges q2 into q1', 'opens goal-Small-hard: What holds up the statement `Small.hard`, '
-                            'and what would get past it?'], 'knowledge/organizations/o1/organization.json'),
+                           ['merges q2 into q1', 'opens goal-Small-hard: What keeps the statement `Small.hard` from '
+                            'being proved or refuted, and what would get past that?'],
+                           'knowledge/organizations/o1/organization.json'),
                           ('questions', 'operator', 'Questions placed by the operator', [], ['q3: Is it sharp?'],
                            'knowledge/questions/e1/questions.json'),
                           ('descriptions', 'operator', 'Descriptions of modules and folders published by the operator',
@@ -1328,7 +1335,7 @@ class ArchiveTests(FinalizeCase):
         listed = [{'group': 'Steps', 'items': ['`Small.sq_step`:  the step of the square']},
                   {'group': '', 'items': ['`Small.twice`: doubling']}]
         text = package.timeline([{**rows[0], 'text': 'A change   gave the root its proof.', 'list': listed},
-                                 {**rows[1], 'text': 'The question was understood.'},
+                                 {**rows[2], 'text': 'The question was understood.'},
                                  {**tried[0], 'text': 'Induction was tried first.'}], 'Small.root')
         # One heading for each entry: a publication by its number, date and kind; then the text, the list, the record.
         head = ' \u00b7 '.join(part for part in (str(rows[0]['event']), rows[0]['date'], 'change') if part)
@@ -2436,11 +2443,13 @@ class RunTests(FinalizeCase):
             'oddSum', 'root', 'sq_step', 'sq_step_strict', 'twice', 'twice_zero', 'helper_zero', 'simp_one', 'named_four',
             'added_six')})
         self.assertIn('increase strictly with n', (self.solved / 'records' / 'Small' / 'sq_step_strict.md').read_text(encoding='utf-8'))
-        # The main theorem names only the definition module's elements, so it is compared beside the root.
+        # The main theorem names only the definition module's elements, so it is compared beside the root. Its
+        # statement has a binder without a name, and it is the library's statement in Challenge.lean all the same.
         self.assertEqual(read_json(self.solved / 'lean' / 'comparator.json')['theorem_names'], ['Small.root', 'Small.sq_step'])
         challenge = (self.solved / 'lean' / 'Challenge.lean').read_text(encoding='utf-8')
         self.assertIn('theorem root (n : Nat) : oddSum n = n * n := by\n  sorry', challenge)
-        self.assertTrue(challenge.endswith('theorem Small.sq_step (n : Nat) : oddSum (n + 1) = oddSum n + (2 * n + 1) := by\n  sorry\n'))
+        self.assertTrue(challenge.endswith('theorem Small.sq_step (n : Nat) [Inhabited Nat] : oddSum (n + 1) = oddSum n + '
+                                           '(2 * n + 1) := by\n  sorry\n'))
         self.assertEqual((self.solved / 'lean' / 'Solution.lean').read_text(encoding='utf-8'),
                          'module\n\npublic import Small.Root\npublic import Small.Step\n')
         # Check.lean imports the module of each theorem it asks about. Lean loads for it what the root's module
@@ -2452,16 +2461,17 @@ class RunTests(FinalizeCase):
         self.assertEqual((meta['project']['name'], meta['project']['authors'], meta['project']['responsible_maintainers']),
                          ('Odd numbers sum to squares', [{'name': 'A. Author', 'orcid': '0000'}], ['A. Author']))
         lake = (self.scenario / 'lake-calls.txt').read_text(encoding='utf-8').split('\n')
-        self.assertEqual(lake[:4], ['build', 'env lean DoMathExtract.lean', 'env lean Check.lean', ''])  # one Lake build
+        # One Lake build, then the statements of Challenge.lean and those of the library.
+        self.assertEqual(lake[:5], ['build', *['env lean DoMathExtract.lean'] * 2, 'env lean Check.lean', ''])
         readme = (self.solved / 'README.md').read_text(encoding='utf-8')
         self.assertIn('# Odd numbers sum to squares\n\nA. Author\n', readme)
         self.assertIn('The proof is by induction, in 4 modules.', readme)
-        self.assertIn('The research made 1 publication.', readme)
+        self.assertIn('The research made 2 publications.', readme)
         self.assertIn("'Small.root' depends on axioms: [propext, Quot.sound]", readme)
         # The main theorem is another theorem than the root here: the README states it after the root, and gives the
         # axioms that Lean reports for it after those of the root.
         self.assertIn('The library proves it from its main theorem, `Small.sq_step`:\n\n```lean\n'
-                      'Small.sq_step (n : Nat) : oddSum (n + 1) = oddSum n + (2 * n + 1)\n```\n', readme)
+                      'Small.sq_step (n : Nat) [Inhabited Nat] : oddSum (n + 1) = oddSum n + (2 * n + 1)\n```\n', readme)
         self.assertIn('- Lean reports for `Small.root` the axioms: propext, Quot.sound. For `Small.sq_step`: propext, '
                       'Quot.sound.\n', readme)
         # The result is the selection's sentence and the statement of the root's record. root.md is not printed.
@@ -2619,8 +2629,8 @@ class RunTests(FinalizeCase):
         self.assertEqual((self.solved / 'lean' / 'Solution.lean').read_text(encoding='utf-8'), 'module\n\npublic import Small.Root\n')
         self.assertIn('The root alone is compared. With the main theorem `Small.sq_step` added to Challenge.lean: lake build '
                       'ended with exit code 1', self.decisions())
-        self.assertEqual((self.scenario / 'lake-calls.txt').read_text(encoding='utf-8').split('\n')[:5],
-                         ['build', 'build', 'env lean DoMathExtract.lean', 'env lean Check.lean', ''])
+        self.assertEqual((self.scenario / 'lake-calls.txt').read_text(encoding='utf-8').split('\n')[:6],
+                         ['build', 'build', *['env lean DoMathExtract.lean'] * 2, 'env lean Check.lean', ''])
         self.assertIn('#print axioms Small.sq_step', (self.solved / 'lean' / 'Check.lean').read_text(encoding='utf-8'))
         # No author was configured: no line stands between the title and the result, the README says that
         # `lean/formalization.yaml` names none, and the report says what the user fills in.
@@ -4098,10 +4108,11 @@ class TakeStepTests(FinalizeCase):
             replace={'Small.root': ROOT_PROOF}, imports={'Small.root': ['Small.Step', 'Small.Helper']},
             records={**RECORDS, 'Small/open_nine.md': record_text('The first nine odd numbers sum to eighty-one.',
                                                                   weight='unit')},
-            understanding={'q0.md': 'The step from n to n + 1 is the whole proof.\n'}, prepare=False)
+            prepare=False)
         (folder / 'bibliography.bib').write_text(BIBLIOGRAPHY, encoding='utf-8')
         self.prepare(folder)
         self.publish(folder)
+        self.organize(account='The step from n to n + 1 is the whole proof.\n')
         self.configure(lean={'version_command': [sys.executable, '-B', str(CLI), 'version']})
         index = read_json(self.instance / 'canon' / 'index.json')
         self.assertEqual(index['entries']['Small.open_nine']['lean_proof'], 'sorry')
@@ -4141,10 +4152,11 @@ class TakeStepTests(FinalizeCase):
             replace={'Small.root': ROOT_PROOF}, imports={'Small.root': ['Small.Step', 'Small.Helper']},
             records={**RECORDS, 'Small/helper_zero.md': record_text('The empty sum is zero.',
                                                                     proof='Both sides are the empty sum.')},
-            understanding={'q0.md': 'The step from n to n + 1 is the whole proof.\n'}, prepare=False)
+            prepare=False)
         (folder / 'bibliography.bib').write_text(BIBLIOGRAPHY, encoding='utf-8')
         self.prepare(folder)
         self.publish(folder)
+        self.organize(account='The step from n to n + 1 is the whole proof.\n')
         self.configure(lean={'version_command': [sys.executable, '-B', str(CLI), 'version']})
         entry = read_json(self.instance / 'canon' / 'index.json')['entries']['Small.helper_zero']
         self.assertEqual((entry['lean_proof'], entry['axioms']), ('sorry', []))

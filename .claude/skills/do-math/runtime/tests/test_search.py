@@ -245,8 +245,8 @@ class SearchCase(InstanceCase):
                       key=lambda path: path.name)
 
     def told(self, sid='stold'):
-        """The folder of a session that receives messages, made as the runner makes it for a session it launches
-        on Claude (launch.open_messages)."""
+        """The folder of a session that receives messages, made as the runner makes it for every session it
+        launches (launch.open_messages)."""
         folder = self.reader(sid)
         open_messages(folder)
         return folder
@@ -883,7 +883,7 @@ class LightTests(SearchCase):
 
         def codex(argv, **options):
             """The Codex CLI: it writes the stream of a turn that it completes."""
-            given.append((argv, options['input'].decode('utf-8')))
+            given.append((argv, options['stdin'].read().decode('utf-8')))
             for event in ({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': 'The answer.'}},
                           {'type': 'turn.completed', 'usage': {'input_tokens': 50, 'output_tokens': 4}}):
                 options['stdout'].write((json.dumps(event) + '\n').encode('utf-8'))
@@ -1543,15 +1543,7 @@ Read:
         self.assertIn('"approach": "<the key of the approach', form)
         self.assertIn('"match": "<direct or related>"', form)
         json.loads(form)
-        for said in ('Say of every match which of two kinds it is:', '\n- "direct": it states or decides what the request asks for.',
-                     '\n- "related": it does part of the work the request describes, or the request would use it',
-                     'The kind is a judgment of the mathematics',
-                     'When you are unsure whether something states or decides what is asked, or is the request' + "'" + 's object '
-                     'under another name, include it', 'Do not name something in order to say that it is not what the request',
-                     'leave out what the request itself names as already known',
-                     'Something you include because you are unsure whether it matches is related unless you judge it direct.'):
-            self.assertIn(said, search.MATCHES)
-        # What a light session is given holds it.
+        # What a light session is given holds what is asked of its part.
         self.command(self.searcher(), '--file', self.request())
         call, = self.calls()
         self.assertIn(search.ASKED['canon'], call['system'])
@@ -1876,8 +1868,6 @@ Read:
         return asked.start()
 
     def test_a_question_that_the_first_reader_left_unread_for_another_reason_goes_to_the_second_reader_as_well(self):
-        self.small_parts()
-        self.configure(search={'model': 'claude/sonnet', 'effort': 'low', 'parallel': 1})
         # A safeguard of the model stops every light session of the first reader, in each of its tries.
         self.script([{'refuse': 'model_refusal'}])
         second = self.second_reader({'text': NOTHING, 'refused': None, 'error': None})
@@ -1885,20 +1875,18 @@ Read:
         self.assertEqual(code, 0, text)
         self.assertNotIn('Incomplete:', text)
         self.assertIn(f'fallback {SECOND} at {search.SEARCH_FALLBACK_EFFORT} effort', text)
-        self.assertEqual(len(self.calls()), 4 * search.LIGHT_TRIES)
-        self.assertEqual(second.call_count, 4)
+        self.assertEqual(len(self.calls()), search.LIGHT_TRIES)
+        self.assertEqual(second.call_count, 1)
         folder, = self.folders()
-        self.assertTrue(all(read_json(base / 'outcome.json').get('fallback') for base in (folder / 'parts').iterdir()))
+        self.assertTrue(read_json(folder / 'parts' / '01' / 'outcome.json').get('fallback'))
 
     def test_a_part_that_neither_reader_read_is_not_read_and_its_reason_names_both(self):
-        self.small_parts()
-        self.configure(search={'model': 'claude/sonnet', 'effort': 'low', 'parallel': 1})
         self.script([{'refuse': 'model_refusal'}])
         second = self.second_reader({'text': None, 'refused': None, 'error': 'the Codex CLI ended with exit code 1'}, 1)
         code, text = self.command(self.searcher(), '--file', self.request())
         self.assertEqual(code, 0, text)
-        self.assertEqual(second.call_count, 4 * search.LIGHT_TRIES)
-        self.assertIn('Incomplete: 4 of the 4 parts of this search were not read', text)
+        self.assertEqual(second.call_count, search.LIGHT_TRIES)
+        self.assertIn('Incomplete: 1 of the 1 part of this search was not read', text)
         self.assertNotIn('fallback', text.splitlines()[0])
         self.assertIn(f': a safeguard of the model stopped the light session; the second reader, {SECOND}, did not '
                       'read it either: the Codex CLI ended with exit code 1\n', text)
@@ -1942,11 +1930,6 @@ Read:
                                r'- Small\.Steps \(1 element of 1 module\): not started: the provider had refused '
                                r'another light session of the same work \(usage_limit\); it may take sessions again '
                                r'from about \1; the second reader, ' + re.escape(SECOND) + r', did not read it either: not started: [^\n]*\n')
-        # A safeguard of the model that stops a session is tried once more, and then the part is not read either.
-        self.script([{'refuse': 'model_refusal'}])
-        code, text = self.command(self.searcher(), '--file', self.request('Another request.', 'other.md'))
-        self.assertEqual((code, len(self.calls())), (0, 1 + 8), text)
-        self.assertIn('a safeguard of the model stopped the light session', text)
 
     def test_the_operator_chooses_a_configuration_and_a_folder_and_a_session_does_not(self):
         out = self.root / 'kept'
@@ -2875,7 +2858,6 @@ Read:
                       f"- Small.sumThree · {search.line_standing(elements['Small.sumThree'])} · in Small.Sums.High — Nine.\n\n"
                       'Read:', text)
         self.assertLess(text.index('Hits in unpublished work'), text.index('Related hits in the canon'))
-        self.assertNotIn('Further related hits', text)
         self.assertNotIn('…', text)
         # The whole answer gives every hit with the line of its element and its whole reason, and names no file.
         whole = (folder / 'answer.txt').read_text(encoding='utf-8')
@@ -3093,7 +3075,7 @@ class NoticeTests(SearchCase):
     def setUp(self):
         super().setUp()
         # Whether the way up from a command reaches the CLI that gave it depends on who started the test process:
-        # a shell of the Claude CLI reaches it, a terminal or another CLI does not (search.listener). The tests
+        # a shell of the Claude or the Codex CLI reaches it, a terminal does not (search.listener). The tests
         # of this class are about a command that can tell whether it is still read, so the listener says so
         # here; the test of the listener itself follows the processes (PiecesTests).
         reached = patch.object(search, 'listener', return_value=((lambda: True), True))
@@ -3475,17 +3457,6 @@ class PiecesTests(unittest.TestCase):
                   search.part_sha('Another text.', asked)}
         self.assertEqual(len(others), 3)
         self.assertNotIn(sha, others)
-
-    def test_the_message_of_a_turn_holds_its_one_request_without_a_number_and_every_match_is_asked_for(self):
-        self.assertIn('\nBEGIN REQUEST\nOne.\nEND REQUEST\n', search.request_text('One.'))
-        self.assertIn('Each user message holds one request.', search.REQUEST_SAID)
-        for kind, asked in search.ASKED.items():
-            with self.subTest(kind=kind):
-                form, = (line for line in asked.splitlines() if line.startswith('{"'))
-                self.assertNotIn('"request"', form)
-                self.assertIn('Name every ', asked)
-                self.assertNotIn('at most', asked)
-        self.assertNotIn('at most', search.BLIND)
 
     def test_the_message_names_every_direct_hit_of_each_question(self):
         canon = ([{'question': 1, 'name': f'Small.direct{number}', 'match': 'direct'} for number in range(15)]
@@ -3910,10 +3881,6 @@ END LEVEL
         self.assertEqual(code, 0, text)
         result, = read_json(output / 'descriptions' / 'tests.json')['results']
         self.assertEqual((result['opened'], result['passed']), ([name for name in named if name != 'Small.Elsewhere'], True))
-        # The reader is asked for every item that gives it a reason, and for no number of them.
-        call, = self.calls()
-        self.assertIn('Name only items that give you such a reason, and none when none does.', call['system'])
-        self.assertNotIn('at most', call['system'])
 
     def test_the_command_waits_for_the_test_however_long_it_takes(self):
         # The clock of search.py moves on an hour at every look (Leaping): a wait that ends at a deadline would

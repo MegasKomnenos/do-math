@@ -1,5 +1,6 @@
 import contextlib
 import ctypes
+import errno
 import io
 import os
 from pathlib import Path
@@ -53,6 +54,31 @@ def windows_error(code):
     return error
 
 
+@contextlib.contextmanager
+def held_open(path, shared):
+    """A real handle on a file, as another program holds one on Windows: `shared` is the sharing mode of
+    CreateFileW, 0 for no one else and 3 for readers and writers. Gives the function that closes the handle,
+    which the end of the block calls as well."""
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                   ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    kernel.CreateFileW.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    held = [kernel.CreateFileW(str(path), 0x80000000, shared, None, 3, 0, None)]
+    if held[0] == ctypes.c_void_p(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+
+    def close(*_):
+        if held:
+            kernel.CloseHandle(held.pop())
+
+    try:
+        yield close
+    finally:
+        close()
+
+
 class DirectoryRenameTests(unittest.TestCase):
     def test_existing_destination_is_never_replaced(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -92,38 +118,22 @@ class DirectoryRenameTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == 'nt', 'Windows sharing semantics')
     def test_real_open_file_blocks_rename_until_handle_is_closed(self):
-        from ctypes import wintypes
-        kernel = ctypes.WinDLL('kernel32', use_last_error=True)
-        kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
-                                      ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
-        kernel.CreateFileW.restype = wintypes.HANDLE
-        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
         with tempfile.TemporaryDirectory() as temp:
             source, target = Path(temp) / 'stage', Path(temp) / 'target'
             source.mkdir()
             (source / 'evidence').write_text('retained')
-            handle = kernel.CreateFileW(str(source / 'evidence'), 0x80000000, 3, None, 3, 0, None)
-            if handle == ctypes.c_void_p(-1).value:
-                raise ctypes.WinError(ctypes.get_last_error())
-            closed = False
+            with held_open(source / 'evidence', 3) as close:
 
-            def release(_):
-                nonlocal closed
-                self.assertTrue(source.exists())
-                self.assertFalse(target.exists())
-                if not closed:
-                    kernel.CloseHandle(handle)
-                    closed = True
+                def release(_):
+                    self.assertTrue(source.exists())
+                    self.assertFalse(target.exists())
+                    close()
 
-            try:
                 with patch('runtime_support.time.sleep', side_effect=release) as sleep:
                     support.rename_directory(source, target)
-                self.assertGreaterEqual(sleep.call_count, 1)
-                self.assertEqual((target / 'evidence').read_text(), 'retained')
-                self.assertFalse(source.exists())
-            finally:
-                if not closed:
-                    kernel.CloseHandle(handle)
+            self.assertGreaterEqual(sleep.call_count, 1)
+            self.assertEqual((target / 'evidence').read_text(), 'retained')
+            self.assertFalse(source.exists())
 
 
 class TreeRemovalTests(unittest.TestCase):
@@ -172,35 +182,14 @@ class StateFileSharingTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == 'nt', 'Windows sharing semantics')
     def test_read_waits_for_a_held_file_and_does_not_retry_other_refusals(self):
-        from ctypes import wintypes
-        kernel = ctypes.WinDLL('kernel32', use_last_error=True)
-        kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
-                                      ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
-        kernel.CreateFileW.restype = wintypes.HANDLE
-        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / 'state.json'
             support.write_json(path, {'version': 1})
             # A real handle that shares the file with no reader. Python's open reports the refusal as errno 13
             # without a Windows error code, and read_json has to wait on the error in that form.
-            handle = kernel.CreateFileW(str(path), 0x80000000, 0, None, 3, 0, None)
-            if handle == ctypes.c_void_p(-1).value:
-                raise ctypes.WinError(ctypes.get_last_error())
-            closed = False
-
-            def release(_):
-                nonlocal closed
-                if not closed:
-                    kernel.CloseHandle(handle)
-                    closed = True
-
-            try:
-                with patch('runtime_support.time.sleep', side_effect=release) as sleep:
-                    self.assertEqual(support.read_json(path), {'version': 1})
-                self.assertGreaterEqual(sleep.call_count, 1)
-            finally:
-                if not closed:
-                    kernel.CloseHandle(handle)
+            with held_open(path, 0) as close, patch('runtime_support.time.sleep', side_effect=close) as sleep:
+                self.assertEqual(support.read_json(path), {'version': 1})
+            self.assertGreaterEqual(sleep.call_count, 1)
             # A refusal that carries another Windows error code is no held file and is raised at once.
             refused = PermissionError('injected privilege refusal')
             refused.winerror = 1314
@@ -636,13 +625,13 @@ class MemoryReserveTests(InstanceCase):
                 raise MemoryError
             return True
 
-        def reading(instance):
+        def reading(instance, index=None):
             models.append(engine.model)  # what the runner still holds when it begins to read the research
-            return replay(instance)
+            return replay(instance, index)
 
         with patch.object(engine, 'tick', side_effect=tick), \
                 patch('runner.available_memory', side_effect=lambda: next(free)), \
-                patch('runner.replay', side_effect=reading) as reload, \
+                patch('runner.replay', side_effect=reading), \
                 patch('runner.time.sleep') as sleep, \
                 patch('runtime_support.os.write') as written, \
                 patch('builtins.print'):
@@ -651,13 +640,22 @@ class MemoryReserveTests(InstanceCase):
         # No pass ran while free memory was below 512 MiB; the next one held the reserve again.
         self.assertEqual([call.args[0] for call in sleep.call_args_list], [0.25, 5])
         self.assertEqual([held for held, _ in passes], [True, True])
-        # The state and the published research were read again, so the failed pass's change is gone. The
-        # research was read twice in all: once when the runner took the instance lock, and once here.
+        # The state and the published research were read again, so the failed pass's change is gone. The run read
+        # the research this once: when it took the instance lock, what the runner had read as it was built still
+        # stood (Runner.held_research). The model held before was let go first, so the runner never holds two
+        # models of the research while it reads, least of all when memory has just run short.
         self.assertFalse(passes[1][1]['explore_requested'])
-        self.assertEqual(reload.call_count, 2)
-        # Both times the model of the reading before was let go first, so the runner never holds two models
-        # of the research while it reads, least of all when memory has just run short.
-        self.assertEqual(models, [None, None])
+        self.assertEqual(models, [None])
+        self.assertIsNone(support.read_json(engine.state_path)['last_error'])
+
+    def test_a_process_that_finds_no_memory_to_start_pauses_the_runner_as_well(self):
+        # The system refuses the start of a process with an OSError and not with Python's MemoryError.
+        engine = runtime.Runner(self.instance, self.skill)
+        with patch.object(engine, 'tick', side_effect=[OSError(errno.ENOMEM, 'Cannot allocate memory'), True]), \
+                patch('runner.available_memory', return_value=1024 * 1024 * 1024), patch('runner.time.sleep'), \
+                patch('runtime_support.os.write') as written, patch('builtins.print'):
+            engine.run()
+        written.assert_called_once_with(2, b'Runner memory reserve released; dispatch will wait for recovery.\n')
         self.assertIsNone(support.read_json(engine.state_path)['last_error'])
 
     def test_a_save_that_fails_for_lack_of_memory_is_made_again_once_the_reserve_is_released(self):

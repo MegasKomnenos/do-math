@@ -304,20 +304,13 @@ class AvailabilityTests(ScenarioCase):
                 self.assertEqual(job['task'].get('continues'), [str(folder)] if cut else None)
 
     def continuing_attempt(self):
-        """An attempt that continues a task and says that it undertook no research. The session before it
-        registered no section and handed the task over, and the runner collected it and launched this one, whose
-        assignment lists that folder under `continues` (Runner.hand_over, Runner.dispatch): the folder of the
-        earlier session, and the new session with its entry in the state and its job."""
-        handed, ended, job = self.attempt()
-        earlier = self.runner.session_dir(handed)
-        authorize(earlier, {'maximum': 3, 'resumptions': 0, 'request': None}, 'worker', 'handed_over',
-                  'The conversation is nearly full; the task goes on in a new session.')
-        self.runner.finish(handed, ended)
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = self.runner.identity['pid']
-            self.assertTrue(self.runner.dispatch(job['id']))
-        sid = job['session']
-        session, folder = self.runner.state['sessions'][sid], self.runner.session_dir(sid)
+        """An attempt that continues a task (continued) and says that it undertook no research. The session
+        before it registered no section: the folder of that earlier session, and the new session with its
+        entry in the state and its job."""
+        handed, _, job = self.attempt()
+        sid = self.continued(handed)
+        earlier, folder = self.runner.session_dir(handed), self.runner.session_dir(sid)
+        session = self.runner.state['sessions'][sid]
         self.assertEqual(read_json(folder / 'input.json')['task']['continues'], [str(earlier)])
         # What the CLI that ended left, as in attempt, and the outcome of the session.
         session.update(exit_code=0, retained=True, retention={'cli_activity': True})

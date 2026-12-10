@@ -653,7 +653,7 @@ def head_lines(materials):
             if text:
                 lines += [f'**{title}.**', '', text, '']
     lines += main_lines(materials)
-    lines += ['## The understanding so far of the problem as a whole', '',
+    lines += ['## The account of the problem as a whole', '',
               materials['understanding'] or 'No account of the problem as a whole has been written.', '']
     return lines
 
@@ -686,6 +686,13 @@ def order_note(materials):
                  'asked for, and what only they rest on; they are proved as everything else here is, and the paper may '
                  'state them.')
     return note
+
+
+def lean_form(element):
+    """The Lean form of an element where a text is compared with it or looked for by it: the whole text of a
+    definition, and the statement of a theorem. The index gives of a definition only its name, its arguments and
+    its type ("lean"), which do not say what it defines."""
+    return element['definition_text'] if element['kind'] == 'definition' else element['lean']
 
 
 def element_lines(element, users=True):
@@ -890,9 +897,11 @@ def stands_in(element, other, elements):
 def proof_place(item, element):
     """Where the proof of a numbered statement of a plan is written: a section id, 'cited', or None for a definition.
 
-    `item` is the statement in the plan and `element` the element it states. Without "proof" the proof follows
-    the statement, in the section that states it."""
-    return item.get('proof', item.get('section')) if element['kind'] == 'statement' else None
+    `item` is the statement in the plan and `element` the element it states. Without "proof", or with null for
+    it, the proof follows the statement, in the section that states it."""
+    if element['kind'] != 'statement':
+        return None
+    return item.get('section') if item.get('proof') is None else item['proof']
 
 
 def choice_problems(plan, keys):
@@ -1070,7 +1079,7 @@ def check_plan(materials, plan, keys):
         if number and order.get(statements[number - 1].get('section'), 0) > order[section]:
             bad(f'{name}: "statements" lists the numbered statements in the order of the paper, section by section')
         proof = proof_place(item, element)
-        if element['kind'] == 'definition' and 'proof' in item:
+        if element['kind'] == 'definition' and item.get('proof') is not None:
             bad(f'{name} is a definition and has no "proof"')
         if element['source'] and element['kind'] == 'statement' and proof != 'cited':
             bad(f'{name} is taken from the literature: its "proof" is "cited"')
@@ -3944,7 +3953,7 @@ class Paper(Sessions):
                   'draft_statement': entry['text'], 'declared_gap': None} for entry in sketch['formulas'] if entry['element']]
         for row in rows:
             element = elements[row['element']]
-            row.update(record_statement=element['statement'], lean_statement=element['lean'])
+            row.update(record_statement=element['statement'], lean_statement=lean_form(element))
         verdicts = []
         if rows:
             labels = [row['label'] for row in rows]
@@ -4137,7 +4146,7 @@ class Paper(Sessions):
                          'element': element['name'], 'states': element['states'] or element['name'], 'cited': cited,
                          **({'instance_of': {'key': instance['key'], 'where': instance['where']}} if instance else {}),
                          'record_statement': element['statement'], 'record_statement_from': element['statement_from'],
-                         'lean_statement': element['lean'], 'paper_statement': found['text'],
+                         'lean_statement': lean_form(element), 'paper_statement': found['text'],
                          'paper_statement_sha256': digest,
                          'comparison': ({'verdict': judged['verdict'], 'difference': judged['difference'],
                                          'record_disagreement': judged['record_disagreement']}
@@ -5098,7 +5107,7 @@ class Paper(Sessions):
         elements = self.layout.elements
         labels = {item['element']: item['label'] for item in self.plan['statements']}
         listed = [{'element': item['element'],
-                   'statement': elements[item['element']]['statement'] or elements[item['element']]['lean'],
+                   'statement': elements[item['element']]['statement'] or lean_form(elements[item['element']]),
                    'treatment': item['treatment'],
                    'planned': [labels.get(target) or 'sec:' + target for target in item['into']]
                    if item['treatment'] == 'absorbed' else ['sec:' + item['section']]} for item in entries]
@@ -6267,9 +6276,7 @@ def typeset_only(instance, out, tex=None, choice=None, parallel=PARALLEL, title_
     # stopped and continued has its failures before it. The machine checks and the typesetting are made again
     # here, and the readings and the comparisons are not.
     produced = written_end(run.log) or {}
-    left = produced.get('open', [])
-    if produced.get('status') not in ('complete', 'no_tex', 'open_findings') \
-            or any(item['check'] in (MACHINE, TYPESETTING) for item in left):
+    if produced.get('status') not in ('complete', 'no_tex', 'open_findings') or left_failing(produced):
         raise Stop(f'{out} holds a manuscript whose reading and comparison did not run to their end; --typeset-only '
                    'typesets only a manuscript that an earlier run finished apart from the typesetting')
     # What is open now is what the last end that is not a failure lists: --open-findings may have acted on what the
@@ -6292,13 +6299,9 @@ def typeset_only(instance, out, tex=None, choice=None, parallel=PARALLEL, title_
         run.authors, run.codes = authors, codes
         write_json(out / 'title-page.json', {'authors': authors, **({'msc2020': codes} if codes else {})})
     run.parts = {name: read_file(out / 'parts' / (name + '.tex')) for name in ['abstract'] + [s['id'] for s in run.plan['sections']]}
-    if (out / 'correspondence.json').is_file():
-        run.compared = {row['label']: {**row['comparison'], 'sha256': row['paper_statement_sha256']}
-                        for row in read_json(out / 'correspondence.json')['statements']
-                        if row['comparison']['verdict'] != 'not compared'}
     state = read_json(out / 'state.json')
     run.done, run.readings, run.rewritten = state['done'], state['readings'], state['rewritten']
-    run.placed = state['placed']
+    run.compared, run.placed = state['compared'], state['placed']
     run.event('typeset only', tex=run.recipe[0])
     with stops_recorded(run):
         if run.settle():

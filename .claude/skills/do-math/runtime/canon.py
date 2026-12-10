@@ -846,8 +846,10 @@ def extraction_source(library, modules, pairs, imports=None):
 
     It is not a `module` file, so it reads the private data of the modules it imports and sees the
     proof terms. A row gives what Lean alone can know: the kind, the source span, the printed
-    statement, the canon constants the statement and the proof use, the library theorems the proof
-    uses, whether the constant's own term contains `sorry`, and the axioms the constant depends on.
+    statement, two hashes of the statement, the canon constants the statement and the proof use, the
+    library theorems the proof uses, whether the constant's own term contains `sorry`, and the axioms
+    the constant depends on. The hash `statement` is of the type as it prints, the names of its binders
+    included. The hash `term` is the one Lean keeps of the type, which leaves those names out.
 
     The axioms are the answer of `Lean.collectAxioms`, the function behind `#print axioms`: every
     axiom reached from the constant through everything it uses, in the canon and in the imported
@@ -928,6 +930,7 @@ def row (env : Environment) (name : Name) (ci : ConstantInfo) : MetaM Json := do
     ("private", isPrivateName name), ("internal", (privateToUserName name).isInternal),
     ("user", toString (privateToUserName name)), ("span", span), ("sig", sig), ("prop", prop),
     ("statement", toString (fnv 14695981039346656037 text) ++ "-" ++ toString (fnv 1099511628211 text)),
+    ("term", toString ci.type.hash),
     ("type_uses", toJson ((typeUses.filter (inCanon env)).map toString)),
     ("value_uses", toJson ((value.filter (inCanon env)).map toString)),
     ("library", toJson (lib.map toString)), ("sorry", used.contains ``sorryAx),

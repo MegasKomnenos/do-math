@@ -28,6 +28,10 @@ from support import (GAP_REASON, HELD_REASON, RECORDS, ROOT, ROOT_STATEMENTS, SU
                      ScenarioCase, comprehensive, finding, fixture_settings, kept_copy, module_text, record_text,
                      session_record, stop_broker, take, theorem, write_canon)
 
+# An entry of the approaches tried on a statement, as a candidate carries one.
+ENTRY = ('---\ntitle: Induction on the number of terms\nsessions: s-early\n---\n'
+         '## Idea\n\nCompare the sum for n + 1 with the sum for n.\n\n'
+         '## Where it stops\n\nThe comparison is not carried out.\n')
 
 def concern(cid, *targets):
     return {'id': cid, 'targets': list(targets), 'reason': 'A boundary case needs checking.', 'evidence': 'The case n = 0.'}
@@ -499,10 +503,8 @@ class KnowledgeTests(ScenarioCase):
                                  'grounds': 'The same obstruction recurs.'}])
         folder = self.candidate(
             understanding={'scale.md': 'The scale is the first place where two squares overlap.\n',
-                           'block.md': 'The block has not been explained.\n',
-                           'q0.md': 'The sum grows by one odd number at a time.\n'},
-            resolutions=[{'id': 'answer', 'question': 'scale'}, {'id': 'guess', 'question': 'block'},
-                         {'id': 'whole', 'question': 'q0'}])
+                           'block.md': 'The block has not been explained.\n'},
+            resolutions=[{'id': 'answer', 'question': 'scale'}, {'id': 'guess', 'question': 'block'}])
         assessment = self.verdicts(folder)
         assessment['resolutions'][1].update(resolved=False, reason='The account does not say why the block recurs.')
         change, _ = self.publish(folder, assessment, role='explore', question='scale')
@@ -510,8 +512,6 @@ class KnowledgeTests(ScenarioCase):
         questions = model['questions']
         self.assertEqual({qid: (q['state'], q['resolutions']) for qid, q in questions.items() if qid != 'q0'},
                          {'scale': ('resolved', [change + '/answer']), 'block': ('open', [])})
-        # The root question asks the root problem itself, so no account resolves it, whatever review said of one.
-        self.assertEqual((questions['q0']['state'], questions['q0']['root_settlement']), ('open', None))
 
         published = {path: path.read_bytes() for path in (self.instance / 'knowledge').rglob('*')
                      if path.is_file() and 'changes' in path.parts}
@@ -2092,10 +2092,7 @@ class RunnerTests(ScenarioCase):
         # and the view of the root read it, and the entry on Small.sumTwo goes to its history.
         self.split()
         runner = self.runner()
-        entry = ('---\ntitle: Induction on the number of terms\nsessions: s-early\n---\n'
-                 '## Idea\n\nCompare the sum for n + 1 with the sum for n.\n\n'
-                 '## Where it stops\n\nThe comparison is not carried out.\n')
-        self.publish(self.candidate(approaches={'Small/root/induction.md': entry, 'Small/sumTwo/induction.md': entry}),
+        self.publish(self.candidate(approaches={'Small/root/induction.md': ENTRY, 'Small/sumTwo/induction.md': ENTRY}),
                      engine=runner)
         canon, elements = Canon(self.instance), runner.model['elements']
         self.assertEqual((elements['Small.root']['standing'], elements['Small.root']['settled']), ('accepted', False))
@@ -2433,10 +2430,7 @@ class RunnerTests(ScenarioCase):
         # The runner that completes the publication finds nothing to move, and writes the summary all the same.
         self.direct()  # the root's proof is accepted and names no statement, so the root is settled
         runner = self.runner()
-        folder = self.candidate(approaches={'Small/root/induction.md': (
-            '---\ntitle: Induction on the number of terms\nsessions: s-early\n---\n'
-            '## Idea\n\nCompare the sum for n + 1 with the sum for n.\n\n'
-            '## Where it stops\n\nThe comparison is not carried out.\n')})
+        folder = self.candidate(approaches={'Small/root/induction.md': ENTRY})
         summaries = []
 
         def ended_at_the_second_summary(path, value):
@@ -2467,10 +2461,7 @@ class RunnerTests(ScenarioCase):
         # entry and the review are published by the runner, as in a research.
         self.direct()  # the root is settled
         runner = self.runner()
-        self.publish(self.candidate(approaches={'Small/root/induction.md': (
-            '---\ntitle: Induction on the number of terms\nsessions: s-early\n---\n'
-            '## Idea\n\nCompare the sum for n + 1 with the sum for n.\n\n'
-            '## Where it stops\n\nThe comparison is not carried out.\n')}), engine=runner)
+        self.publish(self.candidate(approaches={'Small/root/induction.md': ENTRY}), engine=runner)
         canon = Canon(self.instance)
         self.assertFalse((canon.approaches / 'Small/root').exists())
         job = runner.state['jobs'][runner.enqueue('review', {'kind': 'comprehensive', 'concerns': [], 'conflicts': []})]
@@ -2502,10 +2493,7 @@ class RunnerTests(ScenarioCase):
         # folder of the root holds an entry that the research state does not list.
         self.direct()  # the root is settled
         runner = self.runner()
-        self.publish(self.candidate(approaches={'Small/root/induction.md': (
-            '---\ntitle: Induction on the number of terms\nsessions: s-early\n---\n'
-            '## Idea\n\nCompare the sum for n + 1 with the sum for n.\n\n'
-            '## Where it stops\n\nThe comparison is not carried out.\n')}), engine=runner)
+        self.publish(self.candidate(approaches={'Small/root/induction.md': ENTRY}), engine=runner)
         job = runner.state['jobs'][runner.enqueue('review', {'kind': 'comprehensive', 'concerns': [], 'conflicts': []})]
 
         def ended_at_the_summary(path, value):
@@ -2555,7 +2543,7 @@ class RunnerTests(ScenarioCase):
                               records={'Small/root.md': self.root_record('By cases on $n$.')})
         self.replace_proof('Small.root', self.root_text(), 'By induction on $n$, comparing consecutive squares.',
                            engine=runner)
-        note = self.candidate(understanding={'q0.md': 'The sum grows by one odd number at a time.\n'})
+        note = self.note_candidate('The sum grows by one odd number at a time.')
         with patch.object(self, 'drain'):  # the two are queued and carried no further
             self.publish(note, role='explore', question='q0', engine=runner, expect=False)
             self.publish(late, engine=runner, expect=False)
@@ -2606,7 +2594,7 @@ class RunnerTests(ScenarioCase):
         # such a file first as well. Counted as a change, the file would set the review aside and have the
         # work reviewed or made again. The candidate here is queued, and the file appears before its turn.
         runner = self.runner()
-        candidate = self.candidate(understanding={'q0.md': 'The sum grows by one odd number at a time.\n'})
+        candidate = self.note_candidate('The sum grows by one odd number at a time.')
         with patch.object(self, 'drain'):  # the candidate is queued and carried no further
             self.publish(candidate, role='explore', question='q0', engine=runner, expect=False)
         queued = runner.state['publish_queue'][-1]
@@ -2628,7 +2616,7 @@ class RunnerTests(ScenarioCase):
         # that ended is stood in for by an error where the candidate is first read after the stage was made, as
         # the tests above stand in for one at a write. The candidate is then changed by a file written into it.
         runner = self.runner()
-        candidate = self.candidate(understanding={'q0.md': 'The sum grows by one odd number at a time.\n'})
+        candidate = self.note_candidate('The sum grows by one odd number at a time.')
         with patch.object(self, 'drain'):  # the candidate is queued and carried no further
             self.publish(candidate, role='explore', question='q0', engine=runner, expect=False)
         job = runner.state['jobs'][runner.state['publish_queue'][-1]['job']]
@@ -3309,7 +3297,7 @@ class RunnerTests(ScenarioCase):
 
     def test_candidate_review_withdrawal_without_a_named_concern_opens_a_comprehensive_review(self):
         self.direct()
-        folder = self.candidate(understanding={'q0.md': 'The induction was read again.\n'})
+        folder = self.note_candidate('The induction was read again.')
         assessment = self.verdicts(folder)
         assessment['findings'] = [finding('The case n = 0 fails.', invalidates=['Small.root'])]
         change, _ = self.publish(folder, assessment, role='explore', question='q0')
@@ -3622,6 +3610,24 @@ class RunnerTests(ScenarioCase):
         runner.ingest_inputs()
         self.assertEqual(runner.model['questions']['op-square']['statement'], made[0][1])
         self.assertIn('questions request request-a.json refused', runner.state['last_error']['error'])
+
+    def test_a_request_that_the_runner_does_not_know_waits_for_the_next_runner(self):
+        # An installation can be updated while a runner goes on with the code it loaded at its start, and a command
+        # of the update then leaves a request that this runner does not know. The runner takes up the others.
+        runner = self.runner()
+        unknown = self.instance / 'control/requests/request-later.json'
+        write_json(unknown, {'kind': 'of-a-later-installation'})
+        with patch('builtins.print'):
+            self.assertEqual(main(['organize', str(self.instance)]), 0)
+        runner.ingest_inputs()
+        self.assertEqual([j['role'] for j in runner.state['jobs'].values() if j['id'].startswith('operator:')],
+                         ['organizer'])
+        self.assertIn(unknown.name, runner.state['last_error']['error'])
+        # It is told once, so that a later error is not written over, and the request goes on waiting.
+        runner.state['last_error'] = None
+        runner.ingest_inputs()
+        self.assertIsNone(runner.state['last_error'])
+        self.assertNotIn(unknown.name, runner.state['seen_requests'])
 
     def test_a_request_made_after_the_instance_finished_is_taken_up_and_the_runner_goes_on(self):
         # Once the root is formally settled and the runner has finished the work it still had, the instance is

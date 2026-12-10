@@ -43,7 +43,7 @@ When the machine hosts several instances, connect them to a shared broker, as [T
 
 The default allowed axioms are `propext`, `Classical.choice` and `Quot.sound`. `sorryAx` is never allowed. If a needed environment is unavailable, explain the concrete limitation and prepare the necessary supported environment; do not silently lower the assurance required for completion.
 
-[Operations](reference/operations.md) describes, under "External tools", what a worker session inherits and which external tools it has. Before launch, check that the literature server scholarly-mcp answers, as that section describes. Under "Context, continuation and acceptance settings" Operations gives the context window and launch settings that every worker requests.
+[Operations](reference/operations.md) describes, under "External tools", what a worker session inherits and which external tools it has. Before launch, check that the literature server scholarly-mcp answers, as that section describes.
 
 ## Create, confirm, start and hand the run over
 
@@ -71,8 +71,8 @@ The user may also ask you what an element establishes, or whether a proof could 
 
 [Operations](reference/operations.md) lists, under "Commands", each operating command and what it changes; `status` reports and changes nothing of the research.
 
-Operations describes, under "Waiting, fallback and recovery", what the runner does after a provider or model refusal, after an interrupted session, and with a candidate that no longer applies to the canon or does not build on it. Under the same heading it describes, in "Attempts that find no work", the attempts and explorers that end without peer or review because they found no work to take on, and in "Session hosts and continuation turns" the resumptions of a session by its host; the setting `max_end_resumptions` is under "Context, continuation and acceptance settings". Read the actual block or error in `status` before diagnosing a failure as mathematical.
+Operations describes, under "Waiting, fallback and recovery", what the runner does by itself after a provider or model refusal, after an interrupted session, with a candidate that cannot be published, and with an attempt or explorer that found no work to take on. Read the actual block or error in `status` before diagnosing a failure as mathematical.
 
-After a crash or reboot, restart the same instance with `start`; Operations explains, under "Restarts, runner failures and installation updates", how existing processes and unfinished publication are recovered and why shells on Windows need the same privilege level, and, under "Changing Lean", the procedure that a change of Lean or of its libraries requires. Use `kill-session` only for the actual session the user intends to terminate, after checking its role and identity in `status`. Preserve the runner state and the canon; deleting internal files is not a recovery procedure. Operations says, under "Retention and archives", what is kept of each session, how its archived work is restored, and what the command `cleanup` removes when the instance's volume runs short of room.
+After a crash or reboot, restart the same instance with `start`. Operations describes restarts under "Restarts, runner failures and installation updates", a change of Lean or of its libraries under "Changing Lean", and, under "Retention and archives", what is kept of each session and what `cleanup` removes when the instance's volume runs short of room. Use `kill-session` only for the actual session the user intends to terminate, after checking its role and identity in `status`. Preserve the runner state and the canon; deleting internal files is not a recovery procedure.
 
 This runtime's interface and formats are defined by the guides under `roles/`, `reference/`, `resume/`, `finalize/` and `exemplars/`, and the implementation under `runtime/`.

@@ -61,7 +61,7 @@ The limits have one reason: the other parts are being changed at this moment by 
 - A declaration of your part that `interface` does not list can be restated in place, and then every use of it inside your part is brought along.
 - An item was given to the part that holds the declaration it concerns, so whatever the item requires is added by you and by no other part. If closing it needs a fact that belongs to another part, prove what you need inside your own modules, as a `private` declaration where it is only a means, or report the item as not closed.
 
-The conventions of the common text hold for every file you return. A new public declaration needs a name that says what it states and a short doc comment that speaks of the mathematics only; it does not say that a paper wanted it.
+A new public declaration needs a name that says what it states and a short doc comment that speaks of the mathematics only; it does not say that a paper wanted it.
 
 This step is not a second simplification. Change what your items ask for and what follows from those changes, and leave the rest of the part as it is.
 

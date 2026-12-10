@@ -18,7 +18,7 @@ An attempt can also be at work before it has anything it could register, for ins
 
 Taking responsibility for a section does not limit the knowledge you can use to work on it. Results about other sections or other statements may provide a definition, an argument or a useful comparison. You can read those results and use them without taking on the problems they concern.
 
-Your work may also develop beyond the section you first chose. You can register a further available section and pursue it alongside the sections you already hold, which remain yours. You therefore do not need to reserve additional parts in advance merely because you may need them later or want to consult results about them. An attempt's role guide develops the tradeoff between using its accumulated understanding and leaving useful work for another researcher.
+Your work may also develop beyond the section you first chose. You can register a further available section and pursue it alongside the sections you already hold, which remain yours. You therefore do not need to reserve additional parts in advance merely because you may need them later or want to consult results about them.
 
 ## Choosing under the lease
 

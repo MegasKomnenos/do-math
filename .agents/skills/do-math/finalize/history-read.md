@@ -12,7 +12,7 @@ An entry can also be true and no easier to read than its record. The reader of t
 
 You are placed as the package's reader will be, with the entries and the records they point to and nothing else, and your reading is the one check the history receives.
 
-You judge the entries. You do not judge the research, its mathematics or its reviews, and you do not improve on the record: an entry that reports a reviewing session's judgment faithfully stands, whatever you think of the judgment. The common text's rule that the package's texts do not speak of the research does not apply to the history, whose subject the research is.
+You judge the entries. You do not judge the research, its mathematics or its reviews, and you do not improve on the record: an entry that reports a reviewing session's judgment faithfully stands, whatever you think of the judgment.
 
 ## What you are given
 
