@@ -443,9 +443,9 @@ class Runner:
         goes the way of every other: the peer makes a candidate, a review judges it, and the runner publishes it.
 
         A submission is work that a producing session gave a peer while its task goes on (coordination.submit),
-        or work that the operator gave one (main, `submit`). The pipeline that a producing task's work reaches
-        a peer by stays with the task until the task ends (finish), so the submission has a pipeline of its own,
-        and the task of the session that submitted it is not touched: it stays at the stage `producing` and
+        what a review wants repaired (queue_repairs), or work that the operator gave one (main, `submit`). The
+        pipeline that a producing task's work reaches a peer by stays with the task until the task ends (finish),
+        so the submission has a pipeline of its own, and the task of the session that submitted it is not touched: it stays at the stage `producing` and
         keeps its sections or its question.
 
         The request's folder is the copy that the command made. It is copied once more into output/ of the folder
@@ -938,6 +938,7 @@ class Runner:
             if not assessment['publish']:
                 # Before the save that closes the pipeline: a runner that ends in between keeps them once more.
                 self.keep_reports('excluded', sid, job, assessment)
+                self.queue_repairs(sid, job)
                 s.update(status='integrated', rejected=True)
                 self.close(job, 'done')
                 self.state['pipelines'][job['pipeline']]['stage'] = 'done'
@@ -1027,6 +1028,17 @@ class Runner:
         """The question an explorer occupies, or None for other producers."""
         held = question_entry(self.instance, sid, self.model)
         return held['id'] if held else None
+
+    def queue_repairs(self, sid, job):
+        """Give what a review wants repaired, the folder output/repairs/ of its session, to a peer as a submission
+        of that review (take_submission). A review that leaves no such folder wants nothing repaired.
+
+        Called before the state records the end of the review. A runner that ends between the two comes here
+        again with the same review, and `seen_requests` then says whether its folder was taken."""
+        folder, name = self.session_dir(sid) / 'output/repairs', sid + ':repairs'
+        if folder.is_dir() and name not in self.state['seen_requests']:
+            submission = {'by': sid, 'role': 'review', 'task': job['pipeline'], 'reason': None}
+            self.take_submission(name, self.submission_source(name, folder, submission), submission)
 
     def close(self, job, status):
         """Mark a job as done or cancelled; the hashes of the candidate a review job assessed leave its task.
@@ -1804,6 +1816,8 @@ class Runner:
             # that came with a candidate's evidence or in the Git configuration of whoever runs the instance.
             git(self.instance, 'add', '-A', '-f', '--', 'knowledge', 'canon')
             git(self.instance, 'commit', '-m', 'Publish ' + event['id'], '--', 'knowledge', 'canon')
+        if event['kind'] in ('change', 'review'):
+            self.queue_repairs(sid, job)
         if sid:
             self.state['sessions'][sid]['status'] = 'integrated'
         if job:

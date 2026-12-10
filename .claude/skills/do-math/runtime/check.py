@@ -9,7 +9,7 @@ from availability import no_research_outcome, reported_availability
 from canon import (BESIDE_CANDIDATE, PREPARED, CanonError, beyond_allowed, candidate_records, load_change, name_path,
                    relative_file, remove_derived, tree_hash)
 from canon_index import check_reports, folders_of
-from coordination import pipeline_sessions, section_entries
+from coordination import pipeline_sessions, section_entries, submission_folder
 from knowledge import ROOT_QUESTION, canonical_question, has_proof, is_statement, replay, settle
 # Loaded with this module and not inside audit_formal: a session host checks a review's output when the session
 # ends, possibly hours after it started, and a module it first loaded then would come from the installation as it
@@ -776,6 +776,8 @@ def check_session(session, model=None):
             organization_check(output_json(output, 'organization.json'), output, model, task['batch'])
         else:
             raise Invalid('unknown role')
+        if role == 'review' and (output / 'repairs').exists():
+            submission_folder(output / 'repairs')  # what the runner gives a peer (Runner.queue_repairs)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         return [str(exc)]
     return []

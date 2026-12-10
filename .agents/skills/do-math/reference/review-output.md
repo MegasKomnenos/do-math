@@ -135,6 +135,14 @@ Preserve your grounds in the feedback.
 
 At publication the runner adds `change.json`, `applied.json`, `provenance.json` and `verify.json` beside your output files, and `index_reports.json` where the candidate carried reports about descriptions. Do not use those names at the top level of your output: the transport check rejects the first four, and a file of yours with the fifth name is replaced or removed at publication.
 
+## Having what you found repaired
+
+When you found something wrong, or held mathematics back, a peer repairs it. Write `output/repairs/report.md` for that peer, with any file it needs beside it. List everything from this review that should be repaired, such as a proof you held back or did not confirm, a defect in an element or a text, or the understanding so far of a question that is no longer right. For each, name the place, say what is wrong or what can be done, and give your grounds: the peer works from this report.
+
+The runner gives the folder to one peer once your review is published, or at once when you exclude the candidate. That peer's candidate is reviewed like any other. When you found nothing to repair, leave no folder, and no peer is sent.
+
+When you review such a repair and conclude that the earlier review was mistaken, correct its judgment with a finding, as the next section describes. Publish the candidate for this even where it changes nothing, since an excluded candidate carries no finding.
+
 ## Concerns and later findings
 
 A new **concern** has `id`, `targets`, `reason` and `evidence`. `id` consists of letters, digits, `_` and `-`, beginning with a letter or a digit, and is unique within your assessment. `targets` is a nonempty list of element names: elements of the canon, or elements this candidate adds. The reason identifies what is questioned, and the evidence tells another researcher how to inspect it. Publication gives the concern the stable ID `<publication ID>/<your id>` and creates comprehensive review work.

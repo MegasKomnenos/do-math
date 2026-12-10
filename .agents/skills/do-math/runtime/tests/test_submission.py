@@ -16,7 +16,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
-from check import tree_hashes
+from check import check_session, tree_hashes
 from coordination import board, main as coordination_main, question_availability, updates
 from ending import authorize
 from knowledge import replay
@@ -554,6 +554,105 @@ class SubmissionTests(SubmissionCase):
         # The task that submitted the work goes on: its pipeline is still producing.
         self.assertEqual(engine.state['pipelines'][task]['stage'], 'producing')
         self.assertEqual(engine.state['jobs'][task + ':producer']['status'], 'running')
+
+
+class RepairTests(SubmissionCase):
+    """What a review wants repaired, its folder output/repairs/, goes to one peer as a submission of that review
+    (Runner.queue_repairs)."""
+    def review(self, publish=True, repairs=None):
+        """The review of a candidate that is about to be collected: (the runner, the pipeline's ID, its folder).
+        `repairs` is the text of the report of what it wants repaired, where it leaves one."""
+        engine = Runner(self.instance, self.skill)
+        candidate = self.candidate(approaches={'Small/root/induction.md': ENTRY})
+        pid, key = 'p' + '1' * 32, 'p' + '1' * 32 + ':review:speer'
+        for sid in ('sproducer', 'speer', 'sreview'):
+            (engine.session_dir(sid) / 'output').mkdir(parents=True)
+        review = engine.session_dir('sreview')
+        task = {'kind': 'candidate', 'candidate': str(candidate), 'candidate_hashes': tree_hashes(candidate),
+                'source': str(engine.session_dir('sproducer')), 'peer': str(engine.session_dir('speer'))}
+        write_json(review / 'input.json', {'instance': str(self.instance), 'session': 'sreview', 'role': 'review',
+                                           'pipeline': pid, 'task': task})
+        write_json(review / 'output/assessment.json', {**self.verdicts(candidate), 'publish': publish})
+        (review / 'output/feedback.md').write_text('Checked.', encoding='utf-8')
+        if repairs is not None:
+            self.work(review / 'output/repairs', repairs, **{'check.py': 'print(4)\n'})
+        authorize(review, {'maximum': 3, 'resumptions': 0, 'request': None}, 'runner', 'output_checked',
+                  'The output passed the transport check.')
+        engine.state['pipelines'][pid] = {'id': pid, 'role': 'attempt', 'stage': 'review', 'producer': 'sproducer',
+                                          'peer': 'speer', 'review': 'sreview', 'record': None, 'element': None,
+                                          'previous_peers': []}
+        engine.state['jobs'][key] = {'id': key, 'role': 'review', 'pipeline': pid, 'status': 'running',
+                                     'session': 'sreview', 'retries': 0, 'not_before': 0, 'task': task}
+        engine.state['sessions']['sreview'] = session_record(
+            'sreview', 'review', key, exit_code=0, retained=True,
+            retention={'cli_activity': True, 'native_activity': False})
+        engine.save()
+        return engine, pid, review
+
+    def test_what_a_review_wants_repaired_goes_to_one_peer_once_its_change_is_published(self):
+        engine, pid, review = self.review(repairs='# To repair\n\nThe entry leaves out the case of no terms.\n')
+        engine.finish('sreview', engine.state['sessions']['sreview'])
+        self.drain(engine)
+        self.assertIsNotNone(engine.state['pipelines'][pid]['record'])
+        repair, = self.submissions(engine)
+        pipeline = engine.state['pipelines'][repair]
+        self.assertEqual((pipeline['stage'], pipeline['submission']),
+                         ('peer', {'by': 'sreview', 'role': 'review', 'task': pid, 'reason': None}))
+        job = engine.state['jobs'][repair + ':peer']
+        self.assertEqual((job['status'], job['task']['submission']), ('pending', pipeline['submission']))
+        source = Path(job['task']['source'])
+        self.assertEqual({path.name: path.read_bytes() for path in (source / 'output').iterdir()},
+                         {path.name: path.read_bytes() for path in (review / 'output/repairs').iterdir()})
+        # A runner that starts now finds the one pipeline and makes no other.
+        later = Runner(self.instance, self.skill)
+        self.drain(later)
+        self.assertEqual(self.submissions(later), [repair])
+
+    def test_what_a_review_that_excludes_its_candidate_wants_repaired_goes_to_a_peer_as_well(self):
+        engine, pid, _ = self.review(publish=False, repairs='# To repair\n\nThe record of the root misstates it.\n')
+        engine.finish('sreview', engine.state['sessions']['sreview'])
+        self.assertEqual((engine.state['pipelines'][pid]['stage'], engine.state['pipelines'][pid]['record']),
+                         ('done', None))
+        self.assertEqual(len(self.submissions(Runner(self.instance, self.skill))), 1)
+
+    def test_a_copy_that_fails_leaves_the_review_to_the_next_runner_which_sends_the_peer(self):
+        for publish in (True, False):
+            with self.subTest(publish=publish):
+                engine, pid, _ = self.review(publish=publish, repairs='# To repair\n\nThe record misstates it.\n')
+                with patch.object(Runner, 'submission_source', side_effect=OSError('disk full')), \
+                        self.assertRaises(OSError):
+                    engine.finish('sreview', engine.state['sessions']['sreview'])
+                    self.drain(engine)
+                engine.save()  # as the runner does before it ends on an error (Runner.run)
+                later = Runner(self.instance, self.skill)
+                later.collect()
+                self.drain(later)
+                self.assertEqual((later.state['pipelines'][pid]['stage'], len(self.submissions(later))), ('done', 1))
+                for sid in ('sproducer', 'speer', 'sreview'):
+                    shutil.rmtree(later.session_dir(sid))
+                later.state['pipelines'].clear()
+                later.state['jobs'].clear()
+                later.state['sessions'].clear()
+                later.state['seen_requests'].clear()
+                later.save()
+
+    def test_a_review_that_wants_nothing_repaired_sends_no_peer(self):
+        for publish in (True, False):
+            with self.subTest(publish=publish):
+                engine, _, review = self.review(publish=publish)
+                engine.finish('sreview', engine.state['sessions']['sreview'])
+                self.drain(engine)
+                self.assertEqual(self.submissions(engine), [])
+                for sid in ('sproducer', 'speer', 'sreview'):
+                    shutil.rmtree(engine.session_dir(sid))
+                engine.state['pipelines'].clear()
+                engine.state['jobs'].clear()
+                engine.save()
+
+    def test_the_transport_check_refuses_a_folder_of_repairs_without_a_report(self):
+        _, _, review = self.review(repairs='  \n')
+        fault, = check_session(review)
+        self.assertIn('holds no report.md at its top with text in it', fault)
 
 
 if __name__ == '__main__':

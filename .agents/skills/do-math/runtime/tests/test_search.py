@@ -2502,6 +2502,42 @@ class AnswerTests(SearchCase):
                              in call['system'] for call in self.calls()), 1)
         self.assertNotIn('submitted to a peer', text)
 
+    def test_a_search_of_the_whole_canon_reads_the_accounts_of_the_questions_other_than_that_of_q0(self):
+        self.questions('qops', [{'id': 'op-scale', 'statement': 'What sets the scale\nof the sum?',
+                                 'grounds': 'Several lines of work stop there.'}])
+        folder = self.instance / 'canon' / 'questions'
+        folder.mkdir(exist_ok=True)
+        (folder / 'op-scale.md').write_text('The last term sets the scale.\n\n## Review\n\nSound.\n', encoding='utf-8')
+        (folder / 'q0.md').write_text('The problem as a whole.\n', encoding='utf-8')
+        self.script([{'system': '<question id="op-scale"', 'answer': answer(hits=[
+            {'name': 'op-scale', 'match': 'direct', 'why': 'The account says what sets the scale.'},
+            {'name': 'op-scale', 'match': 'related', 'why': 'Named a second time.'},
+            {'name': 'q0', 'match': 'direct', 'why': 'Its account was not in the part.'}])}])
+        code, text = self.command(self.searcher(), '--file', self.request())
+        self.assertEqual(code, 0, text)
+        given, = [call['system'] for call in self.calls() if '<question id="' in call['system'].split('BEGIN PART')[-1]]
+        self.assertTrue(given.startswith(search.READER + search.GIVEN['questions']))
+        self.assertIn('\n<question id="op-scale">\nWhat sets the scale of the sum?\n\nThe last term sets the scale.\n\n'
+                      '## Review\n\nSound.\n</question>\n', given)
+        self.assertNotIn('The problem as a whole.', given)
+        self.assertIn(f'''Hits in the understanding so far of questions (1): 1 direct, 0 related
+
+{search.GROUPS['direct']}
+
+- question op-scale: What sets the scale of the sum?
+  its understanding so far: question op-scale
+  why: [question op-scale] The account says what sets the scale.
+
+Hits in unpublished work (0), not reviewed
+''', text)
+        self.assertIn('\n- the understanding so far of 1 question\n', text)
+        # A question is filed in no folder, so a search narrowed to folders reads no account.
+        count = len(self.calls())
+        code, text = self.command(self.searcher(), '--file', self.request(), '--folder', 'Small.Sums')
+        self.assertEqual(code, 0, text)
+        self.assertFalse(any('<question id="' in call['system'].split('BEGIN PART')[-1] for call in self.calls()[count:]))
+        self.assertNotIn('understanding so far', text)
+
     def test_the_approaches_tried_on_the_statements_are_read_and_a_hit_must_name_an_approach_of_its_part(self):
         # An idea of two paragraphs, longer than the few hundred characters an entry was once cut to, and a long
         # account of where it stops: the light session is given both whole, and the answer holds neither.
