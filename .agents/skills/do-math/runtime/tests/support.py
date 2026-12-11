@@ -7,6 +7,7 @@ Tests that change the canon go through the real candidate, build and publication
 helpers below; nothing here writes the index or the model by hand.
 """
 import atexit
+from copy import deepcopy
 import functools
 import io
 import json
@@ -165,14 +166,19 @@ LAYERED = {
 }
 
 
+# One model of each provider, so that the tests can exercise a list's alternatives and the fallback between them.
+TEST_MODELS = [{'model': 'codex/gpt-6.1-sol', 'effort': 'xhigh'}, {'model': 'claude/opus', 'effort': 'xhigh'}]
+
+
 def fixture_settings():
     config = defaults()
-    # No external tools: the tests do not depend on the literature server being installed.
-    config.update(max_sessions=2, retry_seconds=1, retry_max_seconds=2, launch_interval=0, roles={},
-                  mcp_servers={})
+    # No external tools: the tests do not depend on the literature server being installed. The tests were written
+    # for one subinstance with one session and a thread budget derived from the host.
+    config.update(max_sessions=2, retry_seconds=1, retry_max_seconds=2, launch_interval=0,
+                  models=deepcopy(TEST_MODELS), roles={}, subinstances={'max': 1, 'sessions': 1}, mcp_servers={})
     config['lean'].update(command=[sys.executable, '-B', str(HERE / 'canon_lean.py')],
                           version_command=[sys.executable, '-B', str(HERE / 'canon_lean.py'), '--version'],
-                          min_free_memory_mb=0, memory_budget_mb=512, calibration_expect_mb=64,
+                          min_free_memory_mb=0, memory_budget_mb=512, cpu_threads_budget=None, calibration_expect_mb=64,
                           priority='normal')  # the stand-in compiler competes on equal terms with other load
     return config
 

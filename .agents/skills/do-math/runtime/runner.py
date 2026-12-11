@@ -54,7 +54,7 @@ SCRIPT = Path(__file__).resolve()
 RUNTIME = SCRIPT.parent
 SKILL = RUNTIME.parent
 # The order in which waiting jobs are offered a slot (dispatch_pending).
-PRIORITY = {'review': 0, 'peer': 1, 'formalizer': 2, 'organizer': 3, 'explore': 4, 'attempt': 5}
+PRIORITY = {'organizer': 0, 'review': 1, 'peer': 2, 'formalizer': 3, 'explore': 4, 'attempt': 5}
 
 
 def uid(prefix):

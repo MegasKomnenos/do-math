@@ -10,12 +10,12 @@ from runtime_support import LEAN_DEFAULTS, read_json
 
 ROLES = ('attempt', 'explore', 'formalizer', 'peer', 'review', 'organizer')
 PRODUCERS = ('attempt', 'explore', 'formalizer')
-MODELS = [{'model': 'codex/gpt-6.1-sol', 'effort': 'xhigh'},
-          {'model': 'claude/opus', 'effort': 'xhigh'}]
-# Peer and review come from a different model than the producing roles (reference/operations.md),
-# so by default a candidate's review comes from the same model as the peer that wrote it.
-ASSESSORS = [{'model': 'claude/opus', 'effort': 'xhigh'},
-             {'model': 'codex/gpt-6.1-sol', 'effort': 'xhigh'}]
+MODELS = [{'model': 'codex/gpt-6.2-astra', 'effort': 'xhigh'}]
+# Peer and review come from a different model than the producing roles (reference/operations.md).
+ROLE_MODELS = {'attempt': MODELS, 'explore': MODELS, 'organizer': MODELS,
+               'formalizer': [{'model': 'codex/gpt-6.2-sol', 'effort': 'xhigh'}],
+               'peer': [{'model': 'claude/claude-opus-5-5', 'effort': 'xhigh'}],
+               'review': [{'model': 'claude/claude-fable-5-2', 'effort': 'xhigh'}]}
 AXIOMS = ['propext', 'Classical.choice', 'Quot.sound']
 
 
@@ -41,12 +41,12 @@ def executable(name):
 
 
 def defaults():
-    return {'schema': 1, 'max_sessions': 8, 'explore_every': 1,
+    return {'schema': 1, 'max_sessions': 4, 'explore_every': 1,
             # How many subinstances run at one time, and the sessions each has beside max_sessions unless the
             # operator gives it a number of its own (runner.py, `subinstance`).
-            'subinstances': {'max': 1, 'sessions': 1},
-            'organizer_every_records': 4, 'launch_interval': 180, 'models': deepcopy(MODELS),
-            'roles': {'peer': deepcopy(ASSESSORS), 'review': deepcopy(ASSESSORS)},
+            'subinstances': {'max': 2, 'sessions': 2},
+            'organizer_every_records': 3, 'launch_interval': 180, 'models': deepcopy(MODELS),
+            'roles': {role: deepcopy(listed) for role, listed in ROLE_MODELS.items()},
             'cli': {p: executable(p) for p in ('codex', 'claude')},
             'retry_seconds': 60, 'retry_max_seconds': 1800,
             'mcp_servers': {'scholarly': literature_server()},

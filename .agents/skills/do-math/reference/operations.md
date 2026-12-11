@@ -183,7 +183,7 @@ A definition that proves inconvenient is a different matter and needs nothing fr
 
 The runner runs on Windows and on Linux only, and it needs Python 3.12 or later, Git, authenticated Codex and Claude native executables, and the Lean environment the problem needs. Confirm each of these, with the actual paths of the native CLIs and their existing authentication, and use the installations and tools that are available.
 
-The example settings file below gives the default of every setting it shows, apart from the paths of the installations. A list of models holds alternatives in their order; for peer and review the order is reversed, so that the candidate and its review come from a different model than the producers.
+The example settings file below gives the default of every setting it shows, apart from the paths of the installations. A list of models holds alternatives in their order.
 
 Both CLIs are needed even where the lists of models name the models of one alone. A review, whichever model it runs on, finishes only with a report from Claude Opus and one from GPT-6.2-Sol, so with one CLI no candidate is published.
 
@@ -192,23 +192,24 @@ An example settings file is:
 ```json
 {
   "schema": 1,
-  "max_sessions": 8,
+  "max_sessions": 4,
   "explore_every": 1,
-  "organizer_every_records": 4,
-  "subinstances": {"max": 1, "sessions": 1},
+  "organizer_every_records": 3,
+  "subinstances": {"max": 2, "sessions": 2},
   "launch_interval": 180,
   "max_end_resumptions": 1000,
   "acceptance": {
     "decline_reducible_proofs": true,
     "decline_uncomprehended_computation": true
   },
-  "models": [
-    {"model": "codex/gpt-6.1-sol", "effort": "xhigh"},
-    {"model": "claude/opus", "effort": "xhigh"}
-  ],
+  "models": [{"model": "codex/gpt-6.2-astra", "effort": "xhigh"}],
   "roles": {
-    "peer": [{"model": "claude/opus", "effort": "xhigh"}, {"model": "codex/gpt-6.1-sol", "effort": "xhigh"}],
-    "review": [{"model": "claude/opus", "effort": "xhigh"}, {"model": "codex/gpt-6.1-sol", "effort": "xhigh"}]
+    "attempt": [{"model": "codex/gpt-6.2-astra", "effort": "xhigh"}],
+    "explore": [{"model": "codex/gpt-6.2-astra", "effort": "xhigh"}],
+    "organizer": [{"model": "codex/gpt-6.2-astra", "effort": "xhigh"}],
+    "formalizer": [{"model": "codex/gpt-6.2-sol", "effort": "xhigh"}],
+    "peer": [{"model": "claude/claude-opus-5-5", "effort": "xhigh"}],
+    "review": [{"model": "claude/claude-fable-5-2", "effort": "xhigh"}]
   },
   "cli": {"codex": "C:/tools/codex.exe", "claude": "C:/tools/claude.exe"},
   "mcp_servers": {
@@ -230,7 +231,7 @@ An example settings file is:
 }
 ```
 
-Replace the executable paths with the actual installations. A role-specific ordered model list under `roles` replaces the common list for that role. `roles` is one setting, so a settings file that gives it replaces the default lists for peer and review, which the example shows, and a role that it omits uses the common list. An omitted setting receives its default. An unrecognized key, such as a misspelling, is rejected by name, because ignoring it would leave the default in force without notice. The runner checks structure; actual login and model availability are confirmed by execution.
+Replace the executable paths with the actual installations. A role-specific ordered model list under `roles` replaces the common list for that role. `roles` is one setting, so a settings file that gives it replaces the default lists, which the example shows, and a role that it omits uses the common list. An omitted setting receives its default. An unrecognized key, such as a misspelling, is rejected by name, because ignoring it would leave the default in force without notice. The runner checks structure; actual login and model availability are confirmed by execution.
 
 `init` writes the complete configuration, with defaults filled in, to the instance's own `settings.json`, and that file is the configuration in force afterwards. A running runner rereads it when it changes and uses the new values for its later scheduling and launches; a session already launched keeps the settings saved at its launch. An edit the runner rejects leaves its last valid settings in force and appears as `settings_error` in the runner state that `status` returns; read `status` after each edit.
 
@@ -1119,7 +1120,7 @@ On Windows the host places itself in a job object before its first turn. Process
 
 ### Launch priority and spacing
 
-A job that continues the task of an earlier session, as "Session hosts and continuation turns" above describes, comes first, whatever its role, whether that session handed the task over or was cut off after it left work: the sessions of a chain do the work of one long session, which would have kept its slot. After it, priority is review, peer, formalizer, organizer, eligible explore, then attempt. The runner fills free capacity in this order before it launches a fresh attempt, so when every slot is in use, a slot that opens goes first to a job that continues a task and then to waiting review or peer work.
+A job that continues the task of an earlier session, as "Session hosts and continuation turns" above describes, comes first, whatever its role, whether that session handed the task over or was cut off after it left work: the sessions of a chain do the work of one long session, which would have kept its slot. After it, priority is organizer, review, peer, formalizer, eligible explore, then attempt. The runner fills free capacity in this order before it launches a fresh attempt, so when every slot is in use, a slot that opens goes first to a job that continues a task and then to waiting organizer, review or peer work.
 
 Fresh attempts require free capacity, at least `launch_interval` seconds since the previous attempt or exploration launch, and an element among the work that remains in the frontier that no pipeline holds whole and for whose lease no session is waiting. The runner does not judge whether mathematical work remains on such an element; that is the judgment of the attempt it launches. Attempts and explorations share the one spacing, which gives each new attempt or explorer time to take its lease before the next one reads the board. An exploration is eligible when exploration is requested, a question is free for it and the same interval has passed; "Explorers and their questions" below explains when a question is free and when exploration is requested. Each role waits only for its own object, attempts for an available element and explorers for a free question, so a request that no free question can serve does not hold attempts back.
 
@@ -1161,7 +1162,7 @@ Exploration is **requested** by a single flag. Two events set it: an attempt lau
 
 Only an organizer can launch a **subinstance**, whose sessions are kept at one open statement of the canon, the **goal**, until it is settled or refuted. Those sessions are told that the goal stands for them in the place of the root: their frontier begins at it, and they choose their work by what it does for it. They work in the one canon and leave to other sessions what those hold. The launch is part of the organizer's output and waits for no one's approval; its publication opens a question about the goal on the frontier, which is resolved while the goal is settled or refuted.
 
-`subinstances` in `settings.json` sets what they take: `max`, how many run at one time, and `sessions`, how many sessions each of them has. Both are 1 by default, and a `max` of 0 lets none run. These sessions are beside those of `max_sessions`, and neither kind uses the room of the other. In its room a subinstance has its attempts, its explorations of the question about the goal, and the peers and reviews of their work; formalizers, organizers and comprehensive reviews run in the room of the research. The runner launches an exploration after every `explore_every`-th attempt of the subinstance and whenever no attempt is due, and after an attempt that found no work it launches the next once something has been published; what "Attempts that find no work" and "Explorers and their questions" above say of holding launches back concerns the room of the research alone. All launches of attempts and explorations share `launch_interval`.
+`subinstances` in `settings.json` sets what they take: `max`, how many run at one time, and `sessions`, how many sessions each of them has. Both are 2 by default, and a `max` of 0 lets none run. These sessions are beside those of `max_sessions`, and neither kind uses the room of the other. In its room a subinstance has its attempts, its explorations of the question about the goal, and the peers and reviews of their work; formalizers, organizers and comprehensive reviews run in the room of the research. The runner launches an exploration after every `explore_every`-th attempt of the subinstance and whenever no attempt is due, and after an attempt that found no work it launches the next once something has been published; what "Attempts that find no work" and "Explorers and their questions" above say of holding launches back concerns the room of the research alone. All launches of attempts and explorations share `launch_interval`.
 
 A subinstance is `queued` until it runs, and while fewer run than `max` allows, the runner starts the one that was launched first. It becomes `settled` or `refuted` with its goal: its place goes to the next, and its work that is under way, a task that goes on in a further session among it, is carried on in the room of the research. It is queued again when a later review withdraws what settled or refuted the goal. Once the root is formally settled, the runner launches no new attempt or exploration for a subinstance, but still launches the peers and reviews of its work and the sessions that carry on its tasks. While an intake is not done, it launches the peers and reviews of a subinstance's work as well, and no session of an attempt or exploration for it, not even one that carries on a task, as "Entering a development in parts" above describes.
 
