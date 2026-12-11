@@ -800,15 +800,18 @@ class Broker:
         except OSError as exc:
             stamp = None
             error = str(exc)
-        # Before the first read the recorded stamp is None, as is the stamp of a missing file.
-        if stamp is not None and stamp == self.settings_stamp and self.config_error is None:
+        def follow_sessions():
             sessions = allowed_sessions(self.settings, self.runner_sessions())
             if sessions != self.sessions:
-                # The settings are as they were, so is the Lean environment, and lake is not asked again.
+                # The settings in force are as they were, so is the Lean environment, and lake is not asked again.
                 self.sessions = sessions
                 self.config = self.state["config"] = lean_config(self.settings["lean"], sessions)
                 self.dirty = True
                 self.log(event="sessions_changed", config=self.config)
+
+        # Before the first read the recorded stamp is None, as is the stamp of a missing file.
+        if stamp is not None and stamp == self.settings_stamp and self.config_error is None:
+            follow_sessions()
             return
         self.settings_stamp = stamp
         try:
@@ -825,6 +828,10 @@ class Broker:
                 self.state["config_error"] = self.config_error
                 self.dirty = True
                 self.log(event="settings_rejected", error=self.config_error)
+            if self.settings is not None:
+                # The runner goes on under its last valid settings as well (runner.Runner.reload_settings), and it
+                # runs the sessions of its subinstances under them, so the budget follows those sessions still.
+                follow_sessions()
             return
         self.settings, self.config, self.config_error = settings, config, None
         self.sessions = sessions  # for a shared broker, which derives one budget from all

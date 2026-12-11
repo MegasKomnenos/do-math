@@ -1098,6 +1098,8 @@ def update_index(index, rows, pairs, lean_root, revision, modules=()):
         owner = aux.get(child['name'])
         if owner is not None:
             owned.setdefault(owner, []).append(child['name'])
+    # The text of each module file, read once for all the entries that the module declares.
+    sources = {}
     for name, row in new.items():
         statement_uses, uses = set(), set()
         folded = {'library': set(row['library']), 'sorry': row['sorry']}
@@ -1110,7 +1112,9 @@ def update_index(index, rows, pairs, lean_root, revision, modules=()):
             if child not in seen:
                 resolve(child, name, seen, uses, folded)
         relative = module_file(row['module'])
-        text = (lean_root / relative).read_text(encoding='utf-8').replace('\r\n', '\n')
+        if relative not in sources:
+            sources[relative] = (lean_root / relative).read_text(encoding='utf-8').replace('\r\n', '\n')
+        text = sources[relative]
         entries[name] = {
             'name': name, 'kind': row['kind'], 'module': row['module'], 'file': relative, 'span': row['span'],
             'source_sha': sha256_text(declaration_text(text, row['span'])),

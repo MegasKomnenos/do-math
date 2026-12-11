@@ -147,6 +147,16 @@ def as_json(value):
     return json.dumps(value, ensure_ascii=False, indent=2) + '\n'
 
 
+def run_settings(settings, parallel):
+    """The settings.json of the work folder: the instance's reduced settings, with the sessions of this run.
+
+    The run's compile service reserves memory for each AI session that may run at one time, and it counts them
+    from `max_sessions` and `subinstances` (runtime_support.allowed_sessions). The instance's values count the
+    sessions of its research. This run has `parallel` at the most, those of its runs of the paper command
+    included, and no subinstance."""
+    return {**settings, 'max_sessions': parallel, 'subinstances': {**settings['subinstances'], 'max': 0}}
+
+
 def given_digest(prompt, files):
     """One identity for what a session is given: its prompt and its files."""
     digest = hashlib.sha256(prompt.encode('utf-8'))
@@ -605,6 +615,9 @@ class Run:
             # start takes that paper up. So a run whose paper is still to be written is not continued without one.
             if '4-paper' not in self.state['steps']:
                 self.tex_found()
+            # The bound on sessions is this start's (above), and the compile service counts it (run_settings).
+            write_json(self.work / 'settings.json', run_settings(read_json(self.work / 'settings.json'),
+                                                                 self.config['parallel']))
             self.settings = load_settings(self.work)
             self.sessions = Sessions(self.work, self.work, self.config['parallel'], gate=self.gate)
             self.sessions.event('resume', steps=list(self.state['steps']))
@@ -642,7 +655,7 @@ class Run:
             remove_tree(self.work)
         source = self.work / 'source'
         package.export_commit(instance, commit, ['canon', 'knowledge', 'root.md', 'instance.json'], source)
-        write_json(self.work / 'settings.json', reduced)
+        write_json(self.work / 'settings.json', run_settings(reduced, self.config['parallel']))
         write_json(source / 'settings.json', reduced)  # replay reads the allowed axioms beside the canon
         try:
             model = knowledge.replay(source)

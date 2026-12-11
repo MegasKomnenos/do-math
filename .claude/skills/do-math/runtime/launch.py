@@ -291,7 +291,9 @@ def worker_command(executable, model, effort, session, servers=None, *, resume_i
     else:
         model_index = argv.index('--model') + 1
         argv[model_index] = WINDOW_SUFFIX.sub('', argv[model_index]) + '[1m]'
-        config = Path(session) / 'worker-settings.json'
+        # By the absolute path of the folder, which build_command made: the CLI runs in that folder and would read
+        # a relative path from there, where the file is not.
+        config = base.cwd / 'worker-settings.json'
         settings = {'autoMemoryEnabled': False, 'claudeMdExcludes': ['**'], 'enabledPlugins': {}}
         if receives_messages(session):
             # The worker's one hook. With hooks on, --setting-sources '' below is what keeps the hooks of the
@@ -303,7 +305,7 @@ def worker_command(executable, model, effort, session, servers=None, *, resume_i
         else:
             settings['disableAllHooks'] = True
         write_json(config, settings)
-        mcp = Path(session) / 'worker-mcp.json'
+        mcp = base.cwd / 'worker-mcp.json'
         write_json(mcp, {'mcpServers': servers})
         argv += ['--setting-sources', '', '--settings', str(config), '--disable-slash-commands',
                  '--strict-mcp-config', '--mcp-config', str(mcp), '--no-chrome']

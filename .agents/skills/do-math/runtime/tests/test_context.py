@@ -98,6 +98,13 @@ class ContextTests(InstanceCase):
         text = (folder / 'pack.md').read_text(encoding='utf-8')
         return text[text.rindex('<!-- end '):]
 
+    @staticmethod
+    def guides(folder):
+        """The guides of a pack, by their paths under context/, in the order in which the pack holds them."""
+        return [line[len('<!-- begin '):-len(' -->')]
+                for line in (folder / 'pack.md').read_text(encoding='utf-8').splitlines()
+                if line.startswith('<!-- begin ')]
+
     def parts(self, text, headings):
         """The text under each heading, after checking that the headings stand in the given order."""
         positions = [text.index('\n' + heading + '\n') for heading in headings]
@@ -306,7 +313,6 @@ class ContextTests(InstanceCase):
         self.assertEqual(read_json(folder / 'input.json'), inp)
         self.assertEqual((inp['instance'], inp['session'], inp['role'], inp['task'], inp['pipeline'], inp['revision']),
                          (str(self.instance), 's1', 'peer', task, None, 0))
-        self.assertEqual(inp['references'], str(folder / 'context/reference'))
         self.assertEqual(inp['settings'], read_json(self.instance / 'settings.json'))
         runtime = INSTALLED / 'runtime'
         python, session = sys.executable, str(folder)
@@ -429,8 +435,8 @@ class ContextTests(InstanceCase):
         # (test_every_role_receives_its_ordered_guides_and_output_contract).
         self.assertIn('"Taking a task over from earlier sessions", the last of the guides below '
                       '(context/reference/taking-over.md), describes where you start', text)
-        documents = read_json(self.instance / 'sessions/after-handed/input.json')['documents']
-        self.assertEqual(documents[-2:], ['reference/retained-work.md', 'reference/taking-over.md'])
+        self.assertEqual(self.guides(self.instance / 'sessions/after-handed')[-2:],
+                         ['reference/retained-work.md', 'reference/taking-over.md'])
 
     def test_the_commands_of_input_json_run_once_their_placeholders_are_replaced(self):
         # A session has nothing but these argument arrays, so each kind is run as a session runs it.
@@ -548,9 +554,17 @@ class ContextTests(InstanceCase):
         self.assertNotIn('--no-session-persistence', claude.argv)
         self.assertNotIn('--bare', claude.argv)
         self.assertEqual(claude.argv[claude.argv.index('--setting-sources') + 1], '')
-        # The two files asserted below reach the CLI only through these arguments.
-        self.assertEqual(claude.argv[claude.argv.index('--settings') + 1], str(folder / 'worker-settings.json'))
-        self.assertEqual(claude.argv[claude.argv.index('--mcp-config') + 1], str(folder / 'worker-mcp.json'))
+        # The two files asserted below reach the CLI only through these arguments. They name the files by absolute
+        # paths, also where the folder is given relative to the current folder, since the CLI runs in the folder.
+        self.assertEqual(claude.argv[claude.argv.index('--settings') + 1], str(folder.resolve() / 'worker-settings.json'))
+        self.assertEqual(claude.argv[claude.argv.index('--mcp-config') + 1], str(folder.resolve() / 'worker-mcp.json'))
+        previous = os.getcwd()
+        os.chdir(folder.parent)
+        try:
+            relative = worker_command('claude', 'claude/opus', 'xhigh', Path(folder.name), server)
+        finally:
+            os.chdir(previous)
+        self.assertEqual(relative.argv[relative.argv.index('--settings') + 1], str(folder.resolve() / 'worker-settings.json'))
         self.assertIn('--disable-slash-commands', claude.argv)
         self.assertIn('--strict-mcp-config', claude.argv)
         config = read_json(folder / 'worker-settings.json')
@@ -1161,13 +1175,13 @@ class ContextTests(InstanceCase):
         for role, specialized in references.items():
             with self.subTest(role=role):
                 folder = self.session('reading-' + role)
-                inp = self.pack(folder, role, {'batch': []} if role == 'organizer' else None)
+                self.pack(folder, role, {'batch': []} if role == 'organizer' else None)
                 # Every role states mathematics in Lean and reads the canon, so the canon and Lean guides
                 # are common to all of them, between the writing guide and the tools.
                 expected = ['reference/common.md', 'roles/' + role + '.md', 'reference/writing.md',
                             'reference/canon.md', 'reference/lean.md', 'reference/tools.md']
                 expected += ['reference/' + name for name in specialized]
-                self.assertEqual(inp['documents'], expected)
+                self.assertEqual(self.guides(folder), expected)
                 body = (folder / 'pack.md').read_text(encoding='utf-8')
                 previous_end = -1
                 for name in expected:

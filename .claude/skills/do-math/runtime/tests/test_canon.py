@@ -2700,12 +2700,12 @@ class CandidateToolTests(InstanceCase):
         self.assertIn('the elaborator gave up on this file', '\n'.join(result['errors']))
         self.assertIn('Small.Broken', '\n'.join(result['errors']))
         self.assertEqual((result['added'], result['replaced'], result['entries']), ([], [], {}))
-        # A build that ended without compiling is not kept: the same command on the same files builds again,
-        # because a compile can also end for a reason that is not in the files.
+        # Lean rejected a module of this build, so the build is kept: the same command on the same files builds
+        # nothing and gives the same outcome, as it does for a session that runs it again after it returned with
+        # exit code 124 (canon_tool.build_candidate).
         again = canon_tool.build_candidate(self.instance, 'test', folder, work, 64, 120, 'peer')
         self.assertIsNotNone(again, 'the candidate build did not finish')
-        self.assertFalse(again['ok'])
-        self.assertNotEqual(again['build'], result['build'])
+        self.assertEqual((again['ok'], again['build'], again['errors']), (False, result['build'], result['errors']))
 
         unknown = INFORMAL.replace('have step := oddSum_succ', 'have step := unknown_name')
         folder = self.candidate(replace={'Small.root': unknown}, prepare=False)
@@ -2789,6 +2789,12 @@ class CandidateToolTests(InstanceCase):
         self.assertEqual(len(result['errors']), 1, result['errors'])
         self.assertRegex(result['errors'][0], r'^build: failed: .*Small\.Absent')
         self.assertEqual((result['added'], result['replaced'], result['entries']), ([], [], {}))
+        # Lean gave no verdict on any module of this build, so the build is not kept: the same command on the
+        # same files builds again, as it has to where a compile ended for a reason that is not in the files.
+        work = self.root / 'work'
+        first = canon_tool.build_candidate(self.instance, 'test', folder, work, 64, 120, 'peer')
+        again = canon_tool.build_candidate(self.instance, 'test', folder, work, 64, 120, 'peer')
+        self.assertNotEqual(again['build'], first['build'])
 
     def test_a_candidate_with_a_check_error(self):
         session = self.session('peer')

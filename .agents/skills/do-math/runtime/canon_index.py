@@ -621,9 +621,10 @@ def folder_level(model, summary):
     return '\n'.join([head, ''] + level_lines(modules, library, summary, library))
 
 
-def folder_listing(model, summary, name):
-    """One folder: its description, the folders directly inside it and the modules directly inside it."""
-    modules = modules_of(model)
+def folder_listing(model, summary, name, modules=None):
+    """One folder: its description, the folders directly inside it and the modules directly inside it. `modules` is
+    modules_of(model), which a caller that lists every folder makes once and passes on (due_text)."""
+    modules = modules_of(model) if modules is None else modules
     count = counts(modules)[name]
     entry = summary['folders'].get(name)
     return '\n'.join([f"{name} · folder · {plural(count[0], 'module')} · {plural(count[1], 'element')}", '',
@@ -737,7 +738,7 @@ def due_text(model, summary, kept=()):
     lines += section('Folders whose description ends in a Boundary paragraph', boundaries)
     # What a session reads that opens the folder. The length says nothing of whether the folder is one part of
     # the mathematics, which the organizer judges (reference/organizer-output.md).
-    lengths = sorted(((len(folder_listing(model, summary, name)), name) for name in counted), reverse=True)
+    lengths = sorted(((len(folder_listing(model, summary, name, modules)), name) for name in counted), reverse=True)
     lines += section(f'Folders whose listing is longer than {LONG_LISTING:,} characters',
                      [[f'{folder_line(name)} · {length:,} characters'] for length, name in lengths
                       if length > LONG_LISTING])

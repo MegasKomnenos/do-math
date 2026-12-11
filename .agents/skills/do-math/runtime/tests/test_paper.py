@@ -3519,16 +3519,19 @@ class SessionsTests(PaperCase):
 
     def test_a_session_that_its_provider_refuses_is_waited_for_and_started_again_with_the_same_model(self):
         # The provider has no capacity for the model when the session first runs, after the session has written a
-        # file, and has it at the second run.
+        # file, changed a file it was given and left a note of its own, and has it at the second run.
         write_json(self.scenario / 'script.json',
-                   {'probe': [{'@refused': '', 'output/half.txt': 'half'}, {'output/done.txt': 'done'}]})
+                   {'probe': [{'@refused': '', 'output/half.txt': 'half', 'lean/A.lean': 'edited', 'note.md': 'trial'},
+                              {'output/done.txt': 'done'}]})
         self.configure(retry_max_seconds=1)  # the wait for a refusal that names no time
         with patch('command_sessions.worker_command', side_effect=self.command):
             sessions = paper.Sessions(self.instance, self.root / 'work')
-            folder = sessions.launch('probe', 'Wait.', {}, sessions.writer)
+            folder = sessions.launch('probe', 'Wait.', {'lean/A.lean': 'given'}, sessions.writer)
         self.assertEqual((folder / 'output' / 'done.txt').read_text(encoding='utf-8'), 'done')
-        # What the refused run wrote is no finished output: the second run began with an empty `output`.
+        # What the refused run did is no finished work: the second run found the folder as the first had found it.
         self.assertEqual([path.name for path in (folder / 'output').iterdir()], ['done.txt'])
+        self.assertEqual((folder / 'lean' / 'A.lean').read_text(encoding='utf-8'), 'given')
+        self.assertEqual(self.calls()[0]['given'], self.calls()[1]['given'])
         # The one session ran twice in its folder with its model, and the log says for what the command waited.
         model = sessions.writer['model']
         self.assertEqual([(e['folder'], e['model'], e['refused']) for e in sessions.log],
@@ -4172,8 +4175,9 @@ class FromDraftTests(PaperCase):
         # has another title than the draft's: this run was not told to keep its title (`keep_title`), so it takes it.
         retitled = {**CARRIED, 'title': 'Odd numbers and squares'}
         again = written_from_draft()
-        again['plan:from-draft'] = [{}, {}, {}, {'output/plan.json': json.dumps({**CARRIED, 'exemplars': CHOSEN[::-1]})},
-                                    {'output/plan.json': json.dumps(retitled)}]
+        again['plan:from-draft'] = [{}] * paper.PLAN_ATTEMPTS + [
+            {'output/plan.json': json.dumps({**CARRIED, 'exemplars': CHOSEN[::-1]})},
+            {'output/plan.json': json.dumps(retitled)}]
         # The run ends with one finding open, so that it can be taken up afterwards.
         again['cover:intro'] = [{'output/coverage.json': json.dumps([{
             'entry': 2, 'quote': 'Which number is $S_n$?', 'asserts': 'Nothing.', 'nearest': 'Small.root',
@@ -4484,7 +4488,8 @@ class MainResultTests(PaperCase):
         # Continued without the option, it takes the main result from its materials. The first plan it is given has
         # the root as the main theorem and is not accepted. The run ends with one finding open.
         again = around_the_step()
-        again['plan'] = [{}, {}, {}, {'output/plan.json': json.dumps(PLAN), 'output/study.md': STUDY}, *again['plan']]
+        again['plan'] = ([{}] * paper.PLAN_ATTEMPTS + [{'output/plan.json': json.dumps(PLAN), 'output/study.md': STUDY}]
+                         + again['plan'])
         again['cover:tools'] = [{'output/coverage.json': json.dumps([{
             'entry': 1, 'quote': 'The theorem is the expansion of a square', 'asserts': 'The theorem is a case of a known identity.',
             'nearest': 'Small.expand', 'difference': 'No element says that one is the other.'}])}]

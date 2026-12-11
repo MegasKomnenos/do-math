@@ -60,7 +60,7 @@ The runner tells a session when its conversation is nearly full, by a message of
 
 On that answer the runner launches a new session of your role on the same task. That session has a folder of its own and receives the pack of your role as it then stands, with the same assignment; the sections you registered or the question you hold stay held for it, and nothing goes to a peer or to review in between. Its assignment lists under `continues` the folders of the sessions that worked on the task before it, yours last. It has your files and not your conversation, so it starts from your report. Of the files of the task it reads your report and your `output/`, but not the reports and notes of the sessions before you, also where your `output/` holds copies of them.
 
-Before you answer with `handed_over`, the report therefore has to hold everything from which the work can go on without you and without the files of the sessions before you, in the sections of the table above, and your Lean files are handed on as "Working Lean files" describes. Where you are yourself a session that continues a task, the report holds this together with the file in which you wrote out what you worked out, as [Taking a task over](taking-over.md) describes. The session that takes the task on has a whole conversation of its own ahead of it and is not pressed for time. What you would do next is therefore written for a session in that position: how far it pursues a direction and when it ends are for it to judge under the role guide, as they were for you, and your report leaves both to it.
+When you answer with `handed_over`, your Lean files are handed on as "Working Lean files" describes, and the runner's message says what your report then has to hold.
 
 ## The outcome
 

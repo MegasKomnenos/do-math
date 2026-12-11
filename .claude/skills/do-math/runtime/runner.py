@@ -2823,7 +2823,8 @@ class Runner:
         # Before the requests are read, so that the review a difference asked for is taken up in this pass.
         self.check_root()
         self.ingest_inputs()
-        # After the requests, so that an intake collected in this pass holds back the launches below.
+        # After the requests, so that the first part of an intake collected in this pass goes to its peer in this pass,
+        # and a withdrawal collected in it takes its parts out before the next part would be given.
         self.advance_intake()
         self.oversee()
         self.attempt_dispatch_ready()

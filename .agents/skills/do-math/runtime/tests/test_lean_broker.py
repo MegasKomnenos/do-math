@@ -1156,6 +1156,19 @@ class BrokerTests(BrokerFixture):
             self.broker.tick()
         self.assertEqual(self.broker.config["memory_budget_mb"], 32 * 1024 - 512 * (2 + 4))
         self.assertEqual((self.broker.sessions, self.broker.state["config"]["derived"]["max_sessions"]), (6, 6))
+        # While an edit of settings.json is rejected, the runner goes on under its last valid settings and runs the
+        # sessions the operator gives a subinstance all the same (runner.Runner.reload_settings), so the budget
+        # follows them under the broker's last valid settings as well.
+        time.sleep(0.02)
+        (self.instance / "settings.json").write_text("{not json", encoding="utf-8")
+        with patch.object(runtime_support, "memory_status", return_value=(32 * 1024 ** 3, 8 * 1024 ** 3)):
+            self.broker.tick()
+            runtime_support.write_json(self.instance / "runner/state.json", {
+                "sessions": {}, "finished": False,
+                "subinstances": {"Small.goal": {"status": "running", "sessions": 6}}})
+            self.broker.tick()
+        self.assertTrue(self.broker.config_error)
+        self.assertEqual(self.broker.config["memory_budget_mb"], 32 * 1024 - 512 * (2 + 6))
 
     def test_environment_change_fails_queued_jobs_and_calibrates_the_new_environment_anew(self):
         # An environment change reaches the broker through settings.json. A job queued under the earlier

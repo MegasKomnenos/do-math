@@ -1404,8 +1404,12 @@ def drafted_lines(plan, section, draft):
         item = stated[entry['label']]
         lines += [f"- {item['kind']} `{entry['label']}`, which states the element `{item['element']}`:", '',
                   *('  ' + line for line in entry['text'].strip().splitlines()), '']
+    # A formula stands in the proof it was drafted in while the paper proves that statement. A statement that left the
+    # plan, or that is now cited, has no proof in the paper; a formula drafted in its proof stands in the running text,
+    # where the element named with it states it and the text that refers to it still finds it.
+    proved = {item['label'] for item in plan['statements'] if item.get('proof') != 'cited'}
     for entry in formulas:
-        where = (f"in the proof of `{entry['host']}`" if is_text(entry.get('host')) else 'in the running text')
+        where = f"in the proof of `{entry['host']}`" if entry.get('host') in proved else 'in the running text'
         states = (f", which says what the element `{entry['element']}` states" if is_text(entry.get('element')) else '')
         lines += [f"- the displayed formula with the label `{entry.get('label')}`, {where}{states}:", '',
                   *('  ' + line for line in entry['text'].strip().splitlines()), '']
@@ -3855,8 +3859,9 @@ class Paper(Sessions):
             return read_json(kept)
         sid, elements = section['id'], self.layout.elements
         stated = [item for item in self.plan['statements'] if item['section'] == sid]
-        hosts = {item['label'] for item in self.plan['statements']
-                 if item['section'] == sid or self.layout.proof_of(item) == sid}
+        # A formula or an assertion of this section stands in its running text or in a proof that this section writes.
+        # A statement that it states and another section proves, as the main theorem can be, has no proof here.
+        hosts = {item['label'] for item in self.plan['statements'] if self.layout.proof_of(item) == sid}
 
         def gap_problems(where, gap, nearest):
             if not isinstance(gap, dict) or not all(is_text(gap.get(key)) for key in ('wanted', 'has', 'reason')):
@@ -3893,8 +3898,8 @@ class Paper(Sessions):
                 if not is_text(entry.get('text')):
                     problems.append(f'{where}: "text" is the formula as it will be displayed')
                 if entry.get('host') is not None and entry['host'] not in hosts:
-                    problems.append(f'{where}: "host" is null or the label of a numbered statement that this section '
-                                    'states or proves')
+                    problems.append(f'{where}: "host" is null or the label of a numbered statement whose proof this '
+                                    'section writes')
                 if (entry.get('element') is None) == (entry.get('gap') is None):
                     problems.append(f'{where}: either "element" names the element that states the formula and "gap" is '
                                     'null, or "element" is null and "gap" says what is wanted')
@@ -3905,8 +3910,8 @@ class Paper(Sessions):
             for number, entry in enumerate(assertions, 1):
                 where = f'assertion {number}'
                 if entry.get('host') is not None and entry['host'] not in hosts:
-                    problems.append(f'{where}: "host" is null or the label of a numbered statement that this section '
-                                    'states or proves')
+                    problems.append(f'{where}: "host" is null or the label of a numbered statement whose proof this '
+                                    'section writes')
                 problems += gap_problems(where, entry, True)
             if problems:
                 raise Unusable(['output/sketch.json: ' + problem for problem in problems])

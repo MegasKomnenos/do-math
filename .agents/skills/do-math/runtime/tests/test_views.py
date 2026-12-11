@@ -502,6 +502,12 @@ class CanonToolTests(ScenarioCase):
                 error = json.loads(self.tool('view', *arguments, code=1))['error']
                 self.assertIn('Small.oddSum', error)
                 self.assertIn('run the command again', error)
+        # A publication that removes a module, as a rearrangement or a retirement does, takes its file out of the
+        # canon before its index, and the index from before it still places the declaration in that file.
+        source.unlink()
+        error = json.loads(self.tool('view', 'Small.oddSum', code=1))['error']
+        self.assertIn('Small.oddSum', error)
+        self.assertIn('run the command again', error)
 
     def test_view_lists_the_library_theorems_a_declaration_uses(self):
         # The stand-in compiler reports no theorem of an imported library, so the index is given what Lean reports.

@@ -652,8 +652,11 @@ def updates(session):
             'questions': questions, 'question_leases': question_lease_table(instance, state, model),
             'availability_snapshot': snapshot,
             'concerns': model['concerns'],
-            'comprehensive_reviews': [{k: j.get(k) for k in ('id', 'status', 'session', 'record', 'task')}
-                               for j in state['jobs'].values() if j['role'] == 'review' and j['task']['kind'] == 'comprehensive'],
+            # The comprehensive reviews that wait or are at work. The runner keeps every job it has made, and what a
+            # review that has ended found is published, where the concerns above and the views of the canon show it.
+            'comprehensive_reviews': [{k: j.get(k) for k in ('id', 'status', 'session', 'task')}
+                                      for j in state['jobs'].values() if j['role'] == 'review'
+                                      and j['task']['kind'] == 'comprehensive' and j['status'] in ('pending', 'running')],
             'messages': received}
 
 

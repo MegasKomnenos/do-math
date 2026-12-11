@@ -134,7 +134,6 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings,
         documents.append('reference/taking-over.md')
     inp = {'schema': 1, 'instance': str(instance), 'session': session.name, 'role': role,
            'pipeline': pipeline, 'task': task, 'revision': revision,
-           'references': str(context / 'reference'), 'documents': documents,
            'user_inputs': inputs, 'settings': settings, 'commands': commands}
     write_json(session / 'input.json', inp)
 

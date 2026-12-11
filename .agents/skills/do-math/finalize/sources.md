@@ -27,7 +27,7 @@ The second task is there because the paper cites only what a record names: where
 
 ## Searching
 
-The literature server attached to this session is the instrument. Begin with `list_sources` to see which sources it serves, read a source's query syntax with `describe_source`, query with `search`, read what a call retained with `extract`, and obtain a specific item by its identifier with `fetch`. It serves sources that are reached through public interfaces, among them the indexes zbMATH, OpenAlex and Semantic Scholar, the registry Crossref and the preprint server arXiv. The full text of many journal articles cannot be retrieved through it; look then for a preprint or an author's own copy, on the web if the server does not have it. Many entries of zbMATH carry a reviewer's summary, which counts as an abstract.
+The literature server attached to this session is the instrument. Begin with `list_sources` to see which sources it serves, read a source's query syntax with `describe_source`, query with `search`, read what a call retained with `extract`, and obtain a specific item by its identifier with `fetch`. Where none of its sources gives the full text of a work, look for a preprint or an author's own copy, on the web if the server does not have it. Many entries of zbMATH carry a reviewer's summary, which counts as an abstract.
 
 Read the outcome of each search exactly. An empty result says that this source returned nothing for this expression. A result marked restricted, a database error, or the code `source_not_enabled` says nothing about whether the work exists. `rate_limited` says that the source refused for the moment; try again after the interval it names.
 

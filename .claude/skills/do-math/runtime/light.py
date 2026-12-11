@@ -46,7 +46,7 @@ def command(executable, model, effort, folder, system):
     from a file, in place of the CLI's own, since a part of the index is far longer than a command line may
     be; and no conversation kept on the disk, since a light session is never resumed and its transcript, in
     the operator's profile, would hold a copy of every part it read. The `[1m]` that a worker's model
-    carries is taken off: a part is far below 200,000 tokens."""
+    carries is taken off: a part and what the session may write fit in 200,000 tokens (OUTPUT_TOKENS)."""
     if provider_for_model(model) != 'claude':
         raise ValueError(f'a light session runs on the Claude CLI and takes a model claude/<model>; got {model!r}')
     base = worker_command(executable, model, effort, folder)

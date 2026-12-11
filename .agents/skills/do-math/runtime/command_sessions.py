@@ -12,7 +12,7 @@ import time
 from cli_adapter import claude_answer, provider_for_model
 from launch import worker_command, worker_environment
 from retention import events, model_refused, refusal
-from runtime_support import InstanceLock, popen_options, read_json, write_json, write_text
+from runtime_support import InstanceLock, popen_options, read_json, remove_tree, write_json, write_text
 from settings import load_settings
 
 SESSION_ATTEMPTS = 2   # sessions for one task before the command gives up on output it can read, unless the caller says otherwise
@@ -213,9 +213,9 @@ class Sessions:
         servers of the session; without them it has none. Returns the folder.
 
         A session that its provider refuses is waited for and started again, in the same folder and
-        with the same model, LIMIT_WAITS times at the most. A refusal can reach a session that has
-        already written files, and such files are no finished output, so `output` is emptied before
-        each new start. The refusals are those that retention.refusal tells, by which the research's
+        with the same model, LIMIT_WAITS times at the most. A refusal can cut off a session that has
+        written into `output` or changed the files it was given, so each new start finds the folder as
+        the first start found it. The refusals are those that retention.refusal tells, by which the research's
         runner knows them as well: the usage limit of the account, a model for which the provider has
         no capacity, and a model that asks for usage credits. The wait lasts until the reset that the
         provider named for a usage limit, and for retry_max_seconds of the settings where none is
@@ -228,16 +228,22 @@ class Sessions:
             self.count += 1
             folder = self.out / 'sessions' / f"{self.count:02d}-{kind}{'-' + section if section else ''}"
             (folder / 'output').mkdir(parents=True)
-        for name, content in files.items():
-            (folder / name).parent.mkdir(parents=True, exist_ok=True)
-            if isinstance(content, bytes):
-                (folder / name).write_bytes(content)
-            else:
-                write_text(folder / name, content)
-        write_text(folder / 'prompt.txt', prompt)
-        write_json(folder / 'session.json', {'kind': kind, 'section': section, **choice})
         provider = provider_for_model(choice['model'])
         for waits in range(LIMIT_WAITS + 1):
+            # Every start finds the folder as the first start found it. A start that the provider refused may have
+            # written into `output` before it was cut off, and changed the files it was given, as a session that
+            # edits the library in place does; the session that starts now knows nothing of that work.
+            if waits:
+                remove_tree(folder)
+                (folder / 'output').mkdir(parents=True)
+            for name, content in files.items():
+                (folder / name).parent.mkdir(parents=True, exist_ok=True)
+                if isinstance(content, bytes):
+                    (folder / name).write_bytes(content)
+                else:
+                    write_text(folder / name, content)
+            write_text(folder / 'prompt.txt', prompt)
+            write_json(folder / 'session.json', {'kind': kind, 'section': section, **choice})
             # The gate is held from here to the end of the process, so that the sessions of everything that shares
             # it are bounded together. It is given back before a wait for the provider, which can last hours.
             while self.gate is not None and not self.gate.acquire(timeout=0.5):
@@ -248,13 +254,6 @@ class Sessions:
                                          servers or {}, withheld=SELF_SCHEDULING)
                 started = time.time()
                 try:
-                    # A start that the provider refused may have written into `output` before it was cut off. The
-                    # session that starts now knows nothing of those files, so it begins with an empty `output`.
-                    for path in sorted((folder / 'output').rglob('*'), reverse=True) if waits else ():
-                        if path.is_dir():
-                            path.rmdir()
-                        else:
-                            path.unlink()
                     with (folder / 'prompt.txt').open('rb') as inp, (folder / 'cli.stdout.jsonl').open('wb') as out, \
                             (folder / 'cli.stderr.log').open('wb') as err:
                         process = subprocess.Popen(command.argv, cwd=command.cwd, env=worker_environment(), stdin=inp,

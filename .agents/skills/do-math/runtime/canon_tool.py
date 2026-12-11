@@ -67,12 +67,13 @@ def lean_text(canon, entry):
 
     The runner puts the modules of a publication into the canon before its index (Runner.install_canon). A
     command that comes between the two holds the index from before the publication, and the places of that
-    index are places in the earlier files: what stands there now is another text. The entry carries the
-    identity of the text it was taken from, so a text that is not that one is refused and not printed."""
-    text = (canon.lean / entry['file']).read_text(encoding='utf-8').replace('\r\n', '\n')
+    index are places in the earlier files: what stands there now is another text, or no file at all where the
+    publication removed the module, as a rearrangement or a retirement does. The entry carries the identity
+    of the text it was taken from, so a text that is not that one is refused and not printed."""
     try:
+        text = (canon.lean / entry['file']).read_text(encoding='utf-8').replace('\r\n', '\n')
         found = declaration_text(text, entry['span'])
-    except IndexError:  # the file ends before the place
+    except (FileNotFoundError, IndexError):  # the file is gone, or it ends before the place
         found = None
     if found is None or sha256_text(found) != entry['source_sha']:
         raise CanonError(f"the Lean text of {entry['name']} is not where the index places it in "
@@ -609,11 +610,16 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
         kept = (state.get('tree') == tree and state.get('revision') == index['revision']
                 and state.get('fresh') == fresh and state.get('extraction') == EXTRACTION)
         if kept:
-            # A build that ended without compiling is not kept. A compile can end for a reason that is not in
-            # the candidate's files: the system ended Lean, the broker refused or lost the compile, the build
-            # was cancelled. The same command, run again, then has to build again.
+            # A build is kept while it runs, once it has compiled, and where Lean rejected a module of it: the same
+            # files would be rejected again, so the same command, run again after it returned with exit code 124,
+            # gives that outcome and builds nothing. A build in which Lean gave no verdict on any module is not
+            # kept. A compile can end for a reason that is not in the candidate's files: the system ended Lean, the
+            # broker refused or lost the compile, the build was cancelled. The same command, run again, then has
+            # to build again. Lean's verdict is an exit code from 1 up to 2**31 - 1 (canon.ended_early).
             ended = build_outcome(instance, state['build'])
-            kept = ended is None or ended['ok']
+            kept = ended is None or ended['ok'] or any(
+                error['status'] == 'finished' and error.get('exit_code') is not None
+                and 0 < error['exit_code'] < 2 ** 31 for error in ended['errors'])
         if not kept:
             folder.mkdir(parents=True, exist_ok=True)
             # The saved state says from which candidate and which canon the files under lean_root were made. It

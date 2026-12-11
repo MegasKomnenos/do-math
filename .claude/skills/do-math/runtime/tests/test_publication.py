@@ -368,8 +368,11 @@ class PublicationTests(PublicationCase):
             names.append(name)
             return read(canon, name)
 
+        # The proof of the step is complete in Lean. Its verdict is left undetermined, so that the review owes no
+        # compile of its own (InstanceCase.publish): the records the publication reads do not depend on it.
         with patch('knowledge.read_record', side_effect=noting_the_name):
-            self.publish(folder, self.verdicts(folder, **HOLD))
+            self.publish(folder, self.verdicts(folder, **HOLD, **{
+                'Small.oddSum_succ': {'correct': 'undetermined', 'accepted': False}}))
         self.assertEqual(sorted(names), ['Small.oddSum_succ', 'Small.root'])
         canon = self.canon()
         self.assertEqual(read_json(canon.root / 'records.json'),
