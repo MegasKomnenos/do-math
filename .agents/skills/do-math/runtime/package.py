@@ -790,17 +790,17 @@ def interface(index, modules, fixed=()):
             for name in sorted(used) if name in entries and entries[name]['module'] in modules]
 
 
-def part_output(output, base_lean, owns, definitions, may_add=lambda module: True):
+def part_output(output, report, base_lean, owns, definitions, may_add=lambda module: True):
     """What a simplifying or folding session returned for its part, and the problems of it.
 
-    `owns(module)` says whether a module of the library is the part's to change, `may_add(module)`
-    whether a module the library does not have yet may enter with this part. A returned file is one or
-    the other; a deleted file is a module the part owns; a definition module is neither.
+    `report` is the session's report.json as its caller read it (Sessions.load), whose "deleted" names the
+    files the session deleted. `owns(module)` says whether a module of the library is the part's to change,
+    `may_add(module)` whether a module the library does not have yet may enter with this part. A returned
+    file is one or the other; a deleted file is a module the part owns; a definition module is neither.
     Returns (files by path under lean/, deleted paths, problems)."""
     output, base_lean = Path(output), Path(base_lean)
     files = {relative: read_text(path) for relative, path in files_under(output / 'lean').items()}
-    report = output / 'report.json'
-    deleted = read_json(report).get('deleted', []) if report.is_file() else []
+    deleted = report.get('deleted', [])
     problems = []
     if not isinstance(deleted, list) or not all(isinstance(item, str) for item in deleted):
         return files, [], ['"deleted" in report.json is an array of paths under lean/']
@@ -2085,7 +2085,7 @@ def standalone_problems(package, work, names, freeze):
     `MANIFEST.sha256` holds and every other file has a line.
 
     A text file is a file that is UTF-8 and holds no NUL byte. The archive and the typeset paper are
-    not, so the members of the archive, which are the research's own bytes, are not read for this."""
+    not, so the members of the archive, which are the research's own bytes, are not read for their line endings."""
     package = Path(package).resolve()
     files = files_under(package)
     problems = []

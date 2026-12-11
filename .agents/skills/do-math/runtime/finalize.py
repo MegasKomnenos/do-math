@@ -1103,7 +1103,8 @@ class Run:
 
             def read(output):
                 report = Sessions.load(output / 'report.json')  # first: a report that does not parse goes back to a session
-                files, deleted, problems = package.part_output(output, taken, lambda m: m in part['modules'], self.definitions)
+                files, deleted, problems = package.part_output(output, report, taken, lambda m: m in part['modules'],
+                                                               self.definitions)
                 answered = {c.get('id'): c for c in report.get('cross', []) if isinstance(c, dict)}
                 problems += [f"report.json does not say whether the cross-part item {c['id']} is done" for c in owned
                              if type(answered.get(c['id'], {}).get('done')) is not bool]
@@ -1769,7 +1770,8 @@ class Run:
 
             def read(output):
                 report = Sessions.load(output / 'report.json')  # first: a report that does not parse goes back to a session
-                files, deleted, problems = package.part_output(output, arranged / 'lean', inside, self.definitions, inside)
+                files, deleted, problems = package.part_output(output, report, arranged / 'lean', inside,
+                                                               self.definitions, inside)
                 answers = {a.get('id'): a for a in report.get('items', []) if isinstance(a, dict)}
                 for item in given_items:
                     answer = answers.get(item['id'], {})

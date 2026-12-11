@@ -152,9 +152,9 @@ def intake_chain(pipelines, pid):
 
 
 def intake_view(state):
-    """What `status` shows of the intakes, or None for an instance that has had none: whether new attempts,
-    explorations and formalizers are held, and for each intake its parts, each with its status and the stage of
-    the part's pipeline and of each repair that descends from it (intake_chain)."""
+    """What `status` shows of the intakes that the runner has collected, or None while it has collected none:
+    whether new attempts, explorations and formalizers are held, and for each intake its parts, each with its
+    status and the stage of the part's pipeline and of each repair that descends from it (intake_chain)."""
     intakes = state.get('intakes')
     if not intakes:
         return None
@@ -837,7 +837,6 @@ class Runner:
                 # Host loss is an interruption, never the worker deciding to end.
                 authorize(session, s['end_check'], 'runner', 'interrupted',
                           'The session host ended without recording how the session ended.')
-            self.save()
         if not s.get('retained'):
             # File errors leave this stage incomplete for restart recovery.
             retention = capture(session, s['provider'])
@@ -2616,8 +2615,10 @@ class Runner:
             self.last_board = signature
 
     def ingest_inputs(self):
+        # Asked of a set: the list holds every request the instance has had, and this runs at every pass.
+        seen = set(self.state['seen_requests'])
         waiting = [path for path in (self.instance / 'control/requests').glob('*.json')
-                   if path.name not in self.state['seen_requests'] and path.name not in self.unknown_requests]
+                   if path.name not in seen and path.name not in self.unknown_requests]
         # In the order in which the requests were made, which the time of each file gives. The name of a
         # request is random, and requests wait together when they were made while no runner was alive. In
         # the order of the names, the correction of a description could be published before the text it
@@ -3253,7 +3254,7 @@ def main(argv=None):
             if not args.reason.strip():
                 raise ValueError('submit needs a nonempty --reason')
             # The copy is complete before the request names it (copy_submission).
-            rid, copy, files = copy_submission(instance, submission_folder(args.folder))
+            rid, copy, files = copy_submission(instance, {'': submission_folder(args.folder)})
             path = instance / 'control/requests' / (rid + '.json')
             write_json(path, {'kind': 'submission', 'folder': str(copy), 'reason': args.reason, 'by': 'operator',
                               'role': None, 'task': None})
@@ -3267,19 +3268,10 @@ def main(argv=None):
                 raise ValueError('intake needs a nonempty --reason')
             for folder in args.folder:
                 submission_folder(folder)
-            # Each part is copied into one folder of the request, as submit copies its folder (copy_submission), so
+            # Each part is copied into a folder of the request named by its number, as submit copies its folder, so
             # that the folders given here are not read again. The copy is complete before the request names it.
-            rid = uid('request')
-            copy = instance / 'control/requests' / (rid + '-intake')
-            staging = copy.with_name(copy.name + '.part')
-            try:
-                for number, folder in enumerate(args.folder, 1):
-                    shutil.copytree(folder, staging / str(number), copy_function=copy_to_disk)
-            except BaseException:
-                if staging.exists():
-                    remove_tree(staging)
-                raise
-            rename_directory(staging, copy)
+            rid, copy, _ = copy_submission(instance, {str(number): folder for number, folder in enumerate(args.folder, 1)},
+                                           'intake')
             parts = [copy / str(number) for number in range(1, len(args.folder) + 1)]
             path = instance / 'control/requests' / (rid + '.json')
             write_json(path, {'kind': 'intake', 'folders': [str(part) for part in parts], 'reason': args.reason})

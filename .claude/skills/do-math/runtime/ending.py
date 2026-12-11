@@ -572,8 +572,8 @@ def supervise(session, launch):
             authorize(session, state, 'runner', 'resumption_limit', explanation)
             return result
         try:
-            identity = conversation_id(folder, policy['provider'])
-            state['conversation_id'] = state['conversation_id'] or identity
+            # Read in the first turn only: a resumed turn was compared with the conversation above.
+            state['conversation_id'] = state['conversation_id'] or conversation_id(folder, policy['provider'])
             if state['conversation_id'] is None:
                 raise ValueError('No exact native conversation identity is available for resumption')
         except ValueError as exc:

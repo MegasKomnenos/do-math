@@ -1568,10 +1568,10 @@ def apply_written(canon, candidate, change, applied, revision, change_id, contri
     The result names the descriptions written or found in place with the same text, each with whether a
     blind descent test of its text passed and with the revision of the canon it was written against
     (canon_index.apply_descriptions), for the summary that is gathered after this. That revision is the one
-    the candidate's receipt of `prepare` records with its descriptions, the sequence of the latest
-    publication at that time: a candidate has to be prepared again after any edit, so it is the canon
-    against which its session last checked the descriptions. A candidate without
-    descriptions gives an empty result, and its receipt is not read for this."""
+    the candidate's receipt of `prepare` records with its descriptions (canon_tool.build_candidate), the
+    sequence of the latest publication at that time: a candidate has to be prepared again after any edit, so
+    it is the canon against which its session last checked the descriptions. A candidate without descriptions
+    gives an empty result, and its receipt is not read for this."""
     candidate = Path(candidate)
     paths = {name_path(name): name for name in applied['records']}
     for relative in change['records']:
@@ -1650,8 +1650,6 @@ def apply_written(canon, candidate, change, applied, revision, change_id, contri
     described = canon_index.candidate_descriptions(candidate)
     if not (described['modules'] or described['folders']):
         return {'modules': {}, 'folders': {}}
-    # The revision of the canon the descriptions were prepared against, the sequence of the latest publication
-    # then, which `prepare` records with the descriptions (canon_tool.build_candidate).
     against = read_json(candidate / PREPARED)['descriptions']['revision']
     return canon_index.apply_descriptions(canon, described, canon_index.test_results(candidate),
                                           index if index is not None else canon.load_index(), revision, change_id,

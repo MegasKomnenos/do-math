@@ -21,7 +21,7 @@ from coordination import (board, claims_lock, main as coordination_main, questio
                           question_lease_table, question_release, question_take, question_wait, updates)
 from ending import authorize
 from knowledge import canonical_question, question_proposal_lines, render, replay, resolved_question_lines
-from runner import Runner, main, operator_questions, status, uid
+from runner import Runner, operator_questions, status, uid
 from runtime_support import git, read_json, write_json
 from support import PASS, ROOT_STATEMENTS, InstanceCase, comprehensive, finding, module_text, record_text, take, theorem
 
@@ -567,9 +567,9 @@ class OperatorQuestionTests(QuestionCase):
     def test_the_command_reads_a_file_with_a_byte_order_mark_and_keeps_only_the_named_fields(self):
         source = self.root / 'operator-questions.json'
         source.write_text(json.dumps({'reason': 'R.', 'questions': [question('op-new')]}), encoding='utf-8-sig')
-        with patch('builtins.print') as shown:
-            self.assertEqual(main(['questions', str(self.instance), '--file', str(source)]), 0, shown.call_args)
-        request = read_json(Path(json.loads(shown.call_args.args[0])['request']))
+        code, answer = self.operator('questions', self.instance, '--file', source)
+        self.assertEqual(code, 0, answer)
+        request = read_json(Path(answer['request']))
         self.assertEqual(request, {'kind': 'questions', 'reason': 'R.', 'questions': [question('op-new')]})
 
     def test_the_runner_publishes_the_request_and_the_frontier_shows_the_operator_as_its_source(self):

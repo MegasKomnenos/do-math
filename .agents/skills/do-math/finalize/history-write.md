@@ -1,6 +1,6 @@
 # Writing a stretch of the research's history
 
-The package contains a history of the research that led to its result: a timeline that a reader can go through from the first event to the last. It also contains an archive with the research's own records, as the research wrote them. This session writes the entries of the timeline for one stretch of the research, at most twelve events in order. Other sessions write the other stretches at the same time, and the program lays all entries out in one file.
+The package contains a history of the research that led to its result: a timeline that a reader can go through from the first event to the last. It also contains an archive with the research's own records, as the research wrote them. This session writes the entries of the timeline for one stretch of the research. Other sessions write the other stretches at the same time, and the program lays all entries out in one file.
 
 ## What the timeline is for
 

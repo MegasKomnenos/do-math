@@ -43,5 +43,3 @@ Develop the contributions and obstacles that change the next researcher's unders
 ## Read back what you are handing on
 
 Before finishing an output, read from its actual entry point and follow the explanation and evidence as a new reader would. Check that essential definitions and premises are available before they are used, that references lead to the material claimed, and that the conclusion has the stated scope. Compare a reconstruction with its source in both directions: preserve important source content and support every statement the reconstruction adds.
-
-This check can be made at any point while the work goes on, and not only at its end.

@@ -67,10 +67,6 @@ from lean_broker import (ACTIVE, BUILD_ID, FINISHED, JOB_ID, OWNERS, Paths, cach
                          ensure_broker, environment_of, module_key, saved_state, stop_broker)
 from runtime_support import InstanceLock, alive, git, read_json
 
-# OWNERS are the names under which compiles run that no session submitted (lean_broker.OWNERS), and their folders go
-# once the compiles have ended: the runner's builds of a publication, and the build of `init` and what an operator
-# builds under that name. The broker's calibration compiles run under a third name, lean_broker.BROKER_SESSION, and
-# their folders stay.
 REMOVING = 'removing-'  # the name of a job's or build's folder begins so from the moment it is taken out of sight
 MANIFEST = '.artifacts.json'  # the file that makes a cache entry complete (lean_broker.cached_entry)
 ENTRY_FILE = re.compile(r'([0-9a-f]{32})(\..+)')  # a file of a cache entry: the key, then the suffix

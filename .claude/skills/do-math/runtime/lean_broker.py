@@ -238,8 +238,6 @@ def discover_modules(root, targets):
         for dep in local:
             visit(dep)
         visiting.pop()
-        # A `module` file reads the public output of what it imports. A plain file reads the private
-        # data too, and so does a module with an `import all`; the full identity covers both.
         modules[name] = {"source": str(source), "source_sha256": hashlib.sha256(data).hexdigest(),
                          "imports": imports, "local": local, "external": [i for i in imports if i not in local],
                          "needs": reached(local, lambda dep: modules[dep]["needs"]), "reads": reads_of(header)}

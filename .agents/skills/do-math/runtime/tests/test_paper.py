@@ -2037,8 +2037,8 @@ class RunTests(PaperCase):
 
     def test_readings_without_two_clean_ones_in_succession_leave_the_last_departures_to_the_resolving_session(self):
         # Every odd reading has a departure and every even one has none, so no two clean readings follow each other.
-        # The bound is eight, which the user set and which the method and the operator's manual state. It is named here
-        # as a number, so that a command whose bound is another number fails this test.
+        # The bound is eight, which the user set and which the method states. It is named here as a number, so
+        # that a command whose bound is another number fails this test.
         rounds = 8
         script = good()
         script['likeness'] = [{'output/likeness.json': json.dumps(departed(f'reading {n}') if n % 2 else LIKE)}

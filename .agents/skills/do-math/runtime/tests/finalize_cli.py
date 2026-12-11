@@ -10,14 +10,15 @@ no capacity for the model, and one with `@failed` for one whose CLI ended with a
 before the session wrote anything: the stand-in then prints what such a CLI prints and ends with exit
 code 1, and the value of the key is not read. Every call is recorded with the files the session was
 given. Run as `finalize_cli.py lake ...` it is Lake, and it adds the arguments of every call as one line
-to `lake-calls.txt` of the scenario: `build` succeeds unless
-`lake.json` of the scenario names a text that Challenge.lean then holds, and writes into `built.json` of the
+to `lake-calls.txt` of the scenario: `build` fails where Challenge.lean holds the text that `lake.json` of the
+scenario names under `build_fails_when`, and otherwise succeeds and writes into `built.json` of the
 scenario the packages folder that the manifest of the built project names; `env lean DoMathExtract.lean`
 runs the stand-in compiler's extraction, after one more hypothesis was put behind the text of Challenge.lean
 that `lake.json` names under `elaborates_otherwise`, as where Lean elaborates what that file prints to another
 statement than the library's; `env lean Check.lean` prints an axioms line for every name
-that Check.lean asks about, with the axioms that `lake.json` gives the name under `axioms` and no such
-line for a name it gives null, and fails at a name that no module Check.lean imports declares; and every
+that Check.lean asks about, with the axioms that `lake.json` gives the name under `axioms` (`propext` and
+`Quot.sound` for a name it does not give there) and no such line for a name it gives null, and fails at a
+name that no module Check.lean imports declares; and every
 call fails when `lake.json` names under `needs_variable` a variable that its environment does not have.
 Run as `finalize_cli.py version` it is Lean's version command.
 """

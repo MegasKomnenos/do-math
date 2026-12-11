@@ -163,25 +163,18 @@ class CommandTests(IntakeCase):
                          [('waiting', {}), ('waiting', {})])
 
     def test_each_refusal_of_the_command_leaves_nothing_behind(self):
+        # Each folder is checked by the function that checks the folder of `submit` (coordination.submission_folder),
+        # whose refusals test_submission goes through one by one. Here the folder refused stands first in one case
+        # and second in the other, so that every folder is seen to be checked.
         good = self.part('good')
-        none = self.part('none')
-        (none / 'report.md').unlink()
         empty = self.part('empty')
         (empty / 'report.md').write_text(' \n', encoding='utf-8')
-        linked = self.part('linked')
-        try:
-            os.symlink(good, linked / 'elsewhere', target_is_directory=True)
-        except OSError:
-            import _winapi  # a junction, where the system gives no right to make a symbolic link
-            _winapi.CreateJunction(str(good), str(linked / 'elsewhere'))
         cases = [
             (['--reason', 'R.'], 'intake needs --folder, once for each part, and --reason'),
             (['--folder', good], 'intake needs --folder, once for each part, and --reason'),
             (['--folder', good, '--reason', '  '], 'intake needs a nonempty --reason'),
+            (['--folder', empty, '--folder', good, '--reason', 'R.'], 'holds no report.md at its top with text in it'),
             (['--folder', good, '--folder', self.root / 'missing', '--reason', 'R.'], 'missing is not a folder'),
-            (['--folder', good, '--folder', none, '--reason', 'R.'], 'holds no report.md at its top with text in it'),
-            (['--folder', empty, '--reason', 'R.'], 'holds no report.md at its top with text in it'),
-            (['--folder', good, '--folder', linked, '--reason', 'R.'], 'elsewhere is a filesystem link'),
         ]
         for arguments, expected in cases:
             with self.subTest(arguments=[str(argument) for argument in arguments]):
@@ -379,6 +372,26 @@ class OrderTests(IntakeCase):
         close()
         self.assertFalse(intake_hold(engine.state))
         self.assertGreaterEqual(engine.state['intakes'][1]['ended_at'], engine.state['intakes'][0]['ended_at'])
+
+    def test_a_part_whose_copy_fails_is_given_once_by_the_runner_started_next(self):
+        # The copy of a part for its peer fails, as on a full disk. The error ends the runner, which saves its state
+        # (Runner.run), and the part is not recorded as given: the runner that is started next gives it, once.
+        self.give(self.part('one'), self.part('two'))
+        engine = Runner(self.instance, self.skill)
+        engine.ingest_inputs()
+        full = OSError(28, 'There is not enough space on the disk')
+        with patch.object(Runner, 'submission_source', side_effect=full), \
+                self.assertRaisesRegex(OSError, 'not enough space'):
+            engine.advance_intake()
+        engine.save()  # as the runner does before it ends on an error (Runner.run)
+        self.assertEqual(self.submissions(engine), [])
+        self.assertIsNone(engine.state['intakes'][0]['parts'][0]['pipeline'])
+        later = Runner(self.instance, self.skill)
+        later.advance_intake()
+        later.advance_intake()
+        [first] = self.submissions(later)
+        self.assertEqual(later.state['intakes'][0]['parts'][0]['pipeline'], first)
+        self.assertTrue(self.given(later, first).endswith(':1'))
 
 
 class HoldTests(IntakeCase):

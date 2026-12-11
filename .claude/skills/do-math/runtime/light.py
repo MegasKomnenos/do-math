@@ -106,17 +106,14 @@ def slot(folder, parallel, name='slot'):
 
 
 def usage_of(event, seconds):
-    """What a `result` event (results) says the call used: tokens by kind, `cost_usd` and `seconds`.
+    """What a `result` event (results) says the call used, tokens by kind and `cost_usd`, with `seconds`, the time
+    that the caller gives (run_turns).
 
     The kinds of tokens and the cost are those that the totals of a research session count, and one
     function reads them from a report for both (retention.report_totals), so that the two can be added up
-    side by side. The cost is the CLI's own estimate. `seconds` is the CLI's `duration_ms`, and the time
-    measured around the process where the event has none or there is no event."""
-    event = event or {}
-    tokens, cost = report_totals(event, 'claude')
-    duration = event.get('duration_ms')
-    return {'tokens': tokens, 'cost_usd': cost,
-            'seconds': round(duration / 1000, 1) if type(duration) in (int, float) else round(seconds, 1)}
+    side by side. The cost is the CLI's own estimate."""
+    tokens, cost = report_totals(event or {}, 'claude')
+    return {'tokens': tokens, 'cost_usd': cost, 'seconds': round(seconds, 1)}
 
 
 def error_said(event):
@@ -323,13 +320,11 @@ def run_turns(folder, system, requests, *, executable, model, effort, retry_seco
     except OSError as exc:
         return ([{'text': None, 'refused': None, 'error': f'the Claude CLI could not be started: {exc}'}],
                 usage_of(None, 0.0), None)
-    seconds = time.time() - started
     found = results(folder)
-    usage = usage_of(found[-1] if found else None, seconds)
-    # Each turn reports its own time, where its use is the conversation's so far: the session's time is the sum.
-    spent = [event.get('duration_ms') for event in found if type(event.get('duration_ms')) in (int, float)]
-    if spent:
-        usage['seconds'] = round(sum(spent) / 1000, 1)
+    # Each turn reports its own time, where its use is the conversation's so far: the session's time is the sum of
+    # the times its turns report, or the time measured around the process where no turn reports one.
+    spent = [event['duration_ms'] for event in found if type(event.get('duration_ms')) in (int, float)]
+    usage = usage_of(found[-1] if found else None, sum(spent) / 1000 if spent else time.time() - started)
     refused = refusal(folder, 'claude', model, started, retry_seconds)
     if refused is not None:
         # A refusal stands for the turn it stopped; the turns answered before it stand.

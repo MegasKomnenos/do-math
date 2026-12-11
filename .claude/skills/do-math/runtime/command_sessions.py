@@ -38,10 +38,9 @@ REFUSED = ('Nothing is to be repaired by hand, and no output of a session is in 
            'usage credits. Start the command again when the provider takes sessions of that model again.')
 # The tools by which a session of the Claude CLI can arrange to be called again later. Sessions.launch
 # withholds them from every session. The command reads a session's output when its process has ended, and
-# the CLI does not exit while such a call is pending: a reading session that had set itself a reminder
-# while its sub-agents worked wrote its output, ended its turn, and held the run idle for eleven minutes
-# until the reminder fired. A session needs none of them, because its own sub-agents and background
-# commands call it back when they end.
+# the CLI does not exit while such a call is pending: a session that has written its output and ended its
+# turn holds the run idle until a reminder that it set itself fires. A session needs none of them, because
+# its own sub-agents and background commands call it back when they end.
 SELF_SCHEDULING = ('ScheduleWakeup', 'CronCreate', 'CronDelete', 'CronList', 'Monitor')
 AGAIN = '''
 

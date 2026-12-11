@@ -479,13 +479,11 @@ def extract(instance, model, further=(), main=None):
     `further` names declarations that the materials hold as well, with everything they rest on: in a
     paper that is written from a draft, the declarations that were added to the library to close a
     gap of the draft, which the proof of the root need not use. A statement among them is taken only
-    when its own proof is settled and formal. A declaration that a proof names can be unsettled all the
-    same, when another declaration settles its statement (render_digest). They are
-    reached before the settling proof, so the main result is still the last element, unless one of
-    them rests on the main result and has to come after it. An element that neither the proof of the
-    root nor the main result rests on carries "outside", and the materials then name the further
-    declarations under
-    "further". Without `further` the materials are exactly what they are without this parameter."""
+    when its own proof is settled and formal. They are reached before the settling proof, so the main
+    result is still the last element, unless one of them rests on the main result and has to come after
+    it. An element that neither the proof of the root nor the main result rests on carries "outside",
+    and the materials then name the further declarations under "further". Without `further` the
+    materials are exactly what they are without this parameter."""
     instance = Path(instance)
     canon = Canon(instance)
     index = canon.load_index()['entries']
@@ -3796,7 +3794,7 @@ class Paper(Sessions):
         In a run that keeps its title (produce), a plan that the session returns with another title
         than the draft's is sent back with the reason."""
         plan, study, draft = read_draft(folder)
-        draft = self.sketched or draft  # the draft as the run recorded it when it began, from which its materials are
+        draft = self.sketched or draft  # the draft as the run recorded it when it began, from which its materials were taken
         carried, notes = carried_plan(self.materials, plan, draft)
         problems = check_plan(self.materials, carried, self.keys())
         self.event('check', check='the plan of the draft, brought to the materials', changes=notes, problems=problems)

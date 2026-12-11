@@ -524,8 +524,8 @@ class InstanceCase(unittest.TestCase):
         """An operator publication of questions, made as the operator makes it."""
         source = self.root / ('questions-' + uuid.uuid4().hex + '.json')
         write_json(source, {'reason': 'The operator placed these questions on the frontier.', 'questions': items})
-        with patch('builtins.print') as shown:
-            self.assertEqual(main(['questions', str(self.instance), '--file', str(source)]), 0, shown.call_args)
+        code, answer = self.operator('questions', self.instance, '--file', source)
+        self.assertEqual(code, 0, answer)
         with patch.object(subprocess, 'Popen', POPEN), \
                 patch('runner.uid', side_effect=lambda prefix: eid if prefix == 'q' else uid(prefix)):
             engine = Runner(self.instance, self.skill)

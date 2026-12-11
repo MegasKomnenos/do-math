@@ -688,8 +688,8 @@ def message(session, target, message_file):
 
 
 def submission_folder(folder):
-    """Check a folder that is submitted to a peer (submit, runner.main `submit`), and return it; ValueError where
-    it is not one.
+    """Check a folder that is submitted to a peer (submit, runner.main `submit` and `intake`), and return it;
+    ValueError where it is not one.
 
     A submission is laid out as the output/ of a producing session, and its report.md is the entry point of the
     peer that is given it, as the report of a producing session is (Runner.take_submission). So the folder holds
@@ -712,21 +712,24 @@ def submission_folder(folder):
     return folder
 
 
-def copy_submission(instance, folder):
-    """Copy a submitted folder that submission_folder has checked into the instance's requests:
+def copy_submission(instance, places, kind='submission'):
+    """Copy folders that submission_folder has checked into the instance's requests:
     (the ID of the request, the copy, the number of files copied).
 
-    The copy is control/requests/<request ID>-submission/, so that what the peer is given does not depend on the
+    The copy is control/requests/<request ID>-<kind>/, so that what a peer is given does not depend on a
     folder staying as it was: the session that submitted it goes on with its task, and its files go on changing.
+    `places` maps a path inside the copy to the folder copied there: '' to the one folder of a submission, which
+    is the copy itself, and '1', '2' and so on to the parts of an intake, in their order (runner.main `intake`).
     The copy is made under another name, with each file through to the disk (copy_to_disk), and takes its name
     when it is complete, before any request names it: the runner collects a request as soon as its file is
     there, as for the descriptions of the command `describe` (runner.main). Where the copy fails, what it made
     is removed and the error goes on to the caller."""
     rid = 'request' + uuid.uuid4().hex
-    copy = Path(instance) / 'control/requests' / (rid + '-submission')
+    copy = Path(instance) / 'control/requests' / f'{rid}-{kind}'
     staging = copy.with_name(copy.name + '.part')
     try:
-        shutil.copytree(folder, staging, copy_function=copy_to_disk)
+        for place, folder in places.items():
+            shutil.copytree(folder, staging / place, copy_function=copy_to_disk)
     except BaseException:
         # A copy that stopped part-way is named by no request, and nothing else would remove it.
         if staging.exists():
@@ -793,7 +796,7 @@ def submit(session, folder):
     held = submission_in_process(instance, read_json(instance / 'runner/state.json'), inp['pipeline'])
     if held is not None:
         raise ValueError(held)
-    rid, copy, files = copy_submission(instance, folder)
+    rid, copy, files = copy_submission(instance, {'': folder})
     # Under the lock, so that two commands of the task given at the same moment do not both find no submission
     # in process. The copy is made before, so that a large folder does not hold back the coordination commands
     # of other sessions while it is copied.

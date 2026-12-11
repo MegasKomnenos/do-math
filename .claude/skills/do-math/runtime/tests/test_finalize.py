@@ -741,13 +741,12 @@ class LibraryCheckTests(FinalizeCase):
         for relative in ('Small/Step.lean', 'Small/Sums/New.lean'):
             package.write_text(output / 'lean' / relative, STEP)
         owns = lambda module: module in ('Small.Step', 'Small.Helper', 'Small.Absent')
-        write_json(output / 'report.json', {'deleted': ['lean/Small/Helper.lean']})
-        files, deleted, problems = package.part_output(output, base, owns, ['Small.Defs'])
+        files, deleted, problems = package.part_output(output, {'deleted': ['lean/Small/Helper.lean']}, base, owns,
+                                                       ['Small.Defs'])
         self.assertEqual((sorted(files), deleted, problems),
                          (['Small/Step.lean', 'Small/Sums/New.lean'], ['Small/Helper.lean'], []))
-        write_json(output / 'report.json', {'deleted': ['Small/Absent.lean', 'Small/Defs.lean', 'Small/Root.lean',
-                                                        'Small/notes.txt']})
-        _, _, problems = package.part_output(output, base, owns, ['Small.Defs'], lambda module: False)
+        report = {'deleted': ['Small/Absent.lean', 'Small/Defs.lean', 'Small/Root.lean', 'Small/notes.txt']}
+        _, _, problems = package.part_output(output, report, base, owns, ['Small.Defs'], lambda module: False)
         wanted = ('the new module Small.Sums.New does not lie in this part',
                   'lean/Small/Absent.lean is listed as deleted and the library has no such file',
                   'Small.Defs is a definition module', 'Small.Root is not a module of this part',
@@ -755,8 +754,7 @@ class LibraryCheckTests(FinalizeCase):
         self.assertEqual(len(problems), len(wanted), problems)
         for problem, reason in zip(problems, wanted):
             self.assertIn(reason, problem)
-        write_json(output / 'report.json', {'deleted': 'Small/Helper.lean'})
-        _, deleted, problems = package.part_output(output, base, owns, ['Small.Defs'])
+        _, deleted, problems = package.part_output(output, {'deleted': 'Small/Helper.lean'}, base, owns, ['Small.Defs'])
         self.assertEqual(deleted, [])
         self.assertIn('"deleted" in report.json is an array of paths', problems[0])
 
@@ -1744,11 +1742,6 @@ class DocumentTests(FinalizeCase):
         path = self.root / 'written.md'
         package.write_text(path, 'One line.\r\nAnother.\r\n')
         self.assertEqual(path.read_bytes(), b'One line.\nAnother.\n')
-
-    def test_placeholders_are_filled_from_the_facts_and_an_unknown_key_is_named(self):
-        self.assertEqual(package.fill('In {{facts.modules}} modules and {{facts.lines}} lines.', {'modules': 4, 'lines': 90}),
-                         ('In 4 modules and 90 lines.', []))
-        self.assertEqual(package.fill('In {{facts.pages}} pages.', {'modules': 4}), ('In {{facts.pages}} pages.', ['pages']))
 
     def test_what_the_decisions_and_the_report_say_of_a_passage_or_of_a_finding_stands_there_whole(self):
         # The log of the paper command and the findings of the package's reader go with the work folder at the end of
