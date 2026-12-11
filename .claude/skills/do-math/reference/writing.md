@@ -4,7 +4,7 @@ Your role guide identifies the work you will leave for another reader. This guid
 
 An omitted condition can change the meaning of a correct result. An unexplained formula can force the next session to reconstruct an argument you already completed. Writing is therefore part of preserving the mathematics: develop the explanation that makes the result and its limits available.
 
-What you write is read by later sessions and, in the end, by the user who runs the research. This guide is about making the mathematics usable by the next session; [How this user likes to be written for](user-writing-preferences.md) is about how the same writing reaches that user. Both apply to what you write.
+What you write is read by later sessions and, in the end, by the user who runs the research. This guide is about making the mathematics usable by the next session; [How this user likes to be written for](user-writing-preferences.md) is about how the same writing reaches that user. Where your starting context holds that guide, as it does for every role but the formalizer, both apply to what you write.
 
 This guide applies to every text you leave for others. Later sessions meet the texts of the canon through the views of the canon, usually one element at a time and often only its first lines. What is particular to those texts is in [The written texts of the canon](records.md) under "Writing the texts of the canon", which peers, reviewers and organizers receive; what a producing session's report should supply for them is in [Retained work](retained-work.md) under "The report".
 

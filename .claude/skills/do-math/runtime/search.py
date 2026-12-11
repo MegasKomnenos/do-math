@@ -1988,8 +1988,8 @@ def search_command(session, files, folders=(), history=False, model=None, effort
     (listener), on which it prints that the search continues and returns 124. A command that is ended while it
     waits, as by an interruption,
     leaves the search at work: a session that receives messages asks for a message before its command waits
-    (ask_notice), and the message is sent when the search has ended unless a command of the session prints the
-    answer or still waits for it (tell)."""
+    (ask_notice), and the message is sent when the search has ended unless a command of the session that can
+    tell whether it is still read (listener) prints the answer or still waits for it (tell)."""
     session, inp, instance = context(session)
     if inp['role'] != 'operator' and (model or effort or out):
         raise CanonError('--model, --effort and --out are options of the operator, who gives the instance folder; '
@@ -2019,9 +2019,12 @@ def search_command(session, files, folders=(), history=False, model=None, effort
             # Asked for before the wait: a command that is ended while it waits has then asked as well.
             ask_notice(folder, told, request['file'])
         result = submit(folder, request, listening)
-        if told and result is not None:
+        if told and reached and result is not None:
             # Taken back while the lock is still held, so that the worker's message, which waits for the lock to
-            # be free (tell), does not go out to a session to which this command prints the answer.
+            # be free (tell), does not go out to a session to which this command prints the answer. A command
+            # that holds no lock leaves the notice, and the message goes out although it prints the answer
+            # (listener): taken back, it could be gone before the worker sends the message, and a command left
+            # waiting by a shell that was ended would print where nobody reads it.
             withdraw_notice(folder, told)
     if result is None:
         # The shell that gave the command has gone. The notice stays, and with the lock given back the worker's
@@ -2239,8 +2242,9 @@ def tell(folder, result):
 
     The message goes through the session's message folder, which the session's hook reads after its tool
     calls (launch.send_message), so it reaches a session that is at work on something else. A notice is taken
-    back when the session's command gives it the answer (withdraw_notice), and no message is sent while a
-    command of the session waits for the answer and so will print it (waiting_on). An incomplete result that a
+    back when a command of the session that waits under the lock of waiting_on gives it the answer
+    (withdraw_notice), and no message is sent while such a command waits for the answer and so will print it
+    (waiting_on). An incomplete result that a
     message announced counts as given, so that the next command reads again what was not read (submit)."""
     box = folder / 'notify'
     try:

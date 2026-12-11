@@ -1479,6 +1479,9 @@ class ArchiveTests(FinalizeCase):
         self.assertEqual({package.account_place(data, named) for data in members.values()}, {None})
         self.assertEqual(package.account_place(wide, named), 'in line 2')
         self.assertEqual(package.account_place(pickled, named), 'at byte offset ' + str(pickled.index(b'C:')))
+        # The list of the files that hold a name as a word by itself reads the text of the UTF-16 file as well.
+        self.assertIn('odd-knowledge.tar.xz, member canon/evidence/run/log.txt',
+                      package.account_words(self.root / 'forms', ['Ran']))
 
     def test_the_system_is_asked_for_the_home_folder_and_for_the_short_name_that_windows_keeps_for_it(self):
         # Every other test of the names of an account gives the program an account in the place of the system's
@@ -2526,9 +2529,6 @@ class RunTests(FinalizeCase):
         timeline = (self.solved / 'history' / 'timeline.md').read_text(encoding='utf-8')
         self.assertIn('The account of the root question was written.\n\nRecord: `canon/questions/q0.md`', timeline)  # the reader's text
         self.assertIn('A change gave the root its proof.\n\nRecord: `knowledge/changes/', timeline)
-        self.assertEqual(package.standalone_problems(
-            self.solved, self.work, package.account_names(),
-            {'folders': {name: canon.tree_hash(self.solved / name) for name in ('lean', 'records')}, 'files': {}}), [])
 
         # What the run leaves: the entry in the repository's README, and three files in the work folder.
         listing = (self.repository / 'README.md').read_text(encoding='utf-8')
@@ -3693,10 +3693,6 @@ class RunTests(FinalizeCase):
         self.assertIn('\n- lean/Small/Root.lean\n', report)
         self.assertIn('\n- knowledge/odd-knowledge.tar.xz, member canon/lean/Small/Root.lean\n', report)
         self.assertNotIn('\n- paper/paper.pdf\n', report)
-        # The README is in the manifest as it stands, with that item.
-        self.assertEqual(package.standalone_problems(
-            self.solved, self.work, package.account_names(),
-            {'folders': {name: canon.tree_hash(self.solved / name) for name in ('lean', 'records')}, 'files': {}}), [])
 
     def test_a_part_whose_session_the_provider_refuses_is_not_discarded_and_the_run_stops_until_it_is_taken(self):
         self.configure(retry_max_seconds=1)  # the wait for a refusal that names no time

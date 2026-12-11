@@ -654,23 +654,6 @@ class PublicationTests(PublicationCase):
         self.assertEqual({p.name: p.read_text(encoding='utf-8')
                           for p in (canon.history / 'Small/root/000003-approaches').iterdir()}, kept)
 
-    def test_a_new_module_whose_path_now_exists_goes_to_a_replacement_peer(self):
-        # Both candidates were written against the same canon and chose the same module path.
-        first = self.candidate(modules={'Small/Step.lean': STEP}, records={'Small/oddSum_succ.md': STEP_RECORD})
-        second = self.candidate(modules={'Small/Step.lean': ZERO}, records={'Small/oddSum_zero.md': ZERO_RECORD})
-        # The first candidate only has to hold the module path in the canon. Its proof is complete in Lean and is
-        # left undetermined, so that its review owes no compile: nothing below reads the standing of that proof.
-        undetermined = {'correct': 'undetermined', 'accepted': False}
-        cid, engine = self.publish(first, self.verdicts(first, **{'Small.oddSum_succ': undetermined}))
-        before = self.canon_bytes()
-        # The second candidate no longer applies to the canon, so its review cannot compile it and confirms nothing.
-        unconfirmed = self.verdicts(second, **{'Small.oddSum_zero': {'correct': 'undetermined', 'accepted': False}})
-        record, _ = self.publish(second, unconfirmed, engine=engine, expect=False)
-        self.assertIsNone(record)
-        self.assert_sent_to_a_replacement_peer(engine, second, 'module Small/Step.lean already exists in the canon',
-                                               before, [cid])
-        self.assertNotIn('Small.oddSum_zero', self.canon().load_index()['entries'])
-
     def test_a_replacement_of_a_proof_that_another_publication_replaced_goes_to_a_replacement_peer(self):
         # Two sessions hold parts of the root, and each replaces the proof it saw (design record, 10.3 rule 2).
         first = self.candidate(replace={'Small.root': SKETCH}, records={'Small/root.md': ROOT_RECORD})

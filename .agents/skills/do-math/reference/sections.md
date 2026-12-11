@@ -16,8 +16,6 @@ An attempt registers its section once it has decided what to pursue, and then do
 
 An attempt can also be at work before it has anything it could register, for instance when no statement of the canon captures the difficulty it has chosen and the statement of its own that would isolate it is not formulated yet. An attempt that has chosen a statement, or a part of one, and does not yet see a way into it is not in that position: it has something to register, and the paragraph above asks it to. While nothing is registered, the board shows the attempt as choosing, and other sessions learn what it is doing only from a search of the canon, which reads its report, as [Retained work](retained-work.md) says under "The report". Keep the "Current work" section of that report current from the start, and register the statement as soon as you have it.
 
-Taking responsibility for a section does not limit the knowledge you can use to work on it. Results about other sections or other statements may provide a definition, an argument or a useful comparison. You can read those results and use them without taking on the problems they concern.
-
 Your work may also develop beyond the section you first chose. You can register a further available section and pursue it alongside the sections you already hold, which remain yours. You therefore do not need to reserve additional parts in advance merely because you may need them later or want to consult results about them.
 
 ## Choosing under the lease

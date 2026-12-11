@@ -3281,6 +3281,19 @@ class NoticeTests(SearchCase):
         message, = self.messages(session)
         self.assertIn(f'Request: {request.resolve()}\n', message['text'])
         self.assertEqual(list((folder / 'notify').glob('*.json')), [])
+        # Such a command can find the answer before the process that wrote it has sent the message. The notice
+        # stays, and the message comes all the same: here the process sends it once the command has printed.
+        other = self.request('Another request.', 'other.md')
+        folder = self.interrupted(session, '--file', other)
+        with patch.object(search, 'tell'):
+            search.work(folder)
+        with patch.object(search, 'listener', return_value=((lambda: True), False)):
+            code, text = self.command(session, '--file', other)
+        self.assertEqual(code, 0, text)
+        search.tell(folder, read_json(folder / 'result.json'))
+        self.assertEqual(len(self.messages(session)), 2)
+        self.assertIn(f'Request: {other.resolve()}\n', self.messages(session)[-1]['text'])
+        self.assertEqual(list((folder / 'notify').glob('*.json')), [])
 
 
 class PiecesTests(unittest.TestCase):

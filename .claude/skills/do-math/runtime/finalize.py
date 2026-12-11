@@ -2604,9 +2604,11 @@ class Run:
             '- The final check: every relative link resolves inside the package; no file and no member of the archive '
             'holds the name of the account or of its home folder inside a path of a home folder, each read by its '
             'bytes and one that is a gzip, bz2 or xz stream also in its unpacked content, with no other compressed '
-            'content unpacked, as `knowledge/MANIFEST.md` of the package describes; no document the '
-            'pipeline wrote holds a drive path; every text file ends its lines with LF; `lean/` and `records/` have '
-            'the hashes of the freeze; every line of `MANIFEST.sha256` holds.', '',
+            'content unpacked, as `knowledge/MANIFEST.md` of the package describes; no document the pipeline wrote '
+            'holds the path of the work folder or a drive path written with a slash, and `MANIFEST.sha256`, '
+            '`lean/lean-toolchain` and `lean/lakefile.toml` hold none written with a backslash either; every text '
+            'file ends its lines with LF; `lean/` and `records/` have the hashes of the freeze; every line of '
+            '`MANIFEST.sha256` holds.', '',
             '## What was not verified', '',
             "- The classification codes were checked for their form, not against the registry's lists.",
             "- The registry's verifier and Lean's comparator were not run on the package.",
@@ -2766,9 +2768,9 @@ class Run:
                 folded = lib + '6-folded/'
                 self.step('2.6-sources', [lib + '4-arranged', lib + '5-records', 'draft'], [lib + '6-sources'],
                           self.search_sources)
-                self.step('2.6-foldback', ['first', lib + '4-arranged', lib + '5-records', 'draft', lib + '6-sources'],
+                self.step('2.6-foldback', ['first', lib + '4-arranged', lib + '5-records', lib + '6-sources'],
                           [lib + '6-parts', folded + 'lean', folded + 'index.json', folded + 'foldback.json'], self.foldback)
-                self.step('2.6-records', [lib + '4-arranged', lib + '5-records', 'draft', lib + '6-sources', folded + 'lean',
+                self.step('2.6-records', [lib + '4-arranged', 'draft', lib + '6-sources', folded + 'lean',
                                           folded + 'index.json', folded + 'foldback.json'],
                           [folded + name for name in ('records', 'bibliography.bib', 'findings.json', 'sources.json',
                                                       'verdicts.json', 'requests.json')], self.records_again)

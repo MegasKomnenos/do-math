@@ -76,7 +76,8 @@ def new_model(instance, index=None, axioms=None):
             # For the index of the canon (canon_index): every module, also one that declares no element; for each
             # module the publication that added its first element (modules_brought), from which the summary of the
             # descriptions first says when each module came (canon_index.gather); and the reports that a
-            # description did not lead a session to an element, from the published changes (change_event).
+            # description did not lead a session to an element, from the published changes and the published
+            # comprehensive reviews (change_event, assessment_event).
             'modules': sorted(index['modules']), 'module_since': {}, 'index_reports': [],
             'verdicts': {}, 'changes': {},
             # The changes that organizers have studied, each with the sequence of the publication of the organizer
@@ -577,10 +578,8 @@ def settle(model):
     for name, element in elements.items():
         element['verdict'] = model['verdicts'].get(name)
         element['standing'] = standing_of(element)
-        # Formal: a statement whose proof, by Lean's own account of its axioms, depends on allowed axioms only.
-        # A `sorry` anywhere below it is the axiom `sorryAx`, which beyond_allowed takes as allowed under no
-        # list. The list used here is the one given for this model or, where none was, the one settings.json held
-        # when it was made, read as the file stood and not through settings.validate (new_model).
+        # Formal: a statement whose proof, by Lean's own account of its axioms, depends on allowed axioms only
+        # (beyond_allowed, which says how `sorryAx` and the list of settings.json are taken).
         element['formal'] = is_statement(element) and not beyond_allowed(element, allowed)
         element['statement_of'] = statement_of(model, name) if is_statement(element) else None
         element['used_by'], element['mentioned_by'] = [], []

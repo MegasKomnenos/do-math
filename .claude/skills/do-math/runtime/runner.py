@@ -2702,7 +2702,7 @@ class Runner:
                     self.state['seen_requests'].append(path.name)
                     self.save()
                     continue
-                # An intake that is not done yet goes first (advance_intake).
+                # Appended last: its parts follow those of every intake collected before it (advance_intake).
                 self.state.setdefault('intakes', []).append({'request': path.name, 'reason': reason, 'parts': parts,
                                                              'at': time.time(), 'ended_at': None})
                 self.state['seen_requests'].append(path.name)

@@ -190,7 +190,7 @@ class CommandTests(IntakeCase):
                 raise OSError(28, 'There is not enough space on the disk')
             return copytree(source, target, **options)
 
-        with patch('runner.shutil.copytree', side_effect=full):
+        with patch('coordination.shutil.copytree', side_effect=full):
             code, answer = self.operator('intake', self.instance, '--folder', good, '--folder', good, '--reason', 'R.')
         self.assertEqual(code, 1)
         self.assertIn('There is not enough space on the disk', answer['error'])
@@ -480,7 +480,10 @@ class HoldTests(IntakeCase):
         self.assertEqual(self.launched(engine), ['organizer', 'peer'])
         self.assertEqual((formalizer['status'], organizer['status']), ('pending', 'running'))
 
-    def test_a_root_formally_settled_while_parts_remain_does_not_end_the_runner_before_the_last_part(self):
+    def test_the_parts_go_on_under_a_stop_and_a_formally_settled_root_until_the_last_is_done(self):
+        # The hold, the dispatch stop and a formally settled root act apart (reference/operations.md, Entering a
+        # development in parts). Under the stop the next part is given to its peer, which is launched after resume,
+        # and the runner does not finish while a part is not done.
         self.formal()
         engine = Runner(self.instance, self.skill)
         self.give(self.part('one'), self.part('two'))
@@ -489,10 +492,15 @@ class HoldTests(IntakeCase):
         [first] = self.submissions(engine)
         candidate = self.candidate(approaches={'Small/root/induction.md': entry('Induction')})
         self.carry(engine, first, candidate)
+        (self.instance / 'control/STOP').touch()
         self.hosted(engine, 'tick')
-        self.assertEqual(len(self.submissions(engine)), 2)
-        self.assertFalse(engine.state['finished'])
-        self.carry(engine, self.submissions(engine)[1], candidate)
+        _, second = self.submissions(engine)
+        peer = engine.state['jobs'][second + ':peer']
+        self.assertEqual((peer['status'], self.launched(engine), engine.state['finished']), ('pending', [], False))
+        (self.instance / 'control/STOP').unlink()
+        self.hosted(engine, 'tick')
+        self.assertEqual(peer['status'], 'running')
+        self.carry(engine, second, candidate)
         self.hosted(engine, 'tick')
         self.assertFalse(intake_hold(engine.state))
         self.assertTrue(engine.state['finished'], engine.state['jobs'])

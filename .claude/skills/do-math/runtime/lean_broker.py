@@ -37,8 +37,8 @@ import uuid
 from canon import IMPORT_LINE, header_code
 from coordination import ACTIVE_STATUSES, session_live
 from runtime_support import (LEAN_DEFAULTS, InstanceLock, alive, available_memory, file_stamp, lean_config,
-                    popen_options, process_identity, read_json, remove_file, terminate_process, wait_for_go, write_json,
-                    write_json_compact)
+                    popen_options, process_identity, read_json, remove_file, runner_alive, terminate_process,
+                    wait_for_go, write_json, write_json_compact)
 from settings import check_resources, load_settings
 
 SCRIPT = Path(__file__).resolve()
@@ -1879,7 +1879,7 @@ class Broker:
         if not self.at_rest():
             return False
         try:
-            return not alive(read_json(self.paths.instance / "runner/process.json")["process"])
+            return not runner_alive(self.paths.instance)
         except (OSError, ValueError, KeyError):
             return True
 

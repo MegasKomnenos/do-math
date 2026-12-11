@@ -2155,12 +2155,13 @@ def account_words(package, names):
     The names are the account name and the name of the account's home folder (account_names). The final
     check does not stop for these files, because such a word need not be the name (account_pattern); the
     user judges each. The word is a name with no letter and no digit beside it, so `pat` is not found in
-    "path". The archive is read by its members, and a member is given after the archive. A file or a member
-    that is one gzip, bz2 or xz stream is read in the content it unpacks to as well (unpacked), as the final
-    check reads it."""
+    "path". The archive is read by its members, and a member is given after the archive. Each is read as the
+    final check reads it (account_place): a text in UTF-16, which has a NUL byte after every ASCII character, in
+    its text (utf16_text), and a file or a member that is one gzip, bz2 or xz stream in the content it unpacks to
+    as well (unpacked)."""
     word = re.compile(rb'(?<![A-Za-z0-9])(?:' + b'|'.join(re.escape(name.encode('utf-8')) for name in names)
                       + rb')(?![A-Za-z0-9])')
-    holds = lambda data: word.search(data) or word.search(unpacked(data)[0] or b'')
+    holds = lambda data: any(word.search(utf16_text(form) or form) for form in (data, unpacked(data)[0]) if form)
     found = []
     for relative, path in files_under(package).items():
         if relative.endswith('-knowledge.tar.xz'):

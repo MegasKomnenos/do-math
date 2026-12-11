@@ -1,5 +1,6 @@
 """The settings of a research instance: their defaults and the check of a settings file."""
 from copy import deepcopy
+from functools import cache
 import math
 import os
 from pathlib import Path
@@ -28,6 +29,17 @@ def literature_server():
     return {'command': python.as_posix(), 'args': [(home / 'server.py').as_posix(), '--public-only']}
 
 
+@cache
+def executable(name):
+    """A CLI as the search path of the system finds it, or its bare name where no folder of that path holds it.
+
+    Looked up once in a process. validate takes the defaults at every call, and the runner and the Lean broker
+    call it at every pass for as long as settings.json holds an edit that they reject (Runner.reload_settings,
+    lean_broker.Broker.reload_settings). A lookup tries the name in each folder of the search path with each
+    suffix that the system takes for a program, where it is not found earlier."""
+    return shutil.which(name) or name
+
+
 def defaults():
     return {'schema': 1, 'max_sessions': 8, 'explore_every': 1,
             # How many subinstances run at one time, and the sessions each has beside max_sessions unless the
@@ -35,7 +47,7 @@ def defaults():
             'subinstances': {'max': 1, 'sessions': 1},
             'organizer_every_records': 4, 'launch_interval': 180, 'models': deepcopy(MODELS),
             'roles': {'peer': deepcopy(ASSESSORS), 'review': deepcopy(ASSESSORS)},
-            'cli': {p: shutil.which(p) or p for p in ('codex', 'claude')},
+            'cli': {p: executable(p) for p in ('codex', 'claude')},
             'retry_seconds': 60, 'retry_max_seconds': 1800,
             'mcp_servers': {'scholarly': literature_server()},
             # Meant not to be reached: a session ends by its own decision, by output that passes its check or
