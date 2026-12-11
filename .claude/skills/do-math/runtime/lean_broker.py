@@ -36,9 +36,9 @@ import uuid
 
 from canon import IMPORT_LINE, header_code
 from coordination import ACTIVE_STATUSES, session_live
-from runtime_support import (LEAN_DEFAULTS, InstanceLock, alive, available_memory, file_stamp, lean_config,
-                    popen_options, process_identity, read_json, remove_file, runner_alive, terminate_process,
-                    wait_for_go, write_json, write_json_compact)
+from runtime_support import (LEAN_DEFAULTS, InstanceLock, allowed_sessions, alive, available_memory, file_stamp,
+                    lean_config, popen_options, process_identity, read_json, remove_file, runner_alive,
+                    terminate_process, wait_for_go, write_json, write_json_compact)
 from settings import check_resources, load_settings
 
 SCRIPT = Path(__file__).resolve()
@@ -788,7 +788,12 @@ class Broker:
                     del self.unwritten[job_id]
 
     def reload_settings(self):
-        """Apply settings.json whenever it changes; keep the last good configuration on error."""
+        """Apply settings.json whenever it changes; keep the last good configuration on error.
+
+        A derived memory budget counts the sessions that the runner may run at one time (allowed_sessions),
+        and these change with its subinstances as well: one starts or stops running, or the operator gives
+        one a number of sessions of its own. The runner's state says so, and the configuration is derived
+        again whenever that number changes, without a new reading of settings.json."""
         path = self.paths.instance / "settings.json"
         try:
             stamp = file_stamp(path)
@@ -797,13 +802,21 @@ class Broker:
             error = str(exc)
         # Before the first read the recorded stamp is None, as is the stamp of a missing file.
         if stamp is not None and stamp == self.settings_stamp and self.config_error is None:
+            sessions = allowed_sessions(self.settings, self.runner_sessions())
+            if sessions != self.sessions:
+                # The settings are as they were, so is the Lean environment, and lake is not asked again.
+                self.sessions = sessions
+                self.config = self.state["config"] = lean_config(self.settings["lean"], sessions)
+                self.dirty = True
+                self.log(event="sessions_changed", config=self.config)
             return
         self.settings_stamp = stamp
         try:
             if stamp is None:
                 raise ValueError(error)
             settings = load_settings(self.paths.instance)
-            config = lean_config(settings)
+            sessions = allowed_sessions(settings, self.runner_sessions())
+            config = lean_config(settings["lean"], sessions)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             # Re-read on every poll while rejected: a file caught mid-write may not change its stamp
             # again. Logged once per distinct error; the last valid configuration stays in force.
@@ -814,7 +827,7 @@ class Broker:
                 self.log(event="settings_rejected", error=self.config_error)
             return
         self.settings, self.config, self.config_error = settings, config, None
-        self.sessions = config["derived"]["max_sessions"]  # for a shared broker, which derives one budget from all
+        self.sessions = sessions  # for a shared broker, which derives one budget from all
         environment = {key: settings['lean'][key] for key in ('command', 'cwd', 'env', 'cache_epoch')}
         environment_key = hashlib.sha256(json.dumps(environment, sort_keys=True).encode('utf-8')).hexdigest()[:16]
         # Lake is asked where one of these settings has changed or where it has given no answer yet, and not at every
@@ -2041,8 +2054,7 @@ class SharedBroker:
         A derived memory budget is what a broker of one instance derives, with the sessions of all the instances
         (runtime_support.lean_config)."""
         brokers = self.started()
-        derived = lean_config({"lean": {**LEAN_DEFAULTS, **self.settings},
-                               "max_sessions": sum(broker.sessions for broker in brokers)})
+        derived = lean_config({**LEAN_DEFAULTS, **self.settings}, sum(broker.sessions for broker in brokers))
         pool = {key: derived[key] for key in (*POOL_KEYS, "derived")}
         for broker in brokers:
             if any(broker.config.get(key) != value for key, value in pool.items()):

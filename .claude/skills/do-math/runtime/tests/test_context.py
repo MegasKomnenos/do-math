@@ -376,7 +376,7 @@ class ContextTests(InstanceCase):
         # earlier session of the task left. And where the sessions before the last were cut off as well, one
         # directly after another, the pack says so, because the session after such a one was itself cut off and
         # may not have checked what that one left in its work/ and in its conversation
-        # (reference/retained-work.md, "Checking the hand-over against the earlier sessions"). The folders are
+        # (reference/taking-over.md, "Checking the hand-over against the earlier sessions"). The folders are
         # those of ended sessions as the host leaves them: the end that the host records in end-check.json, by the
         # function with which it writes that record (ending.authorize), and the report where the session wrote or
         # carried one.
@@ -423,8 +423,14 @@ class ContextTests(InstanceCase):
         self.assertIn(f'is in its report, {handed / "output/report.md"},', text)
         self.assertNotIn('The last of them was cut off', text)
         self.assertNotIn('cut off as well', text)
-        # What is read of the folders, and what the sub-agents check, the guide says that the paragraph names.
-        self.assertIn('"Handing a task over to a new session" in context/reference/retained-work.md', text)
+        # What is read of the folders, and what the sub-agents check, the guide says that the paragraph names. It is
+        # the last guide of the pack of a session that continues a task, whatever the session's role (test_ending
+        # sees it in a review's), and of no other pack
+        # (test_every_role_receives_its_ordered_guides_and_output_contract).
+        self.assertIn('"Taking a task over from earlier sessions", the last of the guides below '
+                      '(context/reference/taking-over.md), describes where you start', text)
+        documents = read_json(self.instance / 'sessions/after-handed/input.json')['documents']
+        self.assertEqual(documents[-2:], ['reference/retained-work.md', 'reference/taking-over.md'])
 
     def test_the_commands_of_input_json_run_once_their_placeholders_are_replaced(self):
         # A session has nothing but these argument arrays, so each kind is run as a session runs it.

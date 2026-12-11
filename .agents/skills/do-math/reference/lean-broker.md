@@ -54,7 +54,7 @@ The broker's settings live in the `lean` block of `settings.json`, alongside `co
 
 | Key | Meaning | Default |
 |---|---|---|
-| `memory_budget_mb` | The private memory the broker may have reserved for compiles at one time | `null`, which means the machine's physical memory minus `min_free_memory_mb` minus 512 MiB for each session that `max_sessions` and `subinstances` allow, and at least 1024 |
+| `memory_budget_mb` | The private memory the broker may have reserved for compiles at one time | `null`, which means the machine's physical memory minus `min_free_memory_mb` minus 512 MiB for each session that the runner may run at one time, those of its subinstances included, and at least 1024 |
 | `confidence` | The multiplier of the pooled spread in the memory rule | `1.3` |
 | `min_free_memory_mb` | The machine gate: how much free memory must remain after a compile starts | `2048` |
 | `cpu_threads_budget` | How many threads the running compiles may reserve together | `null`, which means twice the number of logical cores |

@@ -12,7 +12,7 @@ from check import Invalid, organization_check
 from coordination import question_lease, updates
 from knowledge import question_lines, replay, settle_questions
 from runner import Runner, main, status
-from runtime_support import read_json, write_json
+from runtime_support import allowed_sessions, read_json, write_json
 from settings import defaults, validate
 from support import PASS, SUM_ZERO, ScenarioCase, comprehensive, finding, theorem
 
@@ -155,9 +155,12 @@ class SlotTests(SubinstanceCase):
         self.assertEqual(self.sessions(engine, ZERO), ['attempt'])
         engine.schedule()  # neither takes the other's
         self.assertEqual(len(engine.active()), 2)
+        # The Lean broker reserves memory for as many sessions as the runner runs with every slot taken.
+        self.assertEqual(allowed_sessions(engine.settings, engine.state), 2)
         engine.state['subinstances'][ZERO]['sessions'] = 2
         engine.schedule()
         self.assertEqual(self.sessions(engine, ZERO), ['attempt', 'explore'])
+        self.assertEqual(allowed_sessions(engine.settings, engine.state), len(engine.active()))
         # The launches of the subinstance are none of the research's, whose counter asks for its explorations.
         self.assertEqual(engine.state['attempt_launches'], self.sessions(engine, None).count('attempt'))
 

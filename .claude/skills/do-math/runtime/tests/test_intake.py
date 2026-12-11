@@ -3,7 +3,8 @@ operator submission once the part before it is done, while no new attempt, explo
 
 The operator gives the parts with `intake` (runner.main), the runner collects the request (Runner.ingest_inputs),
 gives the parts to peers one at a time (Runner.advance_intake), and holds the producing roles back until the last
-part is done (Runner.held, Runner.populate, Runner.schedule). The canon is built through the real candidate, review
+part is done (Runner.held, Runner.populate, Runner.schedule). With `intake --withdraw` the operator has the parts that
+have not gone to a peer withdrawn. The canon is built through the real candidate, review
 and publication path of tests/support.py. The session hosts are stood in for, so a launch starts no process, and the
 runner collects each session as it collects one whose host has ended (Runner.finish).
 """
@@ -175,6 +176,9 @@ class CommandTests(IntakeCase):
             (['--folder', good, '--reason', '  '], 'intake needs a nonempty --reason'),
             (['--folder', empty, '--folder', good, '--reason', 'R.'], 'holds no report.md at its top with text in it'),
             (['--folder', good, '--folder', self.root / 'missing', '--reason', 'R.'], 'missing is not a folder'),
+            (['--withdraw', 'request0.json'], 'no intake request of this instance is named request0.json'),
+            (['--withdraw', 'request0.json', '--reason', 'R.'],
+             'intake --withdraw is given without --folder and --reason'),
         ]
         for arguments, expected in cases:
             with self.subTest(arguments=[str(argument) for argument in arguments]):
@@ -392,6 +396,67 @@ class OrderTests(IntakeCase):
         [first] = self.submissions(later)
         self.assertEqual(later.state['intakes'][0]['parts'][0]['pipeline'], first)
         self.assertTrue(self.given(later, first).endswith(':1'))
+
+
+class WithdrawalTests(IntakeCase):
+    def test_a_withdrawn_intake_gives_no_further_part_and_ends_with_the_part_under_way(self):
+        name = Path(self.give(*[self.part(part) for part in ('one', 'two', 'three')])['request']).name
+        engine = Runner(self.instance, self.skill)
+        engine.ingest_inputs()
+        engine.advance_intake()
+        [first] = self.submissions(engine)
+        # The user has the parts that remain corrected, as after the review of a part excluded its candidate. The
+        # corrected parts are given as a new intake first, and the earlier intake is withdrawn after it.
+        later = Path(self.give(self.part('two-corrected'))['request']).name
+        code, answer = self.operator('intake', self.instance, '--withdraw', name)
+        self.assertEqual(code, 0, answer)
+        self.assertEqual(set(answer), {'instance', 'request'})
+        self.assertEqual(read_json(Path(answer['request'])), {'kind': 'withdrawal', 'intake': name})
+        engine.ingest_inputs()
+        engine.advance_intake()
+        # A runner that is started again reads the withdrawal from the state and gives none of those parts either.
+        engine = Runner(self.instance, self.skill)
+        engine.advance_intake()
+        self.assertEqual(self.submissions(engine), [first])
+        shown = status(self.instance)['intake']
+        self.assertTrue(shown['held'])
+        self.assertEqual([part['status'] for part in shown['intakes'][0]['parts']],
+                         ['in_progress', 'withdrawn', 'withdrawn'])
+        # The part under way stays open through the repair that its review asks for.
+        candidate = self.candidate(approaches={'Small/root/induction.md': entry('Induction')})
+        self.carry(engine, first, candidate, repairs='# To repair\n\nThe entry leaves out the case of no terms.\n')
+        engine.advance_intake()
+        _, repair = self.submissions(engine)
+        self.assertIsNone(engine.state['intakes'][0]['ended_at'])
+        # The review of the repair asks for none: the part is done and the intake ends, and in the same pass the first
+        # corrected part goes to its peer, so the hold does not lapse in between.
+        self.carry(engine, repair, candidate)
+        engine.advance_intake()
+        *_, corrected = self.submissions(engine)
+        self.assertEqual((len(self.submissions(engine)), self.given(engine, corrected)), (3, later + ':1'))
+        self.assertIsNotNone(engine.state['intakes'][0]['ended_at'])
+        self.assertTrue(intake_hold(engine.state))
+        self.assertEqual([part['status'] for part in status(self.instance)['intake']['intakes'][0]['parts']],
+                         ['done', 'withdrawn', 'withdrawn'])
+
+    def test_a_withdrawal_given_before_a_runner_collected_its_intake_gives_no_part(self):
+        name = Path(self.give(self.part('one'), self.part('two'))['request']).name
+        code, answer = self.operator('intake', self.instance, '--withdraw', name)
+        self.assertEqual(code, 0, answer)
+        # Each command of an operator is a process of its own, so the request of a withdrawal is made well after that
+        # of its intake. Here both are made in one process, possibly within one tick of the clock, and the runner
+        # collects requests in the order of their times (Runner.ingest_inputs), so the withdrawal is given a later one.
+        stamp = (self.instance / 'control/requests' / name).stat().st_mtime_ns + 10**9
+        os.utime(answer['request'], ns=(stamp, stamp))
+        engine = Runner(self.instance, self.skill)
+        engine.ingest_inputs()
+        engine.advance_intake()
+        self.assertEqual(self.submissions(engine), [])
+        self.assertFalse(intake_hold(engine.state))
+        shown = status(self.instance)['intake']
+        self.assertFalse(shown['held'])
+        self.assertIsNotNone(shown['intakes'][0]['ended_at'])
+        self.assertEqual([part['status'] for part in shown['intakes'][0]['parts']], ['withdrawn', 'withdrawn'])
 
 
 class HoldTests(IntakeCase):

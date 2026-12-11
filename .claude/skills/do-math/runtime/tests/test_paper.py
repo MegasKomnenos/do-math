@@ -634,6 +634,36 @@ class MaterialsTests(PaperCase):
                       'Its statement mentions (nothing). Its proof names `Small.expand`.',
                       paper.record_files(materials)['elements/Small.sq_step.md'])
 
+    def test_what_only_the_proof_of_a_result_from_the_literature_names_stays_out(self):
+        # A result whose record names its source is cited, and the paper does not give its proof (method, section
+        # "Results from the literature"), so the materials do not follow that proof. The library proves the step from
+        # the expansion of a square, and nothing else names the expansion.
+        model = replay(self.read_from)
+        cited = copy.deepcopy(model)
+        cited['elements']['Small.sq_step']['source'] = 'euclid'
+        materials = paper.extract(self.read_from, cited)
+        by_name = {e['name']: e for e in materials['elements']}
+        self.assertNotIn('Small.expand', by_name)
+        self.assertEqual(by_name['Small.sq_step']['uses'], [])
+        text = paper.record_files(materials)['elements/Small.sq_step.md']
+        self.assertIn('Its statement mentions (nothing).\n', text)
+        self.assertNotIn('Its proof names', text)
+        # What such a proof names stays where a proof that the paper gives names it as well. The step of the sums is
+        # named by the proof of the root and by that of the strict increase, which is cited now.
+        cited = copy.deepcopy(model)
+        cited['elements']['Small.oddSum_mono']['source'] = 'euclid'
+        materials = paper.extract(self.read_from, cited)
+        by_name = {e['name']: e for e in materials['elements']}
+        self.assertEqual(by_name['Small.oddSum_succ']['used_by'], ['Small.root'])
+        # So the plan cannot write the step into the cited result, which has no proof in the paper; into the proof of
+        # the root it can.
+        plan = copy.deepcopy(PLAN)
+        plan['statements'][1]['proof'] = 'cited'
+        self.assertIn('Small.oddSum_succ is absorbed into Small.oddSum_mono, which does not rest on it',
+                      paper.check_plan(materials, plan, KEYS))
+        plan['others'][1]['into'] = ['Small.root']
+        self.assertEqual(paper.check_plan(materials, plan, KEYS), [])
+
     def test_a_definition_is_not_cut_from_a_file_that_is_ahead_of_the_index(self):
         # A run of the command can begin while a runner still publishes, and the runner puts the modules of a
         # publication into the canon before its index (Runner.install_canon). Here the file of the one

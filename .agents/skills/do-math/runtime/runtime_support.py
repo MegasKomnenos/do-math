@@ -588,18 +588,32 @@ def first_commit(instance, commit="HEAD"):
 
 
 
-def lean_config(settings):
-    """The broker configuration in force: settings plus the values derived on this host.
+def subinstance_slots(settings, one):
+    """The slots of a subinstance, `one` as the runner's state holds it: the number of sessions that the operator
+    gave it (runner.py, `subinstance --sessions`), or else `subinstances.sessions`."""
+    return one["sessions"] or settings["subinstances"]["sessions"]
+
+
+def allowed_sessions(settings, state):
+    """How many AI sessions the runner may run at one time, by its settings and its state (None where it has none):
+    `max_sessions`, the slots of each subinstance that runs, and `subinstances.sessions` for each further place that
+    `subinstances.max` leaves to a subinstance. The Lean broker reserves memory for them (lean_config)."""
+    running = [subinstance_slots(settings, one) for one in ((state or {}).get("subinstances") or {}).values()
+               if one["status"] == "running"]
+    more = settings["subinstances"]
+    return settings["max_sessions"] + sum(running) + more["sessions"] * max(0, more["max"] - len(running))
+
+
+def lean_config(lean, sessions):
+    """The broker configuration in force: the `lean` settings plus the values derived on this host.
 
     A null memory budget is the physical memory minus the machine gate and a
-    512 MiB allowance per AI session, those of the subinstances among them; a
-    null thread budget is twice the logical core count, since a compile is
-    CPU-bound only during elaboration (reference/lean-broker.md)."""
-    lean = settings["lean"]
+    512 MiB allowance for each of `sessions`, the AI sessions that may run at
+    one time (allowed_sessions); a null thread budget is twice the logical
+    core count, since a compile is CPU-bound only during elaboration
+    (reference/lean-broker.md)."""
     config = {key: lean[key] for key in LEAN_DEFAULTS}
     total_mb = memory_status()[0] // (1024 * 1024)
-    more = settings.get("subinstances") or {"max": 0, "sessions": 0}
-    sessions = settings["max_sessions"] + more["max"] * more["sessions"]
     if config["memory_budget_mb"] is None:
         config["memory_budget_mb"] = max(
             1024, total_mb - lean["min_free_memory_mb"] - 512 * sessions)

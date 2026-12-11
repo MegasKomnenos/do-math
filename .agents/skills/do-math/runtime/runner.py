@@ -39,7 +39,7 @@ from runtime_support import (EmergencyMemory, InstanceLock, alive, append_lines,
                              copy_to_disk, file_stamp, first_commit, git, out_of_memory,
                              popen_options, process_identity, read_json, read_json_cached, remove_tree,
                              remove_unfinished_writes, rename_directory, replace_file, runner_alive, session_host,
-                             terminate_process, write_json, write_json_compact, write_text)
+                             subinstance_slots, terminate_process, write_json, write_json_compact, write_text)
 from settings import PRODUCERS, defaults, load_settings, validate
 # The functions that use context and lean_broker, here and in canon, import them at that point.
 # Both are loaded here as well, so that a process started from this file holds the whole runtime from its
@@ -125,8 +125,8 @@ def operator_descriptions(folder):
 
 
 def intake_hold(state):
-    """Whether an intake holds back new attempts, explorations and formalizers: while a part of any intake that the
-    runner has collected is not done (Runner.advance_intake)."""
+    """Whether an intake holds back new attempts, explorations and formalizers: while an intake that the runner has
+    collected has not ended (Runner.advance_intake)."""
     return any(intake['ended_at'] is None for intake in state.get('intakes', ()))
 
 
@@ -165,7 +165,9 @@ def intake_view(state):
             chain = intake_chain(state['pipelines'], part['pipeline']) if part['pipeline'] else []
             parts.append({'folder': part['folder'],
                           'status': ('done' if part['done_at'] is not None else
-                                     'in_progress' if part['pipeline'] else 'waiting'),
+                                     'in_progress' if part['pipeline'] else
+                                     # A part that an operator withdrew before it was given (Runner.ingest_inputs).
+                                     'withdrawn' if intake.get('withdrawn') else 'waiting'),
                           'pipelines': {pid: state['pipelines'][pid]['stage'] for pid in chain},
                           'done_at': part['done_at']})
         shown.append({'request': intake['request'], 'reason': intake['reason'], 'at': intake['at'],
@@ -204,7 +206,7 @@ def finished_before_reconsideration(session, end_check):
       later turn in which the session went on with the research and which it ended without writing one.
       The outcome of a session that undertook no research is not one (availability.no_research_outcome).
       Nor is an outcome that an earlier session of the task left: a session that continues a task carries
-      over the output/ of the session before it (reference/retained-work.md), and the copy carries the time
+      over the output/ of the session before it (reference/taking-over.md), and the copy carries the time
       at which it was made. So an outcome that says what the outcome in a folder under `continues` says is
       taken for that session's, and not for one that this session wrote.
     - Neither output/ nor any file or folder under it carries a later time than end-request.json, which the
@@ -1136,6 +1138,10 @@ class Runner:
         shows when the hold ended. While an intake has not ended, no new session of an attempt, exploration or
         formalizer is launched (intake_hold, held, populate, schedule).
 
+        An intake that the operator has withdrawn (main, `intake --withdraw`; ingest_inputs) gives no part that has
+        not gone to a peer. The part under way stays open through its repairs as any part does, and the intake ends
+        once the parts given before the withdrawal are done, or when its turn comes where none was given.
+
         The part's pipeline is recorded under the part in the save that adds the pipeline (take_submission), so a
         runner that starts again does not give the part twice. One that ends before that save makes the copy
         again, and the copy made before stays unnamed under sessions/, as with `submit`. A copy that fails ends the
@@ -1151,6 +1157,8 @@ class Runner:
                 if part['done_at'] is not None:
                     continue
                 if part['pipeline'] is None:
+                    if intake.get('withdrawn'):
+                        break  # every part before this one is done, and this one and those after it were withdrawn
                     name = f"{intake['request']}:{number}"
                     submission = {'by': 'operator', 'role': None, 'task': None, 'reason': intake['reason']}
                     sid = self.submission_source(name, part['folder'], submission)
@@ -2348,11 +2356,12 @@ class Runner:
 
     def room(self, pool=None, jobs=None):
         """How many slots are free, of the research or of the subinstance `pool`: those that its sessions and the
-        delayed ones among `jobs` (delayed) leave. A session counts where it was launched."""
+        delayed ones among `jobs` (delayed) leave. A session counts where it was launched. The Lean broker counts
+        the slots of a subinstance by the same rule (runtime_support.allowed_sessions)."""
         if pool is None:
             slots = self.settings['max_sessions']
         else:
-            slots = self.state['subinstances'][pool]['sessions'] or self.settings['subinstances']['sessions']
+            slots = subinstance_slots(self.settings, self.state['subinstances'][pool])
         return slots - sum(1 for _, s in self.active() if s.get('pool') == pool) - self.delayed(jobs, pool)
 
     def delayed(self, jobs=None, pool=None):
@@ -2374,7 +2383,7 @@ class Runner:
         as its session, far beyond a delay, so such a job leaves its slot to other work. What holds back or
         cancels a new attempt, exploration or formalizer is asked of a counted job once its time has come
         (dispatch_pending), so the count keeps a slot for such a job no longer than its delay. A job that an intake
-        holds back (held) is not counted either: the hold lasts until the intake's last part is done."""
+        holds back (held) is not counted either: the hold lasts until the intake has ended."""
         now = time.time()
         return sum(1 for job in (self.state['jobs'].values() if jobs is None else jobs)
                    if job['status'] == 'pending' and job['not_before'] > now
@@ -2466,7 +2475,7 @@ class Runner:
                 self.state['pipelines'][job['pipeline']]['stage'] = 'done'
                 changed = True
                 continue
-            # An intake holds the job back until its last part is done (held). Nothing below is asked of it, so the
+            # An intake holds the job back until the intake has ended (held). Nothing below is asked of it, so the
             # hold neither spends the launch interval nor uses up a request for an exploration.
             if self.held(job):
                 continue
@@ -2720,6 +2729,14 @@ class Runner:
                     one['sessions'] = request['sessions']
                 if request['action'] is not None:
                     one['stopped'] = request['action'] == 'stop'
+            elif request['kind'] == 'withdrawal':
+                # The parts of the intake that have not gone to a peer are not given (advance_intake). The mark changes
+                # nothing of an intake that has ended, and an intake that was refused is not there to be marked. The
+                # request comes after the intake request it names, which was there when the command was given, so a
+                # runner that collects both at once collects the intake first.
+                for intake in self.state.get('intakes', ()):
+                    if intake['request'] == request['intake']:
+                        intake['withdrawn'] = True
             elif request['kind'] == 'reconsider-attempts':
                 self.state['attempt_availability_epoch'] += 1
                 probe = (self.state['attempt_dispatch_gate'] or {}).get('probe_session')
@@ -3072,6 +3089,9 @@ def main(argv=None):
                            help='the folder of one part, laid out as for submit; given once for each part, in the '
                                 'order in which the parts are to go to peers')
             p.add_argument('--reason', help='why these parts are given to peers, recorded with each of them')
+            p.add_argument('--withdraw', metavar='REQUEST',
+                           help='given alone: the file name of an intake request, as status shows it; the parts of '
+                                'that intake that have not gone to a peer are withdrawn')
         if name == 'subinstance':
             p.add_argument('--goal', required=True, help='the goal of the subinstance, as status names it')
             action = p.add_mutually_exclusive_group()
@@ -3259,6 +3279,20 @@ def main(argv=None):
             write_json(path, {'kind': 'submission', 'folder': str(copy), 'reason': args.reason, 'by': 'operator',
                               'role': None, 'task': None})
             result.update(request=str(path), files=files)
+        elif args.command == 'intake' and args.withdraw is not None:
+            # The user has decided that the parts of an intake that have not gone to a peer are not to enter: the runner
+            # gives none of them, and the part under way goes on to its end (Runner.ingest_inputs, advance_intake). The
+            # path that `intake` printed names the request as well as its file name does.
+            if args.folder or args.reason is not None:
+                raise ValueError('intake --withdraw is given without --folder and --reason')
+            name = Path(args.withdraw).name
+            given = instance / 'control/requests' / name
+            if not given.is_file() or read_json(given).get('kind') != 'intake':
+                raise ValueError(f'no intake request of this instance is named {name}; give the file name of the '
+                                 "intake's request, which status shows under intake as its request")
+            path = instance / 'control/requests' / (uid('request') + '.json')
+            write_json(path, {'kind': 'withdrawal', 'intake': name})
+            result['request'] = str(path)
         elif args.command == 'intake':
             # The parts of a development, each of which reaches the canon as an operator submission does, one at a
             # time and in this order, while new research waits (Runner.advance_intake).

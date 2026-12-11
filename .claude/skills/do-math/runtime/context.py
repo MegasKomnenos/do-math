@@ -16,7 +16,8 @@ RESEARCH_CONTEXT = ['what-research-is-for.md', 'user-writing-preferences.md']
 # Every role states mathematics in Lean and reads the canon, so each receives the canon and Lean guides.
 # A guide that only some roles act on goes to those roles: sections.md to the roles that register sections,
 # retained-work.md to the producing roles, records.md to the roles that write or judge the written texts of the
-# canon.
+# canon. taking-over.md, which only a session that continues a task acts on, goes to every such session, whatever
+# its role (assemble).
 ROLE_REFERENCES = {
     'attempt': RESEARCH_CONTEXT + ['literature.md', 'sections.md', 'retained-work.md'],
     'explore': RESEARCH_CONTEXT + ['literature.md', 'retained-work.md'],
@@ -128,6 +129,9 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings,
     documents = ['reference/common.md', 'roles/' + role + '.md', 'reference/writing.md', 'reference/canon.md',
                  'reference/lean.md', 'reference/tools.md']
     documents += ['reference/' + name for name in ROLE_REFERENCES[role]]
+    if task.get('continues'):
+        # Last, after the guides of the role, as the paragraph on `continues` below says.
+        documents.append('reference/taking-over.md')
     inp = {'schema': 1, 'instance': str(instance), 'session': session.name, 'role': role,
            'pipeline': pipeline, 'task': task, 'revision': revision,
            'references': str(context / 'reference'), 'documents': documents,
@@ -186,8 +190,8 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings,
         report = chain[-1] / place
         # The sessions at the end of the list that were cut off, one directly after another. Where the session
         # after a cut-off one was itself cut off, nothing says that what the first left was checked and carried
-        # over, so the paragraph names the whole run (reference/retained-work.md, "Checking the hand-over
-        # against the earlier sessions").
+        # over, so the paragraph names the whole run (reference/taking-over.md, "Checking the hand-over against
+        # the earlier sessions").
         cut = 0
         while cut < len(chain) and cut_off(chain[-1 - cut]):
             cut += 1
@@ -212,19 +216,14 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings,
                       'and beyond them only in the record of its conversation, conversation.md in its folder. '
                       + (f'The last report of the task is {held}, which an earlier session left.' if held else
                          'No folder of the task holds a report.'))
-        # retained-work.md is one of the guides of a producing role (ROLE_REFERENCES). A peer, a review and an
-        # organizer have it only as the copy under context/reference/, so the paragraph sends them to that file.
-        unread = ('' if 'retained-work.md' in ROLE_REFERENCES[role] else
-                  ' That guide is not among the guides of this pack: read that section in the file before you '
-                  'take up the work.')
         parts += ['You continue a task on which sessions of your role worked before you. Each of them ended while '
                   'its work was not done: its conversation was nearly full, or it was cut off before it could hand '
                   'the task over. `continues` in the assignment above lists their session folders, oldest first. '
                   + stands + also
-                  + ' "Handing a task over to a new session" in context/reference/retained-work.md describes where '
-                  'you start, which of their files you read yourself, what your sub-agents check before you take up '
-                  'work of your own, why the canon comes first here as well, and what your own report is to hold.'
-                  + unread, '']
+                  + ' "Taking a task over from earlier sessions", the last of the guides below '
+                  '(context/reference/taking-over.md), describes where you start, which of their files you read '
+                  'yourself, what your sub-agents check before you take up work of your own, why the canon comes '
+                  'first here as well, and what your own report is to hold.', '']
     for name in documents:
         source = context / name
         body = source.read_text(encoding='utf-8-sig')

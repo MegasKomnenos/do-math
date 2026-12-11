@@ -458,8 +458,11 @@ def extract(instance, model, further=(), main=None):
 
     The elements are those reached from the settling proof through what each proof names and each
     statement mentions. A statement with several proofs is followed through the declaration that
-    the proof above it names, so the other proofs and what only they rest on stay out. The order is
-    one of dependence: an element comes after everything it names or mentions.
+    the proof above it names, so the other proofs and what only they rest on stay out. The proof of
+    a result from the literature, a statement whose record names its source, is not followed either:
+    the paper cites such a result and does not prove it (reference/paper-method.md), so what only
+    that proof names stays out, and the element names nothing under "uses". The order is one of
+    dependence: an element comes after everything it names or mentions.
 
     A declaration that is reached in this way is an element whatever its own proof stands as. Where
     that proof is not settled, the element carries "review_reason", review's reason where it did not
@@ -493,8 +496,13 @@ def extract(instance, model, further=(), main=None):
     further = [name for name in dict.fromkeys(further) if name in elements and name not in (main, settles)
                and (elements[name]['kind'] != 'theorem' or (elements[name]['settled'] and elements[name]['formal']))]
 
+    def proof_names(name):
+        # A result from the literature is cited and its proof is not in the paper, so that proof is not followed.
+        element = elements[name]
+        return [] if element['kind'] == 'theorem' and element['source'] else element['uses']
+
     def below(name):
-        return sorted({u for u in elements[name]['uses'] + elements[name]['statement_uses'] if u in elements})
+        return sorted({u for u in proof_names(name) + elements[name]['statement_uses'] if u in elements})
 
     order, seen = [], set()
     for start in (*further, main, settles):
@@ -520,6 +528,11 @@ def extract(instance, model, further=(), main=None):
             if used not in rested:
                 rested.add(used)
                 pending.append(used)
+    # The elements that name or mention each one, in their order, by what the materials follow.
+    users = {}
+    for user in order:
+        for used in below(user):
+            users.setdefault(used, []).append(user)
 
     def sections_of(name):
         record = read_record(canon, name)
@@ -534,9 +547,9 @@ def extract(instance, model, further=(), main=None):
             words, source = sections_of(states).get('Statement'), states
         item = {'name': name, 'kind': 'statement' if statement else 'definition', 'weight': element['weight'],
                 'short': element['short'], 'main': name == main, 'lean': element['statement'], 'states': states,
-                'uses': [u for u in element['uses'] if u in elements],
+                'uses': [u for u in proof_names(name) if u in elements],
                 'mentions': [u for u in element['statement_uses'] if u in elements],
-                'used_by': [n for n in order if name in elements[n]['uses'] + elements[n]['statement_uses']],
+                'used_by': users.get(name, []),
                 'source': element['source'], 'description': sections.get('Description', element['description']),
                 'statement': words or None, 'statement_from': source if words else None,
                 'explanation': sections.get('Explanation'), 'proof': sections.get('Proof'),
@@ -684,6 +697,16 @@ def lean_form(element):
     return element['definition_text'] if element['kind'] == 'definition' else element['lean']
 
 
+def names_sentence(element):
+    """What an element names among the materials, as a sentence: what a statement mentions and what its proof names,
+    or what a definition is defined from. A result from the literature is cited and not proved, and the materials do
+    not follow its proof (extract), so of such a result only what its statement mentions is said."""
+    if element['kind'] != 'statement':
+        return f"It is defined from {backquoted(sorted(set(element['mentions'] + element['uses'])))}."
+    return (f"Its statement mentions {backquoted(element['mentions'])}."
+            + ('' if element['source'] else f" Its proof names {backquoted(element['uses'])}."))
+
+
 def element_lines(element, users=True):
     """One element as lines of a text, from the line that gives its kind: the Lean form, what it names, its record.
 
@@ -720,9 +743,7 @@ def element_lines(element, users=True):
                              + backquoted(element['settled_through'])
                              + (', which is' if one else ', each of which is')
                              + ' among these elements only where a proof names it too.')
-        lines.append(f"Its statement mentions {backquoted(element['mentions'])}. Its proof names {backquoted(element['uses'])}.")
-    else:
-        lines.append(f"It is defined from {backquoted(sorted(set(element['mentions'] + element['uses'])))}.")
+    lines.append(names_sentence(element))
     lines += ([f"Among these elements it is named or mentioned by {backquoted(element['used_by'])}."]
               if element['used_by'] and users else []) + ['']
     for title, key in RECORD:
@@ -746,10 +767,9 @@ def summary_lines(element, users=True):
              + (f" · a result taken from the literature, bibliography key `{element['source']}`" if element['source'] else ''),
              '', '```lean', element['definition_text'] if element['kind'] == 'definition' else 'theorem ' + element['lean'],
              '```', '']
-    named = (f"Its statement mentions {backquoted(element['mentions'])}. Its proof names {backquoted(element['uses'])}."
-             if element['kind'] == 'statement'
-             else f"It is defined from {backquoted(sorted(set(element['mentions'] + element['uses'])))}.")
-    lines += [named + (f" It is named or mentioned by {backquoted(element['used_by'])}." if users and element['used_by'] else ''), '']
+    lines += [names_sentence(element)
+              + (f" It is named or mentioned by {backquoted(element['used_by'])}." if users and element['used_by'] else ''),
+              '']
     for title, key in RECORD:
         if element[key] and (key in ('description', 'statement') or (key == 'literature' and element['source'])):
             note = (f" (from the record of `{element['statement_from']}`)"

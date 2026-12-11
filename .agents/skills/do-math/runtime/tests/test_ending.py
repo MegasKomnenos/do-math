@@ -843,7 +843,7 @@ class EndingTests(InstanceCase):
 
     def test_a_producer_whose_outcome_is_the_one_carried_over_from_the_session_before_it_is_continued(self):
         # A session that continues a task carries over the output/ of the session before it
-        # (reference/retained-work.md), the outcome of that session with it, and the copy is a file made in the
+        # (reference/taking-over.md), the outcome of that session with it, and the copy is a file made in the
         # new session's first turn. The session ended that turn without an outcome of its own, and the resumed
         # turn was cut off before it wrote anything. The outcome that stands there says what the earlier session
         # established and nothing of this one, so the session had not finished: the task goes on in a new
@@ -1218,10 +1218,8 @@ class EndingTests(InstanceCase):
         # task over and was not cut off.
         self.assertIn(str(directory / 'output/report.md'), (successor / 'pack.md').read_text(encoding='utf-8'))
         self.assertNotIn('The last of them was cut off', (successor / 'pack.md').read_text(encoding='utf-8'))
-        # An attempt has the guide that describes the hand-over among the guides of its pack, and is not sent to
-        # the file for it.
-        self.assertNotIn('That guide is not among the guides of this pack',
-                         (successor / 'pack.md').read_text(encoding='utf-8'))
+        # The guide to taking a task over is among the guides of the pack of a session that continues one.
+        self.assertIn('<!-- begin reference/taking-over.md -->', (successor / 'pack.md').read_text(encoding='utf-8'))
         # The task is handed over a second time. It then lists both folders, oldest first, and the session
         # that follows is pointed at the report of the second session and not at that of the first.
         second = job['session']
@@ -1365,10 +1363,9 @@ class EndingTests(InstanceCase):
         self.assertTrue(self.relaunch(engine, lambda: engine.dispatch(job['id'])))
         pack = (engine.session_dir(job['session']) / 'pack.md').read_text(encoding='utf-8')
         self.assertIn(str(directory / 'work/report.md'), pack)
-        # The guide that describes the hand-over is not one of the guides of a review's pack
-        # (context.ROLE_REFERENCES). The pack says so and sends the review to the copy in its session folder.
-        self.assertIn('That guide is not among the guides of this pack', pack)
-        self.assertTrue((engine.session_dir(job['session']) / 'context/reference/retained-work.md').is_file())
+        # The guide to taking a task over goes to every session that continues a task, whatever its role, so the
+        # pack of this review holds it among its guides (context.assemble).
+        self.assertIn('<!-- begin reference/taking-over.md -->', pack)
         # A review that answers the message on another basis has not ended by that. This one left its assessment
         # in the same turn, so it ends as a review does, on the check of its output.
         _, _, directory = self.told(role='review', config={'context_at': [0], 'context_basis': 'task_completed'})
@@ -1692,9 +1689,10 @@ while time.monotonic() < deadline and not list(Path('messages').glob('*.json')):
             guide = Path(__file__).resolve().parents[2] / 'reference/retained-work.md'
             self.assertIn('\n## Handing a task over to a new session\n', guide.read_text(encoding='utf-8'))
             # A session that continues a task writes what it worked out into the notebook of the task. The message
-            # names that folder, and it is the folder the same guide gives the notebook.
+            # names that folder, and it is the folder that the guide to taking a task over gives the notebook.
             self.assertIn('your own file under output/notebook/', message['text'])
-            self.assertIn('the folder `output/notebook/`', guide.read_text(encoding='utf-8'))
+            self.assertIn('the folder `output/notebook/`',
+                          guide.with_name('taking-over.md').read_text(encoding='utf-8'))
             # Once in the life of the session. The hook has handed the message over, and a later turn with
             # a larger context stays a second for a message that must not come.
             waiting[0].rename(session / 'messages/delivered' / waiting[0].name)
