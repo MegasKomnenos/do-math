@@ -23,7 +23,7 @@ from retention import context_limit
 from runner import Runner, main
 from runtime_support import process_identity, read_json, write_json
 from support import (CODEX_LISTED, CODEX_REFRESH, InstanceCase, codex_models, comprehensive, finding, module_text,
-                     record_text, session_record, take)
+                     describe, record_text, session_record)
 
 INSTALLED = Path(__file__).resolve().parents[2]
 ROLES = ('attempt', 'explore', 'formalizer', 'peer', 'review', 'organizer')
@@ -228,7 +228,7 @@ class ContextTests(InstanceCase):
         frontier = (knowledge / 'frontier.md').read_text(encoding='utf-8')
         board = (knowledge / 'board.md').read_text(encoding='utf-8')
         # At the start the frontier is the root alone, without a proof.
-        self.assertIn('- `Small.root` — odd numbers sum to a square — no proof', frontier)
+        self.assertIn('- `Small.root` — odd numbers sum to a square — open', frontier)
         saved = {}
         for role in ROLES:
             with self.subTest(role=role, launch='initial'):
@@ -322,10 +322,7 @@ class ContextTests(InstanceCase):
             'canon': [python, tool, '<command>', session],
             'prepare': [python, tool, 'prepare', session],
             'verify': [python, tool, 'verify', session],
-            'lease': [python, coordination, 'lease', session, '<element>'],
-            'wait': [python, coordination, 'wait', session, '<element>'],
-            'section': [python, coordination, 'section', session, '<element>', '--file', '<file>'],
-            'release': [python, coordination, 'release', session, '<element>'],
+            'work': [python, coordination, 'work', session, '--file', '<file>'],
             'question_lease': [python, coordination, 'question-lease', session, '<question>'],
             'question_wait': [python, coordination, 'question-wait', session, '<question>'],
             'question_take': [python, coordination, 'question-take', session, '<question>'],
@@ -335,7 +332,18 @@ class ContextTests(InstanceCase):
             'check': [python, str(runtime / 'check.py'), session],
             'lean': [python, str(runtime / 'lean_broker.py'), '<command>', str(self.instance)],
             'search': [python, str(runtime / 'search.py'), session],
+            # A peer and an organizer commission an adversarial examination of their output (examine.py).
+            'examine': [python, str(runtime / 'examine.py'), 'examine', session, '--brief', '<file>'],
         })
+        # A review gives a sub-review to a model that its own CLI cannot select, and no other role has either command.
+        for role, name in (('review', 'subreview'), ('organizer', 'examine'), ('attempt', None)):
+            with self.subTest(role=role):
+                other = self.session('s1-' + role)
+                given = self.pack(other, role, {'batch': []} if role == 'organizer' else None)['commands']
+                self.assertEqual({'examine', 'subreview'} & set(given), {name} - {None})
+        self.assertEqual(self.pack(self.session('s1-subreview'), 'review')['commands']['subreview'],
+                         [python, str(runtime / 'examine.py'), 'subreview', str(self.instance / 'sessions/s1-subreview'),
+                          '--model', '<model>', '--folder', '<folder>', '--brief', '<file>'])
         for name, argv in inp['commands'].items():
             with self.subTest(command=name):
                 self.assertTrue(Path(argv[1]).is_file())
@@ -447,35 +455,34 @@ class ContextTests(InstanceCase):
         def run(argv, **replace):
             argv = [replace.get(part.strip('<>'), part) if part.startswith('<') else part for part in argv]
             self.assertFalse([part for part in argv if part.startswith('<')], 'a placeholder was left in place')
-            # Without --timeout, `wait` and `question_wait` end only when the lease is the session's or the wait is
+            # Without --timeout, `question_wait` ends only when the lease is the session's or the wait is
             # refused, so each command is given a limit here: one that does not return ends the test with an error.
             result = subprocess.run(argv, capture_output=True, cwd=attempt, timeout=120)
             return result.returncode, result.stdout.decode('utf-8')
 
         code, text = run(commands['canon'], command='frontier')
         self.assertEqual(code, 0, text)
-        self.assertIn('Root: Small.root · state: unresolved · revision 0', text)
-        self.assertIn('- `Small.root` — odd numbers sum to a square — no proof', text)
+        self.assertIn('Root: Small.root · state: open · revision 0', text)
+        self.assertIn('- `Small.root` — odd numbers sum to a square — open', text)
         code, text = run(commands['updates'])
         self.assertEqual((code, json.loads(text)['root_state']), (0, 'unresolved'))
-        code, text = run(commands['lease'], element='Small.root')
-        self.assertEqual((code, json.loads(text)['leased']), (0, True), text)
-        request = attempt / 'section.json'
-        write_json(request, {'whole': True})
-        code, text = run(commands['section'], element='Small.root', file=str(request))
+        request = attempt / 'work.json'
+        write_json(request, {'objective': 'Prove the root.', 'investigation': 'An induction on n.',
+                             'elements': ['Small.root']})
+        code, text = run(commands['work'], file=str(request))
         answer = json.loads(text)
-        self.assertEqual((code, answer['registered'], answer['section']['element']), (0, True, 'Small.root'), text)
-        code, text = run(commands['release'], element='Small.root')
-        self.assertEqual((code, json.loads(text)['released']), (0, True), text)
-        code, text = run(commands['wait'], element='Small.oddSum')
+        self.assertEqual((code, answer['described'], answer['work']['elements']), (0, True, ['Small.root']), text)
+        write_json(request, {'objective': 'Prove the root.', 'investigation': 'An induction on n.',
+                             'elements': ['Small.absent']})
+        code, text = run(commands['work'], file=str(request))
         self.assertEqual(code, 1, text)
-        self.assertIn('definition', json.loads(text)['reason'])
+        self.assertIn('not elements of the canon', json.loads(text)['error'])
         note = attempt / 'note.md'
-        note.write_text('Our sections meet at n = 7.', encoding='utf-8')
+        note.write_text('Our arguments meet at n = 7.', encoding='utf-8')
         code, text = run(commands['message'], recipient='sattempt', file=str(note))
         self.assertEqual(code, 0, text)
         delivered = read_json(Path(json.loads(text)['delivered']))
-        self.assertEqual((delivered['from'], delivered['text']), ('sattempt', 'Our sections meet at n = 7.'))
+        self.assertEqual((delivered['from'], delivered['text']), ('sattempt', 'Our arguments meet at n = 7.'))
         code, text = run(commands['check'])
         self.assertEqual((code, json.loads(text)), (0, {'ok': True, 'errors': []}))
         code, text = run(commands['lean'], command='status')
@@ -1120,14 +1127,14 @@ class ContextTests(InstanceCase):
         self.assertEqual(model['remaining'], ['Small.root'])
         # The root is work that remains again, and the line that says so carries the reason.
         frontier = (self.instance / 'knowledge/frontier.md').read_text(encoding='utf-8')
-        self.assertIn('- `Small.root` — odd numbers sum to a square — proof not confirmed: '
+        self.assertIn('- `Small.root` — odd numbers sum to a square — open; the proof has a gap or an error: '
                       'The quantified domain was narrower than the statement.', frontier)
         # The element's own view names the review that withdrew the confirmation.
         shown = view(self.instance, model, 'Small.root')
         self.assertIn('later review  v1 (confirmed): The quantified domain was narrower than the statement.', shown)
         # Only a proof confirmed as correct is accepted, so the verdict shown for a withdrawn proof is not "accepted".
         verdict = next(line for line in shown.splitlines() if line.startswith('verdict'))
-        self.assertIn('not_confirmed', verdict)
+        self.assertIn('review found a gap or an error in the proof', verdict)
         self.assertNotIn(', accepted', verdict)
 
     def test_root_completion_only_gates_new_producers_and_reopens_on_loss(self):
@@ -1138,7 +1145,7 @@ class ContextTests(InstanceCase):
                         records={'Small/lead.md': record_text('Doubling the number of terms multiplies the sum by four.')})
         self.assertEqual(engine.model['root_state'], 'formal_proved')
         self.assertTrue(engine.state['complete'])
-        self.assertTrue(take(folder, 'Small.lead')['registered'])
+        self.assertTrue(describe(folder, 'Small.lead', objective='Generalize the lead.')['described'])
         queued = [engine.producer(role) for role in ('attempt', 'explore')]
         review = engine.enqueue('review', {'kind': 'comprehensive', 'concerns': [], 'conflicts': []})
         with patch.object(engine, 'populate'), patch.object(engine, 'dispatch') as dispatch, \
@@ -1162,15 +1169,18 @@ class ContextTests(InstanceCase):
 
     def test_every_role_receives_its_ordered_guides_and_output_contract(self):
         research = ['what-research-is-for.md', 'user-writing-preferences.md']
-        # sections.md goes to the roles that register sections, retained-work.md to the producing roles, and
-        # records.md to the roles that write or judge the written texts of the canon.
+        # work.md goes to the roles that describe their work, retained-work.md to the producing roles,
+        # records.md to the roles that write or judge the written texts of the canon, and examinations.md to the
+        # roles that launch an examination.
         references = {
-            'attempt': research + ['literature.md', 'sections.md', 'retained-work.md'],
+            'attempt': research + ['literature.md', 'work.md', 'retained-work.md'],
             'explore': research + ['literature.md', 'retained-work.md'],
             'formalizer': ['retained-work.md'],
-            'peer': research + ['literature.md', 'sections.md', 'records.md', 'change-format.md'],
-            'review': research + ['literature.md', 'records.md', 'change-format.md', 'review-output.md'],
-            'organizer': research + ['records.md', 'change-format.md', 'organizer-output.md', 'q0-account.md'],
+            'peer': research + ['literature.md', 'work.md', 'records.md', 'change-format.md', 'examinations.md'],
+            'review': research + ['literature.md', 'records.md', 'change-format.md', 'review-output.md',
+                                  'examinations.md'],
+            'organizer': research + ['records.md', 'change-format.md', 'organizer-output.md', 'q0-account.md',
+                                     'examinations.md'],
         }
         for role, specialized in references.items():
             with self.subTest(role=role):

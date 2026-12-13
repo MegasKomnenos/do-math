@@ -16,6 +16,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
+from availability import NO_NONDUPLICATIVE_WORK
 from check import check_session, tree_hashes
 from coordination import board, main as coordination_main, question_availability, updates
 from ending import authorize
@@ -23,7 +24,7 @@ from knowledge import replay
 from runner import Runner
 from runtime_support import read_json, write_json
 import search
-from support import ScenarioCase, comprehensive, session_record, take
+from support import ScenarioCase, comprehensive, describe, session_record
 
 REPORT = '# What the work establishes\n\nThe sum of the first two odd numbers is four, by adding one and three.\n'
 ENTRY = ('---\ntitle: Induction on the number of terms\nsessions: sproducer\n---\n## Idea\n\n'
@@ -149,7 +150,7 @@ class SubmissionTests(SubmissionCase):
         self.assertEqual(engine.state['jobs'][pid + ':peer'],
                          {'id': pid + ':peer', 'role': 'peer', 'pipeline': pid, 'status': 'pending', 'session': None,
                           'retries': 0, 'not_before': 0,
-                          'task': {'source': str(source), 'source_role': 'submission', 'element': None, 'sections': [],
+                          'task': {'source': str(source), 'source_role': 'submission', 'element': None, 'work': None,
                                    'question': None, 'submission': submission}})
         # The folder of the submission holds what the peer reads, and no session of that ID ever ran.
         self.assertTrue(sid.startswith('s'))
@@ -171,7 +172,7 @@ class SubmissionTests(SubmissionCase):
     def test_a_producing_sessions_submission_leaves_its_task_as_it_was_and_a_second_waits_for_the_first(self):
         engine = Runner(self.instance, self.skill)
         producer = self.session(engine, 'sproducer')
-        self.assertTrue(take(producer, 'Small.root', 'The identity for every even n.')['registered'])
+        self.assertTrue(describe(producer, 'Small.root', objective='Prove the identity for every even n.')['described'])
         (producer / 'output/report.md').write_text('# The task so far\n\nWork under way.\n', encoding='utf-8')
         established = self.work(producer / 'work/established')
         engine = Runner(self.instance, self.skill)
@@ -201,7 +202,7 @@ class SubmissionTests(SubmissionCase):
         pid, = self.submissions(engine)
         self.assertEqual(engine.state['pipelines'][pid]['submission'],
                          {'by': 'sproducer', 'role': 'attempt', 'task': task, 'reason': None})
-        # The task of the session that submitted is as it was, its sections with it.
+        # The task of the session that submitted is as it was, its description with it.
         self.assertEqual((engine.state['pipelines'][task], engine.state['jobs'][job]), before)
         self.assertEqual([row for row in board(self.instance, engine.state) if row['pipeline'] == task],
                          [row for row in rows if row['pipeline'] == task])
@@ -410,8 +411,8 @@ class SubmissionTests(SubmissionCase):
         answer = updates(peer)
         self.assertEqual([(m['to'], m['text']) for m in answer['messages']], [(source.name, 'For the submitted work.')])
         row, = [row for row in answer['board'] if row['pipeline'] == pid]
-        self.assertEqual((row['session'], row['role'], row['stage'], row['sections'], row['question']),
-                         (source.name, 'submission', 'peer', [], None))
+        self.assertEqual((row['session'], row['role'], row['stage'], row['work'], row['question']),
+                         (source.name, 'submission', 'peer', None, None))
 
     def test_a_new_peer_of_a_submission_is_told_of_the_submission_as_the_first_was(self):
         engine = Runner(self.instance, self.skill)
@@ -427,7 +428,7 @@ class SubmissionTests(SubmissionCase):
         engine.state['sessions']['sreview'] = session_record('sreview', 'review', key)
         engine.replace_peer(engine.state['jobs'][key], engine.state['sessions']['sreview'], 'a build failed')
         task = engine.state['jobs'][pid + ':peer-recovery:sreview']['task']
-        self.assertEqual(task, {'source': str(source), 'source_role': 'submission', 'element': None, 'sections': [],
+        self.assertEqual(task, {'source': str(source), 'source_role': 'submission', 'element': None, 'work': None,
                                 'question': None, 'previous_error': 'a build failed',
                                 'previous_partial_sessions': [str(peer)], 'submission': pipeline['submission']})
         self.assertEqual(pipeline['stage'], 'peer')
@@ -438,23 +439,23 @@ class SubmissionTests(SubmissionCase):
         rows = board(self.instance, engine.state)
         row, = [row for row in rows if row['pipeline'] == pid]
         self.assertEqual(row, {'pipeline': pid, 'session': source.name, 'role': 'submission', 'stage': 'peer',
-                               'elements': [], 'sections': [], 'question': None})
+                               'work': None, 'element': None, 'elements': [], 'question': None})
         # The questions are counted as without the row: a submission is neither an exploration nor choosing one.
         others = [other for other in rows if other['pipeline'] != pid]
         self.assertEqual(question_availability(self.instance, engine.state, engine.model, rows),
                          question_availability(self.instance, engine.state, engine.model, others))
-        # A section that the peer of a submission registers extends work under way, as a peer's section does: it
-        # does not end the suppression of attempts that a report of full occupancy set.
+        # A description that the peer of a submission writes goes on with work under way, as a peer's does: it
+        # does not end the suppression of attempts that a report that no worthwhile nonduplicative work remains set.
         engine.state['attempt_dispatch_gate'] = {'mode': 'suppressed', 'reported_by': 'sreporter', 'snapshot': 'x',
                                                  'baseline': engine.current_availability(), 'probe_session': None,
-                                                 'reason': 'all_unresolved_work_occupied'}
+                                                 'reason': NO_NONDUPLICATIVE_WORK}
         engine.save()
         peer = self.dispatched_peer(engine, pid)
-        self.assertTrue(take(peer, 'Small.root', 'The identity for every even n.')['registered'])
+        self.assertTrue(describe(peer, 'Small.root', objective='Prove the identity for every even n.')['described'])
         self.assertFalse(engine.attempt_dispatch_ready())
         self.assertEqual(engine.state['attempt_dispatch_gate']['mode'], 'suppressed')
         row, = [row for row in board(self.instance, engine.state) if row['pipeline'] == pid]
-        self.assertEqual((row['elements'], [s['session'] for s in row['sections']]), (['Small.root'], [peer.name]))
+        self.assertEqual((row['elements'], row['work']['session']), (['Small.root'], peer.name))
 
     def test_a_search_leaves_out_what_the_asking_task_submitted_while_the_task_is_producing(self):
         # What a search reads and names under "Not read", as the parts are cut (search.build_parts); the answer
@@ -504,6 +505,7 @@ class SubmissionTests(SubmissionCase):
         shutil.rmtree(peer / 'output')
         shutil.copytree(candidate, peer / 'output')
         self.prepare(peer / 'output')
+        self.examined(peer)
         authorize(peer, {'maximum': 3, 'resumptions': 1, 'request': None}, 'worker', 'task_completed',
                   'The candidate is prepared.')
         session = engine.state['sessions'][peer.name]

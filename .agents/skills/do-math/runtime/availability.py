@@ -1,7 +1,8 @@
 """Structured no-research outcomes and the state supporting an availability judgment.
 
-The worker judges mathematical coverage. These helpers preserve that judgment's
-grounds and detect changes that can open work; they never interpret report prose.
+The worker judges whether worthwhile work remains that would not reproduce work under way. These helpers
+preserve the state that judgment was made against and detect changes that can open work; they never interpret
+report prose.
 """
 import hashlib
 import json
@@ -10,18 +11,23 @@ import re
 
 from runtime_support import read_json, write_json
 
+# The one status of an availability report: the attempt judged that no worthwhile work remains for it that would
+# not reproduce work under way.
+NO_NONDUPLICATIVE_WORK = 'no_nonduplicative_work'
+
 
 def availability_view(model, rows, epoch):
-    """The work that remains for the root, with the sections registered on each element of it."""
-    elements = {name: [] for name in model['remaining']}
-    # A section stands on the statement, so it occupies every proof of that statement that remains.
-    statement = {name: model['elements'][name]['statement_of'] or name for name in elements}
-    for row in rows:
-        for section in row['sections']:
-            for name in elements:
-                if statement[name] == section['element']:
-                    elements[name].append(section['id'])
-    return {'epoch': epoch, 'elements': {n: sorted(set(ids)) for n, ids in elements.items()}}
+    """The state against which an attempt judges that no worthwhile work remains that would not reproduce work
+    under way: the work that remains for the root, and the work under way. `rows` are the rows of the board
+    (coordination.board).
+
+    The work under way is each pipeline whose task has a description of its work, with its `objective` and
+    the session that wrote the description (`by`), and each pipeline of a formalizer, which the runner gave a
+    statement, with neither until a description is written for it."""
+    return {'epoch': epoch, 'remaining': sorted(model['remaining']),
+            'work': {row['pipeline']: {'objective': row['work']['objective'] if row['work'] else None,
+                                       'by': row['work']['session'] if row['work'] else None}
+                     for row in rows if row['work'] or row['element']}}
 
 
 def snapshot_token(value):
@@ -38,23 +44,29 @@ def retain_snapshot(session, view):
 
 
 def opening_since(observed, current):
-    """Why work may have opened since a report of full occupancy: new remaining work, or an occupancy that ended."""
-    for name, sections in current['elements'].items():
-        if name not in observed['elements']:
-            return 'new_or_reopened_element'
-        if set(observed['elements'][name]) - set(sections):
-            return 'ended_occupancy'
+    """Why work may have opened since a report that no worthwhile nonduplicative work remained: new remaining
+    work, or work under way that ended or took another objective.
+
+    A description that is written where none was, and an investigation that moves on under the same objective,
+    open nothing: the work that the report found under way goes on."""
+    if set(current['remaining']) - set(observed['remaining']):
+        return 'new_or_reopened_element'
+    for pid, work in observed['work'].items():
+        now = current['work'].get(pid)
+        if now is None or (work['objective'] is not None and now['objective'] != work['objective']):
+            return 'ended_or_changed_work'
     return None
 
 
 def no_research_outcome(session, role):
-    """An attempt that found no section, or an explorer that took no question, ends here.
+    """An attempt that described no work, or an explorer that took no question, ends here.
 
-    Either session registered nothing and did nothing beyond assessing availability. Only an
-    attempt judges whether all the work that remains is occupied, so only its outcome may report it.
+    Either session described or took nothing and did nothing beyond assessing availability. Only an attempt
+    judges whether worthwhile work remains that would not reproduce work under way, so only its outcome may
+    report that none does.
 
-    A session that continues a task (`continues` in the task of its input.json) holds no section and no
-    question where the sessions before it registered none, and those sessions can have undertaken research
+    A session that continues a task (`continues` in the task of its input.json) holds no description and no
+    question where the sessions before it wrote or took none, and those sessions can have undertaken research
     all the same. Where the folder of one of them holds a report, output/report.md, the outcome is refused:
     accepted, it would close the pipeline (Runner.finish_no_research), and what those sessions left would
     go to no peer and be read by no later search of the canon (search.unpublished_work)."""
@@ -70,8 +82,8 @@ def no_research_outcome(session, role):
         raise ValueError('disposition can only be no_research; omit it from the outcome of a session that undertook research')
     declaration = Path(session) / 'declaration.json'
     held = read_json(declaration) if declaration.exists() else {}
-    if held.get('sections'):
-        raise ValueError('no_research is incompatible with registered sections; omit the disposition from the '
+    if held.get('work'):
+        raise ValueError('no_research is incompatible with a description of work; omit the disposition from the '
                          'outcome, as a session that undertook research does')
     if held.get('question'):
         raise ValueError('no_research is incompatible with an occupied question; omit the disposition from the '
@@ -93,8 +105,8 @@ def reported_availability(session, outcome):
         return None
     if not isinstance(report, dict) or set(report) != {'status', 'snapshot'}:
         raise ValueError('availability needs exactly the fields status and snapshot, and no others')
-    if report['status'] != 'all_unresolved_work_occupied':
-        raise ValueError('unknown availability status; the one status is all_unresolved_work_occupied, and an '
+    if report['status'] != NO_NONDUPLICATIVE_WORK:
+        raise ValueError(f'unknown availability status; the one status is {NO_NONDUPLICATIVE_WORK}, and an '
                          'outcome that does not report it leaves "availability" out')
     token = report['snapshot']
     well_formed = isinstance(token, str) and re.fullmatch(r'[0-9a-f]{64}', token)

@@ -86,11 +86,13 @@ class IntakeCase(ScenarioCase):
 
     def peer_ends(self, engine, pid, candidate):
         """The peer of the pipeline `pid`, which the runner launched, ends with a copy of the prepared `candidate` as
-        its output, and the runner collects it: the key of the review job its candidate goes to."""
+        its output, which it has had examined, and the runner collects it: the key of the review job its candidate
+        goes to."""
         sid = engine.state['pipelines'][pid]['peer']
         folder = engine.session_dir(sid)
         shutil.rmtree(folder / 'output')
         shutil.copytree(candidate, folder / 'output')
+        self.examined(folder)
         authorize(folder, {'maximum': 3, 'resumptions': 1, 'request': None}, 'worker', 'task_completed',
                   'The candidate is prepared.')
         engine.state['sessions'][sid].update(exit_code=0, retained=True,
@@ -98,14 +100,16 @@ class IntakeCase(ScenarioCase):
         engine.finish(sid, engine.state['sessions'][sid])
         return f'{pid}:review:{sid}'
 
-    def review_ends(self, engine, key, publish, repairs=None):
+    def review_ends(self, engine, key, publish, repairs=None, exception=None):
         """The review of the job `key`, which the runner launched, ends with an assessment that publishes the
-        candidate or publishes nothing, with `repairs` as the report of what it wants repaired where it is given.
-        The runner collects it, and a publication is carried to its end."""
+        candidate or publishes nothing, with `repairs` as the report of what it wants repaired where it is given,
+        and `exception` as its `repair_exception`, the outstanding defect for which the review of a repair wants a
+        further one. The runner collects it, and a publication is carried to its end."""
         job = engine.state['jobs'][key]
         folder = engine.session_dir(job['session'])
         write_json(folder / 'output/assessment.json', {**self.verdicts(Path(job['task']['candidate'])),
-                                                       'publish': publish})
+                                                       'publish': publish,
+                                                       **({'repair_exception': exception} if exception else {})})
         (folder / 'output/feedback.md').write_text('Checked.', encoding='utf-8')
         if repairs:
             (folder / 'output/repairs').mkdir()
@@ -117,12 +121,14 @@ class IntakeCase(ScenarioCase):
         engine.finish(job['session'], session)
         self.drain(engine)
 
-    def carry(self, engine, pid, candidate, publish=False, repairs=None):
-        """The pipeline `pid` goes through its peer, which hands on `candidate`, and its review."""
+    def carry(self, engine, pid, candidate, publish=False, repairs=None, exception=None):
+        """The pipeline `pid` goes through its peer, which hands on `candidate`, and its review: the key of the
+        review's job."""
         self.hosted(engine, 'dispatch_pending')
         key = self.peer_ends(engine, pid, candidate)
         self.hosted(engine, 'dispatch_pending')
-        self.review_ends(engine, key, publish, repairs)
+        self.review_ends(engine, key, publish, repairs, exception)
+        return key
 
 
 class CommandTests(IntakeCase):
@@ -230,7 +236,7 @@ class OrderTests(IntakeCase):
                                     'peer': None, 'review': None, 'record': None, 'element': None,
                                     'previous_peers': [], 'subinstance': None, 'submission': submission})
         self.assertEqual(engine.state['jobs'][first + ':peer']['task'],
-                         {'source': str(source), 'source_role': 'submission', 'element': None, 'sections': [],
+                         {'source': str(source), 'source_role': 'submission', 'element': None, 'work': None,
                           'question': None, 'submission': submission})
         self.assertEqual(tree_hashes(source / 'output'), tree_hashes(folders[0]))
         self.assertEqual(self.given(engine, first), name + ':1')
@@ -289,19 +295,26 @@ class OrderTests(IntakeCase):
         [first] = self.submissions(engine)
         self.assertEqual(engine.state['intakes'][0]['parts'][0]['pipeline'], first)
         candidate = self.candidate(approaches={'Small/root/induction.md': entry('Induction')})
-        # Its review publishes nothing and wants a repair, which goes to a peer of its own.
-        self.carry(engine, first, candidate, repairs='# To repair\n\nThe entry leaves out the case of no terms.\n')
+        # Its review publishes nothing and wants a repair, which goes to a peer of its own: the ordinary repair.
+        key = self.carry(engine, first, candidate, repairs='# To repair\n\nThe entry leaves out the case of no terms.\n')
+        self.assertEqual(engine.state['jobs'][key]['task']['repair_round'], 0)
         engine = Runner(self.instance, self.skill)  # with the repair just queued
         engine.advance_intake()
         _, repair = self.submissions(engine)
         self.assertEqual(engine.state['pipelines'][first]['stage'], 'done')
         self.assertEqual(engine.state['pipelines'][repair]['submission']['task'], first)
         self.assertIsNone(engine.state['intakes'][0]['parts'][0]['done_at'])
-        # The review of the repair publishes nothing and wants a repair again.
-        self.carry(engine, repair, candidate, repairs='# To repair\n\nThe entry still leaves out that case.\n')
+        # The review of the repair publishes nothing and wants a repair again, for an outstanding defect that it
+        # explains: a further repair, the exception to the one ordinary round.
+        defect = 'The repaired entry asserts that the sum of no terms is one, which is false.'
+        key = self.carry(engine, repair, candidate, repairs='# To repair\n\nThe entry still leaves out that case.\n',
+                         exception=defect)
+        self.assertEqual(engine.state['jobs'][key]['task']['repair_round'], 1)
         engine.advance_intake()
         *_, again = self.submissions(engine)
-        self.assertEqual(engine.state['pipelines'][again]['submission']['task'], repair)
+        self.assertEqual(engine.state['pipelines'][again]['submission'],
+                         {'by': engine.state['jobs'][key]['session'], 'role': 'review', 'task': repair, 'reason': None,
+                          'repair_exception': defect})
         # Started again while the peer of the second repair runs.
         self.hosted(engine, 'dispatch_pending')
         engine = Runner(self.instance, self.skill)
@@ -310,6 +323,7 @@ class OrderTests(IntakeCase):
         self.assertIsNone(engine.state['intakes'][0]['parts'][0]['done_at'])
         # The review of the second repair publishes nothing and wants none: the part is done, and the next is given.
         key = self.peer_ends(engine, again, candidate)
+        self.assertEqual(engine.state['jobs'][key]['task']['repair_round'], 2)
         self.hosted(engine, 'dispatch_pending')
         self.review_ends(engine, key, publish=False)
         engine = Runner(self.instance, self.skill)

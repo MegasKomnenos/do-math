@@ -87,20 +87,18 @@ class CachedReads(unittest.TestCase):
         session = instance / "sessions" / "s1"
         session.mkdir(parents=True)
         model = {"elements": {"E": {}, "F": {}}, "questions": {"q0": {}}, "question_aliases": {}}
-        self.assertEqual(coordination.section_entries(instance, "s1", model), [])
+        self.assertIsNone(coordination.work_entry(instance, "s1", model))
         self.assertIsNone(coordination.question_entry(instance, "s1", model))
-        self.assertEqual(coordination.section_entries(instance, "", model), [])
-        write_json(session / "declaration.json", {"sections": [{"element": "E", "at": 1}, {"element": "gone", "at": 2}],
-                                                 "question": {"id": "q0"}})
+        self.assertIsNone(coordination.work_entry(instance, "", model))
+        work = {"objective": "O", "investigation": "I", "elements": ["E", "gone"], "at": 1}
+        write_json(session / "declaration.json", {"work": work, "question": {"id": "q0"}})
         for _ in range(3):
-            self.assertEqual(coordination.section_entries(instance, "s1", model),
-                             [{"element": "E", "at": 1, "session": "s1"}])
+            self.assertEqual(coordination.work_entry(instance, "s1", model), {**work, "elements": ["E"], "session": "s1"})
             self.assertEqual(coordination.question_entry(instance, "s1", model), {"id": "q0", "session": "s1"})
         self.assertEqual(self.reads, 1)
-        write_json(session / "declaration.json", {"sections": [{"element": "E", "at": 1}, {"element": "F", "at": 3}]})
-        self.assertEqual([row["element"] for row in coordination.section_entries(instance, "s1", model)], ["E", "F"])
+        write_json(session / "declaration.json", {"work": {**work, "elements": ["E", "F"], "at": 3}})
+        self.assertEqual(coordination.work_entry(instance, "s1", model)["elements"], ["E", "F"])
         self.assertIsNone(coordination.question_entry(instance, "s1", model))
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -1262,18 +1262,16 @@ class ArchiveTests(FinalizeCase):
         self.assertTrue(all(name.startswith(rows[0]['record'].rsplit('/', 1)[0] + '/') for name in beside))
         self.assertEqual(rows[0]['by'], 'attempt')  # the kind of session whose work the publication carries
         self.assertEqual([row['by'] for row in rows[1:]], ['organizer', ''])
-        # What was tried on a statement that was settled later stands in the canon's history, and is a line too,
-        # after the line of the publication.
+        # What was tried on a statement stands under the canon's approaches, in the folder that follows the
+        # statement's name, whether or not the statement was settled later. Such an entry is a line with its title
+        # and that statement, after the line of the publication. What the canon's history holds is no line.
         published = {'knowledge/events/1.json': json.dumps({'sequence': 1, 'kind': 'questions',
                                                             'folder': 'questions/e1'}).encode('utf-8')}
-        _, *tried = package.ledger({**published, 'canon/history/Small/root/000001-approaches/by-induction.md':
+        _, *tried = package.ledger({**published, 'canon/approaches/Small/root/by-induction.md':
                                     b'---\ntitle: Induction on n\n---\n## Idea\n\nInduct.\n',
                                     'canon/history/Small/root/000001-record.md': b'An earlier record.\n'})
         self.assertEqual([(row['kind'], row['title'], row['elements'], row['record']) for row in tried],
-                         [('approach', 'Induction on n', ['Small.root'],
-                           'canon/history/Small/root/000001-approaches/by-induction.md')])
-        # While a statement is not settled, what was tried on it stands under the canon's approaches, in the folder
-        # that follows the statement's name. Such an entry is a line with its title and that statement.
+                         [('approach', 'Induction on n', ['Small.root'], 'canon/approaches/Small/root/by-induction.md')])
         _, *open_ = package.ledger({**published, 'canon/approaches/Small/sq_step/by-cases.md':
                                     b'---\ntitle: Cases on n\n---\n## Idea\n\nSplit.\n'})
         self.assertEqual([(row['kind'], row['title'], row['elements'], row['record']) for row in open_],
@@ -1368,7 +1366,7 @@ class ArchiveTests(FinalizeCase):
         # What was tried on a statement stands under the statement and the title of the approach, between the
         # publications and the questions.
         self.assertIn('### `Small.root`: Induction on n\n\nInduction was tried first.\n\n'
-                      'Record: `canon/history/Small/root/000001-approaches/by-induction.md`\n', text)
+                      'Record: `canon/approaches/Small/root/by-induction.md`\n', text)
         self.assertLess(text.index('## Publications'), text.index('## What was tried on each statement'))
         self.assertLess(text.index('## What was tried on each statement'),
                         text.index('## What was understood of each question'))

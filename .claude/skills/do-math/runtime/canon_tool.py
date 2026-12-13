@@ -17,9 +17,9 @@ from canon import (BESIDE_CANDIDATE, EXTRACTION, PREPARED, Canon, CanonError, ap
                    required_pairs, sha256_text, split_review, start_build, text_bases, tree_hash, update_index,
                    wait_build, with_importers, with_review, written_base)
 from coordination import board
-from knowledge import (REMAINING, STANDINGS, canonical_question, frontier_lines, frontier_notes, has_proof,
-                       is_statement, line_standing, look_from, question_lines, question_outcome,
-                       question_proposal_lines, replay, resolved_question_lines)
+from knowledge import (REMAINS, canonical_question, frontier_lines, frontier_notes, is_statement, line_standing,
+                       look_from, question_lines, question_outcome, question_proposal_lines, replay,
+                       resolved_question_lines, root_words, status_parts)
 from runtime_support import LEAN_DEFAULTS, read_json, write_json
 from settings import allowed_axioms
 
@@ -37,13 +37,9 @@ def context(session):
     return session, inp, Path(inp['instance'])
 
 
-def standing(element):
-    return STANDINGS.get(element['standing'], element['kind'])
-
-
 def head(element):
-    """One line for a view that passes over many elements: what the record says, with the current standing as
-    line_standing gives it."""
+    """One line for a view that passes over many elements: what the record says, with where the element stands
+    as line_standing gives it."""
     proves = f" · another proof of {element['statement_of']}" if element['statement_of'] not in (None, element['name']) else ''
     state = f" · {line_standing(element)}" if is_statement(element) else ''  # a definition has no proof and no standing
     return f"{element['name']} · {element['kind']} · {element['weight']}{state}{proves} — {element['description']}"
@@ -58,8 +54,21 @@ def mentions(canon, question, name):
     return path.is_file() and mark in path.read_text(encoding='utf-8')
 
 
-def with_standing(model, names):
-    return ', '.join(f"{n} ({standing(model['elements'][n])})" if n in model['elements'] else n for n in names) or '(none)'
+def with_standing(model, names, words=line_standing):
+    """Names, each with where it stands in `words`. The words can hold commas, so the names are parted by
+    semicolons."""
+    return '; '.join(f"{n} ({words(model['elements'][n])})" if n in model['elements'] else n for n in names) or '(none)'
+
+
+def proof_words(element):
+    """What the proof of a declaration does, apart from the other proofs of its statement."""
+    return '; '.join(status_parts(element, own=False))
+
+
+# Review's judgment of a proof in the view of the element: the values of `correct` in assessment.json, and for a
+# proof found correct whether review accepted it (reference/review-output.md).
+JUDGED = {'confirmed': 'found the proof correct', 'not_confirmed': 'found a gap or an error in the proof',
+          'undetermined': 'did not decide whether the proof is correct', 'not_applicable': 'had no proof to judge'}
 
 
 def lean_text(canon, entry):
@@ -86,9 +95,9 @@ def approach_texts(canon, name, keys):
     """The approach entries `keys` of an element as a view prints them: the file of each, whole, under a heading
     with its key, in the order given.
 
-    Publication writes review's assessment of a change under every entry the change carried (with_review), so
-    several entries of one statement can end in the same text. That text is printed under the first of them,
-    and each later one says in its place under which entry it stands."""
+    Publication writes beneath each entry review's commentary on that entry (canon.apply_written). Where one
+    review wrote the same commentary on several entries of one statement, that text is printed under the first
+    of them, and each later one says in its place under which entry it stands."""
     texts, first = [], {}
     for key in keys:
         text = (canon.approaches / name_path(name) / (key + '.md')).read_text(encoding='utf-8')
@@ -146,14 +155,8 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
         entries = read_approaches(canon, name)
         missing = [key for key in keys if key not in entries]
         if missing:
-            # An entry that a search named can have been set aside since: the approaches tried on a statement go
-            # to its history when the statement is settled (Runner.publish).
-            aside = [key for key in missing
-                     if any((canon.history / name_path(name)).glob(f'[0-9]*-approaches/{key}.md'))]
             raise CanonError(f"no approach {', '.join(missing)} is recorded on {name}"
-                             + (f": its approaches are {', '.join(entries)}" if entries else '')
-                             + (f". The history of the statement holds {', '.join(aside)}, set aside when the statement "
-                                f'was settled: view {name} --part history' if aside else ''))
+                             + (f": its approaches are {', '.join(entries)}" if entries else ''))
         return approach_texts(canon, name, keys)
     record = read_record(canon, name)
     sections = record['sections'] if record else {}
@@ -192,20 +195,24 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
     if element['short']:
         lines.append(f"short name    {element['short']}")
     if is_statement(element):
-        proof = ('complete in Lean' if element['lean_proof'] == 'complete' else
-                 'written in the record; its Lean proof ends in sorry' if element['written_proof'] else 'none')
-        lines.append(f'proof         {proof}')
-        premises = []
-        for used in statements:
-            premise = model['elements'][used]
-            settlement = 'settled' if premise['settled'] else 'unsettled'
-            formality = 'formal' if premise['formal'] else 'not formal'
-            premises.append(f"{used} ({standing(premise)}, {settlement}, {formality})")
-        lines.append('rests on      ' + (', '.join(premises) or '(none)'))
-        lines.append(f"settled       {'yes' if element['settled'] else 'no'}"
-                     + (' · proved in Lean from the allowed axioms' if element['formal'] else ''))
+        # Where the statement stands, through any of its proofs, and what the proof of this declaration does. The
+        # two differ where the statement has several proofs, and for another proof of a statement.
+        statement = model['elements'][element['statement_of']]
+        stands = '; '.join(status_parts(statement, True, ''))
+        lines.append('statement     ' + (stands if statement is element else f"{statement['name']}: {stands}"))
+        lines.append('this proof    ' + '; '.join(status_parts(element, False, '')))
+        form = ('complete in Lean; ' + ('formally verified, with everything it rests on, from the allowed axioms'
+                                        if element['formal'] else 'not formally verified, since something it rests '
+                                        'on is not, or it uses an axiom outside those the instance allows')
+                if element['lean_proof'] == 'complete' else
+                'written in the record; its Lean proof ends in sorry' if element['written_proof'] else 'none')
+        lines.append(f'proof form    {form}')
+        # A premise is named as the proof names it, with where its statement stands.
+        lines.append('rests on      ' + ('; '.join(
+            f"{used} ({line_standing(model['elements'][model['elements'][used]['statement_of']])})"
+            for used in statements) or '(none)'))
         if len(element['proofs']) > 1:
-            lines.append(f"proofs        {with_standing(model, element['proofs'])}")
+            lines.append(f"proofs        {with_standing(model, element['proofs'], proof_words)}")
     else:
         # The body of a definition is what the definition says, so its view carries the Lean text.
         lines += ['', '```lean', lean_text(canon, index), '```', '']
@@ -231,21 +238,20 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
         # confirmation, the earlier acceptance is not in force, and the review that withdrew it is named.
         # After a later review the change that brought the proof is named as well: a review that needs the
         # originals of the proof finds them through that change (roles/review.md).
-        accepted = ('' if verdict.get('correct') != 'confirmed' else
-                    ', accepted' if verdict.get('accepted') else ', not accepted')
+        judged = JUDGED.get(verdict.get('correct'), str(verdict.get('correct')))
+        if verdict.get('correct') == 'confirmed':
+            judged += (' and accepted it' if verdict.get('accepted') else
+                       ' and did not accept it: a simpler or more explanatory proof is sought')
         carried = verdict.get('later_review') or verdict.get('change')
         if verdict.get('later_review') and verdict.get('change'):
             carried += '; the proof came with ' + verdict['change']
-        lines.append(f"verdict       for statement {element['statement_hash']}: {verdict.get('correct')}{accepted} "
-                     f"({carried})")
+        lines.append(f"verdict       for statement {element['statement_hash']}: review {judged} ({carried})")
         lines.append(f"              {verdict.get('reason', '')}")
     if element['contested']:
-        lines.append('contested     it and its negation both carry settled proofs; nothing rests on either until a '
-                     'comprehensive review locates the failure')
+        lines.append('contested     both it and its negation have been proved, so one of the proofs is wrong; nothing '
+                     'rests on either until a comprehensive review finds the error')
     if element['refuted_by']:
-        lines.append(f"refuted by    {with_standing(model, element['refuted_by'])}")
-    if is_statement(element) and has_proof(element) and element['names_refuted']:
-        lines.append(f"names refuted {', '.join(element['names_refuted'])} (its proof cannot become settled as it stands)")
+        lines.append(f"disproved by  {with_standing(model, element['refuted_by'])}")
     asking = sorted(qid for qid, question in model['questions'].items()
                     if question['canonical'] == qid and mentions(canon, question, name))
     if asking:
@@ -260,14 +266,14 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
         # The proof the element has now came in after the finding (knowledge.proof_changed).
         earlier = ', about an earlier proof' if name in finding['earlier'] else ''
         lines.append(f"later review  {finding['source']} ({finding['status']}{earlier}): {finding['reason']}")
+    # Work that names this element, or a declaration of the statement it carries, bears on it.
+    statement = element['statement_of'] or name
     for row in board(instance, model=model):
-        for section in row['sections']:
-            if section['element'] in (name, element['statement_of']):
-                # A part is shown whole, as the board shows it: what tells two parts apart can stand anywhere in it.
-                scope = ('the whole element' if section['whole'] else
-                         'a new statement aimed at it: ' + section['new']['lean'] if section.get('new') else
-                         ' '.join(str(section['statement']).split()))
-                lines.append(f"held by       {section['session']} ({row['role']}, {row['stage']}): {scope}")
+        if any((model['elements'][n]['statement_of'] or n) == statement or n == name for n in row['elements']):
+            # The objective whole, as the board shows it; the investigation is on the board.
+            aim = (' '.join(row['work']['objective'].split()) if row['work'] else
+                   'formalizing it' if row['element'] else 'no description yet')
+            lines.append(f"under way     {row['session'] or row['pipeline']} ({row['role']}, {row['stage']}): {aim}")
     approaches = read_approaches(canon, name)
     for key, entry in approaches.items():
         # The beginning only: the line is one of a list, and `--part approaches` prints every entry whole, which for
@@ -359,11 +365,18 @@ def question_view(instance, model, qid, history=False):
 
 
 def whole_change(change):
+    withheld = change.get('withheld')
     return [f"{change['id']} · revision {change['sequence']} · {change['role']} · {change['title']}",
             *([f"  Question explored: {change['question']}"] if change['question'] else []),
             f"  {change['description']}", f"  Review: {change['contribution']}",
             f"  Added: {', '.join(change['added']) or '(none)'}; proofs replaced: "
-            f"{', '.join(change['replaced']) or '(none)'}", '']
+            f"{', '.join(change['replaced']) or '(none)'}",
+            # What the publication held back because the canon had changed there since the candidate was prepared;
+            # the description above is that of the whole candidate.
+            *([f"  Not published with this change, because other publications had changed the canon there: "
+               + ', '.join([*(f'the new proof of {name}' for name in withheld['replace']), *withheld['texts'],
+                            *(f'the resolution {rid}' for rid in withheld['resolutions'])])
+               + f"; pipeline {withheld['pipeline']} reconciles it"] if withheld else []), '']
 
 
 def log(model, last, full=False, name=None):
@@ -658,8 +671,11 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
             return result
         new_index = update_index(drop_modules(index, state['removed']), outcome['rows'], outcome['pairs'],
                                  lean_root, index['revision'], state['extracted'])
+    # An organizer's change is compared with the text of the canon whose index was read above
+    # (canon.organizer_text_errors).
     checked = check_applied(index, new_index, change, records, lambda name: read_record(canon, name),
-                            allowed_axioms(instance), organizer=organizer)
+                            allowed_axioms(instance), organizer=organizer,
+                            sources=(canon.lean, lean_root) if touches_lean else None)
     paths = {name_path(name): name for name in new_index['entries']}
     by_name = {paths[path]: record for path, record in records.items() if path in paths}
 
@@ -687,7 +703,7 @@ def report(result):
     in order it holds `replaced_texts`: the approach entries and understanding texts of the candidate, by their
     paths in it, at whose places the canon held a text when the result was made (canon.text_bases). The
     receipt ties the candidate to those texts, and the publication puts the candidate's texts over them
-    (canon.check_text_bases, canon.apply_written). A peer that wrote such a text as a new entry, or as the first
+    (canon.publication_conflicts, canon.apply_written). A peer that wrote such a text as a new entry, or as the first
     text of a question, sees in this list that another publication filled the place after the peer read it,
     which no other line of the summary shows. A record is left out, since its place follows from the name of
     its declaration. A result that ended before its check holds no such places, and an empty list would then
@@ -836,11 +852,10 @@ def main(argv=None):
         if goal := inp.get('task', {}).get('goal'):
             look_from(model, goal)  # a session of a subinstance
         if args.command == 'frontier':
-            text = '\n'.join([f"Root: {model['root']} · state: {model['root_state']} · revision {model['sequence']}", '']
+            text = '\n'.join([f"Root: {model['root']} · state: {root_words(model, '')} · revision {model['sequence']}", '']
                              + frontier_lines(model, board(instance, model=model)) + frontier_notes(model)
                              + ['', f"Elements of this view that are work that remains: {len(model['remaining'])}. "
-                                    'Each has one of the standings ' + ', '.join(f'"{STANDINGS[s]}"' for s in REMAINING)
-                                    + ', or a proof that names a statement refuted since.']
+                                    f'Each is a line {REMAINS}.']
                              + question_lines(model))
         elif args.command == 'view':
             if args.approach and (args.part or args.full):

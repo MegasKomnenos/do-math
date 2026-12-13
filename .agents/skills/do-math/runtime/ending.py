@@ -11,6 +11,7 @@ import uuid
 
 from availability import no_research_outcome
 from check import CANDIDATE_CHANGED, check_session
+from examine import mandate_fault
 from launch import (CODEX_CONTEXT_MESSAGE_TOKENS, CONTEXT_MESSAGE_TOKENS, CONTEXT_WINDOW, MAX_OUTPUT_TOKENS,
                     codex_window, receives_messages, send_message, worker_command, worker_environment)
 from retention import (codex_transcripts, context_limit, conversation_identity, events, model_blocked, output_limit,
@@ -94,8 +95,8 @@ CONTEXT_MESSAGE = (
     'A review and an organizer write no decision: the session ends when their output passes '
     'the transport check.\n\n'
     'If the work is to go on, it goes on in a new session of your role. The runner launches that session on '
-    'the same assignment once you hand the task over. Your registered sections or your question stay held '
-    'for it, nothing of your work goes to a peer or to review in between, and its assignment names your '
+    'the same assignment once you hand the task over. Your description of your work stays on the board and your '
+    'question stays held for it, nothing of your work goes to a peer or to review in between, and its assignment names your '
     'session folder. It has your files and not your conversation. '
     'So bring your report to the state from which the work can go on without you. What it '
     'needs for that is what your work has produced and no file holds yet, such as the statements you settled '
@@ -458,20 +459,28 @@ def run_turn(session, folder, command, state, provider='claude'):
     return result
 
 
-def own_ending(submitted, state, role):
+def own_ending(session, submitted, state, role):
     """The decision by which the session itself ends, read from the decision that the turn left in
     `submitted`, and what its check found wrong with it: (decision, problem), each None where there is none.
 
     A producing role and a peer answer every request with a decision. A review and an organizer end
     with their output; a decision of theirs is read only where it answers the request of
     CONTEXT_MESSAGE, and counts only where it hands the task over. A turn that no request started and
-    that was sent no such message was asked for no decision, and none is read. What the check found is
+    that was sent no such message was asked for no decision, and none is read. A peer's decision to end,
+    other than a hand-over, counts only once its task has an adversarial examination that ended with a report
+    (examine.mandate_fault); until then the problem says so. What the check found is
     kept beside `submitted` as the turn's decision-check.json."""
     request = state['request']
     output_role = role in OUTPUT_ROLES
     if request is None or (output_role and 'context' not in request):
         return None, None
     decision, problem = end_decision(submitted, request)
+    if decision is not None and role == 'peer' and decision['basis'] != HANDED_OVER:
+        # A peer ends with its candidate, and its candidate goes to review only after an adversarial examination
+        # (examine.py); the transport check of the runner would refuse it, and a new peer would take the task up.
+        fault = mandate_fault(session, read_json(Path(session) / 'input.json'))
+        if fault is not None:
+            decision, problem = None, 'The session cannot end yet: ' + fault + '.'
     write_json(submitted.with_name('decision-check.json'), {'decision': decision, 'error': problem})
     if decision is not None and output_role and decision['basis'] != HANDED_OVER:
         decision = None
@@ -513,7 +522,7 @@ def supervise(session, launch):
             # on which the runner starts a new session of the role from the files. The pack of a session that
             # continues the task tells a hand-over from a cut-off by the basis written here (context.assemble),
             # and has the work/ and the conversation of a session that was cut off checked.
-            decision = None if cancelled else own_ending(submitted, state, policy['role'])[0]
+            decision = None if cancelled else own_ending(session, submitted, state, policy['role'])[0]
             if decision is not None:
                 authorize(session, state, 'worker', decision['basis'], decision['explanation'])
             elif failed and context_limit(folder, policy['provider']):
@@ -542,7 +551,7 @@ def supervise(session, launch):
                 authorize(session, state, 'runner', 'resume_unavailable', str(exc))
                 return result
         error = rejected
-        decision, problem = own_ending(submitted, state, policy['role'])
+        decision, problem = own_ending(session, submitted, state, policy['role'])
         if decision is not None:
             authorize(session, state, 'worker', decision['basis'], decision['explanation'])
             return result

@@ -3007,7 +3007,7 @@ class SideBySideTests(PaperCase):
         self.assertIn('are `parts/tools.tex`', tools['prompt'])
         self.assertIn('Write the complete new text of the part as `output/tools.tex`', tools['prompt'])
         self.assertIn('as `output/intro.tex` and `output/abstract.tex`', intro['prompt'])
-        self.assertIn('another session compares that understanding with the research', tools['prompt'])
+        self.assertIn('Another session compares that understanding with the research', tools['prompt'])
         self.assertEqual((self.out / 'parts/proof.tex').read_text(encoding='utf-8'),
                          PROOF.replace('By induction on $n$.', 'By induction on $n$ from $0$.'))
         # What names no section goes to one session after the others, with the manuscript as they left it. That
@@ -4242,7 +4242,7 @@ class FromDraftTests(PaperCase):
         # The resolving session is told that it may change the titles of the sections, that the title of the paper
         # stays and why, and how a finding about it is answered. Its plan with another title goes back with the reason.
         first, second = self.calls('resolve')
-        self.assertIn('change the title of a section;', first['prompt'])
+        self.assertIn('change the title of a section,', first['prompt'])
         self.assertNotIn('the title of the paper or of a section', first['prompt'])
         self.assertIn(paper.RESOLVE_TITLE_KEPT.strip(), first['prompt'])
         self.assertIn('output/plan.json: ' + paper.TITLE_KEPT, second['prompt'])
@@ -4676,7 +4676,7 @@ class ResolveTests(PaperCase):
         self.assertEqual(read_json(self.folder(first) / 'session.json')['model'],
                          read_json(self.folder(self.calls('write')[0]) / 'session.json')['model'])
         # This run was not told to keep its title (`keep_title`): the session may change the title of the paper too.
-        self.assertIn('change the title of the paper or of a section;', first['prompt'])
+        self.assertIn('change the title of the paper or of a section,', first['prompt'])
         self.assertNotIn(paper.RESOLVE_TITLE_KEPT.strip(), first['prompt'])
         # A plan that does not pass the check of the plan goes back with the reasons, as the first plan does.
         self.assertIn('output/plan.json: the plan says nothing about these elements of the materials: Small.oddSum_mono',

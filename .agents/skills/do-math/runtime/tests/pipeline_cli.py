@@ -13,7 +13,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from canon_tool import prepare, verify
-from coordination import lease, section
+from coordination import work as describe_work
 from runtime_support import read_json, write_json
 
 session = Path.cwd()
@@ -120,6 +120,20 @@ def descent_tested():
                            + done.stdout + done.stderr)
 
 
+def examined(brief):
+    """Have the output examined before the session ends, by the command a peer and an organizer have,
+    `commands.examine` of input.json, with `brief` as the mathematical context it gives the examiner. The examiner
+    is the CLI that the instance's settings name for the first of `adversarial_models`, which in test_pipeline is
+    the stand-in tests/examiner_cli.py."""
+    write(session / 'work/examination-brief.md', brief)
+    command = [str(session / 'work/examination-brief.md') if part == '<file>' else part
+               for part in inp['commands']['examine']]
+    environment = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'}
+    done = subprocess.run(command, capture_output=True, text=True, encoding='utf-8', env=environment, timeout=240)
+    if done.returncode:
+        raise RuntimeError(f'scripted examination ended with exit code {done.returncode}: ' + done.stdout + done.stderr)
+
+
 def built(command):
     """Build as a session does, by the function behind its command, which writes the receipt itself.
 
@@ -132,10 +146,10 @@ def built(command):
 
 if role in ('attempt', 'explore', 'formalizer'):
     if role == 'attempt':
-        lease(session, 'Small.root')
-        write(session / 'work/section.json', json.dumps({'whole': True}))
-        if not section(session, 'Small.root', session / 'work/section.json')['registered']:
-            raise RuntimeError('scripted attempt could not register the whole root')
+        write(session / 'work/description.json', json.dumps({
+            'objective': 'Prove the root.', 'investigation': 'An induction through Small.oddSum_succ.',
+            'elements': ['Small.root']}))
+        describe_work(session, session / 'work/description.json')
     write(output / 'report.md', 'The sum of the first n odd numbers is n * n, by induction through Small.oddSum_succ.')
     if role == 'formalizer':
         write(output / 'root.lean', FORMAL)
@@ -169,6 +183,7 @@ elif role == 'peer':
     if (output / 'descriptions').is_dir():
         descent_tested()
     built(prepare)
+    examined('The sum of the first n odd numbers, Small.oddSum, and the root Small.root, which says it is n * n.')
 elif role == 'review':
     # The scripted reviews raise no concern and the scripted research contests nothing, so the runner assigns
     # no comprehensive review: every review here is the review of a candidate.
@@ -176,8 +191,13 @@ elif role == 'review':
     candidate = Path(task['candidate'])
     change = read_json(candidate / 'change.json')
     receipt = read_json(candidate / 'prepared.json')
+    # Review's commentary on each approach entry and understanding text of the candidate (entry_reviews).
+    texts = [path.relative_to(candidate).as_posix() for sub in ('approaches', 'questions')
+             for path in sorted((candidate / sub).rglob('*.md'))]
     assessment = {'publish': True, 'reason': 'Useful retained mathematics.',
-                  'contribution': 'Closed the step it took on within its exact scope.', 'feedback': 'feedback.md',
+                  'contribution': 'Closed the step it took on within its exact scope.',
+                  'entry_reviews': {text: 'The text records what the work established.' for text in texts},
+                  'feedback': 'feedback.md',
                   'elements': [], 'concerns': [], 'findings': [],
                   'questions': [{'proposal': q['id'], 'verdict': 'admitted', 'reason': 'A question later explorers can take up.'}
                                 for q in change['questions']],
@@ -197,9 +217,9 @@ elif role == 'review':
         assessment['formal_check'] = {'build': read_json(session / 'work/verify/outcome.json')['build']}
     write_json(output / 'assessment.json', assessment)
 elif role == 'organizer':
-    write_json(output / 'organization.json', {'title': 'A pass', 'description': 'What its batch changed.', 'batch': task['batch'],
-                                         'reread': task.get('reread', []), 'merge_questions': []})
+    write_json(output / 'organization.json', {'title': 'A pass', 'description': 'What it organized.', 'merge_questions': []})
     if not (Path(inp['instance']) / 'canon/questions/q0.md').exists():
         write(output / 'questions/q0.md', 'The sum grows by one odd number at a time.\n')
         write_json(output / 'change.json', {})
         built(prepare)
+    examined('The account of q0 is new.')

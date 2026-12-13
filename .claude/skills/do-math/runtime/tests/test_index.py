@@ -19,7 +19,8 @@ import knowledge
 import settings
 from canon import Canon, CanonError, load_change
 from check import Invalid, assessment_check, check_session, comprehensive_check, tree_hashes
-from runner import Runner, search_usage, status, uid
+from accounting import search_usage
+from runner import Runner, status, uid
 from runtime_support import git, read_json, write_json
 from support import PASS, POPEN, RECORDS, InstanceCase, module_text, record_text, session_record, theorem
 
@@ -228,7 +229,7 @@ class ReadingTests(IndexCase):
         self.assertEqual(self.command_line('index', reader, 'Small.Root'), (0, (
             'Small.Root · module · 1 element\n'
             '(no line yet)\n\n'
-            'Small.root · theorem · unit · no proof — The sum of the first n odd numbers equals n times n.\n'
+            'Small.root · theorem · unit · open — The sum of the first n odd numbers equals n times n.\n'
             '1 element.\n')))
         self.assertEqual(self.command_line('index', reader, '--due'), (0, (
             'What the index of the canon lacks, and what has been reported about it · revision 0\n\n'
@@ -369,7 +370,7 @@ class PeerDescriptionTests(IndexCase):
         code, text = self.command_line('index', self.reader(), 'Small.Step')
         self.assertEqual((code, text), (0, (
             'Small.Step · module · 1 element\n' + STEP_LINE + '\n'
-            'Small.sumSucc · theorem · unit · no proof — Passing from n to n + 1 adds the odd number 2n + 1.\n'
+            'Small.sumSucc · theorem · unit · open — Passing from n to n + 1 adds the odd number 2n + 1.\n'
             '1 element.\n')))
         self.assertIn('- Small.Step · 1 element — ' + STEP_LINE, self.command_line('index', self.reader())[1])
         self.assertIn('## Small.Step\n\n' + STEP_LINE + '\n- `Small.sumSucc`',
@@ -1638,7 +1639,7 @@ class SettingsUsageAndCommandTests(IndexCase):
         ledger.write_text('\n'.join(json.dumps(line) for line in lines) + '\n{"at": 3.0, "kind": "sea', encoding='utf-8')
         self.assertEqual(status(self.instance)['usage']['search'], {
             'searches': 2, 'descent_tests': 2, 'light_sessions': 6, 'cost_usd': 2.5, 'without_cost': 1,
-            'seconds': 52.5, 'tokens': {'inputTokens': 18, 'cacheReadInputTokens': 900, 'outputTokens': 7}})
+            'seconds': 52.5, 'tokens': {'claude': {'inputTokens': 18, 'cacheReadInputTokens': 900, 'outputTokens': 7}}})
 
     def test_descent_test_is_handed_to_the_search_program_and_no_reading_command_depends_on_that_program(self):
         peer = self.session_folder('speer', 'peer')

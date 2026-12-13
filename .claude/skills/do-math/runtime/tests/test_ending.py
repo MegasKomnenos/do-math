@@ -17,7 +17,7 @@ from message_hook import WHOLE, deliver
 from runner import Runner, main
 from runtime_support import alive, process_identity, read_json, session_host, write_json
 from settings import defaults, validate
-from support import CODEX_LISTED, InstanceCase, codex_models, take
+from support import CODEX_LISTED, InstanceCase, codex_models, describe, examiner_clis
 
 RUNTIME = Path(__file__).resolve().parents[1]
 
@@ -64,6 +64,15 @@ if inp['role'] == 'peer' and not idle:
                                                 'description': 'A developed contribution.'})
     write_json(session / 'output/prepared.json', build_candidate(
         inp['instance'], inp['session'], session / 'output', session / 'work/prepare', 64, None, 'peer'))
+    if not config.get('unexamined'):
+        # Before it ends, a peer has its candidate examined by the command it is given (examine.py); the
+        # examiner is the stand-in tests/examiner_cli.py, which the settings of the session name as each CLI.
+        import subprocess
+        (session / 'work/brief.md').write_text('The context of the candidate.', encoding='utf-8')
+        examined = subprocess.run([str(session / 'work/brief.md') if part == '<file>' else part
+                                   for part in inp['commands']['examine']], capture_output=True)
+        if examined.returncode:
+            raise SystemExit('the examination failed: ' + examined.stdout.decode() + examined.stderr.decode())
 if inp['role'] == 'review' and number >= config.get('assess_at', 0):
     # A reviewer leaves its assessment in the turn in which it has its sub-reviews; before that turn, none.
     (session / 'output/feedback.md').write_text('The questioned proof was examined.', encoding='utf-8')
@@ -187,6 +196,10 @@ class EndingTests(InstanceCase):
         engine = Runner(self.instance, self.skill)
         engine.settings['max_end_resumptions'] = maximum
         engine.settings['roles'] = {}  # the scripted CLI speaks the Codex stream for every role
+        # The CLIs of the examination that a scripted peer commissions are the stand-in tests/examiner_cli.py; the
+        # sessions themselves are launched through `command` below, whichever CLI the settings name.
+        (self.root / 'examiner').mkdir(exist_ok=True)
+        engine.settings['cli'] = examiner_clis(self.root, self.root / 'examiner')
         if role == 'review':
             # A comprehensive review, unless the test gives the assignment of a candidate's review.
             key = engine.enqueue('review', task or {'kind': 'comprehensive', 'concerns': [], 'conflicts': [],
@@ -199,7 +212,7 @@ class EndingTests(InstanceCase):
             engine.state['jobs'][key]['status'] = 'done'
             engine.state['pipelines'][pipeline].update(role='attempt', stage='peer', producer='source')
             key = engine.enqueue('peer', {'source': str(self.instance / 'sessions/source'), 'source_role': 'attempt',
-                                          'element': None, 'sections': [], 'question': None}, pipeline)
+                                          'element': None, 'work': None, 'question': None}, pipeline)
         with patch('runner.subprocess.Popen') as host, patch('runner.worker_command') as build:
             host.return_value.pid = engine.identity['pid']
             build.return_value = self.command(None, None, None, self.instance)
@@ -211,7 +224,7 @@ class EndingTests(InstanceCase):
         write_json(directory / 'launch.json', launch)
         write_json(directory / 'work/ending-test.json', config or {})
         if role == 'attempt' and not (config or {}).get('no_research'):
-            self.assertTrue(take(directory, 'Small.root')['registered'])
+            self.assertTrue(describe(directory, 'Small.root')['described'])
         return engine, sid, directory
 
     @staticmethod
@@ -443,17 +456,17 @@ class EndingTests(InstanceCase):
         self.assertEqual(state['resumptions'], 0)
 
     def test_a_rejected_no_research_outcome_is_reported_to_the_next_turn(self):
-        # An attempt that registered a section cannot close through no_research (reference/retained-work.md).
+        # An attempt that described its work cannot close through no_research (reference/retained-work.md).
         # The host resumes it and names the reason, as the transport check would. The second turn leaves the
         # same outcome and a decision that answers another request, and the third turn is told both problems.
         _, _, directory = self.prepare(maximum=2, config={'no_research': True, 'stale_at': 1})
-        self.assertTrue(take(directory, 'Small.root')['registered'])
+        self.assertTrue(describe(directory, 'Small.root')['described'])
         state = self.run_host(directory)
         self.assertEqual(state['authorization']['basis'], 'resumption_limit')
-        self.assertIn('no_research is incompatible with registered sections',
+        self.assertIn('no_research is incompatible with a description of work',
                       read_json(directory / 'turns/0001/request.json')['previous_error'])
         told = read_json(directory / 'turns/0002/request.json')['previous_error']
-        self.assertIn('no_research is incompatible with registered sections', told)
+        self.assertIn('no_research is incompatible with a description of work', told)
         # The two problems stand as two sentences.
         self.assertIn('as a session that undertook research does. End decision check: End decision belongs to '
                       'another request.', told)
@@ -465,7 +478,7 @@ class EndingTests(InstanceCase):
         # collects the session as one whose host was lost
         # (test_host_loss_is_recorded_as_interruption_and_the_task_goes_on_in_a_new_session).
         _, _, directory = self.prepare(maximum=1)
-        with patch('ending.no_research_outcome', side_effect=KeyError('sections')), \
+        with patch('ending.no_research_outcome', side_effect=KeyError('work')), \
                 patch('ending.worker_command', side_effect=self.command) as resume, self.assertRaises(KeyError):
             session_host(directory)
         resume.assert_not_called()
@@ -768,7 +781,7 @@ class EndingTests(InstanceCase):
             {'fail_at': 1, 'idle_at': [1]}, {'summary': 'What the session established.', 'report': '../pack.md'}))
 
     def test_a_producer_cut_off_in_its_resumed_turn_with_an_outcome_of_no_research_is_continued(self):
-        # The session registered a section and wrote the outcome of a session that undertook no research. The
+        # The session described its work and wrote the outcome of a session that undertook no research. The
         # host does not accept that outcome and resumes the session to say so, and the resumed turn was cut off
         # before the session wrote anything. Such an outcome is not that of a normal ending, so the task goes on
         # in a new session of the role.
@@ -1253,10 +1266,10 @@ class EndingTests(InstanceCase):
         row = board(self.instance, engine.state)[0]
         self.assertEqual((row['session'], row['question']), (job['session'], 'q0'))
 
-    def test_a_peer_that_hands_its_task_over_keeps_its_sections_for_the_peer_that_continues_it(self):
+    def test_a_peer_that_hands_its_task_over_keeps_its_description_for_the_peer_that_continues_it(self):
         engine, sid, directory = self.told(role='peer', config={'context_at': [0], 'context_basis': 'handed_over'})
-        # A peer can register sections of its own; this one holds the whole root.
-        self.assertTrue(take(directory, 'Small.root')['registered'])
+        # A peer can describe the work it develops.
+        self.assertTrue(describe(directory, 'Small.root', objective='Develop the induction.')['described'])
         state = self.run_host(directory)
         self.assertEqual((state['authorization']['source'], state['authorization']['basis']), ('worker', 'handed_over'))
         s, job = self.collected(engine, sid, directory)
@@ -1268,11 +1281,11 @@ class EndingTests(InstanceCase):
         self.assertFalse((directory / 'candidate').exists())
         self.assertFalse(any(j['role'] == 'review' for j in engine.state['jobs'].values()))
         self.assertTrue(self.relaunch(engine, lambda: engine.dispatch(job['id'])))
-        # The next peer takes the peer's place in the pipeline. What the first peer registered goes on holding
-        # its element, as after a peer that failed, and the pack names the report that a peer leaves in work/.
+        # The next peer takes the peer's place in the pipeline. What the first peer described goes on standing
+        # for the pipeline, as after a peer that failed, and the pack names the report that a peer leaves in work/.
         self.assertEqual((pipeline['peer'], pipeline['previous_peers']), (job['session'], [sid]))
         [row] = board(self.instance, engine.state)
-        self.assertEqual([(section['session'], section['whole']) for section in row['sections']], [(sid, True)])
+        self.assertEqual((row['work']['session'], row['work']['objective']), (sid, 'Develop the induction.'))
         self.assertIn(str(directory / 'work/report.md'),
                       (engine.session_dir(job['session']) / 'pack.md').read_text(encoding='utf-8'))
 

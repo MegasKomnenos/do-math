@@ -26,14 +26,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import canon_index
 from canon_tool import build_candidate, main as canon_tool_main, verify
 from check import check_session, tree_hashes
+from examine import main as examine_main
 import launch
 from lean_broker import Paths, broker_alive, terminate_tree
 from runner import Runner, main, uid
 from runtime_support import alive, read_json, remove_tree, write_json
-from settings import defaults
+from settings import defaults, validate
 
 HERE = Path(__file__).resolve().parent
 PASS = {'title': 'A pass', 'description': 'What its batch changed.'}  # what an organizer says of its batch
+# What verdicts has review write of each approach entry and understanding text of a candidate (entry_reviews).
+ENTRY_REVIEW = 'The text records what the work found.'
 POPEN = subprocess.Popen  # captured before any test patches it
 
 # The window that the model list of the tests gives each of its models, as the provider's list gives one.
@@ -225,6 +228,24 @@ def light_command_file(folder, scenario):
                        encoding='utf-8')
         cli.chmod(0o755)
     return cli
+
+
+def examiner_clis(folder, scenario):
+    """Command files for both CLIs that hand every argument on to the stand-in tests/examiner_cli.py, written into
+    `folder`: the `cli` setting under which examine.py launches an examiner, by provider. The stand-in finds its
+    script and records its calls in the folder `scenario`."""
+    clis = {}
+    for provider in ('codex', 'claude'):
+        if os.name == 'nt':
+            cli = Path(folder) / f'{provider}-examiner.cmd'
+            cli.write_text(f'@"{sys.executable}" -B "{HERE / "examiner_cli.py"}" "{scenario}" %*\r\n', encoding='utf-8')
+        else:
+            cli = Path(folder) / f'{provider}-examiner'
+            cli.write_text(f'#!/bin/sh\nexec "{sys.executable}" -B "{HERE / "examiner_cli.py"}" "{scenario}" "$@"\n',
+                           encoding='utf-8')
+            cli.chmod(0o755)
+        clis[provider] = str(cli)
+    return clis
 
 
 def session_record(sid, role, job, status='running', **fields):
@@ -429,7 +450,8 @@ class InstanceCase(unittest.TestCase):
         return work
 
     def verdicts(self, folder, **overrides):
-        """An assessment that confirms and accepts every proof of a prepared candidate, unless overridden."""
+        """An assessment that confirms and accepts every proof of a prepared candidate, unless overridden, with
+        ENTRY_REVIEW as the commentary on each approach entry and understanding text the candidate carries."""
         receipt = read_json(folder / 'prepared.json')
         change = read_json(folder / 'change.json')
         rows = []
@@ -442,7 +464,10 @@ class InstanceCase(unittest.TestCase):
                 row['replaces'] = True
             row.update(overrides.get(name, {}))
             rows.append(row)
+        texts = [path.relative_to(folder).as_posix() for sub in ('approaches', 'questions')
+                 for path in sorted((folder / sub).rglob('*.md'))]
         return {'publish': True, 'reason': 'Useful work.', 'contribution': 'Closed what it took on.',
+                'entry_reviews': {text: ENTRY_REVIEW for text in texts},
                 'feedback': 'feedback.md', 'elements': rows, 'concerns': [], 'findings': [],
                 'questions': [{'proposal': q['id'], 'verdict': 'admitted', 'reason': 'Important and exactly stated.'}
                               for q in change['questions']],
@@ -549,6 +574,33 @@ class InstanceCase(unittest.TestCase):
         and not its mathematics."""
         return self.publish(self.note_candidate(text), role='explore', question='q0', engine=engine)
 
+    def examined(self, session, brief='What the output contributes, and the results it builds on.'):
+        """Have the output of a peer or an organizer examined as the session itself has it examined, by the command
+        `examine` (examine.py), with the stand-in tests/examiner_cli.py in place of both CLIs; returns what the
+        command printed. The transport check of a peer's or an organizer's output asks for such an examination.
+
+        The session's input.json gains what dispatch gives every session and a session folder written by a test
+        may lack: the settings, with the stand-in as both CLIs, the commands that the examiner is told to read the
+        research with, and the user conditions."""
+        session = Path(session)
+        scenario = self.root / 'examiner'
+        scenario.mkdir(exist_ok=True)
+        inp = read_json(session / 'input.json')
+        settings = validate(inp.get('settings') or read_json(self.instance / 'settings.json'))
+        inp['settings'] = {**settings, 'cli': examiner_clis(self.root, scenario)}
+        runtime = HERE.parent
+        inp.setdefault('commands', {
+            'canon': [sys.executable, str(runtime / 'canon_tool.py'), '<command>', str(session)],
+            'lean': [sys.executable, str(runtime / 'lean_broker.py'), '<command>', str(self.instance)],
+            'search': [sys.executable, str(runtime / 'search.py'), str(session)]})
+        inp.setdefault('user_inputs', [])
+        write_json(session / 'input.json', inp)
+        written = self.root / ('brief-' + uuid.uuid4().hex + '.md')
+        written.write_text(brief, encoding='utf-8')
+        code, printed = self.command_line('examine', session, '--brief', written, program=examine_main)
+        self.assertEqual(code, 0, printed)
+        return json.loads(printed)
+
     def organize(self, batch=None, merge_questions=(), engine=None, account=None, **more):
         """Publish an organizer's output, as the runner publishes one. With `account`, it carries that text as its
         account of q0, in a change of its own; otherwise it carries no change."""
@@ -560,9 +612,8 @@ class InstanceCase(unittest.TestCase):
         if batch is None:
             batch = [cid for cid in engine.model['changes'] if cid not in engine.model['organized']]
         write_json(session / 'input.json', {'instance': str(self.instance), 'session': sid, 'role': 'organizer',
-                                            'pipeline': None, 'task': {'batch': batch, 'batch_frozen': True,
-                                                                       'reread': more.get('reread', [])}})
-        write_json(output / 'organization.json', {**PASS, 'batch': batch, 'merge_questions': list(merge_questions), **more})
+                                            'pipeline': None, 'task': {'batch': batch, 'batch_frozen': True}})
+        write_json(output / 'organization.json', {**PASS, 'merge_questions': list(merge_questions), **more})
         if account is not None:
             (output / 'questions').mkdir()
             (output / 'questions/q0.md').write_text(account, encoding='utf-8', newline='\n')
@@ -574,10 +625,12 @@ class InstanceCase(unittest.TestCase):
         """Publish what the session folder of an organizer holds, as the runner publishes it: (the ID of the
         publication, the runner). The job has the task that the session's input.json names.
 
-        The output passes the transport check first, which the runner makes before it queues a publication."""
+        The organizer has its output examined before it ends (examined), and the output then passes the transport
+        check, which the runner makes before it queues a publication."""
         engine = engine or Runner(self.instance, self.skill)
         state = engine.state
         sid, key = session.name, uid('j')
+        self.examined(session)
         self.assertEqual(check_session(session), [])
         state['jobs'][key] = {'id': key, 'role': 'organizer', 'pipeline': None, 'status': 'running', 'session': sid,
                               'retries': 0, 'not_before': 0, 'task': read_json(session / 'input.json')['task']}
@@ -643,22 +696,14 @@ def comprehensive(findings=(), concerns=()):
     return {'feedback': 'feedback.md', 'findings': list(findings), 'concerns': list(concerns)}
 
 
-def take(session, element, statement=None, reasons=None, leased=False, new=None):
-    """Register a section through the element's lease: the whole element unless a statement is given.
-
-    new registers a statement that is not yet in the canon, aimed at the element."""
-    from coordination import lease, section
+def describe(session, *elements, objective='Settle the root.', investigation='An induction on n.'):
+    """Describe the work of a session's task through the command `work`: its objective, its investigation and
+    the elements it names."""
+    from coordination import work
     session = Path(session)
-    request = session / ('section-' + uuid.uuid4().hex + '.json')
-    if new is not None:
-        write_json(request, {'new': new, 'reasons': reasons or {}})
-    else:
-        write_json(request, {'whole': statement is None, 'statement': statement, 'reasons': reasons or {}})
-    if not leased:
-        taken = lease(session, element)
-        if not taken['leased']:
-            return {'registered': False, **taken}
-    return section(session, element, request)
+    request = session / ('work-' + uuid.uuid4().hex + '.json')
+    write_json(request, {'objective': objective, 'investigation': investigation, 'elements': list(elements)})
+    return work(session, request)
 
 
 class ScenarioCase(InstanceCase):

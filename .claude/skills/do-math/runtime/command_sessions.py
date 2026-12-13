@@ -33,9 +33,10 @@ STOPPED = ('Nothing is to be repaired by hand. Start the command again: it start
            'each session was given and what the CLI answered.')
 # What a person does when a provider refused a session through every wait (Sessions.launch).
 REFUSED = ('Nothing is to be repaired by hand, and no output of a session is in question: the provider did not take '
-           'the session. The reason named above is usage_limit for the usage limit of the account, model_capacity for '
-           'a model for which the provider has no capacity, and model_requires_usage_credits for a model that asks for '
-           'usage credits. Start the command again when the provider takes sessions of that model again.')
+           'the session. The reason named above is usage_limit for a usage limit of the account or of that model alone, '
+           'model_capacity for a model for which the provider has no capacity, and model_requires_usage_credits for a '
+           'model that asks for usage credits. Start the command again when the provider takes sessions of that model '
+           'again.')
 # The tools by which a session of the Claude CLI can arrange to be called again later. Sessions.launch
 # withholds them from every session. The command reads a session's output when its process has ended, and
 # the CLI does not exit while such a call is pending: a session that has written its output and ended its

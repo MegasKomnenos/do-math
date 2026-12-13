@@ -93,19 +93,27 @@ CARD = {'statement': ('#FFFFFF', '#AEBDC9', 1.1), 'definition': ('#F4F7F9', '#B4
         'proof': ('#F6F1FB', '#AD9FC6', 1.1), 'root': ('#FFF8E1', '#C9A63C', 1.8)}
 CARD_RADIUS, SHADE, SHADE_OPACITY, SHADE_DROP = 9, '#16283A', 0.06, 3
 BAR_LEFT, BAR_WIDTH, BAR_INSET = 8, 4, 11  # the mark of a standing: a rounded bar inside the left edge of its card
-# The words and the colour of each standing. The words are those of knowledge.STANDINGS, which the views and
-# the canon commands print; they are written out here because this module reads nothing of the runtime.
-STANDINGS = {'no_proof': ('no proof', '#B8475A'), 'not_confirmed': ('proof not confirmed', '#C57A35'),
-             'held': ('correct, held back', '#BFA02A'), 'accepted': ('accepted', '#3C9068')}
+# The mark of each kind of standing a card can have (knowledge.STATUSES, the `status` of a unit): the words of the
+# legend and the colour of the bar. The words on the card itself are those of the views, which the data carries
+# under `words` (knowledge.status_parts); this module reads nothing of the runtime, so the kinds are written out.
+STATUSES = {'proved': ('proved', '#3C9068'),
+            'improvable': ('proved; a simpler or more explanatory proof is sought', '#BFA02A'),
+            'follows': ('follows from open statements', '#5B8DB8'),
+            'open': ('open, without a proof', '#B8475A'),
+            'uses_disproved': ('the proof uses a disproved statement', '#9C4F2E'),
+            'gap': ('the proof has a gap or an error', '#C57A35'),
+            'unconfirmed': ('the proof is not yet confirmed', '#D9A55B'),
+            'disproved': ('disproved', '#6F7480'),
+            'contested': ('contested', '#7D4E9E')}
 KINDS = {'theorem': 'statement', 'def': 'definition', 'opaque': 'opaque definition', 'inductive': 'inductive type'}
 CARD_WORDS = {'statement': 'a statement', 'definition': 'a definition', 'proof': 'a proof on its own card', 'root': 'the root'}
-ROOT_STATES = {'formal_proved': 'the root is proved, and the proof is complete in Lean',
-               'informal_proved': 'the root is settled by accepted proofs; none of the proofs that settle it is complete in Lean from '
-                                  'the allowed axioms yet',
-               'formal_refuted': 'the root is refuted, and the refutation is complete in Lean',
-               'informal_refuted': 'the root is refuted by a settled statement; none of the proofs that settle that statement is '
-                                   'complete in Lean from the allowed axioms yet',
-               'contested': 'the root and its negation both have settled proofs, so neither stands',
+# How the root stands (`root_state`), in the words of the views (knowledge.root_words). An open root that is proved
+# all the same, by a proof for which a simpler or more explanatory one is sought, is said in the words of its card.
+ROOT_STATES = {'formal_proved': 'the root is proved, and its proof is formally verified in Lean',
+               'informal_proved': 'the root is proved; its proof is not yet formally verified in Lean',
+               'formal_refuted': 'the root is disproved, and the disproof is formally verified in Lean',
+               'informal_refuted': 'the root is disproved; the disproof is not yet formally verified in Lean',
+               'contested': 'both the root and its negation have been proved, so one of the proofs is wrong',
                'unresolved': 'the root is open'}
 # What the words on a card mean, for a reader who does not know the research method. The page shows the
 # entries whose words occur on the map, and each word of the selected card carries its entry.
@@ -121,23 +129,39 @@ GLOSSARY = {
     'another proof': 'A further proof of a statement that has one already. The proofs are separate arguments, not joint inputs.',
     'proof on a separate card': 'The declaration of this statement carries no proof. Its proof is the card that the heavy '
                                 'line comes from.',
-    'no proof': 'The statement stands without a proof.',
-    'proof not confirmed': 'A proof was offered, and review found a gap in it, could not finish judging it, or has not '
-                           'judged it.',
-    'correct, held back': 'Review found the proof correct and did not accept it: it can still be made simpler, or it closes '
-                          'a part only by large computation done without an understanding of why that part holds. A proof '
-                          'that a later review found correct without saying whether it accepts it stands so as well, '
-                          'unless an earlier review had accepted it.',
-    'accepted': 'Review found the proof correct and accepted it. Two kinds of statement stand as accepted without a '
-                'review, because Lean has checked their complete proofs: a statement that was in the library before '
-                'any review, and one that was added later to say that two definitions or two statements agree, or to '
-                'derive a statement from one that agrees with it.',
-    'settled': 'One of its proofs is accepted, and every statement that proof names is settled in the same way.',
-    'not settled': 'No proof of it is accepted and rests on settled statements only; or one is, and so is a proof of '
-                   'its negation, so that neither statement stands. On the card of a proof: that proof is not '
-                   'accepted, or it names a statement that is not settled.',
-    'formal': 'One of its proofs is complete in Lean: it rests on nothing but the allowed axioms, with no gap below it.',
-    'refuted': 'A statement that Lean confirmed as the negation of this one is settled.',
+    # The words of knowledge.WORDS, which the cards of a statement and of a proof say.
+    'proved': 'Review found correct a proof of the statement and the proofs of everything that proof rests on. On the '
+              'card of a proof: that proof, with what it rests on. A statement that was in the library before any '
+              'review, or that was added to say that two definitions or two statements agree, counts as proved by its '
+              'complete Lean proof.',
+    'formally verified in Lean': 'The proof is complete in Lean and rests on nothing but the allowed axioms, with no gap '
+                                 'below it, and review accepted it with everything it rests on.',
+    'not yet formally verified in Lean': 'Review accepted the proof with everything it rests on, and the proof, or '
+                                         'something it rests on, is not yet complete in Lean.',
+    'a simpler or more explanatory proof is sought': 'Review found the proof correct and did not accept it yet: it can '
+                                                     'still clearly be made simpler, or it shows part of the statement '
+                                                     'only by large computation, without an account of why that part '
+                                                     'holds. The research goes on to look for that proof.',
+    'a simpler or more explanatory proof is sought for part of the argument': 'The proof is correct, and so is everything '
+                                                                              'it rests on, and for one of the statements '
+                                                                              'it rests on a simpler or more explanatory '
+                                                                              'proof is sought.',
+    'proved by another proof': 'The proof that proves the statement is another one, drawn on a card of its own.',
+    'open': 'No proof of the statement has been found correct.',
+    'no proof': 'The declaration carries no proof.',
+    'follows from open statements': 'Review found that the proof derives the statement correctly from statements on '
+                                    'its left, and some of those are open.',
+    'the proof uses a disproved statement': 'The proof rests on a statement that has been disproved since, so it needs '
+                                            'another proof.',
+    'the proof has a gap or an error': 'Review found a gap or an error in the proof.',
+    'the proof is not yet confirmed': 'No review has found the proof correct: none has judged it yet, or review could '
+                                      'not decide.',
+    'disproved': 'A statement that Lean confirmed as the negation of this one is proved.',
+    'a simpler or more explanatory proof of its negation is sought': 'The proof of its negation is correct, and a simpler '
+                                                                     'or more explanatory one is sought.',
+    'contested: both it and its negation have been proved': 'Review confirmed arguments for both sides. One must be wrong. '
+                                                            'Check for a finding that resolves the conflict before '
+                                                            'relying on either.',
     'refutes the root': 'Lean confirmed that this statement is the negation of the root.',
     'from the literature': 'The result is taken from a published source, which its record names.'}
 
@@ -211,30 +235,28 @@ def wrap(text, size, width, mono=False, after=' '):
 def proved_apart(data):
     """The statements that carry no proof themselves and have a proof drawn as a card of its own.
 
-    The card of such a statement would say `no proof` beside `settled`, and the card of its proof `another
-    proof` although it is the only one. Their words and the mark of the standing follow this set instead."""
+    The card of such a statement says that its proof is on a separate card and carries no mark, which is the
+    proof's, and the card of its proof says `proof` and not `another proof`, although the declaration is another
+    proof of the statement."""
     apart = {unit.get('proves') for unit in data['units'] if unit['role'] == 'proof'}
     return {unit['id'] for unit in data['units'] if unit['id'] in apart and unit.get('standing') == 'no_proof'}
 
 
 def status_of(unit, bare=()):
-    """What a card says under the name: the kind, and for a statement or a proof its standing.
+    """What a card says under the name: the kind, and for a statement or a proof where it stands, in the words of
+    the views that the data carries.
 
     `bare` is the set of proved_apart: the statements whose proofs are all cards of their own."""
     words = ['root'] if unit.get('root') else []
-    if unit.get('refuted'):
-        words.append('refuted')
     if unit.get('refutes'):
         words.append('refutes the root')
     if unit['role'] == 'proof':
         words.append('proof' if unit.get('proves') in bare else 'another proof')
     else:
         words.append(KINDS.get(unit['kind'], unit['kind']))
-    if unit.get('standing'):
-        words.append('proof on a separate card' if unit['id'] in bare else STANDINGS[unit['standing']][0])
-        words.append('settled' if unit.get('settled') else 'not settled')
-        if unit.get('formal'):
-            words.append('formal')
+    if unit['id'] in bare:
+        words.append('proof on a separate card')
+    words += unit.get('words') or []
     if unit.get('source'):
         words.append('from the literature')
     return words
@@ -832,9 +854,9 @@ def occurring(data, bare=()):
     its own is not marked on its card, so it does not count."""
     kinds = {edge['kind'] for edge in data['edges']}
     roles = {'root' if unit.get('root') else unit['role'] for unit in data['units']}
-    standings = {unit['standing'] for unit in data['units'] if unit.get('standing') and unit['id'] not in bare}
+    standings = {unit['status'] for unit in data['units'] if unit.get('status') and unit['id'] not in bare}
     return ([kind for kind in LEGEND if kind in kinds], [role for role in CARD if role in roles],
-            [standing for standing in STANDINGS if standing in standings])
+            [status for status in STATUSES if status in standings])
 
 
 def legend(limit, y, data, bare=()):
@@ -868,7 +890,7 @@ def legend(limit, y, data, bare=()):
                      f'stroke-width="1.2"/>')
         parts.append(text(at + 26, y, words, 14, SUBTLE))
     for standing in standings:
-        words, colour = STANDINGS[standing]
+        words, colour = STATUSES[standing]
         at = place(14 + text_width(words, 14) + 22)
         parts.append(f'<rect x="{fmt(at + 2)}" y="{y - 12}" width="{BAR_WIDTH}" height="14" rx="{BAR_WIDTH / 2}" fill="{colour}"/>')
         parts.append(text(at + 14, y, words, 14, SUBTLE))
@@ -901,6 +923,9 @@ def scope_words(data):
 
 def state_words(data):
     """How the root stands, in words; a state this code does not know is shown as it is."""
+    root = next((unit for unit in data['units'] if unit['id'] == data['root']), {})
+    if data.get('root_state') == 'unresolved' and (root.get('words') or [''])[0].startswith('proved'):
+        return 'the root is ' + '; '.join(root['words'])
     return ROOT_STATES.get(data.get('root_state')) or f"root state: {data.get('root_state')}"
 
 
@@ -1025,9 +1050,9 @@ def svg_of(data, cards, geometry, bare=()):
                      f'rx="{CARD_RADIUS}" fill="{SHADE}" fill-opacity="{SHADE_OPACITY}"/>'
                      f'<rect class="card" x="{fmt(x)}" y="{fmt(y)}" width="{fmt(w)}" height="{fmt(h)}" rx="{CARD_RADIUS}" '
                      f'fill="{fill}" stroke="{border}" stroke-width="{thick}"/>')
-        if unit.get('standing') and name not in bare:  # the proof of a statement in `bare` is a card of its own
+        if unit.get('status') and name not in bare:  # the proof of a statement in `bare` is a card of its own
             parts.append(f'<rect class="standing" x="{fmt(x + BAR_LEFT)}" y="{fmt(y + BAR_INSET)}" width="{BAR_WIDTH}" '
-                         f'height="{fmt(h - 2 * BAR_INSET)}" rx="{BAR_WIDTH / 2}" fill="{STANDINGS[unit["standing"]][1]}"/>')
+                         f'height="{fmt(h - 2 * BAR_INSET)}" rx="{BAR_WIDTH / 2}" fill="{STATUSES[unit["status"]][1]}"/>')
         line = y + TEXT_TOP
         for words in card['label']:
             line += LABEL_LINE
@@ -1098,7 +1123,7 @@ def guide_of(data, bare=()):
         parts.append(f'<li><span class="sample card" style="background:{fill};border-color:{border}"></span>'
                      f'{esc(CARD_WORDS[role])}</li>')
     for standing in standings:
-        words, colour = STANDINGS[standing]
+        words, colour = STATUSES[standing]
         parts.append(f'<li><span class="sample bar" style="background:{colour}"></span>'
                      f'the bar at the left of a card: {esc(words)}</li>')
     parts.append('</ul></div>')

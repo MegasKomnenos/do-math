@@ -1,32 +1,36 @@
-"""Live coordination information, element and question leases, and session-owned declarations.
+"""Live coordination information, the descriptions of the work under way, question leases, and session-owned
+declarations.
 
-A section is an exact part of what an element of the canon asserts, up to the whole of it, or a
-statement not yet in the canon together with the element it is aimed at; an attempt or peer works
-on it. A question is an object of understanding that one explorer at a time occupies whole. Both
-are kept in the declaration.json of the session that registered them or was assigned them by the
-runner, and last until that session's pipeline finishes review. Where a producing session's task is
-handed over, the runner copies the declaration to the session that continues it (Runner.dispatch),
-and the board reads it there. Choosing is serialized per element or question: one session at a
-time holds the lease, registers and so passes the lease to the next waiting session. Leases and
-registrations are decided first-wins under one instance lock. A producing session gives work it has
-established to a peer from here as well, while its task goes on (submit)."""
+An attempt or a peer describes the work of its task: the mathematical objective it has undertaken, what it is
+investigating now (its approach, current focus and intermediate aims, in free text), and the elements of the canon
+the work bears on. It writes the description with the command `work` and writes it again as the work develops,
+and the board shows the one a session of each pipeline wrote last. A description informs and holds nothing:
+several tasks can pursue the same mathematics, and whether one would reproduce another's is the judgment of the
+sessions that read the board. A question is an object of understanding that one explorer at a time occupies
+whole. Choosing a question is serialized per question: one session at a time holds its lease, takes the question
+and so passes the lease to the next waiting session, decided first-wins under one instance lock. A description
+and a question are kept in the declaration.json of the session that wrote or was assigned them, and stand on the
+board until that session's pipeline finishes review. Where a producing session's task is handed over, the runner
+copies the declaration to the session that continues it (Runner.dispatch), and the board reads it there. A
+producing session gives work it has established to a peer from here as well, while its task goes on (submit)."""
 import argparse
-from collections import namedtuple
 import json
 from pathlib import Path
 import shutil
 import time
 import uuid
 from availability import availability_view, retain_snapshot
-from knowledge import (ROOT_QUESTION, canonical_question, is_statement, look_from, replay, replay_stamp,
-                       resolved_by)
+from canon import Canon
+from knowledge import (ROOT_QUESTION, canonical_question, look_from, replay, replay_stamp, resolved_by,
+                       statement_now)
 from runtime_support import (InstanceLock, alive, copy_to_disk, file_stamp, read_bytes, read_json, read_json_cached,
                              remove_tree, rename_directory, write_json)
 from settings import PRODUCERS
 
 CLAIM_LOCK_SECONDS = 30.0
 WAIT_POLL_SECONDS = 1.0
-SECTION_ROLES = ('attempt', 'peer')
+WORK_ROLES = ('attempt', 'peer')
+WORK_FIELDS = ('objective', 'investigation', 'elements')
 QUESTION_ROLES = ('explore',)
 # A session in one of these states holds a concurrency slot: launched and not yet ended, failed or integrated.
 # The runner counts its sessions by it, and the Lean broker does not exit while any session is in one.
@@ -87,15 +91,20 @@ def session_live(state, sid):
     return session.get('cli') is None or alive(session.get('host')) or alive(session.get('cli'))
 
 
-def section_entries(instance, sid, model):
-    """Sections one session declared."""
+def work_entry(instance, sid, model=None):
+    """The description of its work that one session wrote last (work), with the session's ID, or None.
+
+    With `model`, the elements that are no longer in the canon, which an organizer can have retired since, are
+    left out of it."""
     if not sid:
-        return []
+        return None
     # The runner draws the board on every pass; a declaration is read again only when it has changed.
     data = read_json_cached(Path(instance) / 'sessions' / sid / 'declaration.json')
-    if data is None:
-        return []
-    return [{**row, 'session': sid} for row in data.get('sections', []) if row['element'] in model['elements']]
+    if not data or not data.get('work'):
+        return None
+    work = data['work']
+    return {**work, 'elements': [name for name in work['elements'] if model is None or name in model['elements']],
+            'session': sid}
 
 
 def question_entry(instance, sid, model):
@@ -112,17 +121,42 @@ def question_entry(instance, sid, model):
 
 
 def pipeline_sessions(pipeline):
-    """The sessions whose sections belong to a pipeline, each once: its producer, its earlier peers and its
+    """The sessions that have worked on a pipeline's task, each once: its producer, its earlier peers and its
     present peer."""
     return list(dict.fromkeys(sid for sid in (pipeline['producer'], *pipeline['previous_peers'], pipeline['peer'])
                               if sid))
 
 
-def board(instance, state=None, model=None):
-    """Producing work and its sections or question. A pipeline's occupancy ends with its review.
+def pipeline_work(instance, pipeline, model=None):
+    """The current description of a pipeline's work: the one that its producer, an earlier peer or its present
+    peer wrote last, or None where none of them has written one.
 
-    An exploration's question is its producer's declared question, or the question the runner
-    assigned in its job while the explorer has not yet been launched."""
+    The description is one for the task, which several sessions carry on one after another; each writes it in
+    its own declaration, so the latest of them is the description that holds now."""
+    written = [entry for entry in (work_entry(instance, sid, model) for sid in pipeline_sessions(pipeline)) if entry]
+    return max(written, key=lambda entry: entry['at']) if written else None
+
+
+def assigned_element(model, pipeline):
+    """The statement that the runner gave the pipeline's task, a formalizer's, as its own declaration names it now
+    (knowledge.statement_now), or None. A pipeline of another role is given none."""
+    name = pipeline.get('element')
+    if not name:
+        return None
+    try:
+        return statement_now(model, name)
+    except KeyError:
+        return None
+
+
+def board(instance, state=None, model=None):
+    """The work under way: for each pipeline that is not done, its role and stage, its current description
+    (pipeline_work), the elements it bears on, and its question. A pipeline stays on the board until its review
+    has ended.
+
+    `elements` are those its description names, with the statement assigned to a formalizer (`element`). An
+    exploration's question is its producer's declared question, or the question the runner assigned in its job
+    while the explorer has not yet been launched."""
     instance = Path(instance)
     state = state or read_json(instance / 'runner/state.json')
     model = model or replay(instance)
@@ -130,7 +164,8 @@ def board(instance, state=None, model=None):
     for pid, pipeline in state['pipelines'].items():
         if pipeline['stage'] == 'done':
             continue
-        sections = [s for sid in pipeline_sessions(pipeline) for s in section_entries(instance, sid, model)]
+        work = pipeline_work(instance, pipeline, model)
+        element = assigned_element(model, pipeline)
         question = None
         if pipeline['role'] == 'explore':
             held = question_entry(instance, pipeline['producer'], model)
@@ -139,9 +174,13 @@ def board(instance, state=None, model=None):
                 question = held['id']
             elif assigned and (assigned in model['questions'] or assigned in model['question_aliases']):
                 question = canonical_question(model, assigned)
+        elif (pipeline.get('submission') or {}).get('held_question'):
+            # When publication defers an explorer's account, the peer reconciling it carries the question.
+            question = canonical_question(model, pipeline['submission']['held_question'])
         rows.append({'pipeline': pid, 'session': pipeline['producer'], 'role': pipeline['role'],
-                     'stage': pipeline['stage'] if pipeline['producer'] else 'queued',
-                     'elements': sorted({s['element'] for s in sections}), 'sections': sections,
+                     'stage': pipeline['stage'] if pipeline['producer'] else 'queued', 'work': work,
+                     'element': element,
+                     'elements': sorted({*(work['elements'] if work else ()), *([element] if element else ())}),
                      'question': question})
     return rows
 
@@ -161,15 +200,15 @@ def question_availability(instance, state=None, model=None, rows=None):
 
     occupied maps each held question to the sessions of the explorations holding it. That is one
     session, except after an organizer merges two questions that explorations already held: both
-    keep the merged question until each pipeline ends, as sections continue on a statement that has several proofs. The
-    question is not free while either holds it, and is free again once both have ended."""
+    keep the merged question until each pipeline ends. The question is not free while either holds it,
+    and is free again once both have ended."""
     instance = Path(instance)
     state = state or read_json(instance / 'runner/state.json')
     model = model or replay(instance)
     rows = board(instance, state, model) if rows is None else rows
     occupied = {}
     for row in rows:
-        if row['role'] == 'explore' and row['question']:
+        if row['question']:
             occupied.setdefault(row['question'], []).append(row['session'])
     leases = question_lease_table(instance, state, model)
     free = [qid for qid, q in model['questions'].items()
@@ -182,7 +221,7 @@ def question_availability(instance, state=None, model=None, rows=None):
 def normalize(table, state):
     """Drop holders and waiters whose sessions ended and give a free lease to the longest waiter."""
     result = {}
-    for element, entry in table.items():
+    for question, entry in table.items():
         holders = [h for h in entry['holders'] if session_live(state, h['session'])]
         present = {h['session'] for h in holders}
         queue = []
@@ -194,23 +233,12 @@ def normalize(table, state):
             head = queue.pop(0)
             holders = [{'session': head['session'], 'since': time.time(), 'waited_since': head['since']}]
         if holders or queue:
-            result[element] = {'holders': holders, 'queue': queue}
+            result[question] = {'holders': holders, 'queue': queue}
     return result
 
 
-def lease_table(instance, state=None, model=None):
-    """Leases in force, keyed by element."""
-    instance = Path(instance)
-    state = state or read_json(instance / 'runner/state.json')
-    model = model or replay(instance)
-    path = instance / 'runner' / 'leases.json'
-    table = {name: entry for name, entry in (read_json(path) if path.exists() else {}).items()
-             if name in model['elements']}
-    return normalize(table, state)
-
-
 def question_lease_table(instance, state=None, model=None):
-    """Question leases in force, keyed by canonical question; kept apart from the leases of elements."""
+    """Question leases in force, keyed by canonical question."""
     instance = Path(instance)
     state = state or read_json(instance / 'runner/state.json')
     model = model or replay(instance)
@@ -224,258 +252,64 @@ def question_lease_table(instance, state=None, model=None):
     return normalize(merged, state)
 
 
-def blocked(model, rows, element, pipeline):
-    """Why no session of this pipeline can register on the element, or None."""
-    entry = model['elements'][element]
-    if not is_statement(entry):
-        return 'This element is a definition; sections are registered on statements.'
-    if entry['statement_settled']:
-        return 'This statement is settled; no work on it remains to be taken on.'
-    if entry['contested']:
-        return ('This statement is contested: it and its negation both carry settled proofs. A comprehensive '
-                'review locates the failure before work on it is taken on.')
-    if entry['refuted_by']:
-        return 'This statement is refuted by ' + ', '.join(entry['refuted_by']) + '; no work on it remains.'
-    whole = [s for r in rows if r['pipeline'] != pipeline for s in r['sections'] if s['element'] == element and s['whole']]
-    if whole:
-        return 'Session ' + whole[0]['session'] + ' holds this whole element; no other section can be registered on it.'
-    return None
-
-
-def context(session):
-    session = Path(session).resolve()
-    inp = read_json(session / 'input.json')
-    if inp['role'] not in SECTION_ROLES:
-        raise ValueError('only attempts and peers register sections; other roles pursue their assigned responsibilities')
-    return inp, Path(inp['instance'])
-
-
-def known(model, element):
-    if element not in model['elements']:
-        raise ValueError('unknown element; use the declaration name as the canon shows it')
-    # A statement with several proofs is held under the declaration that carries the statement itself.
-    return model['elements'][element]['statement_of'] or element
-
-
 def leave(table, sid, keep=None):
     """A session stands in at most one lease relation, so taking or joining one ends any other."""
-    for element, entry in table.items():
-        if element != keep:
+    for question, entry in table.items():
+        if question != keep:
             entry['holders'] = [h for h in entry['holders'] if h['session'] != sid]
             entry['queue'] = [w for w in entry['queue'] if w['session'] != sid]
 
 
-def save(instance, table, state):
-    write_json(Path(instance) / 'runner' / 'leases.json', normalize(table, state))
+def work(session, request_file):
+    """Describe the work of the session's task, in place of the description the session wrote before.
 
-
-def view(element, table, rows):
-    entry = table.get(element, {'holders': [], 'queue': []})
-    return {'element': element, 'holders': [h['session'] for h in entry['holders']],
-            'queue': [w['session'] for w in entry['queue']],
-            'sections': [s for r in rows for s in r['sections'] if s['element'] == element]}
-
-
-# Taking a lease, waiting for one and giving one up go the same way for an element and for a question, so
-# lease, wait and release are written once. A Leases names what differs: the word for what is leased, the
-# command that waits, and the functions that read the session, resolve the name, load the table, give the
-# reason for a refusal, show the answer and save. `blocked` receives (model, rows, table, name, pipeline, sid).
-Leases = namedtuple('Leases', 'noun wait_command context known table blocked view save')
-ELEMENT_LEASES = Leases('element', 'wait', context, known, lease_table,
-                        lambda model, rows, table, element, pipeline, sid: blocked(model, rows, element, pipeline),
-                        view, save)
-
-
-def lease(session, name, kind=ELEMENT_LEASES):
-    """Take the lease of an element, or of a question (question_lease), if no one holds it. A refusal records nothing."""
-    inp, instance = kind.context(session)
-    sid = inp['session']
-    research = Research(instance)
-    with claims_lock(instance):
-        model, state = research.held(), read_json(instance / 'runner/state.json')
-        name = kind.known(model, name)
-        rows, table = board(instance, state, model), kind.table(instance, state, model)
-        reason = kind.blocked(model, rows, table, name, inp.get('pipeline'), sid)
-        entry = table.get(name, {'holders': [], 'queue': []})
-        mine = any(h['session'] == sid for h in entry['holders'])
-        if reason is None and entry['holders'] and not mine:
-            reason = (f"Another session holds this {kind.noun}'s lease. Wait for it with commands.{kind.wait_command} "
-                      f'or choose another {kind.noun}.')
-        if reason:
-            return {'leased': False, 'reason': reason, **kind.view(name, table, rows)}
-        leave(table, sid, keep=name)
-        if not mine:
-            table[name] = {'holders': [{'session': sid, 'since': time.time()}], 'queue': entry['queue']}
-        kind.save(instance, table, state)
-        return {'leased': True, **kind.view(name, table, rows)}
-
-
-def wait(session, name, timeout=None, kind=ELEMENT_LEASES):
-    """Join the queue of an element, or of a question (question_wait), and return once the lease is this
-    session's, or at the timeout."""
-    inp, instance = kind.context(session)
-    sid = inp['session']
-    deadline = None if timeout is None else time.monotonic() + timeout
-    stamp = model = state = research = None
-    fresh = looked = False
-    while True:
-        if research is None:
-            # Built here, before the lock is taken, and `fresh` until a look under the lock has used it.
-            research, fresh = Research(instance), True
-        with claims_lock(instance):
-            # The canon's index and the runner's state grow to megabytes in a long run, and this loop looks
-            # once a second while it holds the lock that every coordination command takes. The runner saves
-            # its state when a session starts or ends and at the end of every publication, so that state is
-            # read again only when its file has changed, as a waiting host reads it (ending.wait_to_resume),
-            # and only then is it asked whether the research still stands as the model has it
-            # (Research.stands). The sections and the leases, which the commands of sessions change without
-            # the runner, are read at every look.
-            current = file_stamp(instance / 'runner/state.json')
-            if current != stamp:
-                if not research.stands():
-                    if not fresh:
-                        # A publication has changed the research since the model was built. The model is
-                        # let go and the lock is left, and the research is built again before the next look,
-                        # which follows at once. This look has changed nothing.
-                        research = model = None
-                        continue
-                    # The research changed again while it was being built outside the lock. It is built
-                    # under the lock this time, as in every other command (Research.held).
-                    research.build()
-                stamp, model, state = current, research.model, read_json(instance / 'runner/state.json')
-            fresh = False
-            name = kind.known(model, name)
-            rows, table = board(instance, state, model), kind.table(instance, state, model)
-            reason = kind.blocked(model, rows, table, name, inp.get('pipeline'), sid)
-            if reason:
-                # Only the place on this element or question ends; a place on another one is kept.
-                entry = table.get(name)
-                if entry:
-                    entry['holders'] = [h for h in entry['holders'] if h['session'] != sid]
-                    entry['queue'] = [w for w in entry['queue'] if w['session'] != sid]
-                    kind.save(instance, table, state)
-                return {'leased': False, 'reason': reason, **kind.view(name, table, rows)}
-            entry = table.setdefault(name, {'holders': [], 'queue': []})
-            joined = not any(x['session'] == sid for x in entry['holders'] + entry['queue'])
-            if joined and looked:
-                # The place this wait took is gone. For a session still at work, a later command of its own did
-                # that: a release, or a lease or a wait elsewhere, which ends every other place of the session
-                # (leave). Such a command can come while this one still waits, because a shell tool returns to
-                # its session and leaves the command running. Joining again would undo the release, or end the
-                # place that command took, so the wait ends here and leaves the table as that command wrote it.
-                return {'leased': False,
-                        'reason': f'A later command of your session gave up its place on this {kind.noun}.',
-                        **kind.view(name, table, rows)}
-            looked = True
-            if joined:
-                leave(table, sid, keep=name)
-                entry['queue'].append({'session': sid, 'since': time.time()})
-            table = normalize(table, state)
-            leased = any(h['session'] == sid for h in table.get(name, {}).get('holders', []))
-            # The table is written when this look changed this session's place in it: the session joined the
-            # queue, or the lease is now its own. A look that finds the session still waiting writes nothing.
-            # Every reader of the table drops the sessions that ended and passes a free lease on for itself
-            # (normalize), so the table reads the same whether or not it was written again.
-            if joined or leased:
-                kind.save(instance, table, state)
-            if leased:
-                return {'leased': True, **kind.view(name, table, rows)}
-            position = [w['session'] for w in table[name]['queue']].index(sid) + 1
-        if deadline is not None and time.monotonic() >= deadline:
-            return {'leased': False, 'waiting': True, 'position': position, 'timeout': True,
-                    'hint': f'Your place is kept; run commands.{kind.wait_command} again, or choose another {kind.noun}.',
-                    **kind.view(name, table, rows)}
-        time.sleep(WAIT_POLL_SECONDS)
-
-
-def release(session, name, kind=ELEMENT_LEASES):
-    """Give up the lease of an element, or of a question (question_release), or leave its queue, without
-    registering a section or taking the question."""
-    inp, instance = kind.context(session)
-    research = Research(instance)
-    with claims_lock(instance):
-        model, state = research.held(), read_json(instance / 'runner/state.json')
-        name = kind.known(model, name)
-        table = kind.table(instance, state, model)
-        entry = table.get(name, {'holders': [], 'queue': []})
-        entry['holders'] = [h for h in entry['holders'] if h['session'] != inp['session']]
-        entry['queue'] = [w for w in entry['queue'] if w['session'] != inp['session']]
-        kind.save(instance, table, state)
-        return {'released': True, **kind.view(name, normalize(table, state), board(instance, state, model))}
-
-
-def section(session, element, request_file):
-    """Register a section while holding the element's lease; registration ends the lease.
-
-    A section is the whole element, an exact part of what it asserts, or a statement the session
-    has formulated that is not yet in the canon, registered with the element it is aimed at. The
-    tool refuses what it can decide: no lease, a statement that is settled, contested or refuted, a conflict with
-    a whole-element section, an identical statement, or a missing non-overlap reason. Overlap
-    itself is the registering session's judgement, recorded with its reasons."""
-    inp, instance = context(session)
-    sid = inp['session']
+    The request is a JSON object with the three fields of WORK_FIELDS: `objective`, the mathematical objective
+    the task has undertaken; `investigation`, free text on its approach, its current focus and its intermediate
+    aims; and `elements`, the names of the elements of the canon the work bears on, which can be none. The
+    description is one for the task: a session that continues a task carries the declaration of the session
+    before it (Runner.dispatch), and the board shows the description that a session of the pipeline wrote last
+    (pipeline_work). It holds nothing, so nothing of another session's work refuses it. The command refuses
+    only what is no description: a field missing, empty or of the wrong kind, a field it does not know, and a
+    name that is no element of the canon."""
+    session = Path(session).resolve()
+    inp = read_json(session / 'input.json')
+    if inp['role'] not in WORK_ROLES:
+        raise ValueError('only attempts and peers describe the work of their task; an explorer occupies a question, '
+                         'and other roles pursue their assigned responsibilities')
     source = Path(request_file).resolve()
     if not source.is_file():
-        raise ValueError(f'{source} is not a file; write the section request in a file and name that file after '
-                         '--file. A relative path is read from the folder in which the command is run')
+        raise ValueError(f'{source} is not a file; write the description in a file and name that file after --file. '
+                         'A relative path is read from the folder in which the command is run')
     try:
         request = read_json(source)
     except ValueError as exc:
         # The parser's own sentence names no file, and the command reads several.
         raise ValueError(f'{source} is not UTF-8 JSON: {exc}') from None
-    if not isinstance(request, dict):
-        raise ValueError('a section request is an object')
-    whole = request.get('whole', False)
-    reasons = request.get('reasons', {})
-    new = request.get('new')
-    if type(whole) is not bool or not isinstance(reasons, dict) or not all(
-            isinstance(k, str) and isinstance(v, str) for k, v in reasons.items()):
-        raise ValueError('the request needs "whole" as Boolean and "reasons" mapping section IDs to text')
-    if new is not None:
-        if whole or not isinstance(new, dict) or set(new) != {'lean', 'statement'} or not all(
-                isinstance(new[k], str) and new[k].strip() for k in ('lean', 'statement')):
-            raise ValueError('a new statement is registered as "new": {"lean": "<its Lean statement>", '
-                             '"statement": "<the same in words>"}, without "whole"')
-    statement = None if whole else new['lean'] if new else request.get('statement')
-    if not whole and not (isinstance(statement, str) and statement.strip()):
-        raise ValueError('a section needs its exact "statement", "new" for a statement not yet in the canon, '
-                         'or "whole": true for the whole element')
-    research = Research(instance)
-    with claims_lock(instance):
-        model, state = research.held(), read_json(instance / 'runner/state.json')
-        element = known(model, element)
-        rows, table = board(instance, state, model), lease_table(instance, state, model)
-
-        def refuse(reason):
-            return {'registered': False, 'reason': reason, **view(element, table, rows)}
-
-        if not any(h['session'] == sid for h in table.get(element, {}).get('holders', [])):
-            return refuse('Take the element\'s lease with commands.lease or commands.wait before registering.')
-        reason = blocked(model, rows, element, inp.get('pipeline'))
-        if reason:
-            return refuse(reason)
-        existing = [s for r in rows for s in r['sections'] if s['element'] == element]
-        others = [s for r in rows if r['pipeline'] != inp.get('pipeline') for s in r['sections'] if s['element'] == element]
-        if whole and others:
-            return refuse('Sections of other sessions exist on this element, so the whole element cannot be registered.')
-        if whole and any(s['whole'] for s in existing):
-            return refuse('Your pipeline already holds this whole element.')
-        if not whole and any(s['statement'] and ' '.join(s['statement'].split()) == ' '.join(statement.split())
-                             for s in existing):
-            return refuse('A section with this exact statement is already registered on this element.')
-        missing = [s['id'] for s in others if not reasons.get(s['id'], '').strip()]
-        if missing:
-            return refuse('State why your section does not overlap each of these sections: ' + ', '.join(missing))
-        path = Path(session).resolve() / 'declaration.json'
-        data = read_json(path) if path.exists() else {'sections': [], 'at': time.time()}
-        entry = {'id': f'{sid}-{len(data["sections"]) + 1}', 'element': element, 'whole': whole, 'statement': statement,
-                 'new': new, 'reasons': {s['id']: reasons[s['id']] for s in others}, 'at': time.time()}
-        data['sections'].append(entry)
-        write_json(path, data)
-        table[element]['holders'] = [h for h in table[element]['holders'] if h['session'] != sid]
-        save(instance, table, state)
-        rows = board(instance, state, model)
-        return {'registered': True, 'section': entry, **view(element, normalize(table, state), rows)}
+    if not isinstance(request, dict) or set(request) != set(WORK_FIELDS):
+        raise ValueError('a description of work is an object with exactly the fields "objective", "investigation" '
+                         'and "elements"')
+    for field in ('objective', 'investigation'):
+        if not (isinstance(request[field], str) and request[field].strip()):
+            raise ValueError(f'"{field}" is the text of the description and cannot be empty')
+    if not isinstance(request['elements'], list) or not all(isinstance(name, str) for name in request['elements']):
+        raise ValueError('"elements" is a list of the names of elements of the canon, and can be empty')
+    names = list(dict.fromkeys(name.strip() for name in request['elements']))
+    # The names are asked of the index, which is all a replay would give of them here.
+    entries = Canon(Path(inp['instance'])).load_index()['entries']
+    unknown = [name for name in names if name not in entries]
+    if unknown:
+        raise ValueError('not elements of the canon: ' + ', '.join(unknown) + '; name each declaration as the canon '
+                         'shows it, and state what is not in the canon yet in the objective or the investigation')
+    entry = {'objective': request['objective'].strip(), 'investigation': request['investigation'].strip(),
+             'elements': names, 'at': time.time()}
+    # The session alone writes its declaration while it runs: the runner writes the declaration of a session
+    # before launching it (Runner.dispatch), and an explorer, which takes its question into its own, describes no
+    # work. So no lock is needed, and the file is replaced whole (write_json).
+    path = session / 'declaration.json'
+    data = read_json(path) if path.exists() else {'at': entry['at']}
+    data['work'] = entry
+    write_json(path, data)
+    return {'described': True, 'work': entry}
 
 
 def question_context(session):
@@ -512,7 +346,7 @@ def question_blocked(model, rows, table, question, pipeline, sid):
         return ('This question is resolved by ' + ', '.join(resolved_by(model['questions'][question]))
                 + '; read what resolved it instead of occupying it.')
     holders = [r['session'] or r['pipeline'] for r in rows
-               if r['role'] == 'explore' and r['pipeline'] != pipeline and r['question'] == question]
+               if r['pipeline'] != pipeline and r['question'] == question]
     if len(holders) == 1:
         return 'Exploration ' + holders[0] + ' holds this question; one explorer at a time occupies a question.'
     if holders:
@@ -529,7 +363,7 @@ def root_free(rows, table, sid):
     """Whether no exploration holds question 0 and no other session holds or waits for its lease.
 
     With question 0 open, this is the runner's count of it as free; the caller checks that it is open."""
-    if any(r['role'] == 'explore' and r['question'] == ROOT_QUESTION for r in rows):
+    if any(r['question'] == ROOT_QUESTION for r in rows):
         return False
     entry = table.get(ROOT_QUESTION, {'holders': [], 'queue': []})
     return not any(x['session'] != sid for x in entry['holders'] + entry['queue'])
@@ -539,30 +373,127 @@ def question_view(question, table, rows):
     entry = table.get(question, {'holders': [], 'queue': []})
     return {'question': question, 'holders': [h['session'] for h in entry['holders']],
             'queue': [w['session'] for w in entry['queue']],
-            'occupied_by': [r['session'] for r in rows if r['role'] == 'explore' and r['question'] == question]}
+            'occupied_by': [r['session'] for r in rows if r['question'] == question]}
 
 
 def save_question_leases(instance, table, state):
     write_json(Path(instance) / 'runner' / 'question-leases.json', normalize(table, state))
 
 
-QUESTION_LEASES = Leases('question', 'question_wait', question_context, known_question, question_lease_table,
-                         question_blocked, question_view, save_question_leases)
-
-
 def question_lease(session, question):
     """Take a question's lease if no one holds it. A refusal records nothing."""
-    return lease(session, question, QUESTION_LEASES)
+    inp, instance = question_context(session)
+    sid = inp['session']
+    research = Research(instance)
+    with claims_lock(instance):
+        model, state = research.held(), read_json(instance / 'runner/state.json')
+        question = known_question(model, question)
+        rows, table = board(instance, state, model), question_lease_table(instance, state, model)
+        reason = question_blocked(model, rows, table, question, inp.get('pipeline'), sid)
+        entry = table.get(question, {'holders': [], 'queue': []})
+        mine = any(h['session'] == sid for h in entry['holders'])
+        if reason is None and entry['holders'] and not mine:
+            reason = ("Another session holds this question's lease. Wait for it with commands.question_wait "
+                      'or choose another question.')
+        if reason:
+            return {'leased': False, 'reason': reason, **question_view(question, table, rows)}
+        leave(table, sid, keep=question)
+        if not mine:
+            table[question] = {'holders': [{'session': sid, 'since': time.time()}], 'queue': entry['queue']}
+        save_question_leases(instance, table, state)
+        return {'leased': True, **question_view(question, table, rows)}
 
 
 def question_wait(session, question, timeout=None):
     """Join the question's queue and return once the lease is this session's, or at the timeout."""
-    return wait(session, question, timeout, QUESTION_LEASES)
+    inp, instance = question_context(session)
+    sid = inp['session']
+    deadline = None if timeout is None else time.monotonic() + timeout
+    stamp = model = state = research = None
+    fresh = looked = False
+    while True:
+        if research is None:
+            # Built here, before the lock is taken, and `fresh` until a look under the lock has used it.
+            research, fresh = Research(instance), True
+        with claims_lock(instance):
+            # The canon's index and the runner's state grow to megabytes in a long run, and this loop looks
+            # once a second while it holds the lock that every coordination command takes. The runner saves
+            # its state when a session starts or ends and at the end of every publication, so that state is
+            # read again only when its file has changed, as a waiting host reads it (ending.wait_to_resume),
+            # and only then is it asked whether the research still stands as the model has it
+            # (Research.stands). The questions taken and the leases, which the commands of sessions change
+            # without the runner, are read at every look.
+            current = file_stamp(instance / 'runner/state.json')
+            if current != stamp:
+                if not research.stands():
+                    if not fresh:
+                        # A publication has changed the research since the model was built. The model is
+                        # let go and the lock is left, and the research is built again before the next look,
+                        # which follows at once. This look has changed nothing.
+                        research = model = None
+                        continue
+                    # The research changed again while it was being built outside the lock. It is built
+                    # under the lock this time, as in every other command (Research.held).
+                    research.build()
+                stamp, model, state = current, research.model, read_json(instance / 'runner/state.json')
+            fresh = False
+            question = known_question(model, question)
+            rows, table = board(instance, state, model), question_lease_table(instance, state, model)
+            reason = question_blocked(model, rows, table, question, inp.get('pipeline'), sid)
+            if reason:
+                # Only the place on this question ends; a place on another one is kept.
+                entry = table.get(question)
+                if entry:
+                    entry['holders'] = [h for h in entry['holders'] if h['session'] != sid]
+                    entry['queue'] = [w for w in entry['queue'] if w['session'] != sid]
+                    save_question_leases(instance, table, state)
+                return {'leased': False, 'reason': reason, **question_view(question, table, rows)}
+            entry = table.setdefault(question, {'holders': [], 'queue': []})
+            joined = not any(x['session'] == sid for x in entry['holders'] + entry['queue'])
+            if joined and looked:
+                # The place this wait took is gone. For a session still at work, a later command of its own did
+                # that: a release, or a lease or a wait elsewhere, which ends every other place of the session
+                # (leave). Such a command can come while this one still waits, because a shell tool returns to
+                # its session and leaves the command running. Joining again would undo the release, or end the
+                # place that command took, so the wait ends here and leaves the table as that command wrote it.
+                return {'leased': False,
+                        'reason': 'A later command of your session gave up its place on this question.',
+                        **question_view(question, table, rows)}
+            looked = True
+            if joined:
+                leave(table, sid, keep=question)
+                entry['queue'].append({'session': sid, 'since': time.time()})
+            table = normalize(table, state)
+            leased = any(h['session'] == sid for h in table.get(question, {}).get('holders', []))
+            # The table is written when this look changed this session's place in it: the session joined the
+            # queue, or the lease is now its own. A look that finds the session still waiting writes nothing.
+            # Every reader of the table drops the sessions that ended and passes a free lease on for itself
+            # (normalize), so the table reads the same whether or not it was written again.
+            if joined or leased:
+                save_question_leases(instance, table, state)
+            if leased:
+                return {'leased': True, **question_view(question, table, rows)}
+            position = [w['session'] for w in table[question]['queue']].index(sid) + 1
+        if deadline is not None and time.monotonic() >= deadline:
+            return {'leased': False, 'waiting': True, 'position': position, 'timeout': True,
+                    'hint': 'Your place is kept; run commands.question_wait again, or choose another question.',
+                    **question_view(question, table, rows)}
+        time.sleep(WAIT_POLL_SECONDS)
 
 
 def question_release(session, question):
     """Give up a question's lease, or leave its queue, without taking the question."""
-    return release(session, question, QUESTION_LEASES)
+    inp, instance = question_context(session)
+    research = Research(instance)
+    with claims_lock(instance):
+        model, state = research.held(), read_json(instance / 'runner/state.json')
+        question = known_question(model, question)
+        table = question_lease_table(instance, state, model)
+        entry = table.get(question, {'holders': [], 'queue': []})
+        entry['holders'] = [h for h in entry['holders'] if h['session'] != inp['session']]
+        entry['queue'] = [w for w in entry['queue'] if w['session'] != inp['session']]
+        save_question_leases(instance, table, state)
+        return {'released': True, **question_view(question, normalize(table, state), board(instance, state, model))}
 
 
 def question_take(session, question):
@@ -614,8 +545,8 @@ def updates(session):
         snapshot = (retain_snapshot(session, availability_view(
             model, rows, state['attempt_availability_epoch']))
             if inp['role'] == 'attempt' else None)
-    # A message is sent to a session, and a section goes on naming the session that registered it after that
-    # session has ended and another holds its work. What other sessions sent to the sessions that held this
+    # A message is sent to a session, and a description of work goes on naming the session that wrote it after
+    # that session has ended and another holds its work. What other sessions sent to the sessions that held this
     # session's work before it is therefore returned with its own inbox, each message with the session it was
     # sent to under `to`: the sessions that handed the task over (`continues` in the task of the pipeline's
     # producing job), the producer whose work a peer took over, and the earlier peers. The notices of
@@ -641,14 +572,7 @@ def updates(session):
     questions = [{'id': qid, 'state': q['state'],
                   'occupied_by': availability['occupied'].get(qid, []), 'free': qid in availability['free']}
                  for qid, q in model['questions'].items() if q['canonical'] == qid]
-    # The reasons of a section, which its session gave against the sections it found on the element, are left
-    # out of the board here. Sessions ask for this answer again and again, and nothing reads the reasons from
-    # it: a session that chooses on an element is given them with the lease and with its registration (view),
-    # and declaration.json keeps them.
-    shown = [{**row, 'sections': [{key: value for key, value in item.items() if key != 'reasons'}
-                                  for item in row['sections']]} for row in rows]
-    return {'revision': model['sequence'], 'root_state': model['root_state'],
-            'board': shown, 'leases': lease_table(instance, state, model),
+    return {'revision': model['sequence'], 'root_state': model['root_state'], 'board': rows,
             'questions': questions, 'question_leases': question_lease_table(instance, state, model),
             'availability_snapshot': snapshot,
             'concerns': model['concerns'],
@@ -715,6 +639,31 @@ def submission_folder(folder):
     return folder
 
 
+def repair_round(pipelines, pid):
+    """Which repair the candidate of the pipeline `pid` is: 0 where it is no repair, and otherwise how many repairs
+    that reviews asked for lead to it, this one included.
+
+    A pipeline is a repair when its submission is what a review wanted repaired (`role` 'review', Runner.queue_repairs,
+    also where one peer joins that repair to a reconciliation) or when its submission carries `repair` true: a
+    reconciliation that follows up a repair is still that repair. The first repair is the ordinary one that every
+    review may ask for. The review of a repair asks for another only by explaining, in `repair_exception` of its
+    assessment, the outstanding defect that warrants it (check.repairs_check, Runner.repair_submission). A
+    reconciliation alone repairs nothing and counts no round, and neither does a new session of the same pipeline,
+    such as a peer that replaces one that failed. The rounds are counted along `task` of each submission, the pipeline
+    that the work came from."""
+    pipeline = pipelines.get(pid) if pid else None
+    submission = (pipeline or {}).get('submission') or {}
+    if submission.get('role') != 'review' and submission.get('repair') is not True:
+        return 0
+    rounds, seen = 0, set()
+    while pid and pid not in seen and pid in pipelines:
+        seen.add(pid)
+        submission = pipelines[pid].get('submission') or {}
+        rounds += submission.get('role') == 'review'
+        pid = submission.get('task')
+    return max(rounds, 1)
+
+
 def copy_submission(instance, places, kind='submission'):
     """Copy folders that submission_folder has checked into the instance's requests:
     (the ID of the request, the copy, the number of files copied).
@@ -775,7 +724,7 @@ def submit(session, folder):
     The folder is laid out as an output/ (submission_folder) and lies inside the session's own folder. Its copy
     becomes a request of the kind `submission` (copy_submission), and the runner gives a copy of that to a peer of
     a pipeline of its own (Runner.take_submission). The task of the session is not touched: it stays at the stage
-    `producing` with its sections or its question. Refused, with the reason: a session of another role, a
+    `producing` with its description of its work or its question. Refused, with the reason: a session of another role, a
     session that is not running, a folder outside the session's folder, a folder that submission_folder refuses,
     and a task that has a submission in process (submission_in_process).
 
@@ -825,19 +774,17 @@ def submit(session, folder):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
-    for name in ('updates', 'lease', 'wait', 'release', 'section', 'message',
+    for name in ('updates', 'work', 'message',
                  'question-lease', 'question-wait', 'question-release', 'question-take', 'submit'):
         p = sub.add_parser(name)
         p.add_argument('session', type=Path)
-        if name in ('lease', 'wait', 'release', 'section'):
-            p.add_argument('element', metavar='element')
         if name.startswith('question-'):
             p.add_argument('question')
-        if name in ('wait', 'question-wait'):
+        if name == 'question-wait':
             # Without --timeout the command waits until the lease is its session's, the wait is refused, or a
-            # later command of the session gives the place up (wait).
+            # later command of the session gives the place up (question_wait).
             p.add_argument('--timeout', type=float, default=None)
-        if name == 'section':
+        if name == 'work':
             p.add_argument('--file', required=True, type=Path)
         if name == 'message':
             p.add_argument('target')
@@ -847,17 +794,8 @@ def main():
     args = parser.parse_args()
     try:
         code = 0
-        if args.command == 'lease':
-            result = lease(args.session, args.element)
-            code = 0 if result['leased'] else 1
-        elif args.command == 'wait':
-            result = wait(args.session, args.element, args.timeout)
-            code = 0 if result['leased'] else 124 if result.get('timeout') else 1
-        elif args.command == 'release':
-            result = release(args.session, args.element)
-        elif args.command == 'section':
-            result = section(args.session, args.element, args.file)
-            code = 0 if result['registered'] else 1
+        if args.command == 'work':
+            result = work(args.session, args.file)
         elif args.command == 'question-lease':
             result = question_lease(args.session, args.question)
             code = 0 if result['leased'] else 1

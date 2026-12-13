@@ -6,10 +6,11 @@ from pathlib import Path
 import re
 
 from availability import no_research_outcome, reported_availability
-from canon import (BESIDE_CANDIDATE, PREPARED, CanonError, beyond_allowed, candidate_records, load_change, name_path,
-                   relative_file, remove_derived, tree_hash)
+from canon import (BESIDE_CANDIDATE, PREPARED, CanonError, candidate_records, load_change, name_path, relative_file,
+                   remove_derived, tree_hash)
 from canon_index import check_reports, folders_of
-from coordination import pipeline_sessions, section_entries, submission_folder
+from coordination import repair_round, submission_folder
+from examine import mandate_fault
 from knowledge import ROOT_QUESTION, canonical_question, has_proof, is_statement, replay, settle
 # Loaded with this module and not inside audit_formal: a session host checks a review's output when the session
 # ends, possibly hours after it started, and a module it first loaded then would come from the installation as it
@@ -221,20 +222,28 @@ def stays_settled(model, receipt, declaration, replaced=()):
     """A settled statement's proof is replaced only by a proof under which the statement stays settled.
 
     A settled statement rests on settled statements only, in every revision of the canon. What a machine can
-    decide of the new proof is checked here: it is complete in Lean, every statement of the canon it names is
-    settled without counting the proof it replaces, and where the old proof made the statement formal, the new
-    one is formal too. The new proof may rest on theorems that the same candidate adds (named_additions), as
-    the proof of a formalizer rests on its lemmas and the derivation of a statement on the one that supersedes
-    it. Such a theorem has no verdict yet, so it is held to what can be decided now: it has a proof, complete in
-    Lean or written in its record, and the statements of the canon which that proof names are settled in the
-    same way. Review's acceptance of the new proof and of each of those theorems is the remaining condition,
-    which the check of the assessment makes (assessment_check). Where review withholds it, the old proof stays
-    and the rest of the candidate is published (Runner.effective_change).
+    decide of the new proof is checked here: it is a proof, complete in Lean or written in its record, and every
+    statement of the canon it names is settled without counting the proof it replaces. A written proof names in
+    its Lean proof what its argument uses, and that is what it rests on, so a written proof can take the place
+    of another, as where review asks that the Lean proof name what the written argument uses. The new proof may
+    rest on theorems that the same candidate adds (named_additions), as the proof of a formalizer rests on its
+    lemmas and the derivation of a statement on the one that supersedes it. Such a theorem has no verdict yet,
+    so it is held to what can be decided now: it has a proof, complete in Lean or written in its record, and the
+    statements of the canon which that proof names are settled in the same way. Review's acceptance of the new
+    proof and of each of those theorems is the remaining condition, which the check of the assessment makes
+    (assessment_check). Where review withholds it, the old proof stays and the rest of the candidate is
+    published (Runner.effective_change).
+
+    Whether every proof that Lean proves from the allowed axioms stays so proved, the replaced proof and every
+    proof that reaches it in Lean, is decided from what Lean reports for the whole library as the candidate
+    leaves it (canon.formality_lost). Where the old proof made the statement formal, Lean proved it so, and the
+    new proof has to be so proved as well; a written proof then enters as a declaration of its own.
 
     The research can change while a candidate waits for its review and for its publication, so the runner asks
     this again of the research as it is when it applies the candidate, and with it whether the assessment
-    confirms and accepts what the statement then needs (unaccepted). A candidate that no longer passes goes to
-    a replacement peer with the reason (Runner.advance_build)."""
+    confirms and accepts what the statement then needs (unaccepted). Replacements that no longer pass are held
+    back, the rest of the candidate is published, and a peer reconciles them with the reason
+    (Runner.separate_candidate)."""
     # `replaced` names the declarations whose proofs the candidate replaces together (carried_by).
     carried = carried_by(model, declaration, replaced)
     if not carried:
@@ -243,49 +252,37 @@ def stays_settled(model, receipt, declaration, replaced=()):
     statement = elements[declaration]['statement_of']
     # Said where other proofs settle the statement as well and the candidate replaces each of them.
     together = '' if carried <= carried_by(model, declaration) else (
-        ' and through proofs that this candidate replaces with it')
-    need(entries[declaration]['lean_proof'] == 'complete',
-         f'{statement} is settled through the proof of {declaration}{together}; that proof is replaced only by a proof that is '
-         'complete in Lean and names settled statements or theorems that this candidate adds with their proofs, so '
-         'that the statement stays settled. A further proof of another kind enters as a declaration of its own '
-         'with "proves"')
+        ' only through proofs that this candidate replaces together')
+    need(has_proof(entries[declaration]),
+         f'{statement} is settled{together}, and the new proof of {declaration} ends in sorry in Lean and has no '
+         'written proof in its record; the statement would no longer be settled. A proof of a settled statement is '
+         'replaced only by a proof, complete in Lean or written under "## Proof" in its record with its Lean proof '
+         'naming what the written argument uses, that names settled statements or theorems that this candidate '
+         'adds with their proofs')
     apart = settled_apart(model, declaration)
-    # Whether the new proof is formal is what Lean reported for it and nothing else (canon.beyond_allowed). Where it
-    # is not, a statement it rests on that has no formal proof is named in the refusal as the cause.
-    foreign = 'formal' in carried and beyond_allowed(entries[declaration], model['allowed_axioms'])
     for name in [declaration, *named_additions(receipt, declaration)]:
         proof = entries[name]
         names = f'the new proof of {declaration} names'
         if name != declaration:
             names = f'the new proof of {declaration} rests on {name}, which this candidate adds and whose proof names'
             need(has_proof(proof),
-                 f'{statement} is settled, and the new proof of {declaration} rests on {name}, which this candidate '
-                 f'adds without a proof; the statement would no longer be settled. Give {name} its proof, complete '
-                 f'in Lean or written in its record, or leave the proof of {declaration} as it is until {name} is '
-                 'settled')
-            need(not foreign or not beyond_allowed(proof, model['allowed_axioms']),
-                 f'{statement} has a formal proof, and the new proof of {declaration} rests on {name}, which this '
-                 'candidate adds and which is not proved in Lean from the allowed axioms; the statement would no '
-                 'longer be formal')
+                 f'{statement} is settled{together}, and the new proof of {declaration} rests on {name}, which this '
+                 f'candidate adds without a proof; the statement would no longer be settled. Give {name} its proof, '
+                 f'complete in Lean or written in its record, or leave the proof of {declaration} as it is until '
+                 f'{name} is settled')
         for used in proof['uses']:
             if used not in elements or elements[used]['kind'] != 'theorem':
                 continue
             target = elements[elements[used]['statement_of']]
             need(target['statement_settled'],
-                 f'{statement} is settled, and {names} {used}, which is not settled; the statement would no longer '
-                 'be settled')
+                 f'{statement} is settled{together}, and {names} {used}, which is not settled; the statement would '
+                 'no longer be settled')
             # A named statement that is settled through the replaced proof alone would wait for the new proof,
             # and the new proof for it: neither would be settled, and the statement would not be either.
             need(apart[target['name']]['statement_settled'],
-                 f'{statement} is settled, and {names} {used}, which is settled only through the proof of '
-                 f'{declaration} that this candidate replaces; the statement would rest on itself and would no '
+                 f'{statement} is settled{together}, and {names} {used}, which is settled only through the proof '
+                 f'of {declaration} that this candidate replaces; the statement would rest on itself and would no '
                  'longer be settled')
-            need(not foreign or target['statement_formal'],
-                 f'{statement} has a formal proof, and {names} {used}, which has none; the statement would no '
-                 'longer be formal')
-    need(not foreign,
-         f'{statement} has a formal proof, and the new proof of {declaration} is not formal; the statement would no '
-         'longer be formal')
 
 
 def unsettled_after(model, receipt, records, replaced, rows=None):
@@ -349,10 +346,14 @@ def unsettled_after(model, receipt, records, replaced, rows=None):
                    if without[statement]['statement_settled'] and not under[statement]['statement_settled']})
 
 
-def change_check(root, model, owner, held=()):
+def change_check(root, model, owner):
     """A peer's candidate change: its manifest, its files, and what a machine can decide about them.
 
-    held names the statements on which the peer's pipeline holds sections (pipeline_sections)."""
+    Any peer can propose to replace the proof of a declaration, whatever its task's description of its work
+    names: review decides whether the new proof takes the place of the one the canon has. What a machine
+    decides is checked here and where the candidate is prepared and published (canon.check_applied,
+    canon.apply_lean): a statement that stays as it is, a settlement that the replacement keeps, and a proof
+    that no other publication replaced in between."""
     try:
         change = load_change(root)
     except CanonError as exc:
@@ -364,12 +365,7 @@ def change_check(root, model, owner, held=()):
     for item in change['replace']:
         statement = model['elements'].get(item['declaration'], {}).get('statement_of')
         if statement and model['elements'][statement]['statement_settled']:
-            # A settled statement can no longer be taken, so no section is asked for it.
             stays_settled(model, receipt, item['declaration'], [other['declaration'] for other in change['replace']])
-        else:
-            need(statement in held,
-                 f"replacing the proof of {item['declaration']} requires holding a section on "
-                 f"{statement or 'it'}; register one through its lease")
     # The new proofs taken together, each proof the candidate brings counted as accepted (unsettled_after).
     records = candidate_records(root, change)
     lost = unsettled_after(model, receipt, records, [item['declaration'] for item in change['replace']])
@@ -384,10 +380,9 @@ def change_check(root, model, owner, held=()):
         folder, _, entry = relative.rpartition('/')
         need(folder in paths, f'approaches/{relative}: its folder follows the name of no element')
         # An entry stands under the statement its approach was aimed at. Under a declaration that is another proof
-        # of that statement, the view of the statement does not print it, and it stays in canon/approaches when
-        # the statement is settled through another of its proofs (knowledge.settled_statements). A declaration
-        # that this candidate adds is not in the research yet: its record says which statement it is another
-        # proof of, which Lean confirmed when the candidate was prepared (canon.check_applied).
+        # of that statement, the view of the statement does not print it. A declaration that this candidate adds
+        # is not in the research yet: its record says which statement it is another proof of, which Lean
+        # confirmed when the candidate was prepared (canon.check_applied).
         declared = paths[folder]
         proves = None if declared in model['elements'] else records[folder]['meta'].get('proves')
         statement = model['elements'].get(proves or declared, {}).get('statement_of') or proves
@@ -563,6 +558,8 @@ def assessment_check(data, root, candidate, model, instance, sid):
          '"replaces": false for a proof of that statement otherwise')
     if formal:
         audit_formal(instance, sid, data.get('formal_check'))
+    if data['publish']:
+        entry_reviews_check(data.get('entry_reviews'), change)
     questions = {q['id'] for q in change['questions']}
     verdicts = {}
     for row in array(data.get('questions', []), 'assessment.questions'):
@@ -614,6 +611,35 @@ def assessment_check(data, root, candidate, model, instance, sid):
         need(path.name.casefold() not in ('change.json', 'applied.json', 'provenance.json', 'verify.json'),
              'review output top-level names change.json, applied.json, provenance.json and verify.json are '
              'reserved for publication attachments')
+
+
+def entry_reviews_check(reviews, change):
+    """`entry_reviews` of the assessment of a candidate that is published: for each approach entry and each
+    understanding text the candidate carries, by its path in the candidate, the commentary that the text as a
+    whole carries in the canon from now on, or null where review judged that commentary would not help the
+    sessions that read the text. The runner writes it beneath that text alone (canon.apply_written); review's
+    assessment of the whole change stays in `contribution`. A text that the assessment does not name would have
+    no judgment of review on whether earlier commentary stays, so every text is named, and null is how review
+    says that none is needed. A path that is no such text of the candidate would be commentary that no text
+    carries."""
+    texts = (['approaches/' + relative for relative in change['approaches']]
+             + ['questions/' + relative for relative in change['understanding']])
+    if reviews is None and not texts:
+        return
+    need(isinstance(reviews, dict),
+         'entry_reviews: an object required, with one member for each approach entry and understanding text of the '
+         'candidate, named by its path in the candidate, whose value is your commentary on that text or null: '
+         + (', '.join(texts) or 'this candidate carries none, so give {}'))
+    unknown = sorted(set(reviews) - set(texts))
+    need(not unknown, f"entry_reviews names {', '.join(unknown)}, which is no approach entry or understanding text "
+                      'of this candidate; its texts are ' + (', '.join(texts) or 'none'))
+    missing = [key for key in texts if key not in reviews]
+    need(not missing, f"entry_reviews has no member for {', '.join(missing)}; give each approach entry and "
+                      'understanding text of the candidate your commentary on it, or null where none would help '
+                      'its readers')
+    for key, value in reviews.items():
+        need(value is None or (isinstance(value, str) and bool(value.strip())),
+             f'entry_reviews: {key} is nonempty text or null')
 
 
 def index_reports_check(data, modules, known, where):
@@ -675,20 +701,16 @@ def retirement_check(model, item):
          'be formal. Leave the two declarations as they are until the proof of the alternative is settled and formal')
 
 
-def organization_check(data, root, model, batch, reread=()):
-    """An organizer's output: the changes it answers for, what it says of them, question merges, and optionally a
+def organization_check(data, root, model):
+    """An organizer's output: what it says of its organization, question merges, subinstances, and optionally a
     change of its own.
 
-    Its change adds elements stating that two definitions or statements agree, with Lean proofs, or
-    rearranges modules; `retire` names an alternative proof whose text now stands under the statement's
-    own name. It also carries descriptions, and the account of the problem as a whole. The machine checks
-    of that change are made when it is prepared and again at publication."""
-    need(data.get('batch') == batch,
-         '"batch" in organization.json is not the list in task.batch of your input.json; copy that list as it '
-         'stands, every ID in the same order')
-    need(data.get('reread', []) == list(reread),
-         '"reread" in organization.json is not the list in task.reread of your input.json; copy that list as it '
-         'stands, every ID in the same order')
+    Its change adds theorems proved in Lean from the allowed axioms, among them agreements of two definitions
+    or statements and private theorems of the canon made public, or rearranges modules; `retire` names an
+    alternative proof whose text now stands under the statement's own name. It also carries descriptions,
+    and the account of the problem as a whole. The machine checks of that change are made when it is
+    prepared and again at publication. Which published changes the organizer answers for is the runner's
+    record and not part of this output (Runner.make_pack, Runner.publish)."""
     for key in ('title', 'description'):
         text(data.get(key), f'"{key}" in organization.json')
     for item in array(data.get('subinstances', []), 'subinstances'):
@@ -740,13 +762,35 @@ def organization_check(data, root, model, batch, reread=()):
             retirement_check(model, item)
 
 
-def pipeline_sections(instance, state, pipeline, model, session):
-    """The elements on which the sessions of one pipeline hold sections."""
-    if pipeline is None:
-        return set()
-    entry = state['pipelines'][pipeline]
-    return {s['element'] for sid in dict.fromkeys([*pipeline_sessions(entry), session])
-            for s in section_entries(instance, sid, model)}
+def repairs_check(data, output, rounds):
+    """What a review wants repaired against which repair its candidate is (coordination.repair_round): `rounds` is
+    0 for the review of work that is no repair, and for a comprehensive review.
+
+    The ordinary repair is one round: such a review leaves output/repairs/ when it judges a repair worth its cost,
+    and one peer is given it (Runner.queue_repairs). The review of a repair leaves the folder only where it finds an
+    outstanding defect serious enough to warrant another peer, and says what that defect is and why it warrants one
+    in `repair_exception`, nonempty text. What remains to improve otherwise stays in its feedback and in its reasons
+    for the elements, where later sessions read it. So the field stands only with the folder, and only in the review
+    of a repair, where the runner reads it."""
+    exception = data.get('repair_exception')
+    wanted = (output / 'repairs').exists()
+    if exception is not None:
+        text(exception, 'assessment.repair_exception')
+        need(rounds > 0,
+             'assessment.repair_exception is written only by the review of a repair, a candidate that a peer made '
+             'from what an earlier review wanted repaired; the work you review is no repair, so what you list under '
+             'output/repairs/ goes to a peer without it. Remove the field')
+        need(wanted,
+             'assessment.repair_exception explains why a further peer is to repair what you found, and your output '
+             'holds no folder repairs/ for that peer; write output/repairs/report.md, or remove the field')
+    elif wanted and rounds:
+        raise Invalid(
+            'the candidate you review is itself a repair'
+            + (f' (repair {rounds} of its line of work)' if rounds > 1 else '') + ', so the ordinary repair of the work it comes from has been made. output/repairs/ goes to a further '
+            'peer only where you find an outstanding defect serious enough to warrant one, as a missing essential '
+            'argument or a false mathematical assertion can be; then say in "repair_exception" of assessment.json '
+            'what that defect is and why it warrants another peer. Otherwise remove output/repairs/ and keep what '
+            'remains to be done in your feedback and in your reasons for the elements, where later sessions read it')
 
 
 def output_json(output, name):
@@ -786,9 +830,7 @@ def check_session(session, model=None):
         if model is None:
             model = replay(instance)
         if role == 'peer':
-            state = read_json(instance / 'runner/state.json')
-            change_check(output, model, session.name,
-                         pipeline_sections(instance, state, inp.get('pipeline'), model, session.name))
+            change_check(output, model, session.name)
         elif role == 'review' and task['kind'] == 'candidate':
             candidate = Path(task['candidate'])
             # A script of the candidate that the review ran where it stands left Python's cache beside it, which
@@ -796,17 +838,26 @@ def check_session(session, model=None):
             # kind that the candidate was frozen with, and every file that is then there is compared.
             remove_derived(candidate, task['candidate_hashes'])
             need(tree_hashes(candidate) == task['candidate_hashes'], CANDIDATE_CHANGED)
-            assessment_check(output_json(output, 'assessment.json'), output, candidate, model,
-                             instance, inp['session'])
+            assessment = output_json(output, 'assessment.json')
+            assessment_check(assessment, output, candidate, model, instance, inp['session'])
         elif role == 'review':
-            comprehensive_check(output_json(output, 'assessment.json'), output, model)
+            assessment = output_json(output, 'assessment.json')
+            comprehensive_check(assessment, output, model)
         elif role == 'organizer':
-            organization_check(output_json(output, 'organization.json'), output, model, task['batch'],
-                               task.get('reread', []))
+            organization_check(output_json(output, 'organization.json'), output, model)
         else:
             raise Invalid('unknown role')
-        if role == 'review' and (output / 'repairs').exists():
-            submission_folder(output / 'repairs')  # what the runner gives a peer (Runner.queue_repairs)
+        if role == 'review':
+            # Which repair the candidate is, from the pipelines as the runner keeps them; a comprehensive review has
+            # no pipeline and judges no repair.
+            pipelines = read_json(instance / 'runner/state.json')['pipelines'] if inp.get('pipeline') else {}
+            repairs_check(assessment, output, repair_round(pipelines, inp.get('pipeline')))
+            if (output / 'repairs').exists():
+                submission_folder(output / 'repairs')  # what the runner gives a peer (Runner.queue_repairs)
+        # Checked last, after the output itself: a peer and an organizer commission an adversarial examination of
+        # their substantially complete output before they end (examine.py).
+        fault = mandate_fault(session, inp)
+        need(fault is None, fault)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         return [str(exc)]
     return []

@@ -19,9 +19,8 @@ ROOT_QUESTION = 'q0'
 ROOT_QUESTION_STATEMENT = 'The root problem itself, taken as a whole.'
 ROOT_QUESTION_GROUNDS = ('An explorer holding this question investigates the root proposition, its objects and the '
                          'mathematics accumulated around them without a narrower focus.')
-# The words of each standing, as the views and the canon commands print them. depmap/draw.py holds the same
-# words for the cards of the map, written out there because the drawing reads nothing of the runtime; a
-# change of a word is made in both.
+# The words of each standing, as the materials of a paper give them (paper.py). The views and the canon
+# commands say where a statement stands in the words of mathematics instead (status_parts).
 STANDINGS = {'no_proof': 'no proof', 'not_confirmed': 'proof not confirmed',
              'held': 'correct, held back', 'accepted': 'accepted'}
 REMAINING = ('no_proof', 'not_confirmed', 'held')
@@ -238,10 +237,14 @@ def change_event(model, event, files):
             model['verdicts'][name] = {'element': name, 'correct': 'undetermined', 'accepted': False, 'change': cid,
                                        'sequence': event['sequence'],
                                        'reason': 'The review of the change that brought this proof did not judge it.'}
+    # A change that was published in part names under `withheld` what it held back for reconciliation, with the
+    # pipeline that reconciles it (Runner.separate_candidate); its title and description are those of the whole
+    # candidate.
     model['changes'][cid] = {'id': cid, 'sequence': event['sequence'], 'title': change['title'],
                              'description': change['description'], 'contribution': assessment['contribution'],
                              'role': event['producer_role'], 'added': applied['added'], 'replaced': applied['replaced'],
-                             'records': applied['records'], 'question': event.get('question')}
+                             'records': applied['records'], 'question': event.get('question'),
+                             'withheld': applied.get('withheld')}
     verdicts = {x['proposal']: x for x in assessment.get('questions', [])}
     for proposal in change.get('questions', []):
         verdict = verdicts.get(proposal['id'])
@@ -325,9 +328,10 @@ def organization_event(model, event, files):
         # declaration had are about an earlier proof.
         proof_changed(model, item['into'], item['alternative'])
         model['retired'].setdefault(item['into'], []).append(item['alternative'])
-    # `batch` are the changes this organizer answers for, and `reread` the older ones it was given to study again
-    # (Runner.make_pack). A publication of descriptions by the operator answers for none and has no text.
-    for cid in [*data['batch'], *data.get('reread', [])]:
+    # `batch` are the changes this organizer answers for, those that made it due, as the runner wrote them at the
+    # publication (Runner.make_pack, Runner.publish). A publication of descriptions by the operator answers for
+    # none and has no text.
+    for cid in data['batch']:
         model['organized'][cid] = event['sequence']
     if data.get('description'):
         model['passes'].append({'id': oid, 'sequence': event['sequence'], 'title': data['title'],
@@ -566,7 +570,8 @@ def settle(model):
     names is settled. A statement with several proofs is settled as soon as one of them is.
     A statement and its negation that both carry settled proofs are contested, and nothing rests on
     either until a review locates the failure. Definitions and library declarations have no standing
-    and do not enter the computation.
+    and do not enter the computation. Beside settlement it computes what the views call proved, where
+    review found a proof correct without accepting it as well (`sound`, `proved`, `disproved`).
 
     The computation sets keys of the model, of each element and of each question, and appends to each
     element's lists of concerns and findings. It writes nothing else. The checks of a candidate compute on a
@@ -601,13 +606,13 @@ def settle(model):
     def named(element):
         return [elements[u]['statement_of'] for u in element['uses'] if u in elements and is_statement(elements[u])]
 
-    def settled_without(excluded):
+    def settled_without(excluded, standings=('accepted',)):
         settled = set()
         changed = True
         while changed:
             changed = False
             for name, element in elements.items():
-                if name in settled or element['standing'] != 'accepted':
+                if name in settled or element['standing'] not in standings:
                     continue
                 if all(s not in excluded and any(p in settled for p in elements[s]['proofs']) for s in named(element)):
                     settled.add(name)
@@ -643,8 +648,27 @@ def settle(model):
         # A statement whose negation is settled is refuted: no work on it remains, and a proof that
         # names it cannot become settled, so the statement that proof belongs to needs another one.
         element['refuted_by'] = sorted(refuted.get(name, [])) if name not in excluded else []
+    # What the views call proved (status_parts). A proof is sound when review found it correct, whether or not it
+    # accepted it, and every statement it names has a sound proof. A statement is proved when one of its proofs is
+    # sound, and disproved when a statement that Lean confirmed as its negation is proved. A proof held back for a
+    # simpler or more explanatory argument proves its statement all the same; being settled asks for acceptance as
+    # well, and settlement alone decides the work that remains, the formalizers and the end of the research.
+    sound = settled_without(excluded, ('accepted', 'held'))
+    negations = {}
+    for name, element in elements.items():
+        if element['refutes']:
+            negations.setdefault(elements[element['refutes']]['statement_of'], set()).add(element['statement_of'])
+    for name, element in elements.items():
+        element['sound'] = name in sound
+        element['proved'] = name not in excluded and any(p in sound for p in element['proofs'])
+    for name, element in elements.items():
+        element['disproved'] = name not in excluded and any(elements[n]['proved'] for n in negations.get(name, ()))
     for name, element in elements.items():
         element['names_refuted'] = sorted({s for s in named(element) if elements[s]['refuted_by']})
+        # The statements its proof names that are not proved, and not refuted either: what the proof derives its
+        # statement from where the statement is open (status_parts).
+        element['open_premises'] = sorted({s for s in named(element)
+                                           if not elements[s]['proved'] and not elements[s]['refuted_by']})
     model['contested'] = sorted(contested)
     for cid, concern in model['concerns'].items():
         for name in concern['targets']:
@@ -704,20 +728,6 @@ def look_from(model, name):
                                  if row['kind'] != 'repeat' and not row['refuted_by'] and not row['settled']
                                  and (row['standing'] in REMAINING or row['names_refuted'])})
     return model
-
-
-def settled_statements(model):
-    """The statements whose approaches tried go to the history: those with a settled proof.
-
-    A proof is settled when it is accepted and every statement it names has a settled proof (settle). Each
-    settled declaration gives its own name and the statement it is a proof of. An accepted proof that names a
-    statement without a settled proof gives neither: the statement it proves is still open, as where it is
-    derived from a conjecture, and the approaches tried on it are what a session that takes it up has to
-    find. The runner moves the entries of these statements into the history at the end of a publication
-    (Runner.publish), and a search leaves the entries of the same statements out (search.approach_units), so
-    one rule decides both."""
-    return {target for name, element in model['elements'].items() if element['settled']
-            for target in (name, element['statement_of'])}
 
 
 def refuting_proofs(model, statement, formal=False):
@@ -846,7 +856,11 @@ def frontier(model):
     A row is a statement, a proof of it, or a repeat of a statement already shown. A step whose one
     proof is accepted is passed through, so that the view stays at the level of the units of the
     proof; a step that is itself work that remains is shown, and so is one that has several proofs,
-    is refuted, or has a proof that names a refuted statement. `depth` is the indentation."""
+    is refuted, or has a proof that names a refuted statement. `depth` is the indentation.
+
+    The row of a statement and the row of another proof hold under `premises` the statements shown beneath that
+    proof that are neither proved nor refuted: through the steps passed through, the proof derives its statement
+    from them (describe)."""
     elements = model['elements']
     rows, shown = [], set()
 
@@ -859,7 +873,8 @@ def frontier(model):
                 'approaches': len(element['approaches']), 'settled': element['statement_settled'],
                 'formal': element['statement_formal'],
                 'contested': element['contested'], 'refuted_by': element['refuted_by'],
-                'names_refuted': element['names_refuted'] if has_proof(element) else []}
+                'names_refuted': element['names_refuted'] if has_proof(element) else [],
+                'status': status(element, own=kind != 'proof'), 'premises': []}
 
     def open_statement(statement, depth):
         if statement in shown:
@@ -867,22 +882,26 @@ def frontier(model):
             return
         shown.add(statement)
         proofs = elements[statement]['proofs']
-        rows.append(line(statement, depth, 'statement'))
+        own = line(statement, depth, 'statement')
+        rows.append(own)
         if elements[statement]['refuted_by'] or elements[statement]['statement_settled']:
             # Nothing beneath a settled statement remains to be done, and what lies beneath a refuted
             # one is no longer work toward the root. Only the root reaches this line when settled.
             return
         for proof in proofs:
+            row = own
             if proof != statement:
-                rows.append(line(proof, depth + 1, 'proof'))
+                row = line(proof, depth + 1, 'proof')
+                rows.append(row)
             if has_proof(elements[proof]):
-                descend(proof, depth + (1 if proof == statement else 2), set())
+                descend(proof, depth + (1 if proof == statement else 2), set(), row)
 
-    def descend(proof, depth, met):
+    def descend(proof, depth, met, row):
         # `met` holds the statements already reached beneath the proof at which this descent began, directly or
         # through steps that were passed through. They all stand at one depth, so a statement that several of
         # those steps name is passed through or shown once: a second line would say what the first says, and
-        # following every chain of steps to it would take a time that grows with the number of chains.
+        # following every chain of steps to it would take a time that grows with the number of chains. `row` is
+        # the row of the proof at which this descent began.
         for used in elements[proof]['uses']:
             if used not in elements or not is_statement(elements[used]):
                 continue
@@ -898,8 +917,10 @@ def frontier(model):
                         and len(target['proofs']) == 1
                         and not target['refuted_by'] and not target['names_refuted'])
             if passable:
-                descend(statement, depth, met)
+                descend(statement, depth, met, row)
             else:
+                if not target['proved'] and not target['refuted_by']:
+                    row['premises'].append(statement)
                 open_statement(statement, depth)
 
     open_statement(elements[model['root']]['statement_of'], 0)
@@ -908,35 +929,152 @@ def frontier(model):
 
 # ----------------------------------------------------------------------------- views
 
+# The words in which the views say where a statement stands and what a proof does: the frontier, index.md, the
+# canon commands, the lines of a search's answer and the cards of the dependency map. They are the words of
+# mathematics, made from the standings and the settlement (standing_of, settle), which keep governing the work.
+# A statement is proved when review found correct a proof of it and of everything that proof rests on, and its
+# proof is formally verified when it is formal; a correct proof that review did not accept is a proof all the
+# same, and what review asks of it stays beside it. depmap.py puts these words on the cards of the map, and
+# depmap/draw.py explains each of them on the map's page (GLOSSARY), so a word changed here is explained there.
+OPEN, PROVED, DISPROVED, NO_PROOF = 'open', 'proved', 'disproved', 'no proof'
+PROVED_BY_OTHER = 'proved by another proof'
+FORMAL, NOT_FORMAL = 'formally verified in Lean', 'not yet formally verified in Lean'
+SOUGHT = 'a simpler or more explanatory proof is sought'
+SOUGHT_PART = 'a simpler or more explanatory proof is sought for part of the argument'
+SOUGHT_NEGATION = 'a simpler or more explanatory proof of its negation is sought'
+FOLLOWS = 'follows from open statements'
+USES_DISPROVED = 'the proof uses a disproved statement'
+GAP = 'the proof has a gap or an error'
+UNCONFIRMED = 'the proof is not yet confirmed'
+CONTESTED = 'contested: both it and its negation have been proved'
+WORDS = (PROVED, FORMAL, NOT_FORMAL, SOUGHT, SOUGHT_PART, PROVED_BY_OTHER, OPEN, NO_PROOF, FOLLOWS, USES_DISPROVED,
+         GAP, UNCONFIRMED, DISPROVED, SOUGHT_NEGATION, CONTESTED)
+# What status returns, in the order in which the dependency map lists the marks of its cards.
+STATUSES = ('proved', 'improvable', 'follows', 'open', 'uses_disproved', 'gap', 'unconfirmed', 'disproved', 'contested')
+# Which lines of the frontier are the work that remains (look_from), in these words. The frontier and the canon
+# command `frontier` both say it.
+REMAINS = ('whose own proof is missing, has a gap or an error, is not yet confirmed, uses a statement disproved '
+           'since, or is correct while a simpler or more explanatory proof of it is sought')
+FRONTIER_HEAD = ('Derived from the root downward along what each proof names. A statement that is proved, with '
+                 'every proof it rests on accepted by review, is not opened. Each line says where its statement '
+                 'stands and what its own proof does; an "other proof" line speaks of that proof alone, and '
+                 '"follows from" names the open statements beneath the line from which its proof derives it. The '
+                 'work that remains is every line ' + REMAINS + '. A settled proof of the negation removes a '
+                 'statement from this work. If a deduction is accepted and only its premises need work, '
+                 'follow those premises below it.')
+
+
+def status(element, own=None):
+    """Where a declaration stands, as one of STATUSES, or None for a definition.
+
+    `own` asks for the statement and its own proof together, as the line of the statement's own declaration
+    gives them, and it is the default for that declaration. Without it, as for another proof of a statement,
+    the status is that of the declaration's proof alone. 'proved' is settled, and 'improvable' proved by
+    proofs that review found correct without accepting each of them (settle)."""
+    if not is_statement(element):
+        return None
+    if own is None:
+        own = element['statement_of'] == element['name']
+    if own:
+        if element['contested'] or (element['proved'] and element['disproved']):
+            return 'contested'
+        if element['refuted_by'] or element['disproved']:
+            return 'disproved'
+        if element['statement_settled'] or element['proved']:
+            return 'proved' if element['statement_settled'] else 'improvable'
+    elif element['settled']:
+        return 'proved'
+    if element['standing'] == 'no_proof':
+        return 'open'
+    if element['names_refuted']:
+        return 'uses_disproved'
+    if element['standing'] == 'not_confirmed':
+        return 'gap' if (element['verdict'] or {}).get('correct') == 'not_confirmed' else 'unconfirmed'
+    return 'improvable' if element['sound'] else 'follows'
+
+
+def listed(names):
+    """Names in a sentence: `a`, `a and b`, `a, b and c`."""
+    return names[0] if len(names) == 1 else ', '.join(names[:-1]) + ' and ' + names[-1]
+
+
+def status_parts(element, own=None, mark=None, premises=()):
+    """Where a declaration stands, in the words of mathematics: a list of phrases, which a line joins with "; ".
+
+    `own` is as for status. With `mark`, the string put on either side of a name ('' or '`'), the phrases name
+    the statements concerned: those from which the proof derives its statement where that is open (`premises`,
+    or the open premises of the element), the disproved ones it uses, and those that disprove it. Without it
+    they name none, as on a line that lists the element among many others, and each phrase is one of WORDS."""
+    key = status(element, own)
+    if key is None:
+        return []
+    own = element['statement_of'] == element['name'] if own is None else own
+    names = lambda items: listed([mark + name + mark for name in items])
+    lean = FORMAL if (element['statement_formal'] if own else element['formal']) else NOT_FORMAL
+    if key == 'contested':
+        return [CONTESTED]
+    if key == 'disproved':
+        if not element['refuted_by']:
+            return [DISPROVED, SOUGHT_NEGATION]
+        return [DISPROVED if mark is None else DISPROVED + ' by ' + names(element['refuted_by'])]
+    if key == 'proved':
+        return [PROVED, lean]
+    if key == 'improvable':
+        if own and not element['sound']:
+            # Proved through another proof of the statement. That proof has a line of its own; the proof of this
+            # declaration is said beside the statement where the line names names, which the frontier and the
+            # view of an element do.
+            if mark is None or element['standing'] == 'no_proof':
+                return [PROVED_BY_OTHER, SOUGHT_PART]
+            return [PROVED_BY_OTHER, SOUGHT_PART,
+                    'its own proof: ' + ', '.join(status_parts(element, False, mark, premises))]
+        return [PROVED, SOUGHT if element['standing'] == 'held' else SOUGHT_PART]
+    if key == 'open':
+        return [OPEN if own else NO_PROOF]
+    parts = [OPEN] if own else []
+    if key == 'uses_disproved':
+        refuted = element['names_refuted']
+        parts.append(USES_DISPROVED if mark is None else
+                     f"the proof uses {names(refuted)}, which {'has' if len(refuted) == 1 else 'have'} been disproved")
+    elif key in ('gap', 'unconfirmed'):
+        parts.append(GAP if key == 'gap' else UNCONFIRMED)
+    else:
+        premises = list(premises) or element['open_premises']
+        parts.append(FOLLOWS if mark is None or not premises else 'follows from ' + names(premises))
+        if element['standing'] == 'held':
+            parts.append(SOUGHT)
+    return parts
+
+
 def line_standing(element):
-    """The standing of an element as a line that lists it among others gives it: the line of its declaration
-    (canon_tool.head), its line in index.md (render) and the line of a related hit of a search
-    (search.compact). It is `accepted, not settled` for a proof that review accepted and that is not settled,
-    as one that names a statement without a settled proof, and the standing itself otherwise; for a
-    definition, which has no standing, it is the kind. The value is that of the `settled` line of the view. A
-    proof that is accepted and settled and one that is accepted and rests on something open would otherwise
-    have the same line, and a session reads what the canon already holds off these lines."""
-    words = STANDINGS.get(element['standing'], element['kind'])
-    return words + ', not settled' if element['standing'] == 'accepted' and not element['settled'] else words
+    """Where an element stands, as a line that lists it among others gives it: the line of its declaration
+    (canon_tool.head), its line in index.md (render) and the line of a hit of a search (search.compact). For
+    a definition, which has no proof, it is the kind. A session reads what the canon already holds off these
+    lines, so a statement that review found proved and one whose proof rests on open statements have
+    different words (status_parts)."""
+    return '; '.join(status_parts(element)) or element['kind']
 
 
-def describe(row):
-    text = STANDINGS.get(row['standing'], '')
+def root_words(model, mark='`'):
+    """Where the root stands, in the words of its line of the frontier, with whether what disproves it is formally
+    verified."""
+    shown = model['frontier'][0]['premises'] if model.get('frontier') else ()
+    parts = status_parts(model['elements'][model['root']], True, mark, shown)
+    if model['root_state'] in ('formal_refuted', 'informal_refuted'):
+        parts.append(FORMAL if model['root_state'] == 'formal_refuted' else NOT_FORMAL)
+    return '; '.join(parts)
+
+
+def describe(element, row):
+    """The words of a line of the frontier after the short name: where it stands, review's reason where the proof
+    of the line has one, and the approaches tried."""
     if row['kind'] == 'repeat':
         return 'shown above'
-    if row['refuted_by']:
-        return 'refuted by ' + ', '.join('`' + name + '`' for name in row['refuted_by'])
-    if row['settled']:
-        return 'settled by a formal proof' if row['formal'] else 'settled; no formal proof yet'
-    if row['reason']:
+    text = '; '.join(status_parts(element, row['kind'] != 'proof', '`', row['premises']))
+    if row['reason'] and row['status'] not in ('proved', 'disproved', 'contested', 'open'):
         # The whole reason, on one line. An attempt chooses its work from this view, and what a reason says of the
         # proof and of where work on it begins can stand anywhere in it.
         text += ': ' + ' '.join(row['reason'].split())
-    if row['contested']:
-        text += ' · contested: it and its negation both carry settled proofs'
-    if row['names_refuted']:
-        text += (' · its proof names ' + ', '.join('`' + name + '`' for name in row['names_refuted'])
-                 + ', refuted since; the statement needs another proof')
     if row['approaches']:
         text += f" · {row['approaches']} approach{'es' if row['approaches'] != 1 else ''} tried"
     return text
@@ -944,8 +1082,8 @@ def describe(row):
 
 def frontier_lines(model, board=()):
     """The frontier as text. `board` is the rows of the board, one for each pipeline that is not done
-    (coordination.board). A line gives the number of rows that hold its element, which is the number of
-    pipelines whose sessions hold sections on it."""
+    (coordination.board). A line gives the number of rows that name its element, which is the number of
+    pipelines whose current work names it in its description or was given it."""
     holders = {}
     for row in board:
         for element in row['elements']:
@@ -954,9 +1092,10 @@ def frontier_lines(model, board=()):
     for row in model['frontier']:
         label = {'statement': '', 'proof': 'other proof: ', 'repeat': ''}[row['kind']]
         held = holders.get(row['name'])
-        tail = f" · held by {held} pipeline{'s' if held != 1 else ''}" if held else ''
+        tail = f" · named by the work of {held} pipeline{'s' if held != 1 else ''} under way" if held else ''
         step = ' (step)' if row['weight'] == 'step' and row['kind'] != 'repeat' else ''
-        lines.append(f"{'  ' * row['depth']}- {label}`{row['name']}`{step} — {row['short']} — {describe(row)}{tail}")
+        lines.append(f"{'  ' * row['depth']}- {label}`{row['name']}`{step} — {row['short']} — "
+                     f"{describe(model['elements'][row['name']], row)}{tail}")
     return lines
 
 
@@ -967,8 +1106,8 @@ def frontier_notes(model, investigation=None):
     once every proof it was raised about has been replaced (proof_changed)."""
     lines = []
     if model['contested']:
-        lines += ['', 'Contested: a statement and its negation both carry settled proofs, and nothing rests on either '
-                  'until a comprehensive review locates the failure: '
+        lines += ['', 'Contested: both a statement and its negation have been proved, so one of the proofs is wrong, '
+                  'and nothing rests on either until a comprehensive review finds the error: '
                   + ', '.join('`' + s + '`' for s in model['contested']) + '.']
     pending = [(concern, [name for name in concern['targets'] if name not in concern['earlier']])
                for concern in model['concerns'].values() if concern['status'] != 'cleared']
@@ -1097,21 +1236,18 @@ def frontier_text(model, board, state):
         matches = [j for j in investigations if cid in j['task']['concerns']]
         return ', '.join(j['id'] + ' (' + j['status'] + ')' for j in matches) or 'pending assignment'
 
-    lines = ['# Frontier', '', f"Revision: {model['sequence']} · Root: `{model['root']}` · State: {model['root_state']}", '',
-             'Derived from the root downward along what each proof names. A statement that is settled is not opened. '
-             'The work that remains is every line whose standing is "no proof", "proof not confirmed" or '
-             '"correct, held back", and every line whose proof names a statement that has since been refuted. A '
-             'refuted statement is not among them.', '']
+    lines = ['# Frontier', '', f"Revision: {model['sequence']} · Root: `{model['root']}` · State: {root_words(model)}", '',
+             FRONTIER_HEAD, '']
     lines += frontier_lines(model, board)
     lines += frontier_notes(model, investigation)
     lines += question_lines(model)
     return '\n'.join(lines) + '\n'
 
 
-def render(instance, model, board, leases=None, research=True, state=None):
+def render(instance, model, board, research=True, state=None):
     """Write the derived views of an instance.
 
-    frontier.md and board.md show who holds what, so they follow the board. index.md, folders.md and
+    frontier.md and board.md show the work under way, so they follow the board. index.md, folders.md and
     state.json hold the research alone: folders.md is the folder level of the index of the canon, made from
     the model and the summary of the descriptions (canon_index.folder_level). A caller whose model is the one
     these three were last written from passes `research=False`, and they are then left as they are, neither
@@ -1139,7 +1275,8 @@ def render(instance, model, board, leases=None, research=True, state=None):
         described = canon_index.read_summary(instance)
         write_view(base / 'folders.md', canon_index.folder_level(model, described) + '\n')
         index = ['# Index of the canon', '', f"Revision: {model['sequence']}", '',
-                 'What each record says about its element, in the order of the Lean structure, with the current standing. '
+                 'What each record says about its element, in the order of the Lean structure, with where each statement '
+                 'stands now: whether it is proved, disproved or open, and what its proof does. '
                  'Under the heading of a module stands the line that describes it, where it has one. '
                  'The folder level of the index, each folder with its description and its counts, is '
                  '`knowledge/folders.md`. This view is derived; nothing here is written by hand.', '']
@@ -1155,29 +1292,29 @@ def render(instance, model, board, leases=None, research=True, state=None):
                 index.append(f"- `{element['name']}` · {element['weight']} · {standing} — {escape(element['description'])}")
             index.append('')
         write_view(base / 'index.md', '\n'.join(index) + '\n')
-    board_lines = ['# Research work and occupied sections', '', f"Research revision: {model['sequence']}", '',
-                   'The rows are the pipelines as the saved state of the runner has them; a row does not say whether '
-                   'its session is running at this moment. Sections and questions remain occupied through peer and '
-                   'review.', '']
+    board_lines = ['# Research work under way', '', f"Research revision: {model['sequence']}", '',
+                   'One entry for each pipeline as the saved state of the runner has it; an entry does not say '
+                   "whether its session is running at this moment. A pipeline's work stands here as one of its "
+                   'sessions last described it, with the elements it names and the statement a formalizer was '
+                   'given, and an exploration holds its question, until the review of the pipeline has ended.', '']
+
+    def text(label, value):
+        # The lines of a description after the first stay inside the entry: indented, as a list item continues.
+        first, *rest = value.split('\n')
+        return ['  ' + label + first] + [('  ' + line) if line.strip() else '' for line in rest]
+
     for row in board:
         producer = row['session'] or '(not launched)'
-        if row['role'] == 'explore':
+        if row['role'] == 'explore' or row['question']:
             held = row['question'] or ('(choosing)' if row['stage'] in ('producing', 'queued') else '(none)')
             board_lines += [f"- {row['pipeline']} · producer: {producer} · {row['role']} · {row['stage']} · question: {held}"]
         else:
-            holds = ', '.join(row['elements']) or ('(choosing)' if row['role'] == 'attempt' and row['stage'] in ('producing', 'queued') else '(none)')
+            holds = ', '.join(row['elements']) or ('(not described yet)' if row['role'] == 'attempt'
+                                                    and row['stage'] in ('producing', 'queued') else '(none)')
             board_lines += [f"- {row['pipeline']} · producer: {producer} · {row['role']} · {row['stage']} · elements: {holds}"]
-        for section in row['sections']:
-            scope = 'the whole element' if section['whole'] else section['statement']
-            if section.get('new'):
-                scope = 'a new statement aimed at this element: ' + section['new']['lean']
-            board_lines.append(f"  Section {section['id']} on {section['element']} (session {section['session']}): {scope}")
-    if leases:
-        board_lines += ['', '## Element leases', '']
-        for name, entry in sorted(leases.items()):
-            lease_holders = ', '.join(h['session'] for h in entry['holders']) or '(free)'
-            queue = ', '.join(w['session'] for w in entry['queue']) or '(none)'
-            board_lines.append(f'- {name} · lease: {lease_holders} · waiting: {queue}')
+        if row['work']:
+            board_lines += text(f"Objective, as {row['work']['session']} described it: ", row['work']['objective'])
+            board_lines += text('Investigation: ', row['work']['investigation'])
     write_view(base / 'board.md', '\n'.join(board_lines) + '\n')
     if not research:
         return
@@ -1203,10 +1340,10 @@ def record_summary(instance, index, earlier=None, written=()):
     whose records it leaves as they are (canon.apply_written, Runner.record_declined)."""
     canon = Canon(instance)
     written = set(written)
-    # The folders under canon/approaches that hold an entry, found in one walk of that tree. A statement keeps
-    # its approach entries only until it is settled (retire_approaches), so few folders are
-    # there. Asked of each element in turn, the file system would answer once for every element of the canon
-    # at every publication, nearly always that the element has no such folder (read_approaches).
+    # The folders under canon/approaches that hold an entry, found in one walk of that tree. Most elements of a
+    # canon carry no approach entry, so asked of each element in turn, the file system would answer once for
+    # every element of the canon at every publication, nearly always that the element has no such folder
+    # (read_approaches).
     held = {path.parent for path in canon.approaches.rglob('*.md')}
     summary = {}
     for name in index['entries']:

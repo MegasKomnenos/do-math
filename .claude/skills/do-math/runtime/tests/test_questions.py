@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
-from availability import no_research_outcome
+from availability import NO_NONDUPLICATIVE_WORK, no_research_outcome
 from canon import Canon, split_review
 from canon_tool import main as canon_main, question_view
 from check import Invalid, assessment_check, change_check, check_session, organization_check
@@ -23,7 +23,7 @@ from ending import authorize
 from knowledge import canonical_question, question_proposal_lines, render, replay, resolved_question_lines
 from runner import Runner, operator_questions, status, uid
 from runtime_support import git, read_json, write_json
-from support import PASS, ROOT_STATEMENTS, InstanceCase, comprehensive, finding, module_text, record_text, take, theorem
+from support import ENTRY_REVIEW, PASS, ROOT_STATEMENTS, InstanceCase, comprehensive, finding, module_text, record_text, theorem
 
 ROOT_DOC = 'The sum of the first `n` odd numbers is the square of `n`.'  # the root's docstring, as support.ROOT has it
 # The stand-in compiler reads a statement as the negation of the root's when the text after the name is
@@ -40,7 +40,6 @@ ACCOUNT = ('Both estimates lose the same factor at this scale, because each boun
            'What is not yet understood is whether a telescoping argument avoids the loss.\n')
 LATER_ACCOUNT = ('The loss comes from bounding `Small.oddSum` term by term; a telescoping argument avoids it.\n'
                  'What remains open is the same question for sums over other progressions.\n')
-CONTRIBUTION = 'Closed what it took on.'  # the contribution support.verdicts writes for review
 
 
 def question(qid):
@@ -112,7 +111,7 @@ class QuestionCase(InstanceCase):
         output = self.empty_output()
         for merge in ({'from': 'q0', 'into': other}, {'from': other, 'into': 'q0'}):
             with self.subTest(merge=merge), self.assertRaisesRegex(Invalid, 'question q0'):
-                organization_check({**PASS, 'batch': [], 'merge_questions': [{**merge, 'reason': 'No.'}]}, output, model, [])
+                organization_check({**PASS, 'merge_questions': [{**merge, 'reason': 'No.'}]}, output, model)
 
     def assert_settlement(self, state, proofs):
         model = replay(self.instance)
@@ -267,10 +266,10 @@ class QuestionKnowledgeTests(QuestionCase):
         # it for the sessions that read the question later.
         self.assertIn(f'Review of the resolution proposed by change {cid} (accepted): The account settles the question.',
                       question_view(self.instance, model, 'op-scale'))
-        # The text that settles the question is its understanding so far, with review's assessment under it.
+        # The text that settles the question is its understanding so far, with review's commentary on it under it.
         body, review = split_review((Canon(self.instance).questions / 'op-scale.md').read_text(encoding='utf-8'))
         self.assertEqual(body, ACCOUNT)
-        self.assertEqual(review, f'Change {cid} (revision 2): {CONTRIBUTION}')
+        self.assertEqual(review, f'Change {cid} (revision 2): {ENTRY_REVIEW}')
         self.assertIn('canon/questions/op-scale.md', git(self.instance, 'ls-files', '--', 'canon/questions'))
         self.event('v1', 'review', comprehensive([finding('The account assumes the conclusion.', reopens=['op-scale'])]))
         model = replay(self.instance)
@@ -310,28 +309,26 @@ class QuestionKnowledgeTests(QuestionCase):
         model = replay(self.instance)
         output = self.empty_output()
         merge = {'from': 'op-a', 'into': 'op-b', 'reason': 'Both ask about the same scale.'}
-        organization_check({**PASS, 'batch': [], 'merge_questions': [merge]}, output, model, [])
+        organization_check({**PASS, 'merge_questions': [merge]}, output, model)
         cases = (
-            ('existing questions: "into" is \'missing\'', {'batch': [], 'merge_questions': [{**merge, 'into': 'missing'}]}),
-            ('existing questions: "from" is \'missing\'', {'batch': [], 'merge_questions': [{**merge, 'from': 'missing'}]}),
+            ('existing questions: "into" is \'missing\'', {'merge_questions': [{**merge, 'into': 'missing'}]}),
+            ('existing questions: "from" is \'missing\'', {'merge_questions': [{**merge, 'from': 'missing'}]}),
             ('existing questions: "from" is None',
-             {'batch': [], 'merge_questions': [{'into': 'op-b', 'reason': 'No source.'}]}),
-            ('question merge reason', {'batch': [], 'merge_questions': [{**merge, 'reason': ' '}]}),
-            ('question merge reason', {'batch': [], 'merge_questions': [{'from': 'op-a', 'into': 'op-b'}]}),
-            ('merge_questions: array', {'batch': [], 'merge_questions': merge}),
-            ('is not the list in task.batch of your input.json', {'batch': ['c-other'], 'merge_questions': [merge]}),
-            ('is not the list in task.batch of your input.json', {'merge_questions': [merge]}),
+             {'merge_questions': [{'into': 'op-b', 'reason': 'No source.'}]}),
+            ('question merge reason', {'merge_questions': [{**merge, 'reason': ' '}]}),
+            ('question merge reason', {'merge_questions': [{'from': 'op-a', 'into': 'op-b'}]}),
+            ('merge_questions: array', {'merge_questions': merge}),
         )
         for pattern, data in cases:
             with self.subTest(pattern=pattern, data=data), self.assertRaisesRegex(Invalid, pattern):
-                organization_check({**PASS, **data}, output, model, [])
+                organization_check({**PASS, **data}, output, model)
         # An organizer's own change holds Lean modules, replacements, records, descriptions and the account
         # of q0, not questions or the accounts of others.
         for extra in ({'questions': [question('o-new')]}, {'understanding': {'op-a.md': ACCOUNT}},
                       {'understanding': {'op-a.md': ACCOUNT}, 'resolutions': [resolution('res', 'op-a')]}):
             with (self.subTest(extra=sorted(extra)),
                   self.assertRaisesRegex(Invalid, 'records, descriptions and the account of q0 only')):
-                organization_check({**PASS, 'batch': [], 'merge_questions': [merge]}, self.candidate(**extra), model, [])
+                organization_check({**PASS, 'merge_questions': [merge]}, self.candidate(**extra), model)
         oid = self.organize([merge])
         event = read_json(self.instance / 'knowledge/events' / (oid + '.json'))
         self.assertEqual((event['kind'], event['folder']), ('organization', 'organizations/' + oid))
@@ -827,6 +824,7 @@ class QuestionCheckTests(QuestionCase):
                                                 'pipeline': None, 'task': {'question': 'op-scale'}})
             shutil.copytree(self.candidate(questions=[question(proposal)], understanding={'op-scale.md': ACCOUNT},
                                            resolutions=[resolution('res', 'op-scale')]), session / 'output')
+            self.examined(session)
             with self.subTest(session=sid):
                 found = check_session(session)
                 if errors is None:
@@ -899,7 +897,7 @@ class QuestionCheckTests(QuestionCase):
             no_research_outcome(folder, 'explore')
         (folder / 'declaration.json').unlink()
         write_json(folder / 'output/outcome.json', {'disposition': 'no_research', 'availability': {
-            'status': 'all_unresolved_work_occupied', 'snapshot': '0' * 64}})
+            'status': NO_NONDUPLICATIVE_WORK, 'snapshot': '0' * 64}})
         with self.assertRaisesRegex(ValueError, 'only attempts report'):
             no_research_outcome(folder, 'explore')
         with self.assertRaisesRegex(ValueError, 'only attempts and explorers'):
@@ -1230,14 +1228,202 @@ class QuestionCoordinationTests(QuestionCase):
         self.assertEqual(code, 0)
         self.assertEqual({q['id']: q['occupied_by'] for q in answer['questions']}, {'q0': ['sa'], 'op-scale': ['sb']})
 
+    def lock_free(self):
+        """Whether no command holds the coordination lock at this moment. While one holds it, a second
+        handle on the lock file is refused, in the same process as well."""
+        try:
+            with patch('coordination.CLAIM_LOCK_SECONDS', 0), claims_lock(self.instance):
+                return True
+        except RuntimeError:
+            return False
+
+    def open_root(self):
+        """The root formally proved, after which a comprehensive review has withdrawn the confirmation of its
+        proof: q0 is open again, and its lease can be taken."""
+        self.prove_root(engine=self.engine)
+        self.event('v1', 'review', comprehensive([finding('The induction step fails.', invalidates=['Small.root'])]))
+
+    def settle_root(self, eid):
+        """A comprehensive review that restores the confirmation of the root's proof, which resolves q0."""
+        self.event(eid, 'review', comprehensive([finding('The step holds after all.', status='cleared',
+                                                         validates=['Small.root'])]))
+
+    def test_a_waiting_command_reads_the_runner_state_again_once_it_is_saved_and_the_research_only_once_it_has_changed(self):
+        # A waiting command looks once a second, and in a long run the canon's index and the runner's state
+        # are megabytes. What the commands of sessions change without the runner, the questions taken and the
+        # leases, is read at every look. The runner's state is read again once the runner has saved it, and the
+        # research is built again only where a publication has changed it since the model was built
+        # (coordination.Research). Here the runner saves its state without a publication. Only the pause is
+        # replaced, so the test waits for nothing.
+        import time
+        from types import SimpleNamespace
+        a, b = self.session('sa'), self.session('sb')
+        self.assertTrue(question_lease(a, 'q0')['leased'])
+        table = self.instance / 'runner/question-leases.json'
+        pauses = []
+
+        def pause(seconds):
+            # The table of leases as the look before this pause left it: which file stands there, and when
+            # it was written.
+            written = os.stat(table)
+            pauses.append((written.st_ino, written.st_mtime_ns))
+            self.assertLess(len(pauses), 4, 'the waiting command did not read what the runner saved')
+            if len(pauses) == 3:
+                # The holder's session ends. No command of a session says so; the runner's state does.
+                self.engine.state['sessions']['sa']['status'] = 'ended'
+                self.engine.save()
+
+        with patch('coordination.time', SimpleNamespace(time=time.time, monotonic=time.monotonic, sleep=pause)), \
+                patch('coordination.replay', wraps=replay) as read:
+            served = question_wait(b, 'q0', timeout=60)
+        # Four looks: the next two after the first find the runner's state as it was, and the fourth reads
+        # what the runner saved, in which the holder's session has ended.
+        self.assertEqual((served['leased'], served['holders'], len(pauses)), (True, ['sb'], 3))
+        # The research was built once, before the first look. Nothing was published while the command
+        # waited, so the fourth look found the model still standing and did not build it again.
+        self.assertEqual(read.call_count, 1)
+        # The first look put sb into the queue and wrote the table. The next two found sb still waiting and
+        # left the file as the first look had written it.
+        self.assertEqual(len(set(pauses)), 1)
+
+    def test_a_command_builds_the_research_outside_the_lock_and_again_under_it_only_when_a_publication_came_between(self):
+        # A coordination command builds the research before it takes the lock, and under the lock it asks
+        # whether what a replay reads is as it was when the build began (coordination.Research). The root of
+        # this instance is formally proved, so q0 is resolved and its lease is refused. While the first command
+        # builds, after the build has read the research, a comprehensive review that withdraws the confirmation
+        # of the root's proof is published. The command decides under the lock, so it decides against the
+        # research with that review: it builds once more, under the lock, and the lease is given.
+        self.prove_root(engine=self.engine)
+        a = self.session('sa')
+        self.assertIn('resolved', question_lease(a, 'q0')['reason'])
+        builds = []
+        meanwhile = [lambda: self.event('v1', 'review', comprehensive([
+            finding('The induction step fails.', invalidates=['Small.root'])]))]
+
+        def build(instance):
+            builds.append(self.lock_free())
+            model = replay(instance)
+            if meanwhile:
+                meanwhile.pop()()
+            return model
+
+        with patch('coordination.replay', side_effect=build):
+            taken = question_lease(a, 'q0')
+            self.assertEqual((taken['leased'], taken['holders'], builds), (True, ['sa'], [True, False]))
+            # Nothing is published while the next commands build: each builds once, outside the lock.
+            self.assertEqual(updates(a)['revision'], replay(self.instance)['sequence'])
+            self.assertTrue(question_release(a, 'q0')['released'])
+        self.assertEqual(builds, [True, False, True, True])
+
+    def test_a_waiting_command_builds_the_research_again_outside_the_lock_once_a_publication_has_changed_it(self):
+        # sb waits for the lease of q0, which sa holds. During the first pause a review that settles the root
+        # formally is published, and the runner saves its state, as it does at the end of every publication.
+        # The next look finds the state saved and the research changed. It builds nothing while it holds the
+        # lock: the command leaves the lock, builds the research and looks again at once. That look refuses
+        # the wait, because the root's formal settlement resolves q0. Only the pause is replaced.
+        import time
+        from types import SimpleNamespace
+        self.open_root()
+        a, b = self.session('sa'), self.session('sb')
+        self.assertTrue(question_lease(a, 'q0')['leased'])
+        builds, pauses = [], []
+
+        def build(instance):
+            builds.append(self.lock_free())
+            return replay(instance)
+
+        def pause(seconds):
+            pauses.append(seconds)
+            self.assertLess(len(pauses), 2, 'the waiting command did not read what was published')
+            self.settle_root('v2')
+            self.engine.save()
+
+        with patch('coordination.time', SimpleNamespace(time=time.time, monotonic=time.monotonic, sleep=pause)), \
+                patch('coordination.replay', side_effect=build):
+            refused = question_wait(b, 'q0', timeout=60)
+        self.assertEqual((refused['leased'], len(pauses)), (False, 1))
+        self.assertIn('resolved', refused['reason'])
+        # Two builds, the one before the first look and the one after the publication, each with the lock free.
+        self.assertEqual(builds, [True, True])
+        self.assertEqual({q: [h['session'] for h in e['holders']] for q, e in question_lease_table(self.instance).items()},
+                         {'q0': ['sa']})
+
+    def test_a_waiting_command_builds_under_the_lock_when_the_research_changes_again_while_it_builds_outside(self):
+        # As in the test above, a review that settles the root is published during the first pause. While the
+        # waiting command then builds the research outside the lock, a further review withdraws the
+        # confirmation again. The look that follows finds the model it has just built out of date and builds
+        # under the lock, so that it decides against the research as it stands: q0 is open, and sb keeps its
+        # place. During the second pause sa gives the lease up, and the next look gives it to sb.
+        import time
+        from types import SimpleNamespace
+        self.open_root()
+        a, b = self.session('sa'), self.session('sb')
+        self.assertTrue(question_lease(a, 'q0')['leased'])
+        builds, pauses = [], []
+
+        def build(instance):
+            builds.append(self.lock_free())
+            model = replay(instance)
+            if len(builds) == 2:
+                self.event('v3', 'review', comprehensive([finding('The step fails at one.', invalidates=['Small.root'])]))
+            return model
+
+        def pause(seconds):
+            pauses.append(seconds)
+            self.assertLess(len(pauses), 3, 'the waiting command did not take the lease that was given up')
+            if len(pauses) == 1:
+                self.settle_root('v2')
+                self.engine.save()
+            else:
+                self.assertTrue(question_release(a, 'q0')['released'])
+
+        with patch('coordination.time', SimpleNamespace(time=time.time, monotonic=time.monotonic, sleep=pause)), \
+                patch('coordination.replay', side_effect=build):
+            served = question_wait(b, 'q0', timeout=60)
+        self.assertEqual((served['leased'], served['holders'], len(pauses)), (True, ['sb'], 2))
+        # The build before the first look and the build after the publication were made with the lock free,
+        # the third under the lock, and the fourth is the build of sa's release.
+        self.assertEqual(builds, [True, True, False, True])
+
+    def test_a_wait_that_still_runs_ends_when_a_later_command_of_its_session_gives_the_place_up(self):
+        # A shell tool can return to its session while a waiting command goes on. The session then takes another
+        # lease, which ends its place here. The waiting command does not join the queue again, which would end
+        # that other lease in turn: its next look ends it, and both questions stay as the later command left them.
+        import time
+        from types import SimpleNamespace
+        self.ask('op-scale', 'op-block')
+        root, holder, mover = self.session('sroot'), self.session('sholder'), self.session('smover')
+        self.assertTrue(question_lease(root, 'q0')['leased'])
+        self.assertTrue(question_take(root, 'q0')['taken'])
+        self.assertTrue(question_lease(holder, 'op-scale')['leased'])
+        pauses = []
+
+        def pause(seconds):
+            pauses.append(seconds)
+            self.assertLess(len(pauses), 3, 'the waiting command joined the queue again')
+            if len(pauses) == 1:
+                self.assertTrue(question_lease(mover, 'op-block')['leased'])
+
+        with patch('coordination.time', SimpleNamespace(time=time.time, monotonic=time.monotonic, sleep=pause)):
+            ended = question_wait(mover, 'op-scale', timeout=60)
+        self.assertEqual((ended['leased'], ended.get('timeout'), len(pauses)), (False, None, 1))
+        self.assertIn('gave up its place', ended['reason'])
+        self.assertEqual({q: ([h['session'] for h in e['holders']], [w['session'] for w in e['queue']])
+                          for q, e in question_lease_table(self.instance).items()},
+                         {'op-scale': (['sholder'], []), 'op-block': (['smover'], [])})
+
 
 class QuestionDispatchTests(QuestionCase):
     def runner(self):
         return Runner(self.instance, self.skill)
 
-    def occupy_root(self, runner):
-        """An attempt holding the whole root, so that no element is available to a new attempt."""
-        self.assertTrue(take(self.session(runner, 'sholder'), 'Small.root')['registered'])
+    def suppress_attempts(self, runner):
+        """Attempts held back, as an accepted report that no worthwhile nonduplicative work remains leaves them
+        (Runner.finish_no_research), so that free slots go to exploration."""
+        runner.state['attempt_dispatch_gate'] = {
+            'mode': 'suppressed', 'reported_by': 'sreporter', 'snapshot': '0' * 64,
+            'baseline': runner.current_availability(), 'probe_session': None, 'reason': NO_NONDUPLICATIVE_WORK}
+        runner.save()
 
     def ended_explorer(self, runner, held):
         sid = 'sexplorer' + str(len(runner.state['sessions']))
@@ -1307,14 +1493,14 @@ class QuestionDispatchTests(QuestionCase):
             host.assert_called_once()
         self.assertEqual([(list(occupied), assigned, by) for occupied, assigned, by in seen], [(['q0'], 'q0', 'runner')])
 
-    def test_occupied_elements_fill_free_questions_with_explorers_one_request_at_a_time(self):
+    def test_suppressed_attempts_fill_free_questions_with_explorers_one_request_at_a_time(self):
         self.questions('qops', [question('op-scale'), question('op-block')])
         runner = self.runner()
         runner.settings['max_sessions'] = 8
         runner.settings['launch_interval'] = 0  # launch spacing has its own test
-        self.assertEqual(runner.available_elements(), ['Small.root'])
-        self.occupy_root(runner)
-        self.assertEqual(runner.available_elements(), [])
+        self.assertTrue(runner.attempt_dispatch_ready())
+        self.suppress_attempts(runner)
+        self.assertFalse(runner.attempt_dispatch_ready())
         self.assertFalse(runner.state['explore_requested'])
         with patch('runner.subprocess.Popen') as host:
             host.return_value.pid = runner.identity['pid']
@@ -1324,14 +1510,14 @@ class QuestionDispatchTests(QuestionCase):
         assigned = [read_json(runner.session_dir(sid) / 'declaration.json')['question']['id']
                     for sid in explorers if (runner.session_dir(sid) / 'declaration.json').exists()]
         self.assertEqual(assigned, ['q0'])
-        # The request is renewed while the elements stay occupied, and waits for a free question.
+        # The request is renewed while attempts stay held back, and waits for a free question.
         self.assertTrue(runner.state['explore_requested'])
         self.assertFalse(runner.question_slot())
         with patch('runner.subprocess.Popen') as host:
             host.return_value.pid = runner.identity['pid']
             runner.schedule()
         self.assertEqual(len([s for _, s in runner.active() if s['role'] == 'explore']), 3)
-        self.assertFalse(any(s['role'] == 'attempt' and sid != 'sholder' for sid, s in runner.active()))
+        self.assertFalse(any(s['role'] == 'attempt' for _, s in runner.active()))
 
     def test_request_outlives_a_missing_question_and_is_served_first_when_one_frees(self):
         runner = self.runner()
@@ -1371,7 +1557,7 @@ class QuestionDispatchTests(QuestionCase):
         self.assertEqual(pipeline['stage'], 'peer')
         peer = runner.state['jobs'][pipeline['id'] + ':peer']
         self.assertEqual(peer['task']['question'], 'q0')
-        self.assertEqual(peer['task']['sections'], [])
+        self.assertIsNone(peer['task']['work'])
         self.assertEqual(peer['task']['source_role'], 'explore')
         view = question_availability(self.instance, runner.state, runner.model)
         self.assertEqual((view['occupied'], view['free']), ({'q0': [sid]}, []))
@@ -1491,12 +1677,12 @@ class QuestionDispatchTests(QuestionCase):
         # left, and they stay free. The next explorer would be asked the same of the
         # same questions, so the runner launches none until something has changed that the answer can depend
         # on: a publication since that explorer was launched, or another set of free questions. q0 is held by
-        # an exploration whose candidate is under review, two further questions are free, and the root is held
-        # whole, so the free slots go to exploration alone.
+        # an exploration whose candidate is under review, two further questions are free, and attempts are held
+        # back by an accepted report, so the free slots go to exploration alone.
         self.questions('qops', [question('op-scale'), question('op-block')])
         self.configure(max_sessions=8)
         runner = self.runner()
-        self.occupy_root(runner)
+        self.suppress_attempts(runner)
         previous = runner.producer('explore')
         runner.state['jobs'][previous]['status'] = 'done'
         pipeline = runner.state['pipelines'][runner.state['jobs'][previous]['pipeline']]

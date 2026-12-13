@@ -24,11 +24,11 @@ sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).res
 import canon_tool
 from canon import (Canon, CanonError, add_imports, apply_lean, apply_rearrangement, apply_written,
                    beyond_allowed, build_outcome, candidate_records, check_applied, copy_canon, copy_tree,
+                   name_forms, retired_text, token_difference,
                    declaration_text, drop_modules, empty_index, extraction_source, header_scan, history_entry,
                    library_modules, load_change, merge_bibliography, module_file, name_parts, name_path,
                    parse_approach, parse_record, parse_rows, path_name, path_part, read_approaches,
-                   read_record, record_file, remove_derived, replace_span, required_pairs, restore_approaches,
-                   retire_approaches, sha256_text,
+                   read_record, record_file, remove_derived, replace_span, required_pairs, sha256_text,
                    split_review, statement_differences, sync_tree, tree_hash, update_index, with_importers,
                    with_review)
 from check import Invalid, check_session, prepared_candidate
@@ -1727,6 +1727,33 @@ class CheckAppliedTests(unittest.TestCase):
         self.new['entries']['Small.oddSum']['source_sha'] = 'edited'
         self.refused('the source of Small.oddSum changed although the candidate does not replace it')
 
+    def test_a_proof_lean_made_anew_from_an_unchanged_text(self):
+        # The candidate did not touch `Small.user`. Something it brought into the scope of its module made a tactic
+        # of the proof find another lemma, which shows when that module is extracted again.
+        self.old['entries']['Small.user'] = entry('Small.user', uses=['Small.root'], axioms=['sorryAx'])
+        self.add(entry('Small.user', uses=['Small.root', 'Small.step'], axioms=['sorryAx']))
+        self.refused('the proof of Small.user names other declarations with this change, or differs in whether it '
+                     'is complete in Lean, although its text is unchanged')
+
+    def test_a_proof_proved_in_lean_from_the_allowed_axioms_gives_way_only_to_another_such_proof(self):
+        # The root is proved in Lean from the allowed axioms, and the candidate puts a written proof in its place.
+        self.old['entries']['Small.root'].update(axioms=[], lean_proof='complete')
+        self.refused('Small.root is proved in Lean from the allowed axioms, and its new proof is not: Lean reports '
+                     'sorryAx for it')
+        # A new proof that Lean proves from the allowed axioms as well takes its place.
+        self.new['entries']['Small.root'].update(axioms=['propext'], lean_proof='complete')
+        self.assertEqual(self.check()['errors'], [])
+
+    def test_a_replacement_takes_from_no_other_theorem_its_proof_in_lean_from_the_allowed_axioms(self):
+        # The old proof of the root ends in sorry only in an auxiliary that its own term does not reach, so the
+        # root is not proved in Lean from the allowed axioms, and `Small.user`, which uses the root, is. The new
+        # written proof of the root ends in sorry in its own term, and Lean reports that for `Small.user` too.
+        self.old['entries']['Small.root']['axioms'] = []
+        self.old['entries']['Small.user'] = entry('Small.user', uses=['Small.root'])
+        self.add(entry('Small.user', uses=['Small.root'], axioms=['sorryAx']))
+        self.refused('Lean proves Small.user from the allowed axioms now and would not with this change: its proof '
+                     'reaches the new proof of Small.root, which is not so proved')
+
     def test_a_name_of_the_canon_that_a_new_module_declares_again_is_refused_as_that(self):
         # Two candidates were prepared against the same canon and each declared `Small.step` in a module of its
         # own; the other one was published first. The index after this candidate places the name in its module.
@@ -1993,6 +2020,16 @@ class CheckAppliedTests(unittest.TestCase):
                                       'the retired proof named, or differs from it in whether it is complete in Lean', e)
                             for e in errors), errors)
 
+    def test_a_retirement_that_takes_from_the_statement_s_own_declaration_its_proof_from_the_allowed_axioms(self):
+        # The root's own proof is proved in Lean from the allowed axioms. The alternative's proof is complete in Lean
+        # and rests on an open proof, so under the root's name it would take that from every proof using the root.
+        self.organizer_base()
+        self.old['entries']['Small.root'].update(lean_proof='complete', axioms=[])
+        self.old['entries']['Small.root_alt']['axioms'] = ['sorryAx']
+        self.new['entries']['Small.root']['axioms'] = ['sorryAx']
+        self.refused('Small.root is proved in Lean from the allowed axioms, and its new proof is not: Lean reports '
+                     'sorryAx for it', organizer=True)
+
     def test_a_retired_written_proof_needs_its_text_in_the_record_of_the_statement(self):
         # The alternative's proof was written in its record and ended in sorry in Lean. Under the
         # statement's own name it has a standing only if the statement's record carries the text.
@@ -2099,11 +2136,45 @@ class CheckAppliedTests(unittest.TestCase):
 
     def test_an_organizer_change_without_a_retirement_leaves_every_proof_as_it_was(self):
         self.old, self.change = copy.deepcopy(self.new), {'replace': [], 'retire': []}
-        self.add(entry('Small.agree', uses=['Small.step']))
+        self.add(entry('Small.agree', uses=['Small.oddSum']))
         self.records = {'Small/agree': parse_record(STEP_RECORD)}
         self.assertEqual(self.check(organizer=True)['errors'], [])
+        # A theorem the change adds may take the place of a private declaration in a proof only where the proof
+        # then rests on what it rested on before; this one rests on Small.oddSum, which the proof of step did not.
         self.new['entries']['Small.step']['uses'] = ['Small.agree']
         self.refused('the proof of Small.step changed in what it names or in whether it is complete', organizer=True)
+
+    def promotion(self):
+        """The canon has a private theorem `Small.lift` in Small.M, folded into the proof of Small.user; the organizer
+        makes it public where it stands, under its name, and the proof of Small.user names it from then on."""
+        self.old = index_of(entry('Small.oddSum', 'def'),
+                            entry('Small.user', uses=['Small.oddSum'], statement_uses=['Small.oddSum']))
+        self.old['hidden']['_private.Small.M.0.Small.lift'] = {
+            'module': 'Small.M', 'user': 'Small.lift', 'axiom': False, 'generated': False, 'uses': ['Small.oddSum'],
+            'library': [], 'sorry': False}
+        self.new = index_of(entry('Small.oddSum', 'def'),
+                            entry('Small.lift', statement_uses=['Small.oddSum'], source='aux made public'),
+                            entry('Small.user', uses=['Small.lift'], statement_uses=['Small.oddSum']))
+        self.change, self.records = {'replace': [], 'retire': []}, {'Small/lift': parse_record(STEP_RECORD)}
+        self.existing = {'Small.oddSum': parse_record(ODD_SUM_RECORD)}
+
+    def test_an_organizer_makes_a_private_theorem_public_where_it_stands(self):
+        self.promotion()
+        self.assertEqual(self.check(organizer=True, in_place=('Small.lift',)),
+                         {'added': ['Small.lift'], 'replaced': [], 'records': ['Small.lift'], 'errors': [], 'retired': []})
+        # Under another name it is a new declaration in a module the canon has.
+        self.old['hidden']['_private.Small.M.0.Small.lift']['user'] = 'Small.other'
+        errors = self.check(organizer=True, in_place=('Small.lift',))['errors']
+        self.assertEqual(len(errors), 1, errors)
+        self.assertRegex(errors[0], 'Small.lift is declared in Small.M, a module the canon already has; a new '
+                                    'declaration goes in a new module. An organizer may also make public')
+
+    def test_a_proof_that_names_a_promoted_theorem_keeps_its_axioms(self):
+        # The private theorem used a computation that the public one does without: the proof of Small.user would
+        # become formal through the change, which no review has judged.
+        self.promotion()
+        self.old['entries']['Small.user']['axioms'] = ['Lean.ofReduceBool']
+        self.refused('Small.user would be proved in Lean from other axioms than before', organizer=True)
 
     def test_the_statement_a_proof_is_retired_into_takes_that_proof(self):
         # Its Lean proof changes, by the retirement's own rule, and its record may take the written proof.
@@ -2134,6 +2205,36 @@ class CheckAppliedTests(unittest.TestCase):
         self.refused('declarations disappeared from the canon: Small.step', organizer=True)
 
 
+class OrganizerTextTests(unittest.TestCase):
+    """The comparison of an organizer's declarations with the canon's text (canon.organizer_text_errors)."""
+
+    def test_the_forms_of_a_name(self):
+        self.assertEqual(name_forms('Small.Rows.cap_width'), {'Small.Rows.cap_width', 'Rows.cap_width', 'cap_width'})
+        self.assertEqual(name_forms('A.«b.c»'), {'A.«b.c»', '«b.c»'})
+
+    def test_texts_are_compared_by_their_tokens(self):
+        self.assertIsNone(token_difference('theorem a : x = y := by\n  rfl', 'theorem a : x = y :=  by rfl'))
+        self.assertEqual(token_difference('theorem a : P := by\n  exact Nat.add_one_mul_choose_eq n',
+                                          'theorem a : P := by\n  exact Nat.choose_mul_succ_eq n'),
+                         '":= by exact Nat.add_one_mul_choose_eq n" against ":= by exact Nat.choose_mul_succ_eq n"')
+        self.assertIsNotNone(token_difference('theorem a : P := h', 'theorem a : P := h h'))
+        # A reference may turn only as a pair of renames allows.
+        renames = [(name_forms('Small.root_alt'), name_forms('Small.root'))]
+        self.assertIsNone(token_difference('exact root_alt n', 'exact Small.root n', renames))
+        self.assertIsNotNone(token_difference('exact root_alt n', 'exact Small.step n', renames))
+        self.assertIsNotNone(token_difference('exact other n', 'exact root n', renames))
+
+    def test_the_text_a_proof_is_retired_into(self):
+        statement = '/-- The root. -/\ntheorem root (n : Nat) : let m := n; f m = m := by\n  sorry'
+        proof = '/-- Another proof. -/\ntheorem root_alt (n : Nat) : f n = n := by\n  have h := step\n  simp'
+        written = '/-- The root. -/\ntheorem root (n : Nat) : let m := n; f m = m := by\n  have h := step\n  simp'
+        self.assertTrue(retired_text(statement, proof, written))
+        # The statement may hold a `:=`; the proof of the alternative is the whole of what follows its own.
+        self.assertFalse(retired_text(statement, proof, written.replace('simp', 'omega')))
+        self.assertFalse(retired_text(statement, proof, written.replace('f m = m', 'f n = n')))
+        self.assertFalse(retired_text(statement, proof, statement))
+
+
 # --------------------------------------------------------------------------------------- the written part
 
 OLD_ROOT_RECORD = record_text('The sum of the first n odd numbers equals n times n.', weight='unit',
@@ -2158,9 +2259,15 @@ class WrittenPartTests(TempCase):
     def files(self, folder):
         return sorted(p.relative_to(folder).as_posix() for p in folder.rglob('*') if p.is_file()) if folder.exists() else []
 
-    def apply(self, records, revision=12, change_id='c-new', contribution='  Closed the step it took on.\n'):
+    def apply(self, records, revision=12, change_id='c-new', review='  Closed the step it took on.\n', reviews=None):
+        """Apply the candidate's written part. `reviews` is review's entry_reviews; without it, review wrote `review`
+        of every approach entry and understanding text of the candidate, and with `review` None the change has no
+        review, as an organizer's has none."""
         change = load_change(self.candidate)
-        apply_written(self.canon, self.candidate, change, {'records': records}, revision, change_id, contribution)
+        if reviews is None and review is not None:
+            reviews = {key: review for key in ['approaches/' + relative for relative in change['approaches']]
+                       + ['questions/' + relative for relative in change['understanding']]}
+        apply_written(self.canon, self.candidate, change, {'records': records}, revision, change_id, reviews)
 
     def test_history_entry(self):
         old = 'First line.\nThe old middle.\nShared end.\n'
@@ -2253,7 +2360,7 @@ class WrittenPartTests(TempCase):
 
     def test_a_new_understanding_text_gets_the_review_stamp(self):
         write(self.candidate / 'questions/q0.md', UNDERSTANDING)
-        self.apply([], revision=5, change_id='c-five', contribution='Let the research see why.')
+        self.apply([], revision=5, change_id='c-five', review='Let the research see why.')
         self.assertEqual((self.canon.questions / 'q0.md').read_text(encoding='utf-8'),
                          UNDERSTANDING + '\n## Review\n\nChange c-five (revision 5): Let the research see why.\n')
         self.assertEqual(self.files(self.canon.history), [])
@@ -2271,12 +2378,50 @@ class WrittenPartTests(TempCase):
         self.assertEqual(apply_diff(current.splitlines(), history_diff(text)), OLD_UNDERSTANDING.splitlines())
         self.assertIn('+Nothing is known about why.', history_diff(text).split('\n'))  # what the new text removed
 
-    def test_without_a_contribution_no_review_section_is_written(self):
+    def test_without_a_review_no_review_section_is_written(self):
+        # An organizer's change has no review: its account of q0 carries no Review section, and the one that stood
+        # beneath the account it replaces stays in the history.
+        write(self.canon.questions / 'q0.md', OLD_UNDERSTANDING)
         write(self.candidate / 'approaches/Small/root/induction.md', APPROACH)
         write(self.candidate / 'questions/q0.md', UNDERSTANDING)
-        self.apply([], contribution=None)
+        self.apply([], review=None)
         self.assertEqual((self.canon.approaches / 'Small/root/induction.md').read_text(encoding='utf-8'), APPROACH)
         self.assertEqual((self.canon.questions / 'q0.md').read_text(encoding='utf-8'), UNDERSTANDING)
+        text = (self.canon.history / 'questions/q0/000012.md').read_text(encoding='utf-8')
+        self.assertEqual(apply_diff(UNDERSTANDING.splitlines(), history_diff(text)), OLD_UNDERSTANDING.splitlines())
+
+    def test_each_text_carries_review_s_commentary_on_it_alone(self):
+        # Review writes its commentary on each approach entry and understanding text as a whole (entry_reviews):
+        # each text receives its own, and a text whose commentary review gave as null carries no Review section.
+        # Where that text replaces one with a Review section, the earlier commentary stays in the history only,
+        # as review judged it was not worth keeping.
+        write(self.canon.approaches / 'Small/root/induction.md', OLD_APPROACH)
+        write(self.candidate / 'approaches/Small/root/induction.md', APPROACH)
+        write(self.candidate / 'approaches/Small/root/pairing.md', APPROACH.replace('Induction', 'Pairing'))
+        write(self.candidate / 'questions/q0.md', UNDERSTANDING)
+        self.apply([], reviews={'approaches/Small/root/induction.md': None,
+                                'approaches/Small/root/pairing.md': 'The pairing covers odd n alone.',
+                                'questions/q0.md': ' Each step was checked.\n'})
+        entries = read_approaches(self.canon, 'Small.root')
+        self.assertNotIn('Review', entries['induction']['sections'])
+        self.assertEqual((self.canon.approaches / 'Small/root/induction.md').read_text(encoding='utf-8'), APPROACH)
+        self.assertEqual(entries['pairing']['sections']['Review'],
+                         'Change c-new (revision 12): The pairing covers odd n alone.')
+        self.assertEqual(split_review((self.canon.questions / 'q0.md').read_text(encoding='utf-8'))[1],
+                         'Change c-new (revision 12): Each step was checked.')
+        text = (self.canon.history / 'Small/root/000012-approach-induction.md').read_text(encoding='utf-8')
+        self.assertIn('+Change c-old (revision 3): Opened the approach.', history_diff(text).split('\n'))
+        self.assertEqual(apply_diff(APPROACH.splitlines(), history_diff(text)), OLD_APPROACH.splitlines())
+
+    def test_commentary_that_review_keeps_stands_beneath_the_new_text(self):
+        # Review carries an earlier observation that still holds into its commentary on the text as a whole. The
+        # commentary is review's new text, under the change that wrote it; what the old one said stays in the history.
+        write(self.canon.approaches / 'Small/root/induction.md', OLD_APPROACH)
+        write(self.candidate / 'approaches/Small/root/induction.md', APPROACH)
+        kept = 'Opened the approach. The identity is now checked as well.'
+        self.apply([], reviews={'approaches/Small/root/induction.md': kept})
+        self.assertEqual((self.canon.approaches / 'Small/root/induction.md').read_text(encoding='utf-8'),
+                         with_review(APPROACH, 'Change c-new (revision 12): ' + kept))
 
     def test_evidence_files_are_copied(self):
         write(self.candidate / 'evidence/Small/root/table.csv', 'n,sum\n1,1\n2,4\n')
@@ -2330,7 +2475,7 @@ class WrittenPartTests(TempCase):
         write_json(self.candidate / 'change.json', {'title': 'A change', 'description': 'What it does.',
                                                     'replace': [{'declaration': 'Small.root', 'file': 'replace/root.lean'}]})
         apply_written(self.canon, self.candidate, load_change(self.candidate),
-                      {'records': ['Small.root.even'], 'replaced': []}, 12, 'c-new', 'Closed the step it took on.')
+                      {'records': ['Small.root.even'], 'replaced': []}, 12, 'c-new', {})
         self.assertEqual({name: (self.canon.evidence / name).read_text(encoding='utf-8')
                           for name in self.files(self.canon.evidence)},
                          {**brought, 'Small/root/table.csv': held['Small/root/table.csv']})
@@ -2381,109 +2526,6 @@ class WrittenPartTests(TempCase):
         (self.root / 'empty').mkdir()
         merge_bibliography(self.root / 'empty/bibliography.bib', '% nothing\n')
         self.assertFalse((self.root / 'empty/bibliography.bib').exists())
-
-    def test_retire_approaches_moves_them_to_the_history(self):
-        write(self.canon.approaches / 'Small/root/induction.md', APPROACH)
-        write(self.canon.approaches / 'Small/root/direct.md', APPROACH)
-        write(self.canon.approaches / 'Small/other/kept.md', APPROACH)
-        # The runner writes into records.json, which lists the approaches of each element, the entries the folder
-        # of the statement then holds, when this says that approaches were moved (Runner.publish).
-        self.assertTrue(retire_approaches(self.canon, 'Small.root', 15))
-        self.assertFalse((self.canon.approaches / 'Small/root').exists())
-        self.assertEqual(self.files(self.canon.history), ['Small/root/000015-approaches/direct.md',
-                                                          'Small/root/000015-approaches/induction.md'])
-        self.assertEqual(self.files(self.canon.approaches), ['Small/other/kept.md'])
-        self.assertEqual(read_approaches(self.canon, 'Small.root'), {})
-
-    def test_retire_approaches_of_an_element_with_an_encoded_name(self):
-        write(self.canon.approaches / 'Small/aux%/induction.md', APPROACH)
-        retire_approaches(self.canon, 'Small.aux', 2)
-        self.assertEqual(self.files(self.canon.history), ['Small/aux%/000002-approaches/induction.md'])
-
-    def test_retire_approaches_does_nothing_without_approaches(self):
-        (self.canon.approaches / 'Small/empty').mkdir(parents=True)
-        self.assertFalse(retire_approaches(self.canon, 'Small.root', 15))
-        self.assertFalse(retire_approaches(self.canon, 'Small.empty', 15))
-        self.assertFalse(self.canon.history.exists())
-        self.assertTrue((self.canon.approaches / 'Small/empty').is_dir())
-
-    def test_retire_approaches_leaves_the_approaches_of_an_element_whose_name_extends_the_name(self):
-        # `Small.root.even` is an element of its own, and its folder lies inside the folder of `Small.root`.
-        # Settling the root sets aside the root's approaches only.
-        write(self.canon.approaches / 'Small/root/induction.md', APPROACH)
-        write(self.canon.approaches / 'Small/root/even/cases.md', APPROACH)
-        self.assertTrue(retire_approaches(self.canon, 'Small.root', 15))
-        self.assertEqual(self.files(self.canon.history), ['Small/root/000015-approaches/induction.md'])
-        self.assertEqual(self.files(self.canon.approaches), ['Small/root/even/cases.md'])
-        self.assertEqual(list(read_approaches(self.canon, 'Small.root.even')), ['cases'])
-        self.assertEqual(read_approaches(self.canon, 'Small.root'), {})
-
-    @unittest.skipUnless(os.name == 'nt', 'Windows sharing semantics')
-    def test_retire_approaches_waits_for_a_reader_that_holds_an_entry(self):
-        # A session that reads an approach entry holds its file open without delete sharing, as Python's
-        # `open` does, and Windows moves no file held so. The move waits for the reader, as the runtime's
-        # writes do, and the entry is moved once.
-        path = write(self.canon.approaches / 'Small/root/induction.md', APPROACH)
-        reader = path.open(encoding='utf-8')
-        self.addCleanup(reader.close)
-        with patch('runtime_support.time.sleep', side_effect=lambda seconds: reader.close()) as sleep:
-            self.assertTrue(retire_approaches(self.canon, 'Small.root', 15))
-        self.assertGreaterEqual(sleep.call_count, 1)
-        self.assertEqual(self.files(self.canon.history), ['Small/root/000015-approaches/induction.md'])
-        self.assertEqual(self.files(self.canon.approaches), [])
-
-    def test_retire_approaches_leaves_the_emptied_folder_when_it_cannot_be_removed(self):
-        # Windows removes no folder that a process holds, such as the current directory of a shell in which
-        # an operator or a session reads the entries. By then the entries are in the history, and a folder
-        # without entries reads as no approaches, so the folder stays and the publication goes on. The refusal
-        # is the one such a removal meets; nothing else is replaced.
-        write(self.canon.approaches / 'Small/root/induction.md', APPROACH)
-        with patch.object(Path, 'rmdir', side_effect=PermissionError('injected sharing violation')) as removal:
-            self.assertTrue(retire_approaches(self.canon, 'Small.root', 15))
-        removal.assert_called_once_with()
-        self.assertEqual(self.files(self.canon.history), ['Small/root/000015-approaches/induction.md'])
-        self.assertTrue((self.canon.approaches / 'Small/root').is_dir())
-        self.assertEqual(read_approaches(self.canon, 'Small.root'), {})
-        self.assertFalse(retire_approaches(self.canon, 'Small.root', 16))
-
-    def test_restore_approaches_brings_back_the_later_entry_of_a_name_and_keeps_what_the_folder_holds(self):
-        # When a statement is no longer settled, the entries set aside for it come back (Runner.publish). The
-        # folders of the history are taken latest first: of two entries of one name that were set aside at two
-        # revisions the later one comes back and the earlier one stays in the history. An entry whose name the
-        # folder of the statement holds stays in the history as well, and what the folder holds is not replaced.
-        later = APPROACH.replace('Induction on the number of terms', 'Induction, taken up again')
-        write(self.canon.history / 'Small/root/000003-approaches/induction.md', APPROACH)
-        write(self.canon.history / 'Small/root/000007-approaches/induction.md', later)
-        write(self.canon.history / 'Small/root/000007-approaches/direct.md', APPROACH)
-        write(self.canon.history / 'Small/root/000007-proof.md', 'What a replaced proof left.\n')
-        write(self.canon.approaches / 'Small/root/direct.md', later)
-        self.assertTrue(restore_approaches(self.canon, 'Small.root'))
-        self.assertEqual(self.files(self.canon.approaches), ['Small/root/direct.md', 'Small/root/induction.md'])
-        for name in ('direct.md', 'induction.md'):
-            self.assertEqual((self.canon.approaches / 'Small/root' / name).read_text(encoding='utf-8'), later)
-        self.assertEqual(self.files(self.canon.history), ['Small/root/000003-approaches/induction.md',
-                                                          'Small/root/000007-approaches/direct.md',
-                                                          'Small/root/000007-proof.md'])
-        self.assertEqual((self.canon.history / 'Small/root/000003-approaches/induction.md').read_text(encoding='utf-8'),
-                         APPROACH)
-        # Nothing is left to bring back, and a statement without a history has nothing either.
-        self.assertFalse(restore_approaches(self.canon, 'Small.root'))
-        self.assertFalse(restore_approaches(self.canon, 'Small.other'))
-
-    def test_restore_approaches_leaves_the_emptied_folder_of_the_history_when_it_cannot_be_removed(self):
-        # The refusal that retire_approaches meets, in the other direction: Windows removes no folder that a
-        # process holds. By then the entry is back in the folder of the statement, where the approaches of an
-        # open statement are read, so the emptied folder stays in the history and the publication goes on. A
-        # folder without entries gives nothing to bring back.
-        write(self.canon.history / 'Small/root/000015-approaches/induction.md', APPROACH)
-        with patch.object(Path, 'rmdir', side_effect=PermissionError('injected sharing violation')) as removal:
-            self.assertTrue(restore_approaches(self.canon, 'Small.root'))
-        removal.assert_called_once_with()
-        self.assertEqual(self.files(self.canon.approaches), ['Small/root/induction.md'])
-        self.assertEqual(list(read_approaches(self.canon, 'Small.root')), ['induction'])
-        self.assertTrue((self.canon.history / 'Small/root/000015-approaches').is_dir())
-        self.assertEqual(self.files(self.canon.history), [])
-        self.assertFalse(restore_approaches(self.canon, 'Small.root'))
 
     def test_read_record(self):
         write(record_file(self.canon, 'Small.root'), ROOT_RECORD)

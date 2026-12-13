@@ -21,6 +21,7 @@ from xml.etree import ElementTree
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
 import depmap
+import knowledge
 from knowledge import replay
 from runtime_support import read_json, write_json
 from settings import defaults
@@ -177,7 +178,7 @@ class Derivation(MapCase):
         self.assertEqual(self.edge(data, 'Lib.notRoot', 'Lib.root')['kind'], 'refutation')
         self.assertEqual(self.edge(data, 'Lib.lemma', 'Lib.notRoot')['kind'], 'direct')
         self.assertEqual(data['root_state'], 'informal_refuted')
-        self.assertIn('refuted', draw.status_of(root))
+        self.assertIn('disproved', draw.status_of(root))
         self.assertIn('refutes the root', draw.status_of(against))
         # A refutation that is not settled refutes nothing yet: the root is not marked, and the default map does
         # not start from it. With every unit in scope its card and its line are drawn when it is a unit.
@@ -259,12 +260,16 @@ class Derivation(MapCase):
         data = self.map([statement('Lib.root', 'unit'),
                          statement('Lib.rootInLean', proves='Lib.root', proof='formal', standing='held', module='Lib.Later')])
         root, other = self.unit(data, 'Lib.root'), self.unit(data, 'Lib.rootInLean')
-        self.assertEqual(draw.status_of(root), ['root', 'statement', 'accepted', 'settled', 'formal'])
-        self.assertEqual(draw.status_of(other), ['another proof', 'correct, held back', 'not settled', 'formal'])
-        # No proof that settles the root is formal, so the root is not proved formally. Under the title the drawing
-        # says so of the proofs that settle the root, and not of every proof of it.
+        self.assertTrue(root['formal'] and other['formal'])
+        # The card of the root says that it is proved, through the accepted proof, and that this proof is not yet
+        # formally verified. The proof that Lean has checked is correct and held back: its card says that it proves
+        # the statement and that a simpler or more explanatory proof is sought, and not that the root is formally
+        # verified, which needs the accepted proof.
+        self.assertEqual(draw.status_of(root), ['root', 'statement', 'proved', 'not yet formally verified in Lean'])
+        self.assertEqual(draw.status_of(other), ['another proof', 'proved', 'a simpler or more explanatory proof is sought'])
+        self.assertEqual((root['status'], other['status']), ('proved', 'improvable'))
         self.assertEqual(data['root_state'], 'informal_proved')
-        self.assertIn('the proofs that settle it', draw.state_words(data))
+        self.assertEqual(draw.state_words(data), 'the root is proved; its proof is not yet formally verified in Lean')
 
     def test_a_proof_named_by_another_proof_is_read_as_its_statement(self):
         data = self.map([statement('Lib.root', 'unit', uses=['Lib.aAgain']), statement('Lib.a', 'unit', proof=None),
@@ -356,10 +361,17 @@ class Derivation(MapCase):
         self.assertEqual(found, {'root': ('accepted', False, False), 'held': ('held', False, False),
                                  'open': ('no_proof', False, False), 'gap': ('not_confirmed', False, False),
                                  'formal': ('accepted', True, True), 'Shape': (None, None, None)})
+        # Each unit also carries where it stands in the words of the views, which its card shows, and the kind of
+        # that standing, which colours the mark of the card. The held proof proves its statement all the same.
+        said = {name.rsplit('.', 1)[1]: (unit.get('status'), unit.get('words')) for name, unit in
+                ((u['id'], u) for u in data['units'])}
+        self.assertEqual(said, {'root': ('follows', ['open', 'follows from open statements']),
+                                'held': ('improvable', ['proved', 'a simpler or more explanatory proof is sought']),
+                                'open': ('open', ['open']), 'gap': ('gap', ['open', 'the proof has a gap or an error']),
+                                'formal': ('proved', ['proved', 'formally verified in Lean']), 'Shape': (None, None)})
         # A statement that its record takes from a published source says so on its card, and the page explains the words.
         taken = self.unit(data, 'Lib.open')
-        self.assertEqual((taken['source'], draw.status_of(taken)),
-                         ('euclid', ['statement', 'no proof', 'not settled', 'from the literature']))
+        self.assertEqual((taken['source'], draw.status_of(taken)), ('euclid', ['statement', 'open', 'from the literature']))
         self.assertNotIn('source', self.unit(data, 'Lib.held'))
         self.assertIn('<dt data-word="from the literature">', draw.guide_of(data))
 
@@ -426,11 +438,11 @@ class Drawing(MapCase):
         self.assertIn('Lib.rootByDiagonal', texts)
         self.assertIn('via glue', texts)
         said = {unit['id']: draw.status_of(unit) for unit in data['units']}
-        self.assertEqual(said['Lib.root'], ['root', 'statement', 'accepted', 'not settled'])
-        self.assertEqual(said['Lib.rootByDiagonal'], ['another proof', 'accepted', 'not settled'])
-        # Complete in Lean, but resting on a statement whose proof ends in sorry: settled and not formal.
-        self.assertEqual(said['Lib.diag'], ['statement', 'accepted', 'settled'])
-        self.assertEqual(said['Lib.sign'], ['statement', 'no proof', 'not settled'])
+        self.assertEqual(said['Lib.root'], ['root', 'statement', 'open', 'follows from open statements'])
+        self.assertEqual(said['Lib.rootByDiagonal'], ['another proof', 'follows from open statements'])
+        # Complete in Lean, but resting on a statement whose proof ends in sorry: proved and not formally verified.
+        self.assertEqual(said['Lib.diag'], ['statement', 'proved', 'not yet formally verified in Lean'])
+        self.assertEqual(said['Lib.sign'], ['statement', 'open'])
         self.assertEqual(said['Lib.object'], ['definition'])
         for unit in data['units']:
             for line in draw.card_of(unit)['status']:
@@ -451,11 +463,13 @@ class Drawing(MapCase):
         self.assertEqual(bare, {'Lib.root'})
         root, proof = self.unit(data, 'Lib.root'), self.unit(data, 'Lib.rootProof')
         self.assertEqual((root['standing'], root['settled']), ('no_proof', True))
-        self.assertEqual(draw.status_of(root, bare), ['root', 'statement', 'proof on a separate card', 'settled'])
-        self.assertEqual(draw.status_of(proof, bare), ['proof', 'accepted', 'settled'])
+        proved = ['proved', 'not yet formally verified in Lean']
+        self.assertEqual(draw.status_of(root, bare), ['root', 'statement', 'proof on a separate card', *proved])
+        self.assertEqual(draw.status_of(proof, bare), ['proof', *proved])
         tree = ElementTree.fromstring(draw.render(data)[0])
         nodes = {node.get('data-node'): node for node in tree.findall(f".//{SVG}g[@class='node']")}
-        self.assertEqual(nodes['Lib.root'].get('data-status'), 'root · statement · proof on a separate card · settled')
+        self.assertEqual(nodes['Lib.root'].get('data-status'),
+                         'root · statement · proof on a separate card · proved · not yet formally verified in Lean')
         # The mark of the standing is on the card of the proof and not on the card of the statement.
         self.assertIsNone(nodes['Lib.root'].find(f"{SVG}rect[@class='standing']"))
         self.assertIsNotNone(nodes['Lib.rootProof'].find(f"{SVG}rect[@class='standing']"))
@@ -466,7 +480,18 @@ class Drawing(MapCase):
         # A statement with no proof at all says so.
         alone = self.map([statement('Lib.root', 'unit', proof=None)])
         self.assertEqual(draw.status_of(self.unit(alone, 'Lib.root'), draw.proved_apart(alone)),
-                         ['root', 'statement', 'no proof', 'not settled'])
+                         ['root', 'statement', 'open'])
+
+    def test_the_page_explains_every_word_the_views_can_put_on_a_card(self):
+        # The words come from the runtime with the data (knowledge.status_parts) and their explanations from the
+        # drawing, which reads nothing of the runtime. Each kind of standing has its mark, and each word its entry.
+        self.assertEqual(set(draw.STATUSES), set(knowledge.STATUSES))
+        self.assertEqual([word for word in knowledge.WORDS if word not in draw.GLOSSARY], [])
+        # An open root that is proved all the same, by a proof that is held back, is said to be proved under the title.
+        data = self.map([statement('Lib.root', 'unit', uses=['Lib.a']), statement('Lib.a', 'unit', standing='held')])
+        self.assertEqual(data['root_state'], 'unresolved')
+        self.assertEqual(draw.state_words(data), 'the root is proved; a simpler or more explanatory proof is sought for '
+                                                 'part of the argument')
 
     def test_the_legend_names_what_occurs_and_the_subtitle_says_how_the_root_stands(self):
         data = self.map(wide_canon())
@@ -477,8 +502,12 @@ class Drawing(MapCase):
         self.assertNotIn(draw.LEGEND['refutation'], texts)
         for role in ('statement', 'definition', 'proof', 'root'):
             self.assertIn(draw.CARD_WORDS[role], texts)
-        for words, _ in draw.STANDINGS.values():  # the canon holds a proof in each of the four states
-            self.assertIn(words, texts)
+        # The marks of the kinds of standing that occur on the map: the canon holds a proof in each of these.
+        occurring = {unit['status'] for unit in data['units'] if unit.get('status')}
+        self.assertEqual(occurring, {'proved', 'follows', 'open', 'gap'})
+        for status in occurring:
+            self.assertIn(draw.STATUSES[status][0], texts)
+        self.assertNotIn(draw.STATUSES['improvable'][0], texts)
         self.assertIn(draw.BRANCH_WORDS, texts)  # what a dot on a line means
         self.assertEqual(data['root_state'], 'unresolved')
         self.assertTrue(any('the root is open' in line and '9 units in 3 groups, 15 lines, 1 step folded into the lines' in line for line in texts))

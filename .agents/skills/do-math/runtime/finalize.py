@@ -2203,7 +2203,7 @@ class Run:
     def archive(self):
         info = package.knowledge_archive(self.instance, self.state['run']['commit'], self.package / 'knowledge',
                                          self.name, self.account_names)
-        wanted = lambda name: name.startswith(('knowledge/', 'canon/approaches/', 'canon/questions/', 'canon/history/'))
+        wanted = lambda name: name.startswith(('knowledge/', 'canon/approaches/', 'canon/questions/'))
         members = package.archive_members(self.package / 'knowledge' / info['archive'], wanted)
         write_json(self.work / 'history' / 'ledger.json', package.ledger(members))
         write_json(self.work / 'history' / 'archive.json', info)

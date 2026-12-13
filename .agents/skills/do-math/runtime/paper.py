@@ -628,9 +628,9 @@ def main_note(materials):
     main, settles = materials['main'], materials['settles']
     stated, says = settled_words(materials)
     return (f'\n\nIn this paper the main result is `{main}`, and the declaration that settles the root is another '
-            f'element, `{settles}`; the head of the materials says so under "The main result of the paper". The main '
+            f'element, `{settles}`. The head of the materials says so under "The main result of the paper". The main '
             f'theorem that the plan states first is therefore `{main}`. The script also requires that `{settles}` is a '
-            f'numbered statement, so that the paper states {stated} with its exact statement: a corollary where it '
+            f'numbered statement, so that the paper states {stated} with its exact statement. It is a corollary where it '
             'follows from the main theorem in a few lines, and otherwise a theorem beside it. That statement, and not '
             f'the main theorem, is the one that {says} (method, section "Every numbered '
             'statement says what its element says").')
@@ -2195,7 +2195,7 @@ def part_at(spans, line):
 # ----------------------------------------------------------------------------- prompts
 
 CONTEXT = '''A script is turning a finished piece of mathematical research into a paper. The research is a Lean library, \
-called the canon, whose main statement, the root, has been settled by a formal proof; every declaration of the library is \
+called the canon, whose main statement, the root, has been settled by a formal proof. Every declaration of the library is \
 an element, and beside it is a written record. The script launches AI sessions, some of them side by side, and each does \
 one part of the work. No session can ask another what it meant, and nobody answers questions while the script runs.'''
 
@@ -2219,7 +2219,7 @@ In this folder:
 ''' + METHOD_BEFORE_CHECKS + '''
 - `materials-digest.md` is a digest of the materials of the paper. With the files of the next entry it is \
 the only source of the mathematics and of the literature. Read it in full.
-- `elements/` holds the full record of every element, one file each; the digest names the file at each element. The \
+- `elements/` holds the full record of every element, one file each, and the digest names the file at each element. The \
 digest leaves the explanations and the proofs to these files so that the whole proof can be planned in one reading, and \
 nothing is withheld by that. Open the file of an element whenever a decision needs what the digest leaves out: whether a \
 step is routine or carries an idea, how long an argument is, which elements belong to one idea, what a source in the \
@@ -2230,14 +2230,14 @@ like" describes, with the field, the length and the abstract of each paper and w
 is in `exemplars/<key>.tex`, as the LaTeX source that its authors wrote.
 
 The papers come first. From `exemplars.md` choose the ''' + str(CHOSEN_PAPERS) + ''' papers that this paper is to be \
-written like, those from which the most can be learned for it, as that section says: near it in subject, near it in \
+written like, those from which the most can be learned for it, as that section says, near it in subject and near it in \
 length. You may look into a paper's file before you choose it. Then read each of the chosen papers whole, from the title \
 to the references, for how it is written and not for what it proves, in the way that section describes. Plan the paper \
 after that reading and in its light. A session that writes or repairs a section receives your account of the reading and \
 reads whole the ''' + str(SECTION_PAPERS) + ''' of your papers that you name for its section.
 
-Write `output/plan.json`: a JSON object with the keys below. A value that will be printed (the title, a section \
-title, a symbol) is LaTeX; inside a JSON string a backslash is written twice.
+Write `output/plan.json`, a JSON object with the keys below. A value that will be printed (the title, a section \
+title, a symbol) is LaTeX, and inside a JSON string a backslash is written twice.
 
 '''
 PLAN_KEYS = '''- "exemplars": the keys of the ''' + str(CHOSEN_PAPERS) + ''' papers you chose, all different, exactly as \
@@ -2261,15 +2261,15 @@ The first section is the introduction. The abstract and the list of references a
 - "statements": the numbered statements in the order in which the paper has them, each {"element", "kind", "label", \
 "section", "proof", "reason"}. "element" is the name of the element it states, exactly as the materials give it. "kind" is \
 theorem, proposition, lemma, corollary or definition. "label" is its LaTeX label: a prefix, a colon and a lowercase word \
-for the mathematics, such as "thm:main" or "lem:step"; it never contains the name of the element. "section" is the id of \
-the section that states it. "proof" is the id of the section where its proof is written; leave it out when the proof \
+for the mathematics, such as "thm:main" or "lem:step". It never contains the name of the element. "section" is the id of \
+the section that states it. "proof" is the id of the section where its proof is written. Leave it out when the proof \
 follows the statement, and for a definition. For a result taken from the literature "proof" is "cited": the statement \
 carries its citation and is not proved. "reason" is needed when an element whose weight is step is numbered.
 - "others": every other element of the materials, each {"element", "treatment", "reason"} with one more key that depends \
 on the treatment. "absorbed" has "into": the names of the numbered elements into whose proofs it is written (for a \
 definition, also whose statements), or the ids of the sections in whose running text it is given. "cited" has "section": \
 the id of the section whose running text cites this result from the literature. "not_stated" has "by": the element that \
-stands in its place in the paper. "reason" is a sentence; it is needed when a unit is not numbered and whenever an element \
+stands in its place in the paper. "reason" is a sentence. It is needed when a unit is not numbered and whenever an element \
 is not stated.
 - "notation": the symbols and names of the paper, each {"symbol", "meaning", "elements"}. "symbol" is the symbol, or the \
 name in words of an object that has no symbol. "meaning" says exactly what it denotes, with its conventions: where an \
@@ -2278,21 +2278,21 @@ the entry denotes. It names several where the canon spreads one mathematical obj
 empty for an entry that denotes no element, and a definition is named in one entry only. The method's section "What \
 holds the sections together" says which objects receive an entry, and why.
 - "displays": the displayed formulas that more than one section needs, each {"label", "section", "element", "formula", \
-"used_in"}; an empty array when there is none. The method's section "What holds the sections together" says why the plan \
-gives such a formula one place. "section" is the id of the section that displays it: the first \
-of the sections that need it, in the order of the paper. "label" is the label under which every section refers to it; \
-it begins with `eq:`, the id of that section and a hyphen, as in "eq:tools-recursion". "element" is the name of the \
-element that states the formula, which may be a step that the plan absorbs there or a definition; a formula that no \
+"used_in"}, or an empty array when there is none. The method's section "What holds the sections together" says why the \
+plan gives such a formula one place. "section" is the id of the section that displays it, which is the first \
+of the sections that need it, in the order of the paper. "label" is the label under which every section refers to it. \
+It begins with `eq:`, the id of that section and a hyphen, as in "eq:tools-recursion". "element" is the name of the \
+element that states the formula, which may be a step that the plan absorbs there or a definition. A formula that no \
 element states cannot be used as a result by another section, as the method's section "What the running text asserts" \
 says. "formula" is the formula in LaTeX, in the notation of the plan, so that every section speaks of the same one. \
 "used_in" are the ids of the later sections that refer to it. List a formula when the materials show that two sections \
-will need it displayed: a recursion that one section derives and a later one applies, a bound that several proofs in \
-different sections quote. What an element states as a whole is better given a number, since every section can refer \
+will need it displayed, such as a recursion that one section derives and a later one applies, or a bound that several \
+proofs in different sections quote. What an element states as a whole is better given a number, since every section can refer \
 to a numbered statement already.
 '''
 # One more key, which only the plan of a draft is asked for (--draft): the results the paper would cite.
 PLAN_CITATIONS = '''- "citations": the results that this paper would cite and not prove if their records named a \
-source, each {"element", "result", "reason"}; an empty array when there is none. The method's section "Results from the \
+source, each {"element", "result", "reason"}, or an empty array when there is none. The method's section "Results from the \
 literature" says that a result which the literature already has is cited in the paper and not proved again, and the \
 script lets a plan cite only an element whose record names a source. Some elements state such a result all the same: a \
 classical identity, a standard inequality, a theorem that carries a name, which the research proved for itself and \
@@ -2303,7 +2303,7 @@ later session searches the literature for it under that name. "reason" says in a
 and not prove it. In this plan such an element is still treated like every other element without a source, that is, \
 numbered or absorbed with its proof, because the script accepts nothing else. After this run a session looks for a \
 source of each listed result and enters it into the record only where it finds a work that states the result in the \
-form the element has; the script then changes the plan to cite it. So list a result when you are confident that the \
+form the element has. The script then changes the plan to cite it. So list a result when you are confident that the \
 literature has it in that form, and do not list a result that this research found, however natural it looks.
 '''
 PLAN_ACCEPTS = '''
@@ -2324,7 +2324,7 @@ the definition it is stated to agree with.
 label that begins with `eq:` and the id of its section.
 - Every definition of the materials that the writers of two sections meet, because their elements state it, absorb it, \
 name it or mention it, is named in "elements" of an entry of "notation". This check sees only the definitions of the \
-materials; for every other object the notation rests on your reading.'''
+materials. For every other object the notation rests on your reading.'''
 PLAN_CLOSING = '''
 
 A plan that fails goes to a new planning session with the list of failures.
@@ -2345,9 +2345,9 @@ the root when that is another declaration, and the account of the problem as a w
 - `references.bib` is the bibliography of the research. The paper cites works that are in it, by their keys, and no \
 others.'''
 ROOT_FIRST = 'The introduction is written from it: read it in full.'
-ROOT_LATER = ('The paper uses the conventions of the root as it is stated in words: read that statement. The rest is '
+ROOT_LATER = ('The paper uses the conventions of the root as it is stated in words, so read that statement. The rest is '
               'there for when you need more of the whole than the outline in your brief gives.')
-ELEMENTS_SECTION = ('Your brief gives an element of another section by what it says: you use a result of another section '
+ELEMENTS_SECTION = ('Your brief gives an element of another section by what it says. You use a result of another section '
                     'by its statement and do not need its proof, as an author does who cites a lemma. Where that is not '
                     'enough, for example because a proof of this section needs to know how such an element is proved, '
                     'open its file. `plan.json` is the whole plan, for a question about another section that the brief '
@@ -2383,7 +2383,7 @@ them for this section as the ones from which the most can be learned for a secti
 What the plan gives this section: {content}
 
 The papers come before the writing. Read `study.md`, and read the papers in `exemplars/` whole, from the title to the \
-references, for how they are written and not for what they prove, as that section of the method describes; look above \
+references, for how they are written and not for what they prove, as that section of the method describes. Look above \
 all at the places where the papers do what this section does. Then write the section as those papers are written, with \
 the mathematics and the wording of the statements from the brief.
 
@@ -2391,28 +2391,28 @@ Your section has to stand whatever the writers of the other sections write, so i
 
 - Refer to another section as `Section~\\ref{{sec:<id>}}`, and to a result or a definition of another section by its \
 numbered statement, as in `Lemma~\\ref{{<label>}}`, with the ids and the labels of the brief. These exist whoever writes \
-the other sections. An equation, a subsection or a remark of another section cannot be referred to, also where you see \
-one in `parts/`: a repair of that section may remove it. The one exception is a formula that the brief lists under \
+the other sections. An equation, a subsection or a remark of another section cannot be referred to, even where you see \
+one in `parts/`, because a repair of that section may remove it. The one exception is a formula that the brief lists under \
 "Displayed formulas that several sections use", when the brief has that heading: the plan fixes the label of such a \
 formula and the section that displays it.
 - An object that the plan does not name is yours to name: introduce its notation inside your section, where it is \
 first used, and do not rely on another section having introduced it.
 - An element of another section that has no number cannot be referred to. The brief says so at the element, and it gives \
-the record in full where a proof of this section may use it: its content is then written at the place of use. An object \
+the record in full where a proof of this section may use it. Its content is then written at the place of use. An object \
 that another section defines in its running text is used here under the notation of the plan and is not defined a \
-second time; a reference to that section tells the reader where the definition is.
+second time. A reference to that section tells the reader where the definition is.
 - Begin every label that you create with `eq:{id}-` for an equation and with `subsec:{id}-` for a subsection, so that no \
 two sections create the same label.
 
-Write `output/{id}.tex`: the body of the section in LaTeX, beginning after the section heading, which the script \
+Write `output/{id}.tex`, the body of the section in LaTeX, beginning after the section heading, which the script \
 supplies.{abstract} The method's section "The LaTeX of a part" says what the script supplies and what a part contains.
 
 The script checks afterwards that the numbered statements of your part are those of the plan, that every \\ref and \\cite \
 resolves, that your part contains no Lean name of the canon and neither of the words Lean and Mathlib, its comments \
 and labels included, and that TeX typesets the whole. Later sessions compare each numbered statement with its element, \
-and the text outside the statements and the proofs with the records: a sentence there that asserts mathematics which no \
+and the text outside the statements and the proofs with the records. A sentence there that asserts mathematics which no \
 element states, in the sense of the method's section "What the running text asserts", is cut or reworded. That section \
-also says where a derivation belongs that a proof uses: inside that proof, at the place where the proof uses it. Before \
+also says where a derivation that a proof uses belongs, namely inside that proof, at the place where the proof uses it. Before \
 you finish, read your part from its first line as the reader of the method would, and correct what that reader could not \
 follow. Use no source other than the files in this folder.
 '''
@@ -2420,11 +2420,11 @@ follow. Use no source other than the files in this folder.
 DRAFTED = (' Under "The statements and formulas of this section as they were drafted" the brief also gives texts of '
            'this section that an earlier session drafted. They stand in your section as they are drafted there, for the '
            'reason the brief gives at that place.')
-ORDER_FIRST = ('The introduction, which is this section, is written first and alone; the other sections are written after '
+ORDER_FIRST = ('The introduction, which is this section, is written first and alone. The other sections are written after '
                'it, side by side, and their writers receive it.')
-ORDER_AGAIN = ('The introduction, which is this section, is written alone; the sections in `parts/` were written by an '
+ORDER_AGAIN = ('The introduction, which is this section, is written alone. The sections in `parts/` were written by an '
                'earlier run of the script, without it.')
-ORDER_LATER = 'The introduction was written first; the other sections, of which this is one, are written side by side.'
+ORDER_LATER = 'The introduction was written first. The other sections, of which this is one, are written side by side.'
 NO_PARTS = '- No section was finished when this session started, so this folder has no `parts/`.'
 PARTS = ('- `parts/` holds the parts that were finished when this session started, as the paper carries them unless a '
          'repair changes them: {held}.{others} Consult them for how the paper speaks of its objects and in which voice. '
@@ -2433,8 +2433,8 @@ PARTS_OTHERS = (' The other sections are written while this session runs or afte
                 'they come before yours in the paper or after it.')
 
 RESPONSE = ''' Write also `output/response.json`: an array with one object for each entry of the findings, in their \
-order, {"finding": <its number, from 1>, "action": "revised" or "kept", "note": "<what you changed, or why the text stays>"}; \
-an empty array when there is no finding.'''
+order, {"finding": <its number, from 1>, "action": "revised" or "kept", "note": "<what you changed, or why the text stays>"}, \
+or an empty array when there is no finding.'''
 
 # What a repair session is told about its findings: for a session that repairs one section, and for the session that
 # takes up what concerns no single section and may change every part. Each text says first what the findings are and
@@ -2444,13 +2444,13 @@ READ_SECTION = '''A session that had the manuscript and nothing else read it as 
 found an error, or met text that does not belong in a paper. Under "understanding" it holds what the reader took the whole \
 paper to prove and how, so that you see how the paper was read{compared}.'''
 READ_DECIDE = '''Decide for each finding whether the manuscript has to change. A reader can misread, and a finding can ask \
-for something the method excludes; in that case keep the text and say why.'''
+for something the method excludes. In that case keep the text and say why.'''
 READ_ELSEWHERE = ''' Keep the text as well when the cause of a finding lies in another \
-section, which this session does not change: say in the note which section, and what would have to change there.'''
+section, which this session does not change. Say in the note which section, and what would have to change there.'''
 READ_WHOLE = '''A session that had the manuscript and nothing else read it as the reader the method describes. \
-`findings.json` holds its report: "understanding" is what that reader took the paper to prove and how; "findings" are the \
-places where the reader could not follow, missed something, found an error, or met text that does not belong in a paper, \
-as far as they concern no single section. What the reader found in one section has gone to a session that repaired that \
+`findings.json` holds its report. Under "understanding" it holds what that reader took the paper to prove and how. \
+Under "findings" it holds the places where the reader could not follow, missed something, found an error, or met text \
+that does not belong in a paper, as far as they concern no single section. What the reader found in one section has gone to a session that repaired that \
 section, and `paper.tex` is the manuscript as those sessions left it.'''
 COMPARED_SECTION = '''A session compared the numbered statements of this section with the statements of their elements. \
 `findings.json` lists the statements it found to differ. A numbered statement says exactly what its element says \
@@ -2458,17 +2458,16 @@ COMPARED_SECTION = '''A session compared the numbered statements of this section
 its proof and the places of this section that use it where the correction requires it. When a reported difference is one \
 the method permits, keep the statement and say why. The proof of a statement, or a use of it, can stand in another \
 section, which this session does not change. The writer of that section worked from the statement of the element, as \
-your brief gives it, and not from the wording that you now correct; where the correction nevertheless requires a change \
+your brief gives it, and not from the wording that you now correct. Where the correction nevertheless requires a change \
 there, say in the note which section and what.'''
 LIKE_FOUND = '''A session that had the manuscript and ''' + str(LIKENESS_PAPERS) + ''' research articles from refereed journals, and nothing \
-else, read the manuscript beside those papers. `findings.json` holds what it found{scope}: places where the manuscript \
-is written otherwise than real \
-papers are written. Each finding gives the place ("where"), the passage of the manuscript ("quote", empty when the \
+else, read the manuscript beside those papers. `findings.json` holds what it found{scope}, namely the places where the \
+manuscript is written otherwise than real papers are written. Each finding gives the place ("where"), the passage of the manuscript ("quote", empty when the \
 finding is that something is missing), passages from those papers that show what they do at such a place \
 ("evidence"), and the difference ("difference").'''
 LIKE_SECTION, LIKE_WHOLE = (LIKE_FOUND.format(scope=scope)
                             for scope in (' in this section', ', as far as it concerns no single section'))
-LIKE_KEPT = '''The mathematics stays as it is, and so do the plan and the decisions of the method; the passages show \
+LIKE_KEPT = '''The mathematics stays as it is, and so do the plan and the decisions of the method. The passages show \
 manner, and no sentence of theirs is copied or paraphrased into the manuscript. Where following a finding would change \
 the mathematics, depart from the plan or undo a decision of the method, such as that the author line is the script's to \
 write or that the paper does not mention Lean, keep the text and say why.'''
@@ -2481,27 +2480,28 @@ element whose statement comes nearest to it ("nearest", whose record is in `elem
 beyond that element ("difference"). A finding can have "source" in the place of "nearest". It then concerns a \
 sentence that says something of a cited work, and "source" is the key of that work in the bibliography. \
 `attributions.json`, which is in this folder whenever there is such a finding, holds the words of the cited works at \
-the places where the records of the research cite them: each entry has the key of the work, the sentence of the \
+the places where the records of the research cite them. Each entry has the key of the work, the sentence of the \
 record, the place in the work, and the words of the work there ("quote"). These quotations are all that was read of \
 the works. The session that compared the text found that none of them shows what the sentence attributes to the \
 work, and "difference" says what the sentence attributes to the work and the quotations do not show.'''
 COVERED_DECIDE = '''The paper asserts only what the research proved (method, section "What the running text asserts"), \
-and it is written from the research as it stands: nothing is added to the library for the sake of a sentence. For each \
+and it is written from the research as it stands, so nothing is added to the library for the sake of a sentence. For each \
 finding, therefore, cut the passage, or reword it so that it says no more than the element named with it. Reword where \
 the reader needs what remains, as with a sentence that says what a lemma is for or that leads from one step to the \
-next; cut where nothing would remain but the claim itself. Do not put an argument for the claim in its place: an \
+next. Cut where nothing would remain but the claim itself. Do not put an argument for the claim in its place, because an \
 argument written now has been checked by nobody, and this comparison exists to keep such text out of the paper. Where a \
 later passage rests on what you cut, adjust it as far as the cut requires. A formula of a proof may stay in its proof \
-as a step of the argument; what the finding asks for is that text outside the proof no longer uses it as a result that \
-no element states, which a reference to the numbered statement that the element states can replace. When you find that \
+as a step of the argument. What the finding asks for is that text outside the proof no longer uses it as a result that \
+no element states. A reference to the numbered statement that states the element named with the finding can take the \
+place of such a use. When you find that \
 an element does state what the passage asserts, keep the text and name that element in the note.
 
 A finding about a cited work names no element, and it is answered from the quotations. Reword the sentence so that \
 it says of the work what a quotation in `attributions.json` shows, at the place that the quotation has. The \
-quotations of the work often show something near to what the sentence says: the result at another place, as a remark \
-where the sentence has a theorem, for another quantity, or under another name. The sentence is then reworded to \
+quotations of the work often show something near to what the sentence says, such as the result at another place, as a \
+remark where the sentence has a theorem, for another quantity, or under another name. The sentence is then reworded to \
 that. Where no quotation shows anything that the sentence could say of the work, take out what the sentence says of \
-the work; the citation goes with it, unless the sentence says something else of that work which a quotation shows. \
+the work. The citation goes with it, unless the sentence says something else of that work which a quotation shows. \
 The bibliography is the script's and stays as it is. The paper says no more about a work than was read (method, \
 section "Results from the literature"), and what was read is what is quoted. What the sentence says about the \
 objects of the paper is not the subject of such a finding and stays as it is. When you find that a quotation does \
@@ -2509,7 +2509,7 @@ show what the sentence says, keep the text and name the place of that quotation 
 
 One kind of passage has a third answer. A derivation that a proof of this section uses can stand outside that proof, \
 as a computation that is carried out before the lemma whose proof relies on its result. Such a passage is a step of \
-that proof. Outside the proof it reads as a result of the paper, which no element states; inside the proof it is part \
+that proof. Outside the proof it reads as a result of the paper, which no element states. Inside the proof it is part \
 of the argument for the statement that the proof proves, and there the method does not hold it to the elements. So \
 move the derivation into the proof, to the place where the proof uses it, and leave its words and its formulas \
 exactly as they are. Change around it only what the move requires, such as the sentence that led up to the \
@@ -2518,7 +2518,7 @@ passage that the finding quotes stands inside a proof of this section, unchanged
 when every formula of that passage which carries a label stands before each place that refers to it. It compares \
 the words and the formulas of the quoted passage, with their labels, and disregards line breaks and spaces. A move \
 does not answer the finding when text outside that proof relies on the result as well, be it the running text or \
-another proof: the paper then uses the passage as a result. It is then cut or reworded as described above, or, \
+another proof, because the paper then uses the passage as a result. It is then cut or reworded as described above, or, \
 where a cut would leave a proof without a step that it needs, kept with that reason.'''
 # The answers that a repair of findings about the running text may give: "moved" is the third answer just described.
 RESPONSE_MOVED = RESPONSE.replace('"revised" or "kept"', '"revised", "moved" or "kept"')
@@ -2528,13 +2528,13 @@ SECTION_KINDS = {
 `findings.json`. Each is a requirement of the method or of the plan. Correct every one.''',
     'wide': '''TeX typeset the manuscript, and some lines of this section came out wider than the text block, so that they \
 stand out into the margin of the printed page. Some displayed formulas may also have less room on their line than they \
-need: TeX then closes up the spaces inside the formula, or moves the number of the formula to a line of its own. \
+need. TeX then closes up the spaces inside the formula, or moves the number of the formula to a line of its own. \
 `findings.json` lists these lines and formulas, with the lines of `paper.tex` they come from and by how much each is too \
 wide. Where the line is a displayed formula, break the formula over two or more lines, with an environment such as \
-`multline*` or `align*`; a formula with a number keeps its number and its label, in `multline` or in `equation` with \
-`split` inside. Where it is a line of a paragraph, TeX found no place to break it: display the long formula, or reword \
+`multline*` or `align*`. A formula with a number keeps its number and its label, in `multline` or in `equation` with \
+`split` inside. Where it is a line of a paragraph, TeX found no place to break it, so display the long formula or reword \
 the sentence. Change nothing in what the text says.''',
-    'reading': READ_SECTION.format(compared='; another session compares that understanding with the research') + '''
+    'reading': READ_SECTION.format(compared='. Another session compares that understanding with the research') + '''
 
 ''' + READ_DECIDE + READ_ELSEWHERE + ''' In every \
 other case revise so that the next reader does not meet the same difficulty, which may mean rewriting the passage from \
@@ -2548,7 +2548,7 @@ wording, the manner and the flow that the passages show, and as the papers in `e
 WHOLE_KINDS = {
     'machine': '''The script's checks of the assembled manuscript found the problems listed in `findings.json`. Each is a \
 requirement of the method or of the plan. Correct every one.''',
-    'typeset': '''TeX could not typeset the manuscript. `findings.json` holds the errors of the TeX run; line numbers in \
+    'typeset': '''TeX could not typeset the manuscript. `findings.json` holds the errors of the TeX run. Line numbers in \
 them are lines of `paper.tex`. Correct the cause of each error in the part where it lies, which need not be the part in \
 which TeX noticed it.''',
     'reading': READ_WHOLE + '''
@@ -2556,7 +2556,7 @@ which TeX noticed it.''',
 First compare the understanding with the research: with `root.md`, with the outline of the plan, and with the records \
 of the main result and of the elements that its proof names. Where the reader understood something other than what \
 these say, the manuscript did not convey it, whether or not a finding points there. Then decide for each finding whether \
-the manuscript has to change. A reader can misread, and a finding can ask for something the method excludes; in that case \
+the manuscript has to change. A reader can misread, and a finding can ask for something the method excludes. In that case \
 keep the text and say why. In every other case revise so that the next reader does not meet the same difficulty, which \
 may mean rewriting the passage from the records instead of adjusting its wording.''',
     'likeness': LIKE_WHOLE + '''
@@ -2581,11 +2581,11 @@ no other session judges whether it is sound. A finding for which you keep the te
 
 So this repair is narrow. For each finding change the passage that the finding names, and change it only as far as the \
 finding requires. What a finding requires can lie beside the passage it names, as when a term has to be defined before \
-the sentence that uses it; such a change belongs to the answer and is made. Leave every other passage exactly as it is, \
-also where you would write it otherwise or see a slip in it: a passage that is changed without a finding asking for it \
+the sentence that uses it. Such a change belongs to the answer and is made. Leave every other passage exactly as it is, \
+even where you would write it otherwise or see a slip in it. A passage that is changed without a finding asking for it \
 is one more passage that has to be judged, and when a change in it is found unsound, the repair of a finding can be \
 undone with it. A finding that speaks of the manuscript throughout and names places as examples is answered at the \
-places it names; say in the note that the other places stand as they were. Where a finding can be answered only by more \
+places it names. Say in the note that the other places stand as they were. Where a finding can be answered only by more \
 than this, for example by rearranging a section or by writing a proof anew, keep the text and say in the note what would \
 have to change.
 
@@ -2595,18 +2595,18 @@ NARROW, NARROW_COVERED = (NARROW_TEXT.format(read_by=NARROW_READ_BY[kind]) for k
 NARROW_AGAIN = '''
 
 A finding that carries "open_because" was left open before this repair, and the text under that key says why. In one \
-case an earlier repair took the finding up: it kept the text; or its change was undone, because the session that read \
-it found it unsound or because the manuscript failed its machine checks or its typesetting with the changes of that \
-repair, so that the text is again as it was; or it reported a change that the manuscript does not show; or its change \
-stayed in the text and was found not to answer the finding. In the other case \
-no repair has taken the finding up: a comparison reported it, and no repair followed that comparison. In either case \
-decide about the finding anew, on the text as it stands, with that reason in view.'''
+case an earlier repair took the finding up. That repair may have kept the text. Its change may have been undone, \
+because the session that read it found it unsound or because the manuscript failed its machine checks or its \
+typesetting with the changes of that repair, so that the text is again as it was. It may have reported a change that \
+the manuscript does not show. Or its change stayed in the text and was found not to answer the finding. In the other \
+case no repair has taken the finding up, because a comparison reported it and no repair followed that comparison. In \
+either case decide about the finding anew, on the text as it stands, with that reason in view.'''
 NARROW_READ = ''' In every other case revise the passage that the finding names, so that a reader of the paper does not \
 meet the same difficulty there.'''
 NARROW_LIKE = '''At each of these places change the passage that the finding quotes, or add what the finding misses at the \
 place it names, so that the manuscript does there what the papers do, in the manner that the passages under "evidence" \
 show. '''
-NARROW_TITLE = ''' The title of the paper stands in the plan, which a repair keeps: for a finding about the title, keep \
+NARROW_TITLE = ''' The title of the paper stands in the plan, which a repair keeps, so for a finding about the title, keep \
 the text and say so.'''
 NARROW_SECTION_KINDS = {
     'reading': READ_SECTION.format(compared='') + '\n\n' + READ_DECIDE + READ_ELSEWHERE + NARROW_READ + '\n\n' + NARROW,
@@ -2630,20 +2630,20 @@ order, the same notation.
 ''' + RESEARCH_FILES + '''
 ''' + PREFERENCES_FILE + '''
 - `paper.tex` is the manuscript, which the script assembled from the parts as they stand. {spans} The rest of it is there \
-to be read: what the reader has met before this section, and how the other sections use what this one states.
+to be read, for what the reader has met before this section and for how the other sections use what this one states.
 - `parts/` holds what this session may change, as it stands: {held}.
 - `findings.json` holds what was found in this section.{papers}
 
 {kind}
 
-Write the complete new text of {what} as {outputs}, with the file name it has in `parts/`; leave a part out when it \
+Write the complete new text of {what} as {outputs}, with the file name it has in `parts/`. Leave a part out when it \
 stays as it is.{response} As when the section was written, it refers to other sections only by `Section~\\ref{{sec:<id>}}`, \
 by their numbered statements and, for a formula that the brief lists under "Displayed formulas that several sections \
 use", by the label the brief gives it, and the labels it creates begin with `eq:{id}-` or `subsec:{id}-`. The script then \
 assembles the manuscript again and repeats its checks. Use no source other than the files in this folder.
 '''
 SECTION_PAPERS_FILES = '\n' + STUDY_FILE + '''
-- `exemplars/` holds {count} of those papers, {papers}, each as the LaTeX source that its authors wrote: the ones the \
+- `exemplars/` holds {count} of those papers, {papers}, each as the LaTeX source that its authors wrote. They are the ones the \
 plan names for this section.
 
 Whatever you rewrite is written as those papers are written, in the sense of the method's section "The papers this \
@@ -2653,7 +2653,7 @@ two lines, needs the papers only to see how such a thing is set.'''
 
 REPAIR_PROMPT = CONTEXT + '''
 
-This session repairs the manuscript that earlier sessions wrote. It takes up what concerns no single section; what was \
+This session repairs the manuscript that earlier sessions wrote. It takes up what concerns no single section. What was \
 found in one section goes to a session that repairs that section alone.
 
 In this folder:
@@ -2681,7 +2681,7 @@ paper is written like". Before you rewrite a paragraph, a proof or a section, re
 of the section in which you rewrite, from the title to the references. A repair that only corrects the LaTeX, or breaks \
 a formula over two lines, needs the papers only to see how such a thing is set.'''
 
-SECTION_FIELD = '''"section" says where the place lies, for the revision, which is made section by section: it is the \
+SECTION_FIELD = '''"section" says where the place lies, for the revision, which is made section by section. It is the \
 label that stands in `paper.tex` directly after the heading of that section, such as "sec:proof", or "abstract" for the \
 abstract. It is the empty string when the {finding} concerns the title, more than one section, or the paper as a whole.'''
 
@@ -2699,16 +2699,19 @@ Use the two files and nothing else: no other file on this machine and no search.
 
 Write `output/reading.json`, a JSON object with two keys.
 
-- "understanding": {{"main_result": "...", "proof": "..."}}. In your own words: what exactly the paper proves, with its \
-hypotheses and its conclusion; and how the proof goes, that is, which steps it has and which idea carries it.
+- "understanding": {{"main_result": "...", "proof": "..."}}. Say in your own words what exactly the paper proves, with \
+its hypotheses and its conclusion, and how the proof goes, that is, which steps it has and which idea carries it.
 - "findings": an array, empty when you have none. Each is {{"where": "...", "section": "...", "quote": "...", \
 "problem": "..."}}: the section or the numbered statement, the exact words of the manuscript, and what is wrong or missing \
 there together with what you would have needed. ''' + SECTION_FIELD.format(finding='finding') + ''' Report every place \
-where you could not follow a step of an argument; where a term or a \
-symbol is used before it is defined, or is never defined; where a reference points to something that is absent or comes \
-later; where a proof does not prove what its statement says, or has a gap or an error; where the notation or the wording \
-of one thing changes; and where the text does not belong in a mathematical paper, for example because it speaks of how \
-the paper or its proofs were produced.
+of these kinds:
+  - where you could not follow a step of an argument,
+  - where a term or a symbol is used before it is defined, or is never defined,
+  - where a reference points to something that is absent or comes later,
+  - where a proof does not prove what its statement says, or has a gap or an error,
+  - where the notation or the wording of one thing changes,
+  - where the text does not belong in a mathematical paper, for example because it speaks of how the paper or its \
+proofs were produced.
 '''
 
 LIKENESS_PROMPT = '''This folder holds the manuscript of a mathematical paper, `paper.tex`, its LaTeX source, with its \
@@ -2737,7 +2740,7 @@ what differs and what a paper written like these would have at that place.
 COMPARE_PROMPT = CONTEXT + '''
 
 This session compares the numbered statements of one section of the manuscript, "{title}", with the statements they come \
-from; other sessions do the same for the other sections. The paper is of use only if each of its numbered statements \
+from. Other sessions do the same for the other sections. The paper is of use only if each of its numbered statements \
 says exactly what was proved.
 
 In this folder:
@@ -2760,12 +2763,12 @@ same objects, the same hypotheses, the same quantifiers and ranges, the same con
 read with the definitions and the notation of the manuscript. A difference the method permits is no difference as long \
 as the mathematical content is the same. Where a convention changed, for example an index that now starts at one, check \
 that the statement was carried over correctly, case by case at the boundary. Where the statement in words and the Lean \
-statement of an element disagree with each other, the Lean statement is the one that was proved: give the verdict by \
-it, and report the disagreement in "record_disagreement": it lies in the element's record, which no repair of the \
-manuscript can change.
+statement of an element disagree with each other, the Lean statement is the one that was proved. Give the verdict by \
+it, and report the disagreement in "record_disagreement", because it lies in the element's record, which no repair of \
+the manuscript can change.
 
 A statement that the paper takes from the literature carries its citation in the brackets that follow the opening of \
-its environment: the work, and the place in it where the result stands. The record of its element names the work in \
+its environment, which give the work and the place in it where the result stands. The record of its element names the work in \
 its header and the place in its part "Literature". Hold the citation to the record as well. When the manuscript names \
 another work, or another place in the work, such as another theorem number or a remark where the record has a \
 theorem, the verdict is "differs", and "difference" says what the record gives.
@@ -2805,15 +2808,15 @@ articles are, with passages from such articles that show what they do there ("wh
 "difference").
   - A finding of the comparison comes from a session that compared each numbered statement of the manuscript with the \
 result of the research which it states. It gives a statement, by its label, that was found to say something else, and \
-the difference ("label", "difference"); you do not have the research, and the difference as it is reported is what \
+the difference ("label", "difference"). You do not have the research, and the difference as it is reported is what \
 such a finding asks to be corrected.
   - A finding of the comparison of the running text comes from a session that compared the text outside the numbered \
 statements and the proofs with the results of the research. It gives a passage that asserts something which none of \
 those results states, and what the passage asserts beyond the result that comes nearest ("where", "quote", "asserts", \
-"difference"; "nearest" is the research's own name for that result and names nothing in the manuscript). Where it has \
-"source" in the place of "nearest", the passage says something of the cited work with that key, and "difference" is \
+"difference"). Its "nearest" is the research's own name for that result and names nothing in the manuscript. Where it \
+has "source" in the place of "nearest", the passage says something of the cited work with that key, and "difference" is \
 what it says of the work beyond what was read of the work. Such a finding asks that the passage be cut, or reworded so \
-that it no longer asserts that difference. A derivation that a proof uses has a third answer: it is moved into that \
+that it no longer asserts that difference. A derivation that a proof uses has a third answer. It is moved into that \
 proof as it is, where it is a step of the argument and no longer a result of the paper, so one change takes the passage \
 out and another has it in the proof. The finding is answered when the manuscript no longer asserts the difference at \
 that place, and a cut is sound when nothing that stays in the manuscript rests on what was cut.
@@ -2822,7 +2825,7 @@ the id of the section, which follows `sec:` in the label after its heading>, "li
 the new text stands, or the line after which text was taken out>, "before": <the passage as it was read>, "after": <the \
 passage as it stands now, empty when text was taken out>, "findings": <the numbers of the findings whose repair session \
 changed this part, so that the change can have been made for any of them>}}. A passage is a run of whole lines of the source, so "before" and "after" may begin or end inside a \
-sentence; the sentence is whole in `paper.tex`. A change whose "findings" is empty was made by a session that corrected \
+sentence. The sentence is whole in `paper.tex`. A change whose "findings" is empty was made by a session that corrected \
 the LaTeX after the script's checks or the typesetting, for example by breaking a formula over two lines.
 
 Read the manuscript far enough to know its notation and how its proof goes. Then, for each change, read `paper.tex` \
@@ -2832,7 +2835,7 @@ around it otherwise. Compare the new text with "before". The change is sound whe
 its place:
 
 - No step of an argument is lost. What the old text proved, derived or justified is still proved, derived or justified, \
-and for the same cases: a bound that was shown for every value of a parameter is not now shown at one value, and a case \
+and for the same cases. A bound that was shown for every value of a parameter is not now shown at one value, and a case \
 that the old argument covered is still covered by the new one, whether or not it has a sentence of its own.
 - Every statement says what it said: the hypotheses, the quantifiers, the ranges and the conclusion of a numbered \
 statement, a definition, a formula. The one exception is a correction that a finding asked for, which changes what the \
@@ -2848,15 +2851,15 @@ stiffer, is sound when these hold. The passages that were not changed are not in
 before. They count as the surroundings of a change: a change that is wrong because of what stands around it is not \
 sound.
 
-Say also for which findings each change was made: those among the numbers at the change to whose "reported" or \
+Say also for which findings each change was made, that is, those among the numbers at the change to whose "reported" or \
 "repair" the change corresponds. The changes made for one finding are one answer to it, and when one of them is \
 unsound the script undoes all of them together. So name a finding at every change that belongs to its answer, and name \
-none at a change that corresponds to no finding. Judge each change by itself all the same: a change that is sound is \
-reported as sound, also when another change made for the same finding is not.
+none at a change that corresponds to no finding. Judge each change by itself all the same. A change that is sound is \
+reported as sound, even when another change made for the same finding is not.
 
 Then say for each finding whether the changes made for it answer it, that is, whether at the place the finding names \
 the manuscript no longer has what the finding reported. Judge this from the finding as it was reported and from the \
-manuscript as it stands, with every change in it. A change can be sound and leave its finding unanswered; it then stays \
+manuscript as it stands, with every change in it. A change can be sound and leave its finding unanswered. It then stays \
 in the paper, and the finding is reported as open with your reason.
 
 Use the three files and nothing else: no other file on this machine, and nothing from the web.
@@ -2869,7 +2872,7 @@ is not sound, "reason" says exactly what is lost, altered or inconsistent, with 
 change it says in a sentence what you read to judge it.
 - "findings": an array with one object for each finding of `changes.json`, in their order: {{"finding": <its number>, \
 "answered": true or false, "reason": "..."}}. For a finding that is not answered, "reason" says what the manuscript \
-still has at that place; otherwise it may be empty.
+still has at that place. Otherwise it may be empty.
 '''
 
 SKETCH_PROMPT = CONTEXT + '''
@@ -2901,25 +2904,25 @@ would tell its reader. A gap that is not seen now is met by the writer, who can 
 take the section far enough to know every statement, every formula and every claim that it will rely on.
 
 Write `output/sketch.json`, a JSON object with the three keys below. A text that will be printed is LaTeX in the \
-notation of the plan; inside a JSON string a backslash is written twice.
+notation of the plan, and inside a JSON string a backslash is written twice.
 
 - "statements": one object for each numbered statement that the plan has this section state, in the order of the plan: \
 {{"label": "...", "text": "...", "gap": null}}. "label" is the label the plan gives the statement. "text" is the statement \
 as the paper will have it, complete, as it stands between the `\\begin` and the `\\end` of its environment: with every \
 hypothesis, in the notation and the conventions of the paper, written from the record as the method's section "Every \
 numbered statement says what its element says" describes. "gap" is null when the text says exactly what its element \
-says. Sometimes a paper would state the result otherwise than the element does: a classical bound in the strict form in \
-which the literature has it where the element proves a weaker one, a lemma in its general form where the element has \
-one value of a parameter, a statement at the parameters that the later proofs of the paper use, or only those parts of \
-a result that the paper uses where the element states several parts together. Then write the text as \
-the paper should state it, and give under "gap" an object {{"wanted": "...", "has": "...", "reason": "..."}}: "wanted" is \
-the mathematical statement that the library would have to contain for the text to be covered, complete enough that a \
-session which has the library and not this sketch can formalise it; "has" is what the element states instead; \
+says. Sometimes a paper would state the result otherwise than the element does, for example a classical bound in the \
+strict form in which the literature has it where the element proves a weaker one, a lemma in its general form where the \
+element has one value of a parameter, a statement at the parameters that the later proofs of the paper use, or only \
+those parts of a result that the paper uses where the element states several parts together. Then write the text as \
+the paper should state it, and give under "gap" an object {{"wanted": "...", "has": "...", "reason": "..."}}. "wanted" \
+is the mathematical statement that the library would have to contain for the text to be covered, complete enough that a \
+session which has the library and not this sketch can formalise it. "has" is what the element states instead. \
 "reason" says why a paper would state it in the wanted form.
 - "formulas": the displayed formulas that the section will use as results, each {{"label": "...", "host": ..., "text": \
 "...", "element": ..., "gap": null}}. A formula belongs here when text outside the argument in which it stands will \
-refer to it: a formula that is displayed in one proof and to which a later proof or the running text refers, or one \
-that is displayed in the running text and that a proof uses. A formula that is a line of one computation and is \
+refer to it. Such a formula is displayed in one proof and referred to by a later proof or the running text, or it is \
+displayed in the running text and used by a proof. A formula that is a line of one computation and is \
 referred to only inside that proof is not listed. "label" is the label the formula will carry: `eq:{id}-` followed by \
 lowercase letters, digits and hyphens. "host" is the label of the numbered statement in whose proof the formula stands, \
 or null when it stands in \
@@ -2931,7 +2934,7 @@ for a statement.
 - "assertions": whatever else the section will assert about the objects of the paper that no element states, each \
 {{"host": ..., "element": "...", "wanted": "...", "has": "...", "reason": "..."}}, with "host" as for a formula and \
 "element" the element that comes nearest. The method's section "What the running text asserts" says what the paper may \
-assert outside its numbered statements: a consequence drawn after a proof, a remark that a bound is sharp and the value \
+assert outside its numbered statements. A consequence drawn after a proof, a remark that a bound is sharp and the value \
 of a result in a special case each have to be stated by an element. What an element states, or a special case or a weaker \
 form of it, is no gap. Neither is a step of a proof that the record of the element gives, a fact that the reader \
 knows from the textbooks of the area, or a sentence that says what the section does. An empty array when there is \
@@ -2941,28 +2944,28 @@ Look in particular for a step that two proofs share. When a proof of this sectio
 of the paper also uses, in this section or in another, the paper can state that fact once only if an element states \
 it. Without such an element the second proof repeats the derivation, or it refers to a formula inside the first \
 proof, and the paper then uses as a result something that no element states. This holds also for a step that the \
-record of an element gives inside its proof and that is no element itself: inside the one proof it is no gap, and \
+record of an element gives inside its proof and that is no element itself. Inside the one proof it is no gap, and \
 once a second proof uses it, it is used as a result. A fact of the textbooks stays what it is, however many proofs \
 use it. Whether another proof uses a fact, you judge from the records of the elements. So where no element states \
-the shared fact, and the proof that derives it first, in the order of the paper, belongs to this section, list it: \
-under "formulas", with its gap, when it will be a displayed formula, and under "assertions" otherwise, with the \
-fact that both proofs use as "wanted", the label of the statement in whose proof it is derived as "host", and under \
+the shared fact, and the proof that derives it first, in the order of the paper, belongs to this section, list it \
+under "formulas" with its gap when it will be a displayed formula, and under "assertions" otherwise. Give the fact \
+that both proofs use as "wanted", the label of the statement in whose proof it is derived as "host", and under \
 "reason" the two proofs that use it. Where that first proof belongs to another section, the session of that section \
 lists the fact. The library can then receive it as a declaration, which both proofs use as they use a lemma.
 
-A gap that is declared is no fault of the sketch, and what harms the paper is one that is not declared; the method's \
+A gap that is declared is no fault of the sketch, and what harms the paper is one that is not declared. The method's \
 section "The draft that comes before the paper" says what becomes of each. Declare a gap only where a paper would in \
-fact state the result in that form; a statement is not strengthened because a stronger one looks attainable.
+fact state the result in that form. A statement is not strengthened because a stronger one looks attainable.
 
 Write no part of the paper itself. Use no source other than the files in this folder.
 '''
 
 DRAFT_COMPARE_PROMPT = CONTEXT + '''
 
-This run of the script makes the draft of the paper, and not yet the paper: for each section a session has sketched \
+This run of the script makes the draft of the paper, and not yet the paper. For each section a session has sketched \
 the numbered statements as the paper will state them and the displayed formulas that the section will use as results. \
 The library can still be changed, and what the draft wants beyond it goes to sessions that try to add it. This session \
-compares the sketched statements and formulas of one section, "{title}", with the elements they are to state; other \
+compares the sketched statements and formulas of one section, "{title}", with the elements they are to state. Other \
 sessions do the same for the other sections. The paper is of use only if each of its statements says exactly what was \
 proved, and a difference that is not found here is written into the paper.
 
@@ -2980,7 +2983,7 @@ that their statements mention, each with the symbol or name under which the pape
 - `elements/` holds the full record of every element of the materials, one file each, and \
 `elements.md` lists the elements with their files. Open one when an entry speaks of an object whose definition you need \
 and `records.md` does not give it.
-- `plan.json` is the plan of the paper. Its "notation" is the notation in which the sketched texts are written; no \
+- `plan.json` is the plan of the paper. Its "notation" is the notation in which the sketched texts are written. No \
 manuscript exists yet.
 
 For each entry decide whether the sketched text says exactly what the statement of the element says: the same objects, \
@@ -2988,13 +2991,13 @@ the same hypotheses, the same quantifiers and ranges, the same conclusion, neith
 notation of the plan. A difference the method permits is no difference as long as the mathematical content is the same. \
 Where a convention changed, for example an index that now starts at one, check that the statement was carried over \
 correctly, case by case at the boundary. Where the statement in words and the Lean statement of an element disagree \
-with each other, the Lean statement is the one that was proved: give the verdict by it, and report the disagreement in \
+with each other, the Lean statement is the one that was proved. Give the verdict by it, and report the disagreement in \
 "record_disagreement".
 
 An entry whose "declared_gap" is not null is expected to differ, and is judged like the others. When it differs, the \
 gap goes on to the sessions that extend the library, and nothing more is asked of you for it. When you find that it says \
-what its element says after all, give the verdict "same": the gap is then dropped. An entry without a declared gap \
-that differs is a slip of the sketch. For such an entry give under "text" the statement as the element says it: \
+what its element says after all, give the verdict "same", and the gap is then dropped. An entry without a declared gap \
+that differs is a slip of the sketch. For such an entry give under "text" the statement as the element says it, \
 complete, in the notation of the plan, written as the method describes, so that it can stand in the paper in the place \
 of the sketched text. The script puts it there, and nobody compares it again before the paper is written.
 
@@ -3022,18 +3025,18 @@ no source other than the files in this folder.
 '''
 # Why a drafted text that states only some of the parts of its element is a gap, in the words of the gap (Paper.draft).
 PARTIAL = ('The paper uses only these parts of what the element states. A statement of the paper says exactly what one '
-           'declaration states, so the paper can state these parts alone only when a declaration states them alone; '
-           'such a declaration follows from the element at once.')
+           'declaration states, so the paper can state these parts alone only when a declaration states them alone. '
+           'Such a declaration follows from the element at once.')
 
 PLAN_REPAIR_PROMPT = CONTEXT + '''
 
 This paper was drafted before the library had its final form. A session planned it, and for each section the numbered \
 statements were sketched and compared with the library. The library was then changed and frozen: declarations were \
 added so that it contains what the draft wanted, some were renamed or removed, and sources were entered into records. A \
-script has carried the plan of the draft over to the library as it is now: an element that is gone left the plan, a \
+script has carried the plan of the draft over to the library as it is now. An element that is gone left the plan, a \
 declaration that closed a gap entered where the gap stood, and a statement whose element now has a source is cited. \
 The plan that came of this does not pass the check that every plan passes before sections are written from it. This \
-session repairs that plan. It does not plan the paper anew: the papers were chosen and read, the statements were \
+session repairs that plan. It does not plan the paper anew, because the papers were chosen and read, the statements were \
 drafted under the labels of this plan, and the writers will receive those drafts.
 
 In this folder:
@@ -3046,11 +3049,11 @@ labels, each with the element that states it now. An entry with "cut" is not use
 - `materials-digest.md` is a digest of the materials as the frozen library has them: everything the proof of the root \
 rests on, with what the main result rests on when that is another theorem, and the declarations that closed a gap of \
 the draft with what they rest on. The digest marks as added for the draft the elements that are there for such a \
-declaration alone. `elements/` holds the full record of every element, one file each; the digest names the file at \
+declaration alone. `elements/` holds the full record of every element, one file each, and the digest names the file at \
 each element.
 - `study.md` is the account that the planning session wrote of how the papers it chose are written. The papers \
 themselves are not in this folder and are not read again. The plan keeps its "exemplars" as they are, and so does every \
-section; a section that you add names ''' + str(SECTION_PAPERS) + ''' of the plan's papers.
+section. A section that you add names ''' + str(SECTION_PAPERS) + ''' of the plan's papers.
 
 Change in the plan what the problems require, and leave the rest as it is. The labels, the kinds, the sections and the \
 elements of the numbered statements in particular stay wherever no problem requires otherwise, because the drafted \
@@ -3060,9 +3063,9 @@ section "Which elements receive a number" describes. An element that lost its pl
 absorbed into no longer rests on it or because the section that held it is gone, is placed anew in the same way. An \
 element that another now stands for is recorded as not stated, with that element under "by".
 
-Write `output/plan.json`: the complete plan, a JSON object with the keys below, as the session that planned the paper \
+Write `output/plan.json`, the complete plan, as a JSON object with the keys below, as the session that planned the paper \
 was told them. A plan may also have the key "citations", an array, which names results that an earlier step asked to \
-have cited; leave out of it every element whose record now names a source, and every element that is gone.
+have cited. Leave out of it every element whose record now names a source, and every element that is gone.
 
 {plan_keys}
 
@@ -3074,7 +3077,7 @@ Use no source other than the files in this folder. Write no part of the paper it
 # titles of the sections alone among what the session may change, and says among what stays that the title of the
 # paper does, why, and how a finding about it is answered.
 RESOLVE_TITLES = {False: 'the title of the paper or of a section', True: 'the title of a section'}
-RESOLVE_TITLE_KEPT = ''' The title of the paper stays too: it was fixed before the manuscript was written, and files \
+RESOLVE_TITLE_KEPT = ''' The title of the paper stays too, because it was fixed before the manuscript was written, and files \
 that are published with the paper already carry it and can no longer be changed. A plan that you write therefore has \
 the "title" of `plan.json`, and a finding that asks for another title is one at which you keep the text, with this as \
 your reason.'''
@@ -3087,12 +3090,12 @@ it was read beside research articles from refereed journals. What these readers 
 bounded number of times. Each of those repairs kept the plan of the paper, and the last ones were narrow: they changed \
 the passages that their findings named and nothing else. `findings.json` holds the findings that are open after all of \
 that. Many of them are open because no repair of that kind could answer them. A reader beside real papers finds that a \
-section gives a full proof where papers give a sentence, or that two sections do what papers do in one; a reader of the \
+section gives a full proof where papers give a sentence, or that two sections do what papers do in one. A reader of the \
 manuscript finds a statement that stands before the notion it needs. Such findings ask for another arrangement of a \
 section, for a statement in another place or without a number of its own, for a passage written anew.
 
 This session can answer such a finding, because it is not bound to the plan. It is also the last that takes these \
-findings up: each of them is closed here, by a change of the manuscript or by your reason for leaving the text as it \
+findings up. Each of them is closed here, by a change of the manuscript or by your reason for leaving the text as it \
 is. The reasons are handed over with the paper, to the person who decides whether the paper is as it should be.
 
 In this folder:
@@ -3107,32 +3110,32 @@ reported it>, "reported": <the finding as it was reported>}}. A finding of a rea
 place where a reader could not follow, missed something or found an error ("where", "quote", "problem"). A finding of a \
 reading beside real papers gives a place where the manuscript is written otherwise than research articles are, with \
 passages from such articles that show what they do there ("where", "quote", "evidence", "difference"). Where a finding \
-carries "open_because", the text under that key says why it is still open: a repair kept the text and gave its reason; \
-or its change was undone, because the session that read it found it unsound or because the manuscript failed its \
-machine checks or its typesetting with the changes of that repair; or it reported a change that the manuscript does \
-not show; or its change stayed and was found not to answer the finding; or the finding was repaired and too few \
-readings followed to confirm the repair. Under "understanding" the file holds what the \
+carries "open_because", the text under that key says why it is still open. A repair may have kept the text and given \
+its reason. Its change may have been undone, because the session that read it found it unsound or because the \
+manuscript failed its machine checks or its typesetting with the changes of that repair. It may have reported a change \
+that the manuscript does not show. Its change may have stayed and been found not to answer the finding. Or the finding \
+was repaired and too few readings followed to confirm the repair. Under "understanding" the file holds what the \
 last reader of the manuscript took the paper to prove and how, or null.{papers}
 
 What you may change. You may rewrite a passage, a proof or a whole part. You may also change the structure of the \
-paper: move a numbered statement to another place or another section; change its kind; take away its number and write \
-its content into the running text or into the proof that uses it; give a number to an element that the plan absorbed; \
-join two sections or divide one; change {titles}; change an entry of the notation. Which of these a finding calls for is \
+paper. You may move a numbered statement to another place or another section, change its kind, take away its number and \
+write its content into the running text or into the proof that uses it, give a number to an element that the plan \
+absorbed, join two sections or divide one, change {titles}, and change an entry of the notation. Which of these a finding calls for is \
 yours to judge, by the method and by what the papers in `exemplars/` do.
 
 What stays, and why. Every numbered statement states one element of the materials and says exactly what that element \
-says, because that correspondence is what the paper is worth; you may reword a statement, and you may not change what \
+says, because that correspondence is what the paper is worth. You may reword a statement, but you may not change what \
 it says or add a numbered statement that states no element. The paper asserts no mathematics that the elements do not \
-state (method, section "What the running text asserts"): nothing can be added to the library now, and after this \
+state (method, section "What the running text asserts"). Nothing can be added to the library now, and after this \
 session the running text is compared with the records, where a sentence that no element covers is cut. The paper cites only works that are \
 in `references.bib`, and it does not mention Lean, a proof assistant or a formal proof. The other decisions of the \
 method stand as well, also where the papers do otherwise.{title_kept}
 
 Decide for each finding whether the manuscript has to change. A reader can misread, and a finding can ask for \
-something that the method excludes or that would change the mathematics; in that case keep the text and say why, in \
+something that the method excludes or that would change the mathematics. In that case keep the text and say why, in \
 words that the person who receives the paper can judge without this folder. In every other case change the manuscript \
 so that a reader no longer meets what the finding reports, at the place the finding names and wherever else the same \
-thing stands. No sentence of the papers is copied or paraphrased into the manuscript; they show manner.
+thing stands. The papers show manner, and no sentence of theirs is copied or paraphrased into the manuscript.
 
 What you write:
 
@@ -3140,12 +3143,12 @@ What you write:
 part of a section that you create is `output/<id>.tex`, with the id you give that section in the plan. Leave unchanged \
 parts out.
 - `output/plan.json`, when you change the structure: when a numbered statement moves to another section, changes its \
-kind or its label, loses or gains its number or is now cited; when sections are joined, divided or reordered; when a \
+kind or its label, loses or gains its number or is now cited, when sections are joined, divided or reordered, or when a \
 title or the notation changes. It is the complete plan in the form of `plan.json`, changed so that it says what the \
 manuscript now is, because the script holds the manuscript to the plan: every numbered statement of the plan in its \
 section, in the plan's order, with its kind and label, and no other. A statement that loses its number moves from \
 "statements" to "others", with the treatment "absorbed" and the place into which it is now written. A section that is \
-gone is left out, and its part with it. The plan keeps its "exemplars"; a section that you create names ''' + str(SECTION_PAPERS) + ''' of them. \
+gone is left out, and its part with it. The plan keeps its "exemplars", and a section that you create names ''' + str(SECTION_PAPERS) + ''' of them. \
 When the structure stays as it is, write no plan.
 - `output/response.json`: an array with one object for each finding of `findings.json`, in their order, {{"finding": \
 <its number>, "action": "revised" or "kept", "note": "..."}}. For a finding that you revise, the note says what you \
@@ -3159,7 +3162,7 @@ The keys of a plan, as the session that planned the paper was told them:
 A plan that the script cannot accept comes back to a new session with the reasons.
 
 After this session the script assembles the manuscript and repeats its machine checks and the typesetting. A session \
-that has nothing but the manuscript then reads it from beginning to end, the numbered statements whose text changed, \
+that has nothing but the manuscript then reads it from beginning to end. The numbered statements whose text changed, \
 or all of them when the notation of the plan changed, are compared with their elements, and the running text is \
 compared with the records. Nobody else reads what you rewrite \
 with the research beside it. So a proof that you rewrite is rewritten from the proof in the record of its element, step \
@@ -3168,9 +3171,9 @@ by step, and not from the proof in the manuscript alone. Use no source other tha
 
 COVER_PROMPT = CONTEXT + '''
 
-This session compares the running text of one section of the manuscript, "{title}", with what the research proved; \
-other sessions do the same for the other sections. The numbered statements of the manuscript have each been compared \
-with the element they state. The text around them has not: the sentences that introduce a lemma, that draw a \
+This session compares the running text of one section of the manuscript, "{title}", with what the research proved. \
+Other sessions do the same for the other sections. The numbered statements of the manuscript have each been compared \
+with the element they state. The text around them has not. That text includes the sentences that introduce a lemma, that draw a \
 consequence after a proof, that say what a bound gives in a special case or that a result cannot be improved. Such a \
 sentence can assert more than was proved, and nothing in the paper would show it. The paper is written from the \
 research as it stands, and nothing is added to the library for the sake of a sentence. What this session reports is \
@@ -3186,7 +3189,7 @@ literature". Other sections that these three name are not here, and this compari
 ("part", the id of this section{abstract}), the lines of `paper.tex` it occupies and its text. An entry of the kind \
 "running text" is a passage of the section outside the numbered statements and outside the proofs. An entry of the \
 other kind is a displayed formula inside a proof to which text outside that proof refers, by one of the labels under \
-"labels": the manuscript uses such a formula as a result, so it is held to the elements as the running text is.
+"labels". The manuscript uses such a formula as a result, so it is held to the elements as the running text is.
 - `records.md` holds the records in full of the elements whose records the writer of this section had in full, and \
 every other element of the materials by what it says, each with the place where the paper has it \
 and the symbol or name under which the paper knows it.
@@ -3220,12 +3223,12 @@ folder.
 # What a session that compares the running text is told about sentences on the literature: without the quotations
 # from the cited works they are not its subject, and with them (a paper written from a draft that carries
 # "attributions") each such sentence is held to what was quoted.
-COVER_LITERATURE = ('What the text says about the literature is not the subject of this comparison: the method\'s '
+COVER_LITERATURE = ('What the text says about the literature is not the subject of this comparison, because the method\'s '
                     'section "Results from the literature" governs it.')
 COVER_ATTRIBUTIONS = '''What the text says about the literature is compared as well, against another source. Before \
 this paper was written, a session opened the works that the records of the research cite and copied, for every \
 sentence of a record that attributes something to a work, the words of the work at the place which that sentence \
-names. `attributions.json` holds these: for each the key of the work in the bibliography ("key"), the element whose \
+names. `attributions.json` holds these, giving for each the key of the work in the bibliography ("key"), the element whose \
 record has the sentence ("declaration"), the sentence of the record ("sentence"), the place in the work ("place"), \
 and the words of the work there ("quote"). They are all that anybody read of these works for this paper, and the \
 paper says no more about a work than was read (method, section "Results from the literature"). Records that nobody \
@@ -3237,17 +3240,17 @@ So go through the entries once more for every sentence of the manuscript that sa
 it states, proves, defines or tabulates, what its authors call an object, where in it a result stands. Such a \
 sentence is supported when a quotation from that work in `attributions.json` shows what the sentence attributes to \
 the work. Where the sentence of the manuscript names a place in the work, such as the number of a theorem or a page, \
-the quotation that supports it is one from that place; where it names none, a quotation from any place of the work \
+the quotation that supports it is one from that place. Where it names none, a quotation from any place of the work \
 supports it. Report each sentence that no quotation supports, also when what it attributes is plausible, and report \
 a sentence about a work of which `attributions.json` has no quotation. A sentence that only names a work, without \
 saying what is in it, attributes nothing and is not reported. A sentence that says what a work does not contain, or \
-does not do, cannot be shown by words of the work; it is supported when a sentence of a record in \
+does not do, cannot be shown by words of the work. It is supported when a sentence of a record in \
 `attributions.json` says the same of that work. A sentence can do two things at once: assert \
 mathematics about the objects of the paper, and attribute it to a work. It is then held to both. An element has to \
 cover what it asserts, a quotation has to support what it attributes, and it is reported once for each of the two \
 that fails.'''
 COVER_SOURCE = (' For a sentence about a cited work, as described above, the object has "source": "<the key of the '
-                'work in the bibliography>" in the place of "nearest"; its other keys are those of every object, and '
+                'work in the bibliography>" in the place of "nearest". Its other keys are those of every object, and '
                 '"difference" says what the sentence attributes to the work that the quotations do not show.')
 
 # What the session that covers the first section is told about the abstract, which states the main result.
@@ -3258,7 +3261,7 @@ the paper, so nothing in the paper can supply a restriction that the abstract le
 of the main result to the element of the main result, `{name}`, as a numbered statement is held to its element. The \
 abstract may say the result in words, and it need not repeat everything that the theorem says. But what it says has \
 to hold in every case that it speaks of. Where it drops a restriction of a range or a hypothesis, so that its \
-sentence claims cases which the element does not state, it asserts more than was proved: an abstract that says "for \
+sentence claims cases which the element does not state, it asserts more than was proved. An abstract that says "for \
 every $n$" where the theorem has $n \\ge 1$ is such a case. Report it like every other assertion that no element \
 covers, with that element under "nearest". Every other assertion of the abstract is treated as the running text of \
 the section is.'''
@@ -3269,7 +3272,7 @@ This session checks one list of a file that the script writes beside the paper, 
 has numbered statements: its theorems, propositions, lemmas, corollaries and numbered definitions. Not every element \
 of the research has one. The plan of the paper, which an earlier session made and from which the sections were \
 written, wrote some elements into the statement or the proof of a numbered statement, or into the running text of a \
-section, that is, the text outside the numbered statements and the proofs; and it had some results from the \
+section, that is, the text outside the numbered statements and the proofs. It also had some results from the \
 literature cited in the running text of a section. The list says for each of these elements where the paper has its \
 content, so that somebody who starts from a declaration of the library finds the place in the paper. It was made \
 from the plan. Since the sections were written they have been repaired, and a repair can reword a sentence, move it \
@@ -3291,7 +3294,7 @@ definition that the paper gives only as a notation, or a step that is one line o
 The manuscript names no element, so an element is found by its content. An absorbed element has no numbered \
 statement of its own in the paper. Its content is a definition given in a sentence, a step carried out inside a \
 proof, or a fact used in a clause. The manuscript has it when, at some place, it says or carries out what the \
-element states, in the notation of the paper; the words of the record need not be there. A cited element is in the \
+element states, in the notation of the paper. The words of the record need not be there. A cited element is in the \
 manuscript when the text cites the result from its source and says what the result is. The manuscript does not have \
 an element when no place has anything of its content, as when the sentence that gave a definition was cut or a proof \
 now reaches its conclusion without the step. Where the content is there only in part, in a weaker or a stronger \
@@ -3321,14 +3324,14 @@ That is safe only because a deletion asserts nothing, and it is why this session
 In this folder:
 - `removals.json` lists the passages. Each has its "number", the "part" it stands in, "where" it stands, "quote", the \
 passage copied exactly from the manuscript, "asserts", what it asserts, and "nearest", the element that came nearest \
-to stating it; for a passage about a cited work "nearest" is empty.
+to stating it. For a passage about a cited work "nearest" is empty.
 - `parts/` holds the parts of the manuscript, one file each. `paper.tex` is the manuscript assembled from them, for \
 reading a passage where it stands. {spans}
 
 For each entry, delete the quoted passage from its part. Then mend what stood around it so that the text reads on: \
 close the sentence the passage was a clause of, remove a connective that now leads nowhere, such as "equivalently" or \
 "in particular", and delete a later sentence that only refers back to what is gone. Where the quote is a displayed \
-formula inside a proof, the fault is that text outside that proof refers to the formula as to a result: delete those \
+formula inside a proof, the fault is that text outside that proof refers to the formula as to a result. Delete those \
 references with the sentences that rest on them, and leave the formula in its proof.
 
 Put nothing in the place of what you delete. Do not say the same thing in weaker or more careful words, and do not add \
@@ -3348,7 +3351,7 @@ of the research, and each was compared with the statement of its element. The st
 were found to differ from their elements by the last comparison of their text, which no repair follows. A statement \
 of the paper may say \
 nothing else than the library proves, so each of them is now restated as its element says it. One comparison follows \
-this session and nothing after that: what you write is what the paper will state.
+this session and nothing after that, so what you write is what the paper will state.
 
 In this folder:
 - `paper-method.md` is the method the manuscript was written by. It says what a numbered statement of the paper is and \
@@ -3422,7 +3425,7 @@ def part_lines(text):
 def part_spans(spans, names=None):
     """The sentence that tells a session which lines of paper.tex are which file of `parts/`: for the parts among
     `names`, or without it for every part."""
-    return 'Its ' + '; '.join(f'lines {a} to {b} are `parts/{name}.tex`' for name, a, b in spans
+    return 'Its ' + ', '.join(f'lines {a} to {b} are `parts/{name}.tex`' for name, a, b in spans
                               if names is None or name in names) + '.'
 
 
@@ -3925,7 +3928,7 @@ class Paper(Sessions):
         first = section is self.plan['sections'][0]
         prompt = SKETCH_PROMPT.format(
             id=sid, title=section['title'], content=section['content'], count=len(papers),
-            also=' As the first section it is the introduction; the abstract is not sketched.' if first else '',
+            also=' As the first section it is the introduction. The abstract is not sketched.' if first else '',
             papers=' and '.join(f'`exemplars/{key}.tex`' for key in papers), **self.research_note(section))
         # A sketch has no prose, so the session is given what a writer is given except the writing preferences.
         files = {name: text for name, text in self.kit(section).items() if name != 'user-writing-preferences.md'}
@@ -4106,7 +4109,7 @@ class Paper(Sessions):
             drafted=DRAFTED if self.sketched and drafted_lines(self.plan, section, self.sketched) else '',
             parts=PARTS.format(held=', '.join(held), others=PARTS_OTHERS if others else '') if finished else NO_PARTS,
             count=len(papers), papers=' and '.join(f'`exemplars/{key}.tex`' for key in papers),
-            abstract=(' Write also `output/abstract.tex`: the text of the abstract, without the abstract '
+            abstract=(' Write also `output/abstract.tex`, the text of the abstract, without the abstract '
                       'environment.') if first else '')
         files = {**self.kit(section), **{f'parts/{name}.tex': text for name, text in finished.items()}}
         self.keep(self.session('write', prompt, files, read, self.writer, section['id']))

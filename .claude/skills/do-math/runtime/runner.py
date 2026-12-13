@@ -3,7 +3,7 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
 import sys
@@ -12,31 +12,32 @@ import traceback
 import uuid
 
 from canon import (BUILD_AGAIN, EXTRACT_MODULE, EXTRACTION, Canon, CanonError, apply_lean, apply_rearrangement,
-                   apply_written, beneath_sections, build_outcome, candidate_records, check_applied,
-                   check_definition_modules, check_text_bases, check_written_bases, copy_tree, declaration_text,
+                   apply_written, beneath_sections, build_outcome, candidate_records, carries_anything, check_applied,
+                   check_definition_modules, copy_tree, declaration_text,
                    definition_modules, drop_modules, empty_index, ended_early, history_entry, library_modules,
-                   load_change, module_file, name_path, parse_record, path_name, read_approaches,
-                   read_record, record_file, remove_derived, required_pairs, restore_approaches, retire_approaches,
-                   sha256_text, start_build,
-                   statement_differences, sync_tree, update_index, wait_build, with_importers)
+                   load_change, module_file, name_path, parse_record, path_name, publication_conflicts,
+                   read_record, record_file, remove_derived, required_pairs,
+                   separate, sha256_text, start_build,
+                   statement_differences, sync_tree, update_index, wait_build, with_importers, withhold)
 from check import (CANDIDATE_CHANGED, IDENTIFIER, PREPARED, check_session, regular_tree, retirement_check, stays_settled,
                    taken_question_ids, tree_hashes, unaccepted, unsettled_after)
+import accounting
 import cleanup
 from cli_adapter import provider_for_model
 from launch import open_messages, send_message, worker_command
 import message_hook
-from coordination import (ACTIVE_STATUSES, board, claims_lock, copy_submission, lease_table, question_availability,
-                          question_entry, section_entries, submission_folder)
-from availability import (availability_view, no_research_outcome, opening_since,
+from coordination import (ACTIVE_STATUSES, board, claims_lock, copy_submission, pipeline_work, question_availability,
+                          question_entry, repair_round, submission_folder, work_entry)
+from availability import (NO_NONDUPLICATIVE_WORK, availability_view, no_research_outcome, opening_since,
                           reported_availability)
 from knowledge import (ROOT_QUESTION, canonical_question, carry_events, frontier_text,
                        goal_ending, instance_metadata, look_from, record_summary, refuting_proofs, render,
-                       replay, replay_stamp, root_settlement, root_solved, settled_statements, statement_now)
+                       replay, replay_stamp, root_settlement, root_solved, statement_now)
 from retention import capture, model_blocked, refusal, usage
 from ending import CONTEXT_LIMIT, HANDED_OVER, authorize, turn_directory
-from runtime_support import (EmergencyMemory, InstanceLock, alive, append_lines, appended_objects, archive_raw,
+from runtime_support import (EmergencyMemory, InstanceLock, alive, append_lines, archive_raw,
                              archive_subagents, archive_work, available_memory,
-                             copy_to_disk, file_stamp, first_commit, git, out_of_memory,
+                             copy_to_disk, file_stamp, first_commit, git, git_environment, out_of_memory,
                              popen_options, process_identity, read_json, read_json_cached, remove_tree,
                              remove_unfinished_writes, rename_directory, replace_file, runner_alive, session_host,
                              subinstance_slots, terminate_process, write_json, write_json_compact, write_text)
@@ -135,10 +136,14 @@ def intake_chain(pipelines, pid):
     and every pipeline that descends from it through what a review wanted repaired.
 
     A review's repairs go to a peer as a submission of that review, whose `task` is the pipeline the review judged
-    (Runner.queue_repairs), and the review of that submission can leave repairs in its turn. The part is done once
+    (Runner.queue_repairs), and the review of that submission can have a further repair made in its turn where it
+    explains the outstanding defect that warrants one (Runner.repair_submission). The part is done once
     each of these pipelines is done: a pipeline does not leave that stage, and the repairs of a review are queued
     before the review's pipeline is marked done (Runner.finish, Runner.publish), so no pipeline is added to them
-    then."""
+    then.
+
+    Of the pipeline of a producing task, the chain holds after `pid` the submissions of the task and what descends
+    from them, which the peer of the task's whole work waits for (awaited_submissions)."""
     below = {}
     for pipeline in pipelines.values():
         above = (pipeline.get('submission') or {}).get('task')
@@ -173,6 +178,118 @@ def intake_view(state):
         shown.append({'request': intake['request'], 'reason': intake['reason'], 'at': intake['at'],
                       'ended_at': intake['ended_at'], 'parts': parts})
     return {'held': intake_hold(state), 'intakes': shown}
+
+
+def git_blob(instance, commit, path):
+    """The bytes of the file `path` of an instance's repository at `commit`, as Git holds them, or None where the
+    commit has no such file. runtime_support.git gives text without its last line end, and a text found here is
+    compared by the identity of its bytes (text_in_history)."""
+    result = subprocess.run(['git', '-C', str(instance), 'show', f'{commit}:{path}'], stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, env=git_environment(), **popen_options())
+    return result.stdout if result.returncode == 0 else None
+
+
+def text_in_history(instance, path, sha):
+    """(commit, bytes) of the latest version of the file `path` of an instance's repository whose SHA-256 is `sha`,
+    or None where none is found.
+
+    A publication commits the canon (Runner.publish), so the text that a candidate was written against, whose
+    identity its receipt holds (canon.text_bases), stands in the commit of the publication that wrote it. The
+    material of a reconciliation gives it to the peer (Runner.write_reconciliation). It is a help for that peer and
+    nothing depends on it, so a history that cannot be read gives None."""
+    try:
+        for commit in git(instance, 'log', '--format=%H', '--', path).split():
+            data = git_blob(instance, commit, path)
+            if data is not None and hashlib.sha256(data).hexdigest() == sha:
+                return commit, data
+    except (OSError, RuntimeError):
+        pass
+    return None
+
+
+def declaration_in_history(instance, name, sha, revision):
+    """(commit, text) of the declaration `name` as the canon held it at the index revision `revision`, where its
+    text then had the identity `sha`; None otherwise.
+
+    The receipt of `prepare` names the revision of the index it was made on and the identity of the text of each
+    declaration whose proof the candidate replaces (canon_tool.build_candidate). The Lean sources change only with a
+    publication that builds, which gives the index its sequence as revision (canon.update_index), so the sources of
+    that revision are those of the commit of that publication, or of the first commit for revision 0. As for
+    text_in_history, what cannot be read gives None."""
+    try:
+        commit = None
+        if revision == 0:
+            commit = first_commit(instance)
+        else:
+            for path in (Path(instance) / 'knowledge/events').glob('*.json'):
+                if read_json(path).get('sequence') == revision:
+                    commit = git(instance, 'log', '-1', '--format=%H', '--', f'knowledge/events/{path.name}') or None
+                    break
+        if commit is None or sha is None:
+            return None
+        entry = json.loads(git_blob(instance, commit, 'canon/index.json'))['entries'].get(name)
+        if not entry or entry['source_sha'] != sha:
+            return None
+        source = git_blob(instance, commit, 'canon/lean/' + entry['file']).decode('utf-8').replace('\r\n', '\n')
+        return commit, declaration_text(source, entry['span'])
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def job_pool(state, job):
+    """The goal of the subinstance in whose slots the sessions of a job run, or None for the slots of the research.
+
+    What a subinstance that does not run has under way, a task that goes on in a further session among it, is
+    carried on in the slots of the research: left waiting, it would keep what it holds from every other session."""
+    goal = state['pipelines'].get(job['pipeline'], {}).get('subinstance')
+    return goal if goal and state['subinstances'][goal]['status'] == 'running' else None
+
+
+def awaited_submissions(state, job):
+    """The pipelines whose end a waiting peer of a producing task's work waits for, oldest first: the submissions of
+    that task that are not done, and every pipeline descending from one of them that is not done (intake_chain).
+
+    A producing session can submit part of its work while its task goes on (coordination.submit), and that part goes
+    to a peer and a review of a pipeline of its own (Runner.take_submission). The peer of the task's whole work builds
+    on what that pipeline published and enters what it did not. So the runner launches it only once the submission
+    has come to its end, together with what review wanted repaired in it and any reconciliation of it, which name
+    the pipeline they come from under `submission.task` in the same way. Until then the peer waits without a slot,
+    and the slot goes to the work it waits for. Such a pipeline is added before the pipeline it comes from is done
+    (Runner.queue_repairs), so none is missed between the two. Nothing in that chain waits for this peer: a
+    submission's own peer waits for no pipeline, since what descends from a pipeline is made only once its review
+    has ended.
+
+    Empty for every other job, the peer of a submission among them."""
+    if job['role'] != 'peer' or not job['pipeline']:
+        return []
+    pipelines = state['pipelines']
+    return [pid for pid in intake_chain(pipelines, job['pipeline'])[1:] if pipelines[pid]['stage'] != 'done']
+
+
+def backlog(state, pool=None):
+    """The peer and review jobs that wait to be launched in the slots of the research, or of the subinstance `pool`
+    (job_pool), in the order of the state. While there is any, no new attempt or exploration is launched in those
+    slots (Runner.held, Runner.schedule): new research would add to work that is not yet being processed.
+
+    A job counts whatever it waits for: a free slot, the delay of a failure, a model of its role that a block
+    holds back, another comprehensive review, or the outcome of a submission. A deferred parent peer waits
+    without reserving a slot. Its prerequisite and any continuations can still be dispatched."""
+    return [job['id'] for job in state['jobs'].values()
+            if job['status'] == 'pending' and job['role'] in ('peer', 'review') and job_pool(state, job) == pool]
+
+
+def schedule_view(state):
+    """What `status` shows of what holds new research and peers back apart from the slots: for each pool in which new
+    attempts and explorations wait because peers or reviews wait to be launched, the pool (`subinstance`, the goal
+    of a subinstance, or null for the research) and those jobs (backlog); and each peer that waits for its task's
+    submission, with the pipelines it waits for (awaited_submissions)."""
+    pools = [None] + [goal for goal, one in state['subinstances'].items() if one['status'] == 'running']
+    paused = [{'subinstance': pool, 'waiting': waiting} for pool in pools for waiting in [backlog(state, pool)]
+              if waiting]
+    deferred = [{'job': job['id'], 'pipeline': job['pipeline'], 'awaits': awaited}
+                for job in state['jobs'].values() if job['status'] == 'pending'
+                for awaited in [awaited_submissions(state, job)] if awaited]
+    return {'research_paused': paused, 'deferred_peers': deferred}
 
 
 def in_index(index, described):
@@ -472,11 +589,14 @@ class Runner:
         # enqueue saves the state, the new pipeline with it: the job's key is new with the pipeline's ID.
         return self.enqueue(role, task or {}, pid, pid + ':producer')
 
-    def submission_source(self, name, folder, submission):
+    def submission_source(self, name, folder, submission, fill=None):
         """The folder that holds a submission for its peer: sessions/<ID>/ with a new session ID, laid out as the
         folder of a producing session is. It holds a copy of `folder` as output/, an empty inbox/, and
         submission.json, which says who submitted the work, of which task, why, under which `name`
         (take_submission) and when. Returns the ID.
+
+        With `fill`, the output/ is not copied from a folder: fill(output) writes it, as the material of a
+        reconciliation is written (queue_reconciliation).
 
         The copy is made through to the disk as a candidate is frozen (copy_to_disk). Where any of the three
         fails, as the copy does on a full disk or a file that another process holds past the retries of the copy,
@@ -486,7 +606,10 @@ class Runner:
         source = self.session_dir(sid)
         source.mkdir()
         try:
-            shutil.copytree(folder, source / 'output', copy_function=copy_to_disk)
+            if fill is None:
+                shutil.copytree(folder, source / 'output', copy_function=copy_to_disk)
+            else:
+                fill(source / 'output')
             (source / 'inbox').mkdir()
             write_json(source / 'submission.json', {**submission, 'request': name, 'at': time.time()})
         except BaseException:
@@ -528,7 +651,7 @@ class Runner:
                                                  'pipeline': pid, 'status': 'done', 'session': None, 'retries': 0,
                                                  'not_before': 0}
         self.state['seen_requests'].append(name)
-        self.enqueue('peer', {'source': str(self.session_dir(sid)), 'source_role': 'submission', 'element': None, 'sections': [],
+        self.enqueue('peer', {'source': str(self.session_dir(sid)), 'source_role': 'submission', 'element': None, 'work': None,
                               'question': None, 'submission': dict(submission)}, pid, pid + ':peer')
 
     def selection(self, role, job=None):
@@ -544,7 +667,7 @@ class Runner:
         because each of them is blocked or because a safeguard has stopped a session of the job on every
         model of the list, an available model among those passed over is taken, and the job waits
         only while every model of the list is blocked: a job that waited for the rest of the list alone
-        could hold the sections or the question of its task until a provider's reset. The price is that the
+        could keep its task, and the question it holds, waiting until a provider's reset. The price is that the
         task can be stopped on that model again. Among the models passed over, the one taken is the one on
         which the job was last stopped longest ago, so the job is not launched again on the model that has
         just stopped it while another model of the list can be launched. The sessions of a job are launched
@@ -568,11 +691,12 @@ class Runner:
     def make_pack(self, sid, job):
         from context import assemble
         if job['role'] == 'organizer' and not job['task'].get('batch_frozen'):
-            changes, organized = self.model['changes'], self.model['organized']
-            job['task']['batch'] = [c for c in changes if c not in organized]
-            # Older changes to study again, as many as make an organizer due: those studied longest ago.
-            job['task']['reread'] = sorted(organized, key=lambda c: (organized[c], changes[c]['sequence']))[
-                :self.settings['organizer_every_records']]
+            # The published changes that no organizer has answered for, which made this one due (populate). They
+            # are the account of what set the organizer off, and nothing in its work: it studies the research as
+            # a whole, these changes on the same footing as every other. Once its output is published they count
+            # as answered for, and the log prints what it wrote above them (publish, knowledge.organization_event).
+            # Fixed at the first launch, so a replacement organizer answers for the same changes.
+            job['task']['batch'] = [c for c in self.model['changes'] if c not in self.model['organized']]
             job['task']['batch_frozen'] = True
         goal = self.state['pipelines'].get(job['pipeline'], {}).get('subinstance')
         seen = None
@@ -583,6 +707,7 @@ class Runner:
             seen = {'name': statement, 'statement': self.model['elements'][statement]['statement'],
                     'words': (record or {}).get('sections', {}).get('Statement'),
                     'question': self.goal_question(goal),
+                    'grounds': self.model['questions'][self.model['subinstances'][goal]['question']]['grounds'],
                     'frontier': frontier_text(self.seen_from(goal), board(self.instance, self.state, self.model),
                                               self.state)}
         return assemble(self.skill, self.instance, self.session_dir(sid), job['role'],
@@ -591,8 +716,8 @@ class Runner:
     def dispatch(self, key):
         job = self.state['jobs'][key]
         # A job whose last session handed its task over continues work that is under way (hand_over): its
-        # sections or its question are held already. What holds back, assigns or counts a new attempt or
-        # exploration passes it by; the hold of an intake does not, and dispatch_pending asks it first (held).
+        # description of its work or its question is on the board already. What holds back, assigns or counts a
+        # new attempt or exploration passes it by; the hold of an intake does not, and dispatch_pending asks it first (held).
         continuing = bool(job['task'].get('continues'))
         pool = self.pool(job)
         if job['role'] == 'attempt' and not continuing and pool is None and not self.attempt_dispatch_ready():
@@ -606,12 +731,12 @@ class Runner:
         for name in ('output', 'work', 'inbox'):
             (session / name).mkdir()
         if continuing and job['role'] in PRODUCERS:
-            # The board reads a producer's sections and question from the declaration of the session that its
-            # pipeline names as producer (coordination.board), and that is this session from here on. A
-            # peer's sections stay with the pipeline through previous_peers. The declaration is written through
-            # to the disk, as the one of an explorer or of a formalizer is below: the state saved below names
-            # this session as the producer, and from then on the runner and every coordination command parse
-            # this file. After a loss of power it must not stand there without its content.
+            # The board reads a producer's description of its work and its question from the declaration of the
+            # session that its pipeline names as producer (coordination.board), and that is this session from
+            # here on. A peer's description stays with the pipeline through previous_peers. The declaration is
+            # written through to the disk, as the one of an explorer is below: the state saved below names this
+            # session as the producer, and from then on the runner and every coordination command parse this
+            # file. After a loss of power it must not stand there without its content.
             held = Path(job['task']['continues'][-1]) / 'declaration.json'
             if held.exists():
                 write_json(session / 'declaration.json', read_json(held))
@@ -653,6 +778,18 @@ class Runner:
                 # that another program holds for a moment, and that refusal would end the runner as well.
                 remove_tree(session)
                 return False
+        if job['role'] == 'peer' and job['pipeline']:
+            # The peer of a producing task's work is launched once every submission of the task has come to its end
+            # (awaited_submissions). Its assignment names them, oldest first, with what review wanted repaired in
+            # them and any reconciliation of them: the folder each peer worked from, who submitted it in which role,
+            # and the change published from it, or null where nothing was published from that pipeline.
+            pipelines = self.state['pipelines']
+            submitted = [{'pipeline': pid, 'source': str(self.session_dir(pipelines[pid]['producer'])),
+                          'by': pipelines[pid]['submission']['by'], 'role': pipelines[pid]['submission']['role'],
+                          'change': pipelines[pid]['record']}
+                         for pid in intake_chain(pipelines, job['pipeline'])[1:]]
+            if submitted:
+                job['task']['submitted'] = submitted
         self.make_pack(sid, job)
         provider = provider_for_model(selected['model'])
         # A worker of either CLI runs the hook that hands it messages while a turn runs (launch.py).
@@ -665,17 +802,9 @@ class Runner:
         if job['pipeline']:
             pipeline = self.state['pipelines'][job['pipeline']]
             if job['role'] in PRODUCERS:
+                # The board shows a formalizer's element from its pipeline (coordination.board), so nothing is
+                # declared for it here.
                 pipeline['producer'] = sid
-                if job['role'] == 'formalizer' and not continuing:
-                    # The assigned element is the formalizer's whole section; it registers nothing itself. A session
-                    # that continues a task holds that section in the declaration carried over above.
-                    now = time.time()
-                    write_json(session / 'declaration.json', {'sections': [
-                        # Sections attach to the statement, also when the proof to formalize is another declaration of it.
-                        {'id': sid + '-1',
-                         'element': self.model['elements'][job['task']['element']]['statement_of'],
-                         'whole': True, 'statement': None,
-                         'new': None, 'reasons': {}, 'at': now}], 'at': now})
             else:
                 pipeline[job['role']] = sid
         if job['role'] in ('attempt', 'explore') and not continuing:
@@ -773,7 +902,7 @@ class Runner:
             if path not in previous:
                 previous.append(path)
         if job['role'] == 'peer':
-            # A failed peer's sections stay with its pipeline until review ends (coordination.board).
+            # A failed peer's description of the work stays with its pipeline until review ends (coordination.board).
             self.state['pipelines'][job['pipeline']]['previous_peers'].append(session['id'])
         self.save()
 
@@ -784,7 +913,8 @@ class Runner:
         Nothing failed: the job waits for no delay and blocks no model, and its count of retries starts again
         at zero. The session worked until its conversation was nearly full, so a failure of a later session
         of the task is not one more failure in a row and waits as a first failure does (backoff). The job
-        keeps its pipeline, so the sections and the question of the task stay held (coordination.board). Its
+        keeps its pipeline, so the description of the task's work stays on the board and its question stays held
+        (coordination.board). Its
         next session is given the folders of the sessions before it on this task, oldest first, as
         `continues` in its assignment, and its pack says what they are (dispatch, context.assemble). The job
         is offered a free slot before every other waiting job (dispatch_pending).
@@ -809,7 +939,7 @@ class Runner:
             self.retry(job, session, reason, availability=availability)
             return
         if job['role'] == 'peer':
-            # As after a peer that failed (retry): its sections stay with its pipeline until review ends.
+            # As after a peer that failed (retry): its description stays with its pipeline until review ends.
             previous = self.state['pipelines'][job['pipeline']]['previous_peers']
             if session['id'] not in previous:
                 previous.append(session['id'])
@@ -931,7 +1061,7 @@ class Runner:
             # candidate of a peer below: a failed read must remain collectable after the fatal-error save.
             pipeline = self.state['pipelines'][job['pipeline']]
             task = {'source': str(session), 'source_role': s['role'], 'element': pipeline['element'],
-                    'sections': self.producer_sections(sid), 'question': self.producer_question(sid)}
+                    'work': self.task_work(pipeline), 'question': self.producer_question(sid)}
             s['status'] = 'ended'
             job['status'] = 'done'
             # An explorer that undertook research left no question in the sense of finish_no_research.
@@ -1011,10 +1141,15 @@ class Runner:
             pipeline = self.state['pipelines'][job['pipeline']]
             pipeline['stage'] = 'review'
             # enqueue saves the state, these marks with it: the key is new with the peer's session.
+            # `repair_round` tells the review which repair the candidate is, 0 for work that is no repair
+            # (coordination.repair_round): it decides whether what the review wants repaired goes to a peer without
+            # an explanation (repair_submission).
             self.enqueue('review', {'kind': 'candidate', 'candidate': str(candidate),
                                     'candidate_hashes': hashes,
                                     'source': str(self.session_dir(pipeline['producer'])),
-                                    'peer': str(session)}, pipeline['id'], pipeline['id'] + ':review:' + sid)
+                                    'peer': str(session),
+                                    'repair_round': repair_round(self.state['pipelines'], pipeline['id'])},
+                         pipeline['id'], pipeline['id'] + ':review:' + sid)
             return
         if s['role'] == 'review' and job['task']['kind'] == 'candidate':
             assessment = read_json(session / 'output/assessment.json')
@@ -1048,7 +1183,8 @@ class Runner:
         two other ends, and at neither is anything of it published. `origin` says which: `excluded`, when its
         review decided to publish nothing (finish), and `publication_failed`, when its review accepted it and
         it could not be published on the canon as it then was, so that its work goes to a new peer and the
-        review is cancelled (publication_failed). A session that worked out what the canon already held is a
+        review is cancelled (publication_failed), or goes whole to a peer that reconciles it with the canon
+        (reconcile). A session that worked out what the canon already held is a
         session whose candidate review may exclude: its report is the one the organizers most need. So the
         reports of the candidate (descriptions/reports.json) and of the assessment (`index_reports`) are
         written here, one line for each, with the time, the sequence of the latest publication, whose report
@@ -1102,25 +1238,57 @@ class Runner:
             self.state['last_error'] = {'at': time.time(), 'error': 'the reports about the index of the candidate '
                                         f'that the review {sid} judged were not kept: {exc}'}
 
-    def producer_sections(self, sid):
-        """The sections a producer registered, as a peer assignment lists them."""
-        return [{key: entry.get(key) for key in ('id', 'element', 'whole', 'statement', 'new')}
-                for entry in section_entries(self.instance, sid, self.model)]
+    def task_work(self, pipeline):
+        """The description of the pipeline's work as a peer's assignment gives it (coordination.pipeline_work):
+        its objective, its investigation, the elements it names and the session that wrote it, or None."""
+        work = pipeline_work(self.instance, pipeline, self.model)
+        return work and {key: work[key] for key in ('objective', 'investigation', 'elements', 'session')}
 
     def producer_question(self, sid):
         """The question an explorer occupies, or None for other producers."""
         held = question_entry(self.instance, sid, self.model)
         return held['id'] if held else None
 
+    def repair_submission(self, sid, job):
+        """The submission under which what the review `sid` of the job `job` wants repaired, the folder
+        output/repairs/ of its session, goes to a peer, or None where nothing goes.
+
+        A review that leaves no such folder wants nothing repaired. The work of each original review has one
+        ordinary repair: the review of work that is no repair, and a comprehensive review, which judges the canon,
+        give the folder to a peer whenever they leave it. The review of a repair (coordination.repair_round) gives
+        it only where its assessment explains, in `repair_exception`, the outstanding defect that warrants another
+        peer, and the explanation goes to that peer with the submission. The check of the review's output refuses
+        the folder of such a review without the explanation (check.repairs_check), so the folder that stands here
+        without it is passed by, and the review's feedback and published output keep what it lists.
+
+        The submission names the review, its role `review` and the pipeline it judged, whose candidate the repair
+        corrects; that pipeline is None for a comprehensive review. Where the folder goes to one peer together with
+        other work of the same candidate, that peer's pipeline takes this submission as well, so that its review
+        knows the work for a repair."""
+        folder = self.session_dir(sid) / 'output/repairs'
+        if not folder.is_dir():
+            return None
+        submission = {'by': sid, 'role': 'review', 'task': job['pipeline'], 'reason': None}
+        if repair_round(self.state['pipelines'], job['pipeline']):
+            exception = read_json(self.session_dir(sid) / 'output/assessment.json').get('repair_exception')
+            if not (isinstance(exception, str) and exception.strip()):
+                return None
+            submission['repair_exception'] = exception
+        return submission
+
     def queue_repairs(self, sid, job):
-        """Give what a review wants repaired, the folder output/repairs/ of its session, to a peer as a submission
-        of that review (take_submission). A review that leaves no such folder wants nothing repaired.
+        """Give what a review wants repaired to a peer as a submission of that review (repair_submission,
+        take_submission).
 
         Called before the state records the end of the review. A runner that ends between the two comes here
-        again with the same review, and `seen_requests` then says whether its folder was taken."""
-        folder, name = self.session_dir(sid) / 'output/repairs', sid + ':repairs'
-        if folder.is_dir() and name not in self.state['seen_requests']:
-            submission = {'by': sid, 'role': 'review', 'task': job['pipeline'], 'reason': None}
+        again with the same review, and `seen_requests` then says whether its folder was taken. The decision is
+        made again from the same files and the same pipelines, so it is the same."""
+        name = sid + ':repairs'
+        if name in self.state['seen_requests']:
+            return
+        submission = self.repair_submission(sid, job)
+        if submission is not None:
+            folder = self.session_dir(sid) / 'output/repairs'
             self.take_submission(name, self.submission_source(name, folder, submission), submission)
 
     def advance_intake(self):
@@ -1177,15 +1345,38 @@ class Runner:
         if changed:
             self.save()
 
-    def held(self, job):
-        """Whether an intake holds the job back (intake_hold): a job of an attempt, exploration or formalizer, in
-        the research and in a subinstance alike.
+    def draining(self):
+        """Whether the operator has asked the run to drain (main, `drain`): control/DRAIN is there until `resume`."""
+        return (self.instance / 'control/DRAIN').exists()
 
-        Each such job would launch a new session, so a job whose task an earlier session handed over or left after
-        it was cut off (hand_over, retry) waits as well, and its task keeps the sections or the question that it
-        holds until the job launches. A session that is already running is not touched: its host goes on with its
-        turns, which launches nothing."""
-        return job['role'] in PRODUCERS and intake_hold(self.state)
+    def held(self, job):
+        """What holds a waiting job back apart from a free slot, a model, the spacing of launches and the conditions
+        under which a new attempt or exploration finds work (dispatch_pending), or None. A running session is not
+        touched by any of these: its host goes on with its turns, which launches nothing.
+
+        - `intake`: an intake has not ended (intake_hold). It holds a job of an attempt, exploration or formalizer,
+          in the research and in a subinstance alike. Each such job would launch a new session, so a job whose task
+          an earlier session handed over or left after it was cut off (hand_over, retry) waits as well, and its task
+          keeps its work description or question until the job launches.
+        - `drain`: the run drains (draining). It holds a job of an attempt, exploration or formalizer whose task no
+          session has taken on yet, in the research and in a subinstance alike: such a job would begin new research.
+          A task that a session handed over or left after it was cut off (`continues`) is research under way, and
+          goes on to its end as it would without the drain.
+        - `backlog`: a peer or a review waits to be launched in the job's pool (backlog). It holds a job of a new
+          attempt or exploration, and not one whose task goes on, for the reason above.
+        - `submission`: the job is the peer of a producing task's work, and a submission of that task has not come to
+          its end (awaited_submissions)."""
+        fresh = not job['task'].get('continues')
+        if job['role'] in PRODUCERS:
+            if intake_hold(self.state):
+                return 'intake'
+            if fresh and self.draining():
+                return 'drain'
+            if fresh and job['role'] in ('attempt', 'explore') and backlog(self.state, self.pool(job)):
+                return 'backlog'
+        elif awaited_submissions(self.state, job):
+            return 'submission'
+        return None
 
     def close(self, job, status):
         """Mark a job as done or cancelled; the hashes of the candidate a review job assessed leave its task.
@@ -1236,16 +1427,19 @@ class Runner:
             return
         self.replace_peer(job, session, reason)
 
-    def replace_peer(self, job, session, reason):
+    def replace_peer(self, job, session, reason, review=False):
         """A new peer gets the original research, the earlier peer work and the reason, and makes a new candidate.
 
-        The cancelled review remains in history; the new peer's own review receives a distinct job."""
+        The cancelled review remains in history; the new peer's own review receives a distinct job. With `review`,
+        the review had completed its assessment of the candidate (publication_failed), and the new peer is given
+        its folder as `previous_review`: its findings and what it wants repaired bear on the new candidate, which
+        a review of its own judges."""
         task = job['task']
         peer = Path(task['peer'])
         pipeline = self.state['pipelines'][job['pipeline']]
         # The producer's declaration is read before anything is changed. If the read fails, the runner ends and
         # saves its state (run), and in that state the session whose work is handed over is still collected.
-        sections = self.producer_sections(pipeline['producer'])
+        work = self.task_work(pipeline)
         question = self.producer_question(pipeline['producer'])
         # The review ends here and its job launches no further session, so the session and the job are marked
         # directly and not through retry, which saves the job as pending. A runner that ended after that save,
@@ -1258,9 +1452,11 @@ class Runner:
             pipeline['previous_peers'].append(peer.name)
         pipeline['stage'] = 'peer'
         task = {'source': task['source'], 'source_role': pipeline['role'],
-                'element': pipeline['element'], 'sections': sections, 'question': question,
+                'element': pipeline['element'], 'work': work, 'question': question,
                 'previous_error': reason,
                 'previous_partial_sessions': [str(self.session_dir(x)) for x in pipeline['previous_peers']]}
+        if review:
+            task['previous_review'] = str(self.session_dir(session['id']))
         if 'submission' in pipeline:
             # The new peer of a submission is told, as the first was, who submitted the work and why
             # (take_submission).
@@ -1342,12 +1538,14 @@ class Runner:
     def record_declined(self, publication, candidate, assessment):
         """A proof that review declined to put in place of the canon's stays among the approaches tried.
 
-        The peer's own approach entry for the statement serves when the candidate carries one. Where it
-        carries none, the entry is made here from the candidate's description, the declined written
+        The peer's own approach entry for the statement serves when the candidate carries one, and review's
+        commentary on that entry says what it judges of the declined proof (canon.apply_written). Where the
+        candidate carries none, the entry is made here from the candidate's description, the declined written
         proof and review's reason, each taken as it stands apart from the lines that would open a section
-        of the entry (canon.beneath_sections). Like every approach entry, it names the sessions whose
-        originals hold the work, the producer and the peer, and it carries review's assessment of what
-        the change contributed."""
+        of the entry (canon.beneath_sections). Review's reason is what stops the approach, and it stands there.
+        The entry has no Review section: review wrote no commentary on it, and its assessment of the change as
+        a whole stays with the change (canon.apply_written). Like every approach entry, it names the sessions
+        whose originals hold the work, the producer and the peer."""
         canon = Canon(self.instance)
         event = publication['event']
         elements = self.model['elements']
@@ -1374,9 +1572,8 @@ class Runner:
                                f"sessions: {sessions}\n---\n\n"
                                f"## Idea\n\n{idea}\n\n"
                                '## Established\n\nNothing of it took the place of the proof the canon has.\n\n'
-                               f"## Where it stops\n\n{beneath_sections(verdict['reason'].strip())}\n\n"
-                               f"## Review\n\nChange {event['id']} (revision {event['sequence']}): "
-                               f"{assessment['contribution'].strip()}\n")
+                               "## Where it stops\n\nReview did not put this proof in place of the canon's: "
+                               f"{beneath_sections(verdict['reason'].strip())}\n")
 
     def join_question_texts(self, publication):
         """When an organizer merges questions, the surviving question keeps one understanding text.
@@ -1405,10 +1602,12 @@ class Runner:
         return self.session_dir(publication['session']) / 'output'
 
     def effective_change(self, publication):
-        """The candidate's change without the replacements that review declined, and its records.
+        """The candidate's change without the replacements that review declined and without what the publication
+        holds back (`withheld`, separate_candidate), and its records.
 
         Review says for each proof a candidate would replace whether the new proof takes the place of
-        the old one. A declined replacement leaves the declaration and its record as the canon has them."""
+        the old one. A declined replacement leaves the declaration and its record as the canon has them, and so
+        does a replacement that is held back."""
         candidate = self.publication_candidate(publication)
         change = load_change(candidate)
         declined = set()
@@ -1418,19 +1617,23 @@ class Runner:
             declined = {v['element'] for v in assessment['elements']
                         if v.get('replaces') is False and v['element'] in replaced}
         change['replace'] = [item for item in change['replace'] if item['declaration'] not in declined]
+        change = withhold(change, publication.get('withheld') or {})
         skipped = {name_path(name) for name in declined}
         records = {path: record for path, record in candidate_records(candidate, change).items() if path not in skipped}
         return change, records
 
     def publication_failed(self, publication, reason):
-        """A candidate that cannot be applied or does not build on the canon as it now is.
+        """A candidate that cannot be applied or does not build on the canon as it now is, or that the check of what
+        it changed refuses.
 
-        A build that failed would break the canon for every session, and the peer could not know what
-        was published after its session ended. A replacement peer therefore receives the original work,
-        the earlier peer's work and the reason, and its candidate receives a new review. An organizer's
-        change is made again by a replacement organizer. What the candidate and its review reported of the
-        index is kept for the organizers (keep_reports): the review is cancelled, and no later session is
-        sent to its assessment."""
+        A candidate whose parts conflict with publications made since it was prepared is not one of these: what
+        conflicts is held back and reconciled, and the rest is published (separate_candidate, reconcile). What
+        comes here is a compile that Lean rejected, or a change that a machine finds wrong on the canon as it now
+        is. A build that failed would break the canon for every session, and the peer could not know what was
+        published after its session ended. A replacement peer therefore receives the original work, the earlier
+        peer's work, the reason and the folder of the review that accepted the candidate, and its candidate
+        receives a new review. An organizer's change is made again by a replacement organizer. What the candidate
+        and its review reported of the index is kept for the organizers (keep_reports): the review is cancelled."""
         job = self.state['jobs'][publication['job']]
         session = self.state['sessions'][publication['session']]
         if publication['event']['kind'] == 'change':
@@ -1450,7 +1653,8 @@ class Runner:
         if stage.exists():
             remove_tree(stage)
         if publication['event']['kind'] == 'change':
-            self.replace_peer(job, session, 'the candidate could not be published on the current canon: ' + reason)
+            self.replace_peer(job, session, 'the candidate could not be published on the current canon: ' + reason,
+                              review=True)
         else:
             self.retry(job, session, 'the change could not be published on the current canon: ' + reason,
                        availability=False)
@@ -1524,6 +1728,17 @@ class Runner:
                 if stage.exists():
                     remove_tree(stage)
                 return False
+            try:
+                receipt = read_json(candidate / PREPARED)
+                # What of a peer's candidate conflicts with publications made since it was prepared, and what goes
+                # with it, is held back, and the rest is published (separate_candidate).
+                withheld = None if organizer else self.separate_candidate(publication, receipt, index)
+            except (CanonError, OSError, ValueError) as exc:
+                if out_of_memory(exc):
+                    raise
+                return self.publication_failed(publication, str(exc))
+            if withheld and withheld['whole']:
+                return self.reconcile(publication, withheld)
             if stage.exists():
                 remove_tree(stage)
             # Copied without the read-only flag that a file of the canon can carry, so that the copy can be sent
@@ -1531,43 +1746,15 @@ class Runner:
             shutil.copytree(canon.lean, stage / 'lean', copy_function=shutil.copyfile)
             try:
                 change, records = self.effective_change(publication)
-                receipt = read_json(candidate / PREPARED)
-                check_written_bases(canon, change, receipt['written_bases'])
-                check_text_bases(canon, change, records, receipt['text_bases'],
-                                 lambda qid: canonical_question(self.model, qid))
+                if organizer:
+                    # An organizer's change is made again whole on the current canon (publication_failed).
+                    conflicts = publication_conflicts(canon, change, records, receipt, index,
+                                                      lambda qid: canonical_question(self.model, qid))
+                    if conflicts:
+                        raise CanonError(conflicts[0]['reason'] + '; the change has to be made again on the '
+                                         'current canon')
                 changed = apply_lean(stage / 'lean', candidate, change, index, receipt.get('bases'),
                                      self.model['library'])
-                if not organizer:
-                    # What the peer's output and the review's assessment were checked for (check.change_check,
-                    # check.assessment_check), asked again of the research as it now is, for the proofs that
-                    # review put in place. While the candidate waited for its review and for its turn here, a
-                    # statement can have come to be settled through the proof the candidate replaces alone, and
-                    # a statement the new proof names can have stopped being settled; the statement would then
-                    # no longer stay settled under the new proof. And the review was asked to confirm and accept
-                    # such a proof, with the theorems of the candidate it rests on, only where the statement was
-                    # settled through the old proof alone when the review ended.
-                    rows = read_json(self.session_dir(publication['session']) / 'output/assessment.json')['elements']
-                    replaced = [item['declaration'] for item in change['replace']]
-                    for item in change['replace']:
-                        stays_settled(self.model, receipt, item['declaration'], replaced)
-                        withheld = unaccepted(self.model, receipt, rows, item['declaration'], replaced)
-                        if withheld:
-                            raise ValueError(
-                                f"{item['declaration']} has come to hold the proof through which a settled statement "
-                                'is settled since this candidate was reviewed, and its review did not both confirm '
-                                f"and accept {', '.join(withheld)}; a new proof takes the place of that proof only "
-                                'under those verdicts, so that the statement stays settled')
-                    # The new proofs taken together, under the verdicts of the review (check.unsettled_after). A
-                    # publication made meanwhile can have given a statement that the new proofs name a proof
-                    # which rests on a statement whose proof this candidate replaces.
-                    lost = unsettled_after(self.model, receipt, records, replaced, rows)
-                    if lost:
-                        raise ValueError(
-                            f"{', '.join(lost)} would no longer be settled with the new proofs of this candidate in "
-                            'place, on the research as it now is and under the verdicts of its review: no proof of '
-                            'the statement would be accepted and rest on settled statements alone, as where the '
-                            'new proofs rest on the statements of one another. A proof of a settled statement is '
-                            'replaced only so that the statement stays settled')
                 removed = []
                 if organizer:
                     # What the organizer's output was checked for (check.organization_check), asked again of the
@@ -1654,17 +1841,354 @@ class Runner:
         if publication['stage'] == 'check':
             change, records = self.effective_change(publication)
             new = read_json(stage / 'index.json') if (stage / 'index.json').exists() else {**index, 'revision': event['sequence']}
+            # An organizer's change is compared with the text of the canon as it is now, which this publication
+            # replaces: a module that the organizer copied before a later publication changed it would otherwise
+            # put the older text back (canon.organizer_text_errors).
             checked = check_applied(index, new, change, records,
                                     lambda name: read_record(canon, name),
-                                    self.settings['lean']['allowed_axioms'], organizer=organizer)
+                                    self.settings['lean']['allowed_axioms'], organizer=organizer,
+                                    sources=(canon.lean, stage / 'lean') if (stage / 'index.json').exists() else None)
             if checked['errors']:
+                # A name that a module of the candidate declares and that another publication brought into another
+                # module after the candidate was prepared (canon.check_applied) is a conflict with that publication,
+                # and the modules of a candidate are not published apart from one another.
+                if not organizer and any(new['entries'][name]['module'] != entry['module']
+                                         for name, entry in index['entries'].items() if name in new['entries']):
+                    earlier = publication.get('withheld') or {}
+                    return self.reconcile(publication, {
+                        'replace': [], 'texts': [], 'resolutions': [], 'whole': True,
+                        'pipeline': earlier.get('pipeline') or uid('p'),
+                        'conflicts': [*earlier.get('conflicts', []), *({'reason': error} for error in checked['errors'])]})
                 return self.publication_failed(publication, '; '.join(checked['errors']))
             # Nothing further is asked about the proofs the change brings. The library compiled, so Lean's
             # kernel accepted every declaration, and the index holds Lean's account of each proof's axioms.
-            publication.update(applied={key: checked[key] for key in ('added', 'replaced', 'records', 'retired')},
-                               stage='commit')
+            applied = {key: checked[key] for key in ('added', 'replaced', 'records', 'retired')}
+            withheld = publication.get('withheld')
+            if withheld:
+                # Read by a replay with the rest of the change (knowledge.change_event): what the change leaves out,
+                # and the pipeline that reconciles it (queue_reconciliation).
+                applied['withheld'] = {key: withheld[key] for key in ('pipeline', 'replace', 'texts', 'resolutions',
+                                                                      'conflicts')}
+            publication.update(applied=applied, stage='commit')
             self.save()
         return True
+
+    def separate_candidate(self, publication, receipt, index):
+        """What of a reviewed candidate is held back from its publication, as `withheld` of the publication, which is
+        saved with it; returned as well.
+
+        While a candidate waits for its review and for its turn, other publications change the canon. Where one of
+        them replaced a text or a proof that the candidate replaces as well, the candidate's version was written
+        against the earlier one (canon.publication_conflicts). Such a part is held back, with what cannot be
+        published apart from it (canon.separate), and the rest of the candidate is published with the verdicts of
+        its review: what review judged and what did not conflict needs no second review. What is held back goes to
+        a peer with the versions that conflict, the original candidate and the review (queue_reconciliation).
+
+        The proofs that remain are asked once more what the peer's check and the review's check asked
+        (check_replacements). A statement can have come to be settled through a replaced proof alone while the
+        candidate waited, and a statement that a new proof names can have stopped being settled. The replacements
+        were checked together, so where the proofs that remain do not pass, every replacement is held back.
+
+        `whole` says that nothing can be published: what remains carries nothing, or a module of the candidate
+        has a name that another publication gave a module of its own, which leaves its declarations and all that
+        rests on them without their place. The publication then gives the whole candidate to reconciliation
+        (reconcile).
+
+        `pipeline` is the ID of the pipeline that is to reconcile what is held back. It is chosen here and kept
+        through a publication that comes back to this step, so that the change, once published, names that
+        pipeline (applied.json, `withheld`). A candidate that conflicts nowhere has no `withheld`."""
+        earlier = publication.pop('withheld', None) or {}
+        canon = Canon(self.instance)
+        change, records = self.effective_change(publication)
+        question = lambda qid: canonical_question(self.model, qid)
+        statement = lambda name: self.model['elements'].get(name, {}).get('statement_of')
+        conflicts = publication_conflicts(canon, change, records, receipt, index, question)
+        withheld = separate(change, conflicts, index, statement, question)
+        remaining = [item['declaration'] for item in withhold(change, withheld)['replace']]
+        if remaining:
+            try:
+                self.check_replacements(publication, receipt, records, remaining)
+            except ValueError as exc:
+                conflicts += [{'declaration': name, 'reason': str(exc)} for name in remaining]
+                withheld = separate(change, conflicts, index, statement, question)
+        taken = [{'module': relative, 'reason': f'the module {relative} already exists in the canon: another '
+                  'publication added a module of that name after this candidate was prepared'}
+                 for relative in change['modules'] if (canon.lean / relative).exists()]
+        conflicts += taken
+        withheld.update(conflicts=conflicts, pipeline=earlier.get('pipeline') or uid('p'),
+                        whole=bool(taken) or not carries_anything(withhold(change, withheld)))
+        if conflicts:
+            publication['withheld'] = withheld
+        return withheld
+
+    def check_replacements(self, publication, receipt, records, replaced):
+        """Refuse, with a ValueError, proofs of a candidate that no longer keep a settled statement settled.
+
+        What the peer's output and the review's assessment were checked for (check.change_check,
+        check.assessment_check), asked again of the research as it now is, for the proofs `replaced` that review
+        put in place. While the candidate waited for its review and for its turn here, a statement can have come
+        to be settled through the proof the candidate replaces alone, and a statement the new proof names can have
+        stopped being settled; the statement would then no longer stay settled under the new proof. And the review
+        was asked to confirm and accept such a proof, with the theorems of the candidate it rests on, only where
+        the statement was settled through the old proof alone when the review ended."""
+        rows = read_json(self.session_dir(publication['session']) / 'output/assessment.json')['elements']
+        for name in replaced:
+            stays_settled(self.model, receipt, name, replaced)
+            withheld = unaccepted(self.model, receipt, rows, name, replaced)
+            if withheld:
+                raise ValueError(
+                    f"{name} has come to hold the proof through which a settled statement is settled since this "
+                    f"candidate was reviewed, and its review did not both confirm and accept {', '.join(withheld)}; a "
+                    'new proof takes the place of that proof only under those verdicts, so that the statement stays '
+                    'settled')
+        # The new proofs taken together, under the verdicts of the review (check.unsettled_after). A publication
+        # made meanwhile can have given a statement that the new proofs name a proof which rests on a statement
+        # whose proof this candidate replaces.
+        lost = unsettled_after(self.model, receipt, records, replaced, rows)
+        if lost:
+            raise ValueError(
+                f"{', '.join(lost)} would no longer be settled with the new proofs of this candidate in place, on the "
+                'research as it now is and under the verdicts of its review: no proof of the statement would be '
+                'accepted and rest on settled statements alone, as where the new proofs rest on the statements of one '
+                'another. A proof of a settled statement is replaced only so that the statement stays settled')
+
+    def reconcile(self, publication, withheld):
+        """Give a reviewed candidate of which nothing can be published to reconciliation (separate_candidate).
+
+        The review completed its work and accepted the candidate; what failed is the canon it was written against.
+        So the review is not cancelled, and no peer of the same pipeline makes the candidate again from the
+        producer's work alone, as after a candidate that does not build (publication_failed). A peer of a pipeline
+        of its own is given the candidate, the review and the versions that conflict (queue_reconciliation). The
+        review's pipeline ends with nothing published, its session as `integrated` with `withheld`, as a review
+        that excluded its candidate ends (finish). What the candidate and the review reported of the index is kept
+        for the organizers (keep_reports).
+
+        The reconciliation and every mark of this step reach the disk before the publication leaves the state: a
+        runner that ends in between finds the same conflicts on the same canon, comes back here, and gives the
+        candidate to reconciliation once (queue_reconciliation). Returns False, as a publication that does not go
+        on does (advance_build)."""
+        job = self.state['jobs'][publication['job']]
+        sid = publication['session']
+        self.keep_reports('publication_failed', sid, job)
+        self.queue_reconciliation(sid, job, withheld, None)
+        self.state['sessions'][sid].update(status='integrated', record=None, withheld=True)
+        self.close(job, 'done')
+        self.state['pipelines'][job['pipeline']]['stage'] = 'done'
+        self.state['publication'] = None
+        self.archive_due = True
+        self.save()
+        stage = self.instance / 'runner' / ('stage-' + publication['event']['id'])
+        if stage.exists():
+            remove_tree(stage)
+        return False
+
+    def queue_followups(self, sid, job, withheld, cid):
+        """What follows the publication of a review's work: a reconciliation where the publication held a part back
+        (queue_reconciliation), which takes in what the review wants repaired, and otherwise what the review wants
+        repaired alone (queue_repairs)."""
+        if withheld:
+            self.queue_reconciliation(sid, job, withheld, cid)
+        else:
+            self.queue_repairs(sid, job)
+
+    def queue_reconciliation(self, sid, job, withheld, cid):
+        """Give what a publication held back (separate_candidate) to one peer, as a submission of the review `sid`
+        (take_submission). `cid` is the change in which the rest was published, or None where nothing was.
+
+        Reconciliation is no mathematical repair: the work was accepted, and the canon changed under it. So where
+        the review wants nothing repaired, the submission's role is `reconciliation`, and `repair` says whether the
+        pipeline whose work is reconciled was itself a repair (its submission came from a review, or was a
+        reconciliation of one), which the reconciled work stays. Where the review left repairs (queue_repairs), the
+        one peer is given both: the submission is the review's repairs, of the role `review`, with the material of
+        the reconciliation beside them, and it takes the place of the submission that queue_repairs would make.
+        `task` is in both cases the pipeline whose work is reconciled, so that what descends from a pipeline is
+        found through it (intake_chain).
+
+        The material is written into the submission's output/ (write_reconciliation): under `reconciliation`, which
+        the submission names as `reconciliation`, unless the review's repairs hold a folder of that name. The report
+        of a pure reconciliation is its report.md; the review's report of repairs is given a paragraph that points
+        to the reconciliation.
+
+        Called before the state records the end of the review, as queue_repairs is, and under the same name where
+        the two are combined: `seen_requests` then says whether the submission was made, and a runner that comes
+        here again makes none a second time. The pipeline takes the ID that `withheld` names."""
+        repairs = self.session_dir(sid) / 'output/repairs'
+        requested = self.repair_submission(sid, job)
+        combined = requested is not None
+        name = sid + (':repairs' if combined else ':reconciliation')
+        if name in self.state['seen_requests']:
+            return
+        parent = self.state['pipelines'][job['pipeline']]
+        above = parent.get('submission') or {}
+        folder = 'reconciliation' if not (repairs / 'reconciliation').exists() else 'reconciliation-' + sid
+        where = f"as change {cid}" if cid else 'nothing'
+        if combined:
+            submission = {**requested, 'change': cid, 'reconciliation': folder}
+        else:
+            submission = {'by': sid, 'role': 'reconciliation', 'task': parent['id'], 'change': cid,
+                          'reconciliation': folder,
+                          'repair': above.get('role') == 'review' or above.get('repair') is True,
+                          'reason': f'Review {sid} accepted the candidate of pipeline {parent["id"]}, and publications '
+                                    'made while it waited changed the canon where it writes. The runner published '
+                                    f'{where} of it; what it held back is to be reconciled with the canon as it now '
+                                    f'stands ({folder}/conflicts.json).'}
+
+        # An exploration hands its question to the next peer only if its contribution has yet to appear.
+        # For q0 the contribution is in the change description, published with any separable part.
+        question = (self.producer_question(parent['producer']) if parent['role'] == 'explore'
+                    else above.get('held_question'))
+        if question:
+            question = canonical_question(self.model, question)
+            if not cid or any(path.startswith('questions/') and canonical_question(
+                    self.model, PurePosixPath(path).stem) == question for path in withheld['texts']):
+                submission['held_question'] = question
+
+        def fill(output):
+            if combined:
+                shutil.copytree(repairs, output, copy_function=copy_to_disk)
+            else:
+                output.mkdir()
+            text = self.write_reconciliation(output / folder, folder, job, sid, withheld, cid)
+            if combined:
+                repaired = (output / 'report.md').read_text(encoding='utf-8-sig').rstrip()
+                write_text(output / 'report.md', (
+                    f'{repaired}\n\n## Reconciliation, added by the runner\n\nThe runner could not publish all of what '
+                    f'this review accepted. What it held back is given to you with these repairs: {folder}/report.md '
+                    'says what it is, why it was held back, and where the versions that conflict are.\n'))
+                write_text(output / folder / 'report.md', text)
+            else:
+                write_text(output / 'report.md', text)
+
+        self.take_submission(name, self.submission_source(name, None, submission, fill), submission,
+                             withheld['pipeline'])
+
+    def write_reconciliation(self, target, folder, job, review, withheld, cid):
+        """Write into the folder `target` what a peer needs to reconcile what a publication held back, and return
+        the text of its report. `folder` is the name of `target` within the submission's output/, by which the
+        report names the files. `job` is the review's job, `review` its session, and `cid` the change in which the
+        rest was published, or None.
+
+        For each written text held back, `proposed/` holds the candidate's version at its path in the candidate,
+        `base/` the text of the canon that the candidate was written against, and `current/` the text the canon
+        holds now, both at its path in the canon. For each proof held back, `proposed/` holds the candidate's
+        declaration at its path in the candidate, and `base/lean/` and `current/lean/` the declaration as the canon
+        held it when the candidate was prepared and as it holds it now, under the path of its name. The base is
+        found in the instance's Git history (text_in_history, declaration_in_history), and conflicts.json names the
+        commit of each. A base that the history does not give back is named as not found. conflicts.json holds all
+        of it with the conflicts and their reasons. The candidate, the review, the peer and the producer are named
+        by their folders, which stay where they are."""
+        canon = Canon(self.instance)
+        candidate = Path(job['task']['candidate'])
+        receipt = read_json(candidate / PREPARED)
+        change = load_change(candidate)
+        index = canon.load_index()
+        target.mkdir(parents=True)
+
+        def kept(kind, relative, data):
+            path = target / kind / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            return f'{folder}/{kind}/{relative}'
+
+        texts = []
+        for text in withheld['texts']:
+            kind, _, relative = text.partition('/')
+            place = (f'questions/{canonical_question(self.model, PurePosixPath(relative).stem)}.md'
+                     if kind == 'questions' else text)
+            row = {'candidate': text, 'canon': place,
+                   'proposed': kept('proposed', text, (candidate / text).read_bytes()),
+                   'base': None, 'base_commit': None, 'current': None}
+            base = receipt['text_bases'].get(text)
+            if text not in receipt['text_bases'] or base is None:
+                row['base_state'] = 'empty'
+            else:
+                found = text_in_history(self.instance, 'canon/' + place, base)
+                row['base_state'] = 'found' if found else 'not found'
+                if found:
+                    row.update(base_commit=found[0], base=kept('base', place, found[1]))
+            if (canon.root / place).is_file():
+                row['current'] = kept('current', place, (canon.root / place).read_bytes())
+            texts.append(row)
+        proofs = []
+        for item in change['replace']:
+            name = item['declaration']
+            if name not in withheld['replace']:
+                continue
+            row = {'declaration': name, 'proposed': kept('proposed', item['file'], (candidate / item['file']).read_bytes()),
+                   'imports': item['imports'], 'base': None, 'base_commit': None, 'current': None}
+            relative = f'lean/{name_path(name)}.lean'
+            found = declaration_in_history(self.instance, name, receipt['bases'].get(name), receipt['revision'])
+            row['base_state'] = 'found' if found else 'not found'
+            if found:
+                row.update(base_commit=found[0], base=kept('base', relative, found[1].encode('utf-8')))
+            entry = index['entries'].get(name)
+            if entry and (canon.lean / entry['file']).is_file():
+                source = (canon.lean / entry['file']).read_text(encoding='utf-8').replace('\r\n', '\n')
+                row['current'] = kept('current', relative, declaration_text(source, entry['span']).encode('utf-8'))
+            proofs.append(row)
+        resolutions = [item for item in change['resolutions'] if item['id'] in withheld['resolutions']]
+        review_folder, pipeline = self.session_dir(review), self.state['pipelines'][job['pipeline']]
+        write_json(target / 'conflicts.json', {
+            'change': cid, 'whole': withheld['whole'], 'conflicts': withheld['conflicts'], 'texts': texts,
+            'proofs': proofs, 'resolutions': resolutions, 'candidate': str(candidate), 'review': str(review_folder),
+            'peer': job['task']['peer'], 'source': job['task']['source'], 'pipeline': pipeline['id']})
+
+        def version(row, key):
+            if row[key]:
+                return f'`{row[key]}`' + (f' (from commit {row["base_commit"]})' if key == 'base' else '')
+            if key == 'current':
+                return 'none: the place is empty now'
+            return ('none: the place was empty when the candidate was prepared' if row['base_state'] == 'empty' else
+                    'not found in the history of the instance; `git log` on the path in the canon gives its versions')
+
+        lines = [f'# Reconciliation of the candidate of pipeline {pipeline["id"]}', '']
+        if cid:
+            lines += [f'Review {review} accepted this candidate. When its turn to be published came, other publications '
+                      'had changed the canon at places where the candidate writes as well, so the runner held those '
+                      f'parts back and published the rest as change {cid}, with the verdicts of that review '
+                      f'(`knowledge/changes/{cid}/` in the instance). The published part is in the canon and needs no '
+                      'second review. What was held back is listed below, with the reason for each part and the '
+                      'versions that meet there.', '']
+        else:
+            lines += [f'Review {review} accepted this candidate. When its turn to be published came, other publications '
+                      'had changed the canon in a way that left no part of it publishable by itself, so nothing of it '
+                      'was published. The whole candidate is to be made again on the canon as it now stands; the '
+                      'conflicts are listed below.', '']
+        lines += ['## Why', '']
+        lines += ['- ' + conflict['reason'].rstrip('.') + '.' for conflict in withheld['conflicts']]
+        if texts or proofs or resolutions:
+            lines += ['', '## What was held back', '']
+        for row in texts:
+            lines += [f'- The text `{row["candidate"]}` of the candidate, which takes the place of `{row["canon"]}` in '
+                      f'the canon. The candidate\'s version: `{row["proposed"]}`. The version it was written against: '
+                      f'{version(row, "base")}. The version the canon holds now: {version(row, "current")}.']
+        for row in proofs:
+            imports = (' It adds the imports ' + ', '.join(f'`{name}`' for name in row['imports']) + '.'
+                       if row['imports'] else '')
+            lines += [f'- The new proof of `{row["declaration"]}`. The candidate\'s declaration: `{row["proposed"]}`.'
+                      f'{imports} The declaration it was written against: {version(row, "base")}. The declaration in '
+                      f'the canon now: {version(row, "current")}.']
+        for item in resolutions:
+            lines += [f'- The resolution `{item["id"]}` of the question `{item["question"]}`, which goes with the '
+                      'understanding text of that question.']
+        lines += ['', '## The original work', '',
+                  f'- The candidate as it was reviewed: `{candidate}`, with its `change.json` and `prepared.json`.',
+                  f'- The review: `{review_folder}`. Its `output/` holds the assessment, with the verdict on each '
+                  'element and its reasons, and the feedback. Those verdicts were given to the candidate as it was, '
+                  'and they do not carry over to what you make, which a review of its own judges.',
+                  f'- The peer that made the candidate: `{job["task"]["peer"]}`; the work it was made from: '
+                  f'`{job["task"]["source"]}`.',
+                  f'- All of the above, with the reasons and the commits of the earlier versions: `{folder}/conflicts.json`.',
+                  '', '## What is asked', '',
+                  'Read each version that meets at a place held back: what the candidate wrote, what it was written '
+                  'against, and what the canon holds now, with the publication that brought it, which `log` and the '
+                  'history of the element name. Then make a candidate on the canon as it now stands that carries what '
+                  'the held-back work established into the canon together with what the other publications brought, '
+                  'losing neither. Where the canon now holds the same or more, say so in the description of the change '
+                  'and leave the part out. Where the review found something wrong in a held-back part, correct it as '
+                  'well. Use the elements of the published part from the canon by their names, and do not enter them '
+                  'again.', '']
+        return '\n'.join(lines)
 
     def keep_replaced_proofs(self, publication, index):
         """Leave in the history the Lean text of every proof this publication takes out of the source.
@@ -1757,7 +2281,25 @@ class Runner:
                 remove_tree(stage)
             if kind == 'change':
                 shutil.copytree(self.session_dir(sid) / 'output', stage, copy_function=copy_to_disk)
-                copy_to_disk(self.publication_candidate(publication) / 'change.json', stage / 'change.json')
+                withheld = publication.get('withheld')
+                if withheld:
+                    # The change as it is published: without the replacements and the resolutions it held back, which
+                    # a replay would otherwise take for published (knowledge.change_event), and with review's
+                    # commentary on the texts it published alone.
+                    published = read_json(self.publication_candidate(publication) / 'change.json')
+                    published.update(
+                        replace=[item for item in published.get('replace', [])
+                                 if item.get('declaration') not in withheld['replace']],
+                        resolutions=[item for item in published.get('resolutions', [])
+                                     if item.get('id') not in withheld['resolutions']])
+                    write_json(stage / 'change.json', published)
+                    assessment = read_json(stage / 'assessment.json')
+                    if isinstance(assessment.get('entry_reviews'), dict):
+                        assessment['entry_reviews'] = {path: comment for path, comment in assessment['entry_reviews'].items()
+                                                       if path not in withheld['texts']}
+                        write_json(stage / 'assessment.json', assessment)
+                else:
+                    copy_to_disk(self.publication_candidate(publication) / 'change.json', stage / 'change.json')
                 # What the peer reported of the index, from the candidate's descriptions/reports.json: a replay
                 # reads it here (knowledge.change_event). The name belongs to that file in a published change, so
                 # whatever the review's output has under it, a file or a folder, is taken out of the stage
@@ -1801,9 +2343,13 @@ class Runner:
             elif kind == 'organization':
                 stage.mkdir()
                 output = self.session_dir(sid) / 'output'
-                for name in ('organization.json', 'change.json'):
-                    if (output / name).is_file():
-                        copy_to_disk(output / name, stage / name)
+                if (output / 'change.json').is_file():
+                    copy_to_disk(output / 'change.json', stage / 'change.json')
+                # The changes this organizer answers for are the runner's account and not the organizer's to give
+                # (make_pack): they are written into what a replay reads (knowledge.organization_event).
+                organization = read_json(output / 'organization.json')
+                organization['batch'] = list(job['task'].get('batch', []))
+                write_json(stage / 'organization.json', organization)
                 write_json(stage / 'applied.json', applied or {'added': [], 'replaced': [], 'records': [], 'retired': []})
             else:
                 shutil.copytree(self.session_dir(sid) / 'output', stage, copy_function=copy_to_disk)
@@ -1829,7 +2375,12 @@ class Runner:
         if not publication.get('installed'):
             if applied is not None:
                 candidate = self.publication_candidate(publication)
-                change = load_change(candidate)
+                # Without the texts and resolutions the publication held back. The replacements it held back stay
+                # in the list: as for one that review declined, the canon keeps the evidence of the declaration
+                # (canon.apply_written), and so it does for a record that is held back.
+                withheld = publication.get('withheld') or {}
+                whole = load_change(candidate)
+                change = {**withhold(whole, {**withheld, 'replace': []}), 'replace': whole['replace']}
                 staged_index = self.instance / 'runner' / ('stage-' + event['id']) / 'index.json'
                 index = read_json(staged_index) if staged_index.exists() else None
                 self.keep_replaced_proofs(publication, index)
@@ -1837,8 +2388,10 @@ class Runner:
                 # The index this publication leaves: the staged one, or the canon's own when no Lean source changed.
                 after = current = index if index is not None else canon.load_index()
                 carried = apply_written(canon, candidate, change, applied, event['sequence'], event['id'],
-                                        assessment['contribution'] if assessment else None,
-                                        lambda qid: canonical_question(self.model, qid), after)
+                                        assessment.get('entry_reviews') if assessment else None,
+                                        lambda qid: canonical_question(self.model, qid), after,
+                                        [path_name(text[len('records/'):-len('.md')])
+                                         for text in withheld.get('texts', ()) if text.startswith('records/')])
                 if assessment:
                     self.record_declined(publication, candidate, assessment)
                 for item in applied['retired']:
@@ -1890,63 +2443,8 @@ class Runner:
         if staged.exists():
             remove_tree(staged)
         self.read_research(current)
-        # When a statement is settled, by a proof under any of its declarations, the approaches tried on it
-        # go to its history (settled_statements). An accepted proof that rests on a statement without a
-        # settled proof does not do this: a derivation of a statement from an open conjecture leaves the
-        # statement open, and its approaches stay where a search reads them. Any publication can settle a
-        # statement: a change that adds or replaces the proof, a change that settles what the proof rests on,
-        # a change that writes an entry on a statement that is already settled, the entry that
-        # record_declined made above for a replacement review declined, or a review's finding that restores
-        # a proof's confirmation. Read from the model, so that a repeat after a crash finds them gone. The
-        # model has each element's entries from the summary of the records, which is written again below once
-        # entries have moved. A runner that ended between the move and that writing left the summary listing
-        # entries that are gone, and the repeat moves nothing, so the summary is written again as well when
-        # it still lists entries on such a statement.
-        stale = set()
-        elements, settled = self.model['elements'], settled_statements(self.model)
-        # The folders under canon/approaches that hold an entry, found in one walk of that tree. Only such a
-        # folder has entries to move (retire_approaches), and there are few of them, while this loop passes
-        # every settled statement of the canon at every publication.
-        held = {path.parent for path in canon.approaches.rglob('*.md')}
-        for target in settled:
-            if ((canon.approaches / name_path(target) in held
-                 and retire_approaches(canon, target, event['sequence']))
-                    or elements[target]['approaches']):
-                stale.add(target)
-        # The other way: a statement that is no longer settled is open again, as when a review's finding has
-        # withdrawn the confirmation of the proof that settled it, and a session that takes it up has to find
-        # what was tried on it. The entries that were set aside for it come back from its history to
-        # canon/approaches, where a search and the view of the statement read them (restore_approaches). The
-        # statements asked are those whose history holds such entries, found in one walk of that tree, and
-        # those whose folder under canon/approaches holds entries. Of the second kind is a statement whose
-        # entries came back before a runner ended: that runner left the summary without them, the repeat
-        # moves nothing, and the summary is written again where the model lists no entry and the folder
-        # holds one.
-        asked = ({path_name(folder.parent.relative_to(canon.history).as_posix())
-                  for folder in canon.history.rglob('[0-9]*-approaches')}
-                 | {path_name(folder.relative_to(canon.approaches).as_posix()) for folder in held})
-        for target in asked - settled:
-            if target in elements and (restore_approaches(canon, target) or (
-                    not elements[target]['approaches'] and read_approaches(canon, target))):
-                stale.add(target)
-        if stale:
-            # Since the summary in place was gathered, only the entries of these statements have left their
-            # folders or come back to them: a publication is all that writes a record or an entry, and none
-            # has written one since. So each of them is given the entries its folder holds now, as
-            # record_summary gives them, and no record is read again. An instance without the file has its
-            # summary gathered whole.
-            summary_file = canon.root / 'records.json'
-            if summary_file.exists():
-                summary = read_json(summary_file)
-                for target in stale & set(summary):
-                    summary[target]['approaches'] = sorted(read_approaches(canon, target))
-            else:
-                summary = record_summary(self.instance, canon.load_index())
-            write_json(summary_file, summary)
-            self.read_research(current)
         self.attempt_dispatch_ready()
-        render(self.instance, self.model, board(self.instance, self.state, self.model),
-               lease_table(self.instance, self.state, self.model), state=self.state)
+        render(self.instance, self.model, board(self.instance, self.state, self.model), state=self.state)
         if not git(self.instance, 'log', '-1', '--format=%H', '--', 'knowledge/' + event['folder']):
             # The commit takes in whatever stands under the two folders. A runner that ended inside a write left
             # there the file it was writing beside its destination, and that file is no part of the research.
@@ -1967,7 +2465,7 @@ class Runner:
             git(self.instance, 'add', '-A', '-f', '--', 'knowledge', 'canon')
             git(self.instance, 'commit', '-m', 'Publish ' + event['id'], '--', 'knowledge', 'canon')
         if event['kind'] in ('change', 'review'):
-            self.queue_repairs(sid, job)
+            self.queue_followups(sid, job, publication.get('withheld'), event['id'])
         if sid:
             self.state['sessions'][sid]['status'] = 'integrated'
         if job:
@@ -2065,8 +2563,9 @@ class Runner:
             if exit_file.exists():
                 s.update(read_json(exit_file))
             # Every session comes here once its host has ended, also one whose host died. What its CLI reported
-            # of its use is written into its folder, and its totals are kept for the total of the run (run_usage).
-            s['usage'] = usage(session, s['provider'])
+            # of its use is written into its folder, and its totals are kept for the total of the run
+            # (accounting.usage).
+            s['usage'] = usage(session, s['provider'], s['model'])
             self.finish(sid, s)
 
     def ensure_broker(self):
@@ -2163,8 +2662,9 @@ class Runner:
         active = {statement_now(model, p['element']) for p in self.state['pipelines'].values()
                   if p['role'] == 'formalizer' and p['stage'] != 'done'}
         # While an intake holds formalizers back (intake_hold), none is made: those due when it ends are made then,
-        # from the canon as the intake leaves it.
-        for name in () if intake_hold(self.state) else model['formalizable']:
+        # from the canon as the intake leaves it. Nor is one made while the run drains: a formalizer is new research,
+        # and those due when the operator resumes are made then.
+        for name in () if intake_hold(self.state) or self.draining() else model['formalizable']:
             if statement_now(model, name) not in active:
                 # The changes of the formalizers that were given this proof, also under the name of a declaration
                 # that an organizer has since retired into this one (knowledge.organization_event). What such a
@@ -2194,7 +2694,7 @@ class Runner:
         """Terminal for this session even when its separate availability report is stale.
 
         An explorer that took no question closes the same way, and the questions it can have left are
-        recorded below; only attempts report occupancy."""
+        recorded below; only attempts report that no worthwhile nonduplicative work remains."""
         observed = None
         goal = self.state['pipelines'][job['pipeline']].get('subinstance')
         if session['role'] == 'attempt' and goal:
@@ -2211,11 +2711,11 @@ class Runner:
             current = self.current_availability()
             # The report judges the view that its snapshot names, and the session is collected later. The
             # report is stale where something has happened in between that ends the wait such a report asks
-            # for: the operator asked for a reconsideration (ingest_inputs), work opened, or an attempt that
-            # held no section registered its first one and so found work where the report found none
+            # for: the operator asked for a reconsideration (ingest_inputs), work opened, or an attempt that had
+            # described no work described its first and so found work where the report found none
             # (attempt_dispatch_ready). The last is asked here against the snapshot: once the report is
             # accepted, the wait is ended against the view of the pass before, which begins as `current`
-            # and already holds that section.
+            # and already holds that description.
             if (observed['epoch'] != current['epoch']
                     or opening_since(observed, current)
                     or self.attempt_registered_since(observed, current)):
@@ -2225,7 +2725,7 @@ class Runner:
                     'mode': 'suppressed', 'reported_by': sid,
                     'snapshot': outcome['availability']['snapshot'],
                     'baseline': current, 'probe_session': None,
-                    'reason': 'all_unresolved_work_occupied'}
+                    'reason': NO_NONDUPLICATIVE_WORK}
                 session['availability_report'] = {'status': 'accepted'}
         met, left = job.get('questions_met'), None
         if met:
@@ -2251,35 +2751,25 @@ class Runner:
         self.save()
 
     def attempt_registered_since(self, baseline, current):
-        """Whether an attempt that held no section has registered its first one on the work that remains since
-        `baseline` was taken.
+        """Whether an attempt whose task had no description of its work has described it since `baseline` was
+        taken.
 
-        A report of full occupancy is one attempt's judgment that nothing remains to be taken on. An attempt
-        that held no section when the reporting attempt looked, and that registers one afterwards, found work
-        where the report found none. Where it registers before the report is collected, the report is stale:
-        `baseline` is then the view that the report names (finish_no_research). Where it registers after the
-        report was accepted, the suppression ends as it does when the attempt of a reassessment registers:
-        `baseline` is then the view of the pass before (attempt_dispatch_ready), and since no new attempt is
-        launched while attempts are suppressed (dispatch), the task of that attempt was begun before the
-        report. The ID of a section is the name of its session and the number of the section in the
-        declaration of that session (coordination.section), and a session that continues a task is given the
-        declaration of the session before it, where that session had one (dispatch). So the ID of a section
-        that the producer of an attempt pipeline registers ends in -1 where no session of the task has
-        registered a section before: the session that was launched to look for work, or a session that
-        continues a task on which the sessions before it worked without a section. A section that is new
-        against `baseline`, on an element that view already had, was registered since that view was taken; an
-        element that is new there is the opening that opening_since reports.
+        A report that no worthwhile nonduplicative work remains is one attempt's judgment. An attempt whose task
+        had no description when the reporting attempt looked, and that describes its work afterwards, found work
+        where the report found none. Where it does so before the report is collected, the report is stale:
+        `baseline` is then the view that the report names (finish_no_research). Where it does so after the
+        report was accepted, the suppression ends as it does when the attempt of a reassessment describes its
+        work: `baseline` is then the view of the pass before (attempt_dispatch_ready), and since no new attempt
+        is launched while attempts are suppressed (dispatch), the task of that attempt was begun before the
+        report. A session that continues a task carries the declaration of the session before it (dispatch), so
+        a task whose earlier session described its work had a description in `baseline` already.
 
-        A section that a pipeline adds to those it holds and a peer's section neither make a report stale nor
-        end the suppression: they extend work that was under way when the report was made, and do not show
-        that an attempt looking for work finds some. That holds as well where a session that continues the
-        task adds the section: it carries the sections of the sessions before it, and the ID of the one it
-        adds ends in a higher number."""
-        registered = {entry for name, sections in current['elements'].items()
-                      for entry in set(sections) - set(baseline['elements'].get(name, sections))}
+        Only a description that the pipeline's producer wrote counts. A peer's description extends work that was
+        under way when the report was made, and does not show that an attempt looking for work finds some."""
         return any(pipeline['role'] == 'attempt' and pipeline['producer'] and not pipeline.get('subinstance')
-                   and pipeline['producer'] + '-1' in registered
-                   for pipeline in self.state['pipelines'].values())
+                   and (current['work'].get(pid) or {}).get('by') == pipeline['producer']
+                   and not (baseline['work'].get(pid) or {}).get('by')
+                   for pid, pipeline in self.state['pipelines'].items())
 
     def attempt_dispatch_ready(self):
         gate = self.state['attempt_dispatch_gate']
@@ -2297,13 +2787,13 @@ class Runner:
             if reason:
                 gate.update(mode='reassess', reason=reason, probe_session=None)
         # The baseline follows the view from pass to pass. A settled element that leaves the work that remains
-        # is then new when it is reopened, which is a new opportunity, and a section is new against the view of
-        # the pass before (attempt_registered_since). Publication revisions alone, and sections other than the
-        # first of an attempt that held none, do not release suppression.
+        # is then new when it is reopened, which is a new opportunity, and a description is new against the view
+        # of the pass before (attempt_registered_since). Publication revisions alone, and descriptions other than
+        # the first of an attempt's task, do not release suppression.
         gate['baseline'] = current
         sid = gate['probe_session']
         if gate['mode'] == 'reassess' and sid:
-            if section_entries(self.instance, sid, self.model):
+            if work_entry(self.instance, sid):
                 self.state['attempt_dispatch_gate'] = None
                 self.save()
                 return True
@@ -2313,25 +2803,9 @@ class Runner:
             self.save()
         return gate['mode'] == 'reassess' and gate['probe_session'] is None
 
-    def available_elements(self, model=None):
-        """Elements of the work that remains where another attempt could still register a section. `model` is the
-        research as a subinstance sees it, where its work is asked for (seen_from).
-
-        The runner does not judge whether mathematical work remains; it only refrains from launching
-        an attempt when every element the frontier shows as remaining is held whole or already has a
-        session waiting for its lease, since launching another attempt there would only lengthen that
-        queue. Whether anything can be taken on is the attempt's judgment (reference/retained-work.md)."""
-        rows = board(self.instance, self.state, self.model)
-        whole = {s['element'] for r in rows for s in r['sections'] if s['whole']}
-        leases = lease_table(self.instance, self.state, self.model)
-        queued = {n for n, entry in leases.items() if entry['queue']}
-        # Sections and leases stand on the statement, so another proof of it is held with it.
-        statement = lambda name: self.model['elements'][name]['statement_of'] or name
-        return [n for n in (model or self.model)['remaining'] if statement(n) not in whole and statement(n) not in queued]
-
     def launch_due(self):
         """Attempt and exploration launches share one spacing, so each new attempt or explorer can
-        take its lease before the next one reads the board."""
+        describe its work or take its question before the next one reads the board."""
         last = self.state.get('last_launch')
         return last is None or time.time() - last >= self.settings['launch_interval']
 
@@ -2347,12 +2821,9 @@ class Runner:
         return False
 
     def pool(self, job):
-        """The goal of the subinstance in whose slots the sessions of a job run, or None for the slots of the research.
-
-        What a subinstance that does not run has under way, a task that goes on in a further session among it, is
-        carried on in the slots of the research: left waiting, it would keep what it holds from every other session."""
-        goal = self.state['pipelines'].get(job['pipeline'], {}).get('subinstance')
-        return goal if goal and self.state['subinstances'][goal]['status'] == 'running' else None
+        """The goal of the subinstance in whose slots the sessions of a job run, or None for the slots of the
+        research (job_pool)."""
+        return job_pool(self.state, job)
 
     def room(self, pool=None, jobs=None):
         """How many slots are free, of the research or of the subinstance `pool`: those that its sessions and the
@@ -2382,8 +2853,9 @@ class Runner:
         (selection, waits_for_its_kind): a block can last until a provider's reset and the other job as long
         as its session, far beyond a delay, so such a job leaves its slot to other work. What holds back or
         cancels a new attempt, exploration or formalizer is asked of a counted job once its time has come
-        (dispatch_pending), so the count keeps a slot for such a job no longer than its delay. A job that an intake
-        holds back (held) is not counted either: the hold lasts until the intake has ended."""
+        (dispatch_pending), so the count keeps a slot for such a job no longer than its delay. A job that something
+        else holds back (held) is not counted either: an intake, a drain, a backlog of peers and reviews or a
+        submission that a peer waits for can each last far beyond a delay."""
         now = time.time()
         return sum(1 for job in (self.state['jobs'].values() if jobs is None else jobs)
                    if job['status'] == 'pending' and job['not_before'] > now
@@ -2440,8 +2912,8 @@ class Runner:
 
         A job whose task was handed over (hand_over) comes before every other, whatever its role. The
         sessions that hand a task on are one stage, as one long session would be, and one long session would
-        not have given up its slot. While such a job waits, the sections or the question of its task stay
-        held, and a wait behind the work of the other roles would have no bound, since that work keeps
+        not have given up its slot. While such a job waits, its task's description stays on the board and its
+        question stays held, and a wait behind the work of the other roles would have no bound, since that work keeps
         arriving. A chain of sessions has at most one such job, so these jobs do not pile up ahead of review.
         After them, and among them, the roles come in the order of PRIORITY, and the jobs of one role in the
         order in which they were created. A task keeps `continues` once a session has taken it on, so its
@@ -2475,8 +2947,9 @@ class Runner:
                 self.state['pipelines'][job['pipeline']]['stage'] = 'done'
                 changed = True
                 continue
-            # An intake holds the job back until the intake has ended (held). Nothing below is asked of it, so the
-            # hold neither spends the launch interval nor uses up a request for an exploration.
+            # An intake, a drain, a backlog of peers and reviews or a submission that a peer waits for holds the job
+            # back (held). Nothing below is asked of it, so the hold neither spends the launch interval nor uses up a
+            # request for an exploration.
             if self.held(job):
                 continue
             if job['role'] == 'explore' and fresh and (not self.launch_due() or not (
@@ -2489,7 +2962,7 @@ class Runner:
             elif job['role'] == 'attempt' and fresh:
                 if not self.attempt_dispatch_ready():
                     continue
-                if not self.available_elements():
+                if not self.model['remaining']:
                     continue
                 if not self.launch_due():
                     continue
@@ -2507,13 +2980,15 @@ class Runner:
     def schedule(self):
         self.populate()
         self.dispatch_pending()
-        # While an intake holds them back (intake_hold), no new attempt or exploration is made, in the research or in
-        # a subinstance; the request for an exploration, the spacing of launches and the counts stay as they are.
-        if self.state['complete'] or intake_hold(self.state):
+        # While an intake or a drain holds them back (held), no new attempt or exploration is made, in the research or
+        # in a subinstance, and while a peer or a review waits to be launched in a pool (backlog), none is made in
+        # that pool. The request for an exploration, the spacing of launches and the counts stay as they are.
+        if self.state['complete'] or intake_hold(self.state) or self.draining():
             return
-        self.schedule_research()
+        if not backlog(self.state):
+            self.schedule_research()
         for goal, one in self.state['subinstances'].items():
-            if one['status'] == 'running':
+            if one['status'] == 'running' and not backlog(self.state, goal):
                 self.schedule_subinstance(goal)
 
     def oversee(self):
@@ -2555,10 +3030,10 @@ class Runner:
         return self.goal_question(goal) in self.question_view(launching)['free']
 
     def attempt_due(self, goal):
-        """Whether a subinstance has work that another attempt could take on. After an attempt that found none, it has
-        none until something is published."""
+        """Whether a subinstance has work that remains for another attempt. After an attempt that found none worth
+        taking on, it has none until something is published."""
         return (self.state['subinstances'][goal]['idle_since'] != self.model['sequence']
-                and bool(self.available_elements(self.seen_from(goal))))
+                and bool(self.seen_from(goal)['remaining']))
 
     def schedule_subinstance(self, goal):
         """Fill the free slots of a running subinstance with attempts on its goal and, after every explore_every-th
@@ -2581,7 +3056,9 @@ class Runner:
     def schedule_research(self):
         """Fill the free slots of the research with new attempts and explorations."""
         while self.room() > 0:
-            available = self.available_elements()
+            # Whether another attempt would duplicate work under way is the judgment of the attempts, which
+            # report it (finish_no_research); the runner asks only whether work remains for the root.
+            available = bool(self.model['remaining'])
             self.attempt_dispatch_ready()
             suppressed = (self.state['attempt_dispatch_gate'] or {}).get('mode') == 'suppressed'
             if not available or suppressed:
@@ -2611,16 +3088,13 @@ class Runner:
 
     def refresh(self):
         rows = board(self.instance, self.state, self.model)
-        leases = lease_table(self.instance, self.state, self.model)
         investigations = [(j['id'], j['status']) for j in self.state['jobs'].values()
                           if j['role'] == 'review' and j['task']['kind'] == 'comprehensive']
-        # Lease grant times change on every read of a free lease; the board shows only who holds and waits.
-        holding = {n: ([h['session'] for h in e['holders']], [w['session'] for w in e['queue']]) for n, e in leases.items()}
-        signature = json.dumps([rows, holding, self.model['sequence'], investigations], sort_keys=True)
+        signature = json.dumps([rows, self.model['sequence'], investigations], sort_keys=True)
         if signature != self.last_board:
             # A change of the board leaves the research as it is. The views that hold the research alone were
             # written when this runner last made its model (publish), or are written here on its first pass.
-            render(self.instance, self.model, rows, leases, research=self.last_board is None, state=self.state)
+            render(self.instance, self.model, rows, research=self.last_board is None, state=self.state)
             self.last_board = signature
 
     def ingest_inputs(self):
@@ -2748,12 +3222,13 @@ class Runner:
                     'reason': 'operator_request'}
             elif request['kind'] == 'unblock':
                 # The operator says that the account of the provider has usage again, for instance because
-                # another account was logged in. That ends the two blocks that a refusal sets for the account:
-                # the provider's after a usage limit, and a model's after the provider asked for usage credits
-                # for it (retention.refusal). A block with another reason stays, because the account did not
-                # set it. The runner does not check what the operator says: where the provider still refuses,
-                # the next session sets the block again, counted as a first refusal. The session hosts read the
-                # blocks from the saved state (ending.wait_to_resume), so the save below releases them as well.
+                # another account was logged in. That ends the blocks that a refusal sets for the account: the
+                # provider's or a model's after a usage limit of the account or of that model alone, and a
+                # model's after the provider asked for usage credits for it (retention.refusal). A block with
+                # another reason stays, because the account did not set it. The runner does not check what the
+                # operator says: where the provider still refuses, the next session sets the block again, counted
+                # as a first refusal. The session hosts read the blocks from the saved state
+                # (ending.wait_to_resume), so the save below releases them as well.
                 for key in [key for key, block in self.state['blocks'].items()
                             if block['reason'] in ('usage_limit', 'model_requires_usage_credits')
                             and key.partition(':')[2].partition('/')[0] == request['provider']]:
@@ -2836,11 +3311,18 @@ class Runner:
             self.populate()
         else:
             self.schedule()
-        remaining = any(j['status'] in ('pending', 'running') for j in self.state['jobs'].values())
+        # A drain ends the run, as a formally settled root does, once all the work under way has been processed. The
+        # jobs that the drain holds back (held) would begin new research, and wait for the operator's resume: they
+        # are no work under way. A drain is no settlement, and `complete` stays as the research has it.
+        draining = self.draining()
+        remaining = any(j['status'] in ('pending', 'running')
+                        and not (draining and j['status'] == 'pending' and self.held(j) == 'drain')
+                        for j in self.state['jobs'].values())
         # A request of the operator for questions or descriptions has no job and no session. Collected while
         # another publication was under way, it waits in the queue, and the runner goes on until it is published.
-        waiting = bool(self.state['publication'] or self.state['publish_queue'])
-        finished = self.state['complete'] and not self.active() and not remaining and not waiting
+        # An intake that has not ended has parts that wait for their turn (advance_intake).
+        waiting = bool(self.state['publication'] or self.state['publish_queue'] or intake_hold(self.state))
+        finished = ((self.state['complete'] or draining) and not self.active() and not remaining and not waiting)
         if self.state['finished'] != finished:
             self.state['finished'] = finished
             self.save()
@@ -2930,75 +3412,6 @@ def start(instance):
         time.sleep(0.05)
 
 
-def run_usage(sessions):
-    """What the sessions of an instance used in all, added up from the totals kept for each when it was collected.
-
-    The cost is the sum over the sessions whose CLI reported one. The token counts are added up for each
-    provider apart, because the kinds a provider counts are its own. A session without a record is still
-    running. A session one of whose turns left no report is
-    counted as well, because what that turn used is in none of the sums (retention.usage)."""
-    total = {'cost_usd': 0, 'sessions': 0, 'sessions_without_cost': 0, 'sessions_with_unreported_turns': 0,
-             'sessions_without_record': 0, 'tokens': {}}
-    for session in sessions.values():
-        used = session.get('usage')
-        if used is None:
-            total['sessions_without_record'] += 1
-            continue
-        total['sessions'] += 1
-        if used['turns_without_report']:
-            total['sessions_with_unreported_turns'] += 1
-        if used['cost_usd'] is None:
-            total['sessions_without_cost'] += 1
-        else:
-            total['cost_usd'] += used['cost_usd']
-        counts = total['tokens'].setdefault(session['provider'], {})
-        for kind, count in used['tokens'].items():
-            counts[kind] = counts.get(kind, 0) + count
-    return total
-
-
-def search_usage(instance):
-    """What the searches and the blind descent tests of an instance used, added up from runner/search/ledger.jsonl.
-
-    A search or a test has several lines in that file (search.record). Each light session it started has
-    one, written when the session ended: its `kind`, `search` or `descent-test`, the `key` of the search or
-    test it belongs to, `light_sessions` 1, the session's tokens by kind (`tokens`), its cost as the CLI
-    reported it (`cost_usd`, null where it reported none) and its time (`seconds`). Each run of the process
-    that does the work, where it began with a part still to read, has one more, which says what had been read
-    by then (`read`) and adds no use. A search whose parts were not all read is gone on with by the next
-    identical command, in another run with lines of its own. So `searches` and `descent_tests` count the
-    different keys, each search and each test once, and the other figures are sums over all lines;
-    `without_cost` is the number of lines without a reported cost, which are light sessions.
-
-    They are no sessions of the run, so they are counted here, apart from the sessions. An instance in which
-    none has run has no such file. A line that cannot be read, as one cut off when its process was ended,
-    is left out, also where the cut fell inside a character of several bytes (runtime_support.appended_objects)."""
-    total = {'searches': 0, 'descent_tests': 0, 'light_sessions': 0, 'cost_usd': 0, 'without_cost': 0,
-             'seconds': 0, 'tokens': {}}
-    path = Path(instance) / 'runner/search/ledger.jsonl'
-    if not path.exists():
-        return total
-    counted = set()
-    for entry in appended_objects(path):
-        kind, key = 'descent_tests' if entry.get('kind') == 'descent-test' else 'searches', entry.get('key')
-        if (kind, key) not in counted:
-            total[kind] += 1
-            counted.add((kind, key))
-        if type(entry.get('light_sessions')) is int:
-            total['light_sessions'] += entry['light_sessions']
-        if type(entry.get('cost_usd')) in (int, float):
-            total['cost_usd'] += entry['cost_usd']
-        else:
-            total['without_cost'] += 1
-        if type(entry.get('seconds')) in (int, float):
-            total['seconds'] += entry['seconds']
-        tokens = entry.get('tokens')
-        for kind, count in tokens.items() if isinstance(tokens, dict) else ():
-            if type(count) is int:
-                total['tokens'][kind] = total['tokens'].get(kind, 0) + count
-    return total
-
-
 def status(instance):
     instance = Path(instance).resolve()
     state = read_json(instance / 'runner/state.json')
@@ -3010,7 +3423,10 @@ def status(instance):
             # Whether the formally settled root still states what the first commit fixed (Runner.check_root);
             # nothing until the root is formally settled and a runner has seen it.
             'root_check': state.get('root_check'),
-            'stopped': (instance / 'control/STOP').exists(), 'intake': intake_view(state), 'board': rows,
+            'stopped': (instance / 'control/STOP').exists(),
+            # Whether the operator has asked the run to drain (`drain`): `finished` says when it has drained.
+            'draining': (instance / 'control/DRAIN').exists(), **schedule_view(state),
+            'intake': intake_view(state), 'board': rows,
             'attempt_dispatch': state['attempt_dispatch_gate'],
             'subinstances': [{**one, 'active': sorted(sid for sid, s in state['sessions'].items()
                                                       if s.get('pool') == one['goal'] and s['status'] in ACTIVE_STATUSES)}
@@ -3018,7 +3434,7 @@ def status(instance):
             'questions': {**question_availability(instance, state, model, rows),
                           'explore_requested': state['explore_requested']},
             'blocks': state['blocks'], 'lean': broker_status(Paths(instance)),
-            'usage': {**run_usage(state['sessions']), 'search': search_usage(instance)}, 'state': state}
+            'usage': accounting.usage(instance, state), 'state': state}
 
 
 def archive_finished(instance):
@@ -3051,7 +3467,7 @@ def archive_finished(instance):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
-    for name in ('init', 'start', 'run', 'status', 'stop', 'resume', 'input', 'message', 'render', 'review', 'organize', 'reconsider-attempts', 'unblock', 'questions', 'describe', 'submit', 'intake', 'subinstance', 'restart-broker', 'cleanup', 'kill-session', '_session', '_archive'):
+    for name in ('init', 'start', 'run', 'status', 'stop', 'drain', 'resume', 'input', 'message', 'render', 'review', 'organize', 'reconsider-attempts', 'unblock', 'questions', 'describe', 'submit', 'intake', 'subinstance', 'restart-broker', 'cleanup', 'kill-session', '_session', '_archive'):
         p = sub.add_parser(name)
         p.add_argument('instance', type=Path)
         if name == 'init':
@@ -3139,8 +3555,16 @@ def main(argv=None):
             result = status(instance)
         elif args.command == 'stop':
             (instance / 'control/STOP').touch()
-        elif args.command == 'resume':
+        elif args.command == 'drain':
+            # The run finishes the work under way and begins no new research (Runner.held, Runner.schedule,
+            # Runner.tick). Processing goes on, so a stop is lifted: the drain is written first, so that no
+            # moment between the two writes leaves dispatch free for new research.
+            (instance / 'control/DRAIN').touch()
             (instance / 'control/STOP').unlink(missing_ok=True)
+        elif args.command == 'resume':
+            # Both ends of a run that the operator chose are lifted: the stop and the drain.
+            (instance / 'control/STOP').unlink(missing_ok=True)
+            (instance / 'control/DRAIN').unlink(missing_ok=True)
         elif args.command == 'input':
             content = args.file.read_text(encoding='utf-8-sig')
             if not content.strip():
@@ -3151,8 +3575,7 @@ def main(argv=None):
         elif args.command == 'render':
             with InstanceLock(instance / 'runner/lock'):
                 state, model = read_json(instance / 'runner/state.json'), replay(instance)
-                render(instance, model, board(instance, state, model), lease_table(instance, state, model),
-                       state=state)
+                render(instance, model, board(instance, state, model), state=state)
         elif args.command == 'kill-session':
             state = read_json(instance / 'runner/state.json')
             if args.session not in state['sessions']:

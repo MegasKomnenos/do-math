@@ -253,9 +253,9 @@ class RootCheckTests(ScenarioCase):
                          {'proof': 'Small.root', 'revision': engine.model['revision'], 'status': 'unchanged',
                           'differences': [], 'compared_with_commit': first})
         self.assertEqual(self.requests(), [])
-        # The frontier ends at such a root, and its line says that the proof which settles it is formal.
+        # The frontier ends at such a root, and its line says that it is proved and its proof formally verified.
         self.assertEqual(frontier_lines(engine.model),
-                         ['- `Small.root` — odd numbers sum to a square — settled by a formal proof'])
+                         ['- `Small.root` — odd numbers sum to a square — proved; formally verified in Lean'])
         # The same proof on the same library is not compared again.
         with patch.object(runtime, 'git', side_effect=AssertionError('compared again')):
             engine.check_root()

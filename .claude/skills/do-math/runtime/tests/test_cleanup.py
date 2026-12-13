@@ -460,12 +460,14 @@ class CleanupTests(BrokerFixture):
         for file in ('parts/01/run-1/cli.stdout.jsonl', 'worker.log', 'delivered'):
             (folder / file).write_text('left by the work\n', encoding='utf-8')
         if answer:
-            (folder / 'answer.txt').write_text('the whole answer\n', encoding='utf-8')
+            (folder / 'answers').mkdir()
+            for number in (1, 2):
+                (folder / 'answers' / f'{number}.txt').write_text(f'the answer to question {number}\n', encoding='utf-8')
         with runtime_support.InstanceLock(folder / 'worker.lock', 'search'):
             pass  # the lock file of the process that did the work, which has ended
         return folder
 
-    def test_what_searches_and_tests_left_goes_once_their_caller_has_finished_and_the_answer_stays(self):
+    def test_what_searches_and_tests_left_goes_once_their_caller_has_finished_and_the_answers_stay(self):
         self.research()
         (self.instance / 'control/STOP').touch()
         home, key = self.paths.instance / 'runner/search', 's-' + 'a' * 16
@@ -501,10 +503,11 @@ class CleanupTests(BrokerFixture):
         self.assertEqual((code, done['left']['count']), (0, 0), done)
         self.assertEqual(done['removed'], shown['removable'])  # what the dry run said would go is what went
         self.assertEqual(done['kept']['search'], 3)
-        # The answer of the finished session's search stays where the session was told it is, and nothing else
-        # of the folder does. The folder of its test held no answer and is gone.
-        self.assertEqual(under(finished), ['answer.txt'])
-        self.assertEqual((finished / 'answer.txt').read_text(encoding='utf-8'), 'the whole answer\n')
+        # The answers of the finished session's search stay where the session was told they are, and nothing else
+        # of the folder does: a report can name them for the session that goes on. The folder of its test held no
+        # answer and is gone.
+        self.assertEqual(under(finished), ['answers', 'answers/1.txt', 'answers/2.txt'])
+        self.assertEqual((finished / 'answers' / '2.txt').read_text(encoding='utf-8'), 'the answer to question 2\n')
         self.assertFalse(test.exists())
         # No later command takes the emptied folder for a search: the same request is a new search.
         self.assertEqual(search.search_folder(home, key, 3), home / (key + '-r3-2'))
@@ -534,13 +537,13 @@ class CleanupTests(BrokerFixture):
         self.assertEqual(search.search_folder(home, mine.name[:-len('-r3')], 3), mine)
         code, done = self.command()
         self.assertEqual((code, done['left']['count'], done['removed']['search']['folders']), (0, 0, 1), done)
-        self.assertEqual(under(mine), ['answer.txt'])
+        self.assertEqual(under(mine), ['answers', 'answers/1.txt', 'answers/2.txt'])
         self.assertEqual(under(joint), [])  # the parts that nothing waits on any more went with their lock files
         code, done = self.command()
         self.assertEqual((code, done['removed']), (0, NOTHING), done)
 
     def test_an_emptied_folder_does_not_stand_before_a_search_of_the_same_request_that_is_at_work(self):
-        # An emptied folder keeps its name and its answer, and its own time becomes that of the emptying. A search
+        # An emptied folder keeps its name and its answers, and its own time becomes that of the emptying. A search
         # of the same request that began before the cleaning and is still at work has an earlier time. The same
         # command, given again, is given that search, and the emptied folder is left as the cleaning left it.
         (self.instance / 'control/STOP').touch()
@@ -553,7 +556,7 @@ class CleanupTests(BrokerFixture):
             code, done = self.command()
             self.assertEqual((code, done['removed']['search']['folders'], done['kept']['search']), (0, 1, 1), done)
             self.assertEqual(search.search_folder(home, key, 3), at_work)
-        self.assertEqual([path.name for path in emptied.iterdir()], ['answer.txt'])
+        self.assertEqual([path.name for path in emptied.iterdir()], ['answers'])
 
     # -- work that begins while the command runs -----------------------------------------------------------
 

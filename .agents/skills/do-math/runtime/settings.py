@@ -16,6 +16,8 @@ ROLE_MODELS = {'attempt': MODELS, 'explore': MODELS, 'organizer': MODELS,
                'formalizer': [{'model': 'codex/gpt-6.2-sol', 'effort': 'xhigh'}],
                'peer': [{'model': 'claude/claude-opus-5-5', 'effort': 'xhigh'}],
                'review': [{'model': 'claude/claude-fable-5-2', 'effort': 'xhigh'}]}
+# The examiners of a peer's or an organizer's output, tried in order before the session's own model (examine.py).
+ADVERSARIAL_MODELS = [{'model': 'codex/gpt-6.2-sol', 'effort': 'xhigh'}]
 AXIOMS = ['propext', 'Classical.choice', 'Quot.sound']
 
 
@@ -47,6 +49,7 @@ def defaults():
             'subinstances': {'max': 2, 'sessions': 2},
             'organizer_every_records': 3, 'launch_interval': 180, 'models': deepcopy(MODELS),
             'roles': {role: deepcopy(listed) for role, listed in ROLE_MODELS.items()},
+            'adversarial_models': deepcopy(ADVERSARIAL_MODELS),
             'cli': {p: executable(p) for p in ('codex', 'claude')},
             'retry_seconds': 60, 'retry_max_seconds': 1800,
             'mcp_servers': {'scholarly': literature_server()},
@@ -152,6 +155,16 @@ def validate(raw):
             if not isinstance(value['cli'][provider], str):
                 raise ValueError(f'cli.{provider} must be an executable path or name')
             build_command(value['cli'][provider], choice['model'], choice['effort'], Path.cwd())
+    # The examiners of an adversarial examination; an empty list leaves the session's own model alone.
+    if not isinstance(value['adversarial_models'], list):
+        raise ValueError('adversarial_models must be an ordered list of models, possibly empty')
+    for choice in value['adversarial_models']:
+        if not isinstance(choice, dict) or set(choice) != {'model', 'effort'}:
+            raise ValueError(f'adversarial_models entries need exactly "model" and "effort"; got: {choice!r}')
+        provider = provider_for_model(choice['model'])
+        if not isinstance(value['cli'][provider], str):
+            raise ValueError(f'cli.{provider} must be an executable path or name')
+        build_command(value['cli'][provider], choice['model'], choice['effort'], Path.cwd())
     lean = value['lean']
     if not isinstance(lean['cache_epoch'], str) or not lean['cache_epoch'].strip():
         raise ValueError('lean.cache_epoch must be nonempty text')

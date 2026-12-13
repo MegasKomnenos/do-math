@@ -1,4 +1,4 @@
-"""What an organizer studies and says of it: the older changes it is given, the log, and the account of q0."""
+"""What sets an organizer off and what it says of its work: the changes it answers for, the log, and the account of q0."""
 
 from pathlib import Path
 import sys
@@ -9,7 +9,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).res
 import canon_index
 from knowledge import replay
 from runner import Runner
-from runtime_support import write_json
+from runtime_support import read_json, write_json
 from support import PASS, InstanceCase
 
 
@@ -18,32 +18,50 @@ class StudyTests(InstanceCase):
         return [self.note(f'Note {number}.')[0] for number in range(count)]
 
     def assigned(self):
-        """What the runner gives an organizer that it launches now."""
+        """The task the runner gives an organizer that it launches now."""
         job = {'role': 'organizer', 'pipeline': None, 'task': {}}
         with patch('context.assemble'):
             Runner(self.instance, self.skill).make_pack('sorganizer', job)
-        return job['task']['batch'], job['task']['reread']
+        return job['task']
 
-    def test_an_organizer_is_given_the_new_changes_and_those_studied_longest_ago(self):
+    def test_the_changes_that_set_an_organizer_off_are_its_batch_and_no_older_change_is_assigned(self):
+        # The published changes no organizer has answered for set one off, and are recorded as its batch. They are
+        # the runner's account of what made the organizer due: nothing assigns older changes to study again,
+        # since the organizer studies the whole research on the same footing.
         self.configure(organizer_every_records=2)
         first = self.changes(3)
-        self.assertEqual(self.assigned(), (first, []))
+        self.assertEqual(self.assigned(), {'batch': first, 'batch_frozen': True})
         self.organize()
         second = self.changes(1)
-        # As many older changes as make an organizer due, in the order in which they were published.
-        self.assertEqual(self.assigned(), (second, first[:2]))
-        self.organize(batch=second, reread=first[:2])
-        # The one that was not studied again comes before those that just were.
-        self.assertEqual(self.assigned(), ([], [first[2], first[0]]))
+        self.assertEqual(self.assigned(), {'batch': second, 'batch_frozen': True})
+        self.assertEqual(replay(self.instance)['organized'], {cid: 4 for cid in first})
 
-    def test_the_lists_are_those_that_were_assigned(self):
-        from check import Invalid, organization_check
+    def test_the_runner_records_the_batch_whatever_the_output_says_of_it(self):
+        # The organizer's output does not name its batch, and the transport check asks nothing of it. The
+        # publication records the changes the runner gave the organizer, so a list in the output, as an older
+        # guide asked for, changes nothing.
+        from check import organization_check
         model, folder = replay(self.instance), self.root / 'out'
         folder.mkdir()
-        organization_check({**PASS, 'batch': [], 'reread': ['c1']}, folder, model, [], ['c1'])
-        for given in ({}, {'reread': ['c2']}, {'reread': []}):
-            with self.subTest(given=given), self.assertRaisesRegex(Invalid, 'task.reread'):
-                organization_check({**PASS, 'batch': [], **given}, folder, model, [], ['c1'])
+        organization_check(dict(PASS), folder, model)
+        organization_check({**PASS, 'batch': ['cother'], 'reread': ['cother']}, folder, model)
+        one, two = self.changes(2)
+        oid, _ = self.organize(batch=[one, two], **{'reread': [one]})
+        published = read_json(self.instance / 'knowledge/organizations' / oid / 'organization.json')
+        self.assertEqual(published['batch'], [one, two])
+        engine = Runner(self.instance, self.skill)
+        three, = self.changes(1)
+        sid = 'sstale'
+        output = engine.session_dir(sid) / 'output'
+        output.mkdir(parents=True)
+        write_json(engine.session_dir(sid) / 'input.json', {
+            'instance': str(self.instance), 'session': sid, 'role': 'organizer', 'pipeline': None,
+            'task': {'batch': [three], 'batch_frozen': True}})
+        write_json(output / 'organization.json', {**PASS, 'batch': [one]})
+        oid, _ = self.publish_organization(engine.session_dir(sid))
+        published = read_json(self.instance / 'knowledge/organizations' / oid / 'organization.json')
+        self.assertEqual(published['batch'], [three])
+        self.assertEqual(replay(self.instance)['organized'], {one: 3, two: 3, three: 5})
 
     def test_the_log_shows_what_the_organizer_wrote_above_the_changes_of_its_batch(self):
         one, two = self.changes(2)
@@ -87,7 +105,7 @@ class StudyTests(InstanceCase):
         write_json(output / 'change.json', {})
         write_json(output / 'organization.json', {**PASS, 'batch': []})
         write_json(session / 'input.json', {'instance': str(self.instance), 'session': 'saccount', 'role': 'organizer',
-                                            'pipeline': None, 'task': {'batch': [], 'reread': []}})
+                                            'pipeline': None, 'task': {'batch': []}})
         code, shown = self.command_line('prepare', session)
         self.assertEqual(code, 0, shown)
         with patch('runner.start_build') as built:

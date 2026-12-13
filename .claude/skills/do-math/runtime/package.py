@@ -1595,9 +1595,7 @@ def manifest_sha(manifest):
 def ledger(members):
     """`ledger.json`: the research's reviewed record in time order, each line with the member it comes from.
 
-    `members` are the archive's files under `knowledge/`, `canon/approaches/`, `canon/questions/` and
-    `canon/history/`. Of the last, the lines are the approaches of statements that were settled
-    later: the research moves those to `canon/history/<statement>/<number>-approaches/`.
+    `members` are the archive's files under `knowledge/`, `canon/approaches/` and `canon/questions/`.
     First the published events by their sequence numbers, each with the title and the description of
     the change or the organization, the elements it added or replaced, review's reason and its
     judgment of what the change contributed, the questions it proposed that review admitted, the
@@ -1663,14 +1661,11 @@ def ledger(members):
                        record=folder + '/questions.json')
         rows.append(row)
     number = max(row['event'] for row in rows)
-    retired = re.compile(r'canon/history/(.+)/\d+-approaches/[^/]+\.md')
-    # The lines after the events, in their order: what stands under the canon's approaches, the questions, and the
-    # approaches that went to the history. Each with its kind and, for an approach, the folder of its statement.
+    # The lines after the events, in their order: what stands under the canon's approaches, whether or not its
+    # statement is settled, and the questions. Each with its kind and, for an approach, the folder of its statement.
     after = [(name, kind, PurePosixPath(name[len(prefix):]).parent)
              for prefix, kind in (('canon/approaches/', 'approach'), ('canon/questions/', 'question'))
              for name in sorted(members) if name.startswith(prefix) and name.endswith('.md')]
-    after += [(name, 'approach', PurePosixPath(found[1])) for name in sorted(members)
-              if (found := retired.fullmatch(name))]
     for name, kind, statement in after:
         number += 1
         text = members[name].decode('utf-8-sig').replace('\r\n', '\n')

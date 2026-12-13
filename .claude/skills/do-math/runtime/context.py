@@ -14,18 +14,24 @@ from settings import PRODUCERS
 
 RESEARCH_CONTEXT = ['what-research-is-for.md', 'user-writing-preferences.md']
 # Every role states mathematics in Lean and reads the canon, so each receives the canon and Lean guides.
-# A guide that only some roles act on goes to those roles: sections.md to the roles that register sections,
+# A guide that only some roles act on goes to those roles: work.md to the roles that describe their work,
 # retained-work.md to the producing roles, records.md to the roles that write or judge the written texts of the
-# canon. taking-over.md, which only a session that continues a task acts on, goes to every such session, whatever
-# its role (assemble).
+# canon, examinations.md to the roles that launch an examination (EXAMINATION_COMMANDS). taking-over.md, which
+# only a session that continues a task acts on, goes to every such session, whatever its role (assemble).
 ROLE_REFERENCES = {
-    'attempt': RESEARCH_CONTEXT + ['literature.md', 'sections.md', 'retained-work.md'],
+    'attempt': RESEARCH_CONTEXT + ['literature.md', 'work.md', 'retained-work.md'],
     'explore': RESEARCH_CONTEXT + ['literature.md', 'retained-work.md'],
     'formalizer': ['retained-work.md'],
-    'peer': RESEARCH_CONTEXT + ['literature.md', 'sections.md', 'records.md', 'change-format.md'],
-    'review': RESEARCH_CONTEXT + ['literature.md', 'records.md', 'change-format.md', 'review-output.md'],
-    'organizer': RESEARCH_CONTEXT + ['records.md', 'change-format.md', 'organizer-output.md', 'q0-account.md'],
+    'peer': RESEARCH_CONTEXT + ['literature.md', 'work.md', 'records.md', 'change-format.md', 'examinations.md'],
+    'review': RESEARCH_CONTEXT + ['literature.md', 'records.md', 'change-format.md', 'review-output.md',
+                                  'examinations.md'],
+    'organizer': RESEARCH_CONTEXT + ['records.md', 'change-format.md', 'organizer-output.md', 'q0-account.md',
+                                     'examinations.md'],
 }
+# The command by which a role launches an examination in a fresh conversation of a CLI (examine.py): a peer and an
+# organizer commission an adversarial examination of their output, and a review gives an official sub-review to a
+# model that its own CLI cannot select.
+EXAMINATION_COMMANDS = {'peer': 'examine', 'organizer': 'examine', 'review': 'subreview'}
 # The operator's guides, to the instance and to its Lean broker, and the method of the paper command are read by the
 # operator and by the sessions of the paper command. A research session's folder gets no copy of them (assemble).
 OPERATOR_REFERENCES = ('operations.md', 'lean-broker.md', 'paper-method.md')
@@ -79,13 +85,23 @@ def goal_section(goal, role):
             'is held up, they speak to you of the goal. The frontier below begins at it, `commands.canon` shows the '
             'frontier and the work that remains from there, and the `root_state` that `commands.updates` returns is '
             'the state of the goal. Everything else is the '
-            "research's: the canon, the board with the sections and questions that other sessions hold, the user's "
+            "research's: the canon, the board with the work of other sessions and the questions they hold, the user's "
             'conditions, and the account of `q0`. What the sessions have come to understand of the goal is in the text '
             f"of question `{goal['question']}`, which follows that account below."
             + (' Your exploration holds that question.' if role == 'explore' else ''), '',
+            'Why the organizer chose this goal', '', goal['grounds'], '',
             'In Lean: ' + goal['statement'], '',
             *(['In words: ' + goal['words'].strip(), ''] if goal['words'] else []),
             'The root of the whole research follows.', '']
+
+
+def examination_commands(runtime, session, role):
+    """The command of `role` that launches an examination (EXAMINATION_COMMANDS), by its name in input.json."""
+    name = EXAMINATION_COMMANDS[role]
+    script = [sys.executable, str(Path(runtime) / 'examine.py'), name, str(session)]
+    if name == 'examine':
+        return {'examine': script + ['--brief', '<file>']}
+    return {'subreview': script + ['--model', '<model>', '--folder', '<folder>', '--brief', '<file>']}
 
 
 def assemble(skill, instance, session, role, task, pipeline, revision, settings, goal=None):
@@ -112,10 +128,7 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings,
         'canon': [sys.executable, str(runtime / 'canon_tool.py'), '<command>', str(session)],
         'prepare': [sys.executable, str(runtime / 'canon_tool.py'), 'prepare', str(session)],
         'verify': [sys.executable, str(runtime / 'canon_tool.py'), 'verify', str(session)],
-        'lease': [sys.executable, str(runtime / 'coordination.py'), 'lease', str(session), '<element>'],
-        'wait': [sys.executable, str(runtime / 'coordination.py'), 'wait', str(session), '<element>'],
-        'section': [sys.executable, str(runtime / 'coordination.py'), 'section', str(session), '<element>', '--file', '<file>'],
-        'release': [sys.executable, str(runtime / 'coordination.py'), 'release', str(session), '<element>'],
+        'work': [sys.executable, str(runtime / 'coordination.py'), 'work', str(session), '--file', '<file>'],
         'question_lease': [sys.executable, str(runtime / 'coordination.py'), 'question-lease', str(session), '<question>'],
         'question_wait': [sys.executable, str(runtime / 'coordination.py'), 'question-wait', str(session), '<question>'],
         'question_take': [sys.executable, str(runtime / 'coordination.py'), 'question-take', str(session), '<question>'],
@@ -126,6 +139,8 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings,
         'lean': [sys.executable, str(runtime / 'lean_broker.py'), '<command>', str(instance)],
         'search': [sys.executable, str(runtime / 'search.py'), str(session)],
     }
+    if role in EXAMINATION_COMMANDS:
+        commands.update(examination_commands(runtime, session, role))
     documents = ['reference/common.md', 'roles/' + role + '.md', 'reference/writing.md', 'reference/canon.md',
                  'reference/lean.md', 'reference/tools.md']
     documents += ['reference/' + name for name in ROLE_REFERENCES[role]]
@@ -167,6 +182,21 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings,
               f'This is `task` from input.json{omitted}. Your role guide explains its fields. Where it names no work, '
               'your role chooses its own.', '',
               '```json', json.dumps({'task': shown}, ensure_ascii=False, indent=2), '```', '']
+    if role == 'review' and task.get('repair_round'):
+        # The runner gives what a review wants repaired to a peer without an explanation once in each line of work
+        # (Runner.repair_submission), and the check of this review's output holds it to that (check.repairs_check).
+        # The review learns it here, before the guides, since it changes what its folder of repairs does.
+        rounds = task['repair_round']
+        parts += ['The candidate you review is a repair: a peer made it from what a review wanted repaired'
+                  + ('' if rounds == 1 else f', and it is repair {rounds} of its line of work, each further one '
+                     'made because a review found an outstanding defect')
+                  + '. The ordinary repair of that work has therefore been made. Judge this candidate as fully as '
+                  'any other, and keep in your feedback and in your reasons for the elements everything you find, '
+                  'including what remains to be improved. A folder output/repairs/ goes to a further peer only where '
+                  'you find an outstanding defect serious enough to warrant one, as a missing essential argument or a '
+                  'false mathematical assertion can be, and say in `repair_exception` of your assessment what that '
+                  'defect is and why it warrants another peer. That severity is your judgment of the case. Without '
+                  'the explanation the check of your output refuses the folder.', '']
     if task.get('continues'):
         # The job's last session handed the task over, its conversation reached the limit of its window, or it
         # was a producing session that was cut off after it left work (Runner.hand_over, Runner.finish). The

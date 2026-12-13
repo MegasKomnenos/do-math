@@ -38,9 +38,10 @@ third kind once that reader is gone, and nothing of the other two:
   result from it or goes on with the work in it (search.search_folder, submit), and, for a test, by the
   `prepare` of the session whose receipt names the folder (canon_index.taken_results). So the folder is emptied
   when its request.json names, as the caller, a session whose work has finished processing (finished_sessions)
-  or the operator, and no process is doing its work (WORKER_LOCK). One file stays: answer.txt, the whole answer
-  of a search, whose path the printed answer and the message about it gave the session (search.render, notice).
-  It is the record of what the session was given. A folder without an answer, as that of a test, goes whole.
+  or the operator, and no process is doing its work (WORKER_LOCK). The answers of a search stay, the files under
+  answers/, one for each question, whose paths the command and the message about them gave the session
+  (search.render, notice). They are the record of what the session was given, and a session's report names
+  them for the session that goes on from it. A folder without answers, as that of a test, goes whole.
   An emptied folder is no search to a later command, which finds a search by its request.json and its result
   (search.search_folder). The key of a search holds the pipeline of the session that asks (search.own_pipeline),
   so the same request can come later only from a session of the same pipeline, which is over, or, for a caller
@@ -77,7 +78,7 @@ SHOWN = 20  # how many of the files and folders that could not be removed the re
 # The folder of a search or of a blind descent test under runner/search/ (search.key_of, search_folder).
 SEARCH_ID = re.compile(r'[st]-[0-9a-f]{16}(-r\d+(-\d+)?)?')
 REQUEST = 'request.json'  # what was asked, with the caller; a later command finds a search by it (search.began_at)
-ANSWER = 'answer.txt'  # the whole answer of a search: the one file that stays in an emptied folder
+ANSWERS = 'answers'  # the answers of a search, one file for each question: what stays in an emptied folder
 WORKER_LOCK = 'worker.lock'  # held by the process that does the work of such a folder while it lives (search.work)
 # What goes first from such a folder: the result, the mark that it was given, and the list of the parts (sweep).
 ANSWERED = ('result.json', 'delivered', 'parts.json')
@@ -383,7 +384,7 @@ def survey_search(home, finished):
     `finished` is the sessions whose work has finished processing. Returns a dictionary:
 
     - `unread`: the folders of searches and blind descent tests that are emptied, each as {'path', 'files',
-      'bytes'}, where the two numbers count what goes from it; the answer.txt of a search stays and is not
+      'bytes'}, where the two numbers count what goes from it; the answers of a search stay and are not
       counted. Such a folder holds a request.json that names, as `caller`, a finished session or the operator,
       and no process is doing its work (WORKER_LOCK).
     - `joint`: the parts under joint/ that no search waits on, each as {'name', 'files'} (idle_part).
@@ -408,12 +409,8 @@ def survey_search(home, finished):
             kept += 1
             continue
         files, size = tree_size(folder)
-        try:
-            answer = os.lstat(folder / ANSWER).st_size
-            files, size = files - 1, size - answer
-        except OSError:
-            pass  # a search that gave no answer, or a test
-        unread.append({'path': folder, 'files': files, 'bytes': size})
+        answers = tree_size(folder / ANSWERS)  # none in a search that gave no answer, or in a test
+        unread.append({'path': folder, 'files': files - answers[0], 'bytes': size - answers[1]})
     if (home / 'joint').is_dir():
         with os.scandir(home / 'joint') as listing:
             parts = sorted({item.name.removesuffix('.lock') for item in listing})
@@ -475,7 +472,7 @@ def sweep(paths, found):
     are removed after that. Whoever opens the folder by its ID finds it whole or does not find it. A folder that
     was renamed and not emptied is found by the next survey.
 
-    The folder of a search or a test keeps its name, because the answer stays in it under the path the session
+    The folder of a search or a test keeps its name, because the answers stay in it under the paths the session
     was given. It is emptied under the lock of the process that does its work (WORKER_LOCK), so no such process
     begins in a folder that is losing its files, and a folder in which one has begun since the survey stays.
     The result and the list of the parts go first (ANSWERED) and request.json last. Cut short in between, the
@@ -548,7 +545,7 @@ def sweep(paths, found):
             continue
         refusals = len(left)
         try:
-            between = set(os.listdir(path)) - {*ANSWERED, REQUEST, ANSWER, WORKER_LOCK}
+            between = set(os.listdir(path)) - {*ANSWERED, REQUEST, ANSWERS, WORKER_LOCK}
             for name in (*ANSWERED, *sorted(between), REQUEST):
                 if len(left) > refusals:
                     break  # the request stays with what was refused, and the next survey finds the folder by it
@@ -568,9 +565,9 @@ def sweep(paths, found):
             continue
         try:
             os.unlink(path / WORKER_LOCK)
-            os.rmdir(path)  # a folder that held no answer
+            os.rmdir(path)  # a folder that held no answers
         except OSError:
-            pass  # the answer stays in it, or a command is looking at the lock at this moment
+            pass  # the answers stay in it, or a command is looking at the lock at this moment
         for unit, amount in (('folders', 1), ('files', folder['files']), ('bytes', folder['bytes'])):
             count['search'][unit] += amount
     for part in found['search']['joint']:

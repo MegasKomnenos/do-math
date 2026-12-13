@@ -11,8 +11,8 @@ from cli_adapter import Command, provider_for_model
 from knowledge import replay
 from lean_broker import terminate_tree
 from runner import Runner
-from runtime_support import alive, git, process_identity, read_json, write_json
-from support import InstanceCase, light_command_file
+from runtime_support import alive, appended_objects, git, process_identity, read_json, write_json
+from support import InstanceCase, examiner_clis, light_command_file
 
 
 HERE = Path(__file__).resolve().parent
@@ -56,11 +56,22 @@ class PipelineTests(InstanceCase):
                       # the stand-in below does not replace; test_ending covers end reconsideration. The Claude
                       # CLI that the settings name is the reader of the blind descent test and nothing else here.
                       max_end_resumptions=0, cli={**config['cli'], 'claude': str(cli)})
+        # The examiner of every peer and organizer is the first of the adversarial models, a Codex model, and the
+        # Codex CLI that the settings name is the stand-in tests/examiner_cli.py.
+        examiners = self.root / 'examiner'
+        examiners.mkdir()
+        config['cli']['codex'] = examiner_clis(self.root, examiners)['codex']
         write_json(self.instance / 'settings.json', config)
         runner = Runner(self.instance, self.skill)
         self.addCleanup(self.cleanup_runner, runner)
         deadline = time.monotonic() + 300  # a guard against a hung runner; an idle machine finishes in a fraction
         with patch('runner.worker_command', side_effect=self.command):
+            # The scripted producer knows one argument. Launch it and the exploration together.
+            # Other attempts may now choose that same objective, so space further launches beyond this run.
+            self.assertFalse(runner.tick())
+            self.assertCountEqual([session['role'] for session in runner.state['sessions'].values()],
+                                  ['attempt', 'explore'])
+            write_json(self.instance / 'settings.json', {**config, 'launch_interval': 600})
             while time.monotonic() < deadline:
                 if runner.tick(): break
                 time.sleep(.1)
@@ -74,6 +85,17 @@ class PipelineTests(InstanceCase):
         self.assertTrue(all(p['stage'] == 'done' for p in runner.state['pipelines'].values()))
         roles = {s['role'] for s in runner.state['sessions'].values()}
         self.assertTrue({'attempt', 'peer', 'review', 'formalizer', 'explore', 'organizer'} <= roles)
+        # Every peer and every organizer had its output examined on the first adversarial model before the runner
+        # took its output, in one call for a peer and two for an organizer, whose examiner investigates first. What
+        # each call used is in the session's external-usage.jsonl, which stays beside the work that the runner
+        # archives once the pipeline is done.
+        examined = {sid: list(appended_objects(self.instance / 'sessions' / sid / 'external-usage.jsonl'))
+                    for sid, s in runner.state['sessions'].items() if s['role'] in ('peer', 'organizer')}
+        self.assertEqual({(line['model'], line['purpose'], line['reported']) for lines in examined.values()
+                          for line in lines[-1:]}, {('codex/gpt-6.2-sol', 'adversarial', True)})
+        calls = [read_json(path) for path in examiners.glob('calls/*.json')]
+        self.assertEqual(len(calls), sum(1 if runner.state['sessions'][sid]['role'] == 'peer' else 2
+                                         for sid in examined))
         self.assertEqual(sum(s['role'] == 'attempt' for s in runner.state['sessions'].values()), 1)
         # Each producer and peer ended at the configured limit of resumptions, not through a failed resumption.
         self.assertEqual({s['end_check']['authorization']['basis'] for s in runner.state['sessions'].values()
@@ -89,13 +111,14 @@ class PipelineTests(InstanceCase):
         self.assertEqual((canon.questions / 'q0.md').read_text(encoding='utf-8'),
                          'The sum grows by one odd number at a time.\n')
         # The first proof was informal and named what it rests on; the formal one replaced it in place, and
-        # what it replaced is in the history. The approach that came with the first proof went there as well,
-        # because that proof settled the root.
+        # what it replaced is in the history. The approach that came with the first proof stays with the root,
+        # which that proof settled, with review's commentary on it.
         source = (canon.lean / 'Small/Root.lean').read_text(encoding='utf-8')
         self.assertIn('public import Small.Step', source)
         self.assertNotIn('sorry', source)
-        self.assertTrue(list((canon.history / 'Small/root').glob('*-approaches/induction.md')))
-        self.assertFalse((canon.approaches / 'Small/root').exists())
+        self.assertTrue(model['elements']['Small.root']['settled'])
+        self.assertTrue((canon.approaches / 'Small/root/induction.md').read_text(encoding='utf-8').endswith(
+            '): The text records what the work established.\n'))
         self.assertFalse((canon.lean / 'DoMathExtract.lean').exists())
         # The review that confirmed a Lean proof compiled it itself.
         changes = list((self.instance / 'knowledge/changes').iterdir())

@@ -262,7 +262,8 @@ USAGE_REPORTS = {
     'claude': ('result', ('total_cost_usd', 'modelUsage'),
                ('inputTokens', 'outputTokens', 'cacheReadInputTokens', 'cacheCreationInputTokens')),
     'codex': ('turn.completed', ('usage',),
-              ('input_tokens', 'cached_input_tokens', 'output_tokens', 'reasoning_output_tokens')),
+              ('input_tokens', 'cached_input_tokens', 'cache_write_input_tokens', 'output_tokens',
+               'reasoning_output_tokens')),
 }
 
 
@@ -287,16 +288,48 @@ def report_totals(report, provider):
     return tokens, cost if type(cost) in (int, float) else None
 
 
-def usage(session, provider):
+def model_totals(report, provider, model):
+    """The tokens by kind and the cost of each model that one report of a CLI's use states, under the model's
+    name with its provider in front, as the settings name models: {model: {'tokens': ..., 'cost_usd': ...}}.
+
+    Claude names each model it used in `modelUsage`, the models of the session's sub-agents among them, with
+    its token counts and its cost (`costUSD`); a model whose table gives no cost has the cost None. Where the
+    total cost of the report is more than the costs of its models add up to, the rest is put on `model`, the
+    model the session was launched on, so that the costs of the models add up to the total. Codex names no
+    model, and its one table is put on `model`. A report that states no use has no model."""
+    _, kept, counted = USAGE_REPORTS[provider]
+    report = {key: report[key] for key in kept if key in report}
+    tokens, cost = report_totals(report, provider)
+    by_model = report.get('modelUsage')
+    if not isinstance(by_model, dict):
+        return {model: {'tokens': tokens, 'cost_usd': cost}} if tokens or cost is not None else {}
+    models = {}
+    for name, table in by_model.items():
+        table = table if isinstance(table, dict) else {}
+        own = table.get('costUSD')
+        models[provider + '/' + name] = {'tokens': {key: table[key] for key in counted if type(table.get(key)) is int},
+                                         'cost_usd': own if type(own) in (int, float) else None}
+    rest = (cost or 0) - sum(entry['cost_usd'] or 0 for entry in models.values())
+    # Adding up the costs of the models gives the total up to the last digits of a floating-point number.
+    if cost is not None and abs(rest) > 1e-9:
+        entry = models.setdefault(model, {'tokens': {}, 'cost_usd': None})
+        entry['cost_usd'] = (entry['cost_usd'] or 0) + rest
+    return models
+
+
+def usage(session, provider, model):
     """Write usage.json, what the session's CLI reported of its use, and return the session's totals.
 
     A call of the CLI ends with a report, and the file keeps the last report of each turn as the stream
     gave it. Claude reports the cost and, for each model, the token counts of the whole conversation up
     to that point: the turns before it are in them, and so are the session's sub-agents,
     which the `usage` of the same event leaves out. The totals are therefore those of the last turn
-    that has a report, and no sum over the turns. The cost is the CLI's own estimate: do-math holds no
-    prices, and a report without a cost, as every report of Codex is, leaves the cost None. The reports
-    of Codex are taken as Claude's are: the report of a resumed call includes the calls before it.
+    that has a report, and no sum over the turns, and no conversation of a sub-agent is counted apart. The
+    cost is the CLI's own estimate: do-math holds no prices, and a report without a cost, as every report
+    of Codex is, leaves the cost None. The reports of Codex are taken as Claude's are: the report of a
+    resumed call includes the calls before it. `models` divides the same totals among the models
+    (model_totals), so that what the session used can be shown by model (accounting.usage); `model` is the
+    model the session was launched on.
     A turn that its CLI did not end itself, as when its host was ended, has
     no report. A stream that is missing or empty is no turn. The stream of the first turn is named
     whether or not it is there (turn_streams), and the host makes the file of a turn before it starts
@@ -316,7 +349,7 @@ def usage(session, provider):
         turns.append({'stream': stream.relative_to(session).as_posix(), 'report': report})
     last = next((turn['report'] for turn in reversed(turns) if turn['report'] is not None), {})
     tokens, cost = report_totals(last, provider)
-    totals = {'tokens': tokens, 'cost_usd': cost, 'turns': len(turns),
+    totals = {'tokens': tokens, 'cost_usd': cost, 'models': model_totals(last, provider, model), 'turns': len(turns),
               'turns_without_report': sum(turn['report'] is None for turn in turns)}
     write_json(session / 'usage.json', {'provider': provider, 'turns': turns, 'totals': totals})
     return totals
@@ -483,16 +516,21 @@ def refusal(folder, provider, model, started, retry_seconds):
     session itself follows it in the stream. The CLI writes the notice into the stream where it occurs, also
     when a sub-agent of the session met it under another model, and a call can go on after the result
     of a turn that the model refused (model_refused). A response that follows shows that the turn went on
-    under the session's model."""
+    under the session's model.
+
+    A usage limit is keyed by its scope (cli_adapter.detect_usage_limit): `model:<model>` where it is that
+    of the session's model alone, so that the provider's other models go on taking sessions, and
+    `provider:<provider>` where it is that of the account."""
     folder = Path(folder)
     try:
         limit = detect_usage_limit(provider, folder / 'cli.stdout.jsonl', folder / 'cli.stderr.log',
-                                   now=time.time(), fallback_seconds=retry_seconds, session_started_at=started)
+                                   now=time.time(), fallback_seconds=retry_seconds, session_started_at=started,
+                                   model=model)
     except OSError:
         limit = None
     if limit:
-        return {'key': 'provider:' + provider, 'until': limit.retry_at,
-                'reason': 'usage_limit', 'source': limit.source}
+        return {'key': ('model:' + model) if limit.scope == 'model' else ('provider:' + provider),
+                'until': limit.retry_at, 'reason': 'usage_limit', 'source': limit.source}
     notice = None
     for event in events(folder / 'cli.stdout.jsonl'):
         if provider == 'claude' and claude_answer(event):

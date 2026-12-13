@@ -32,22 +32,17 @@ import search
 from canon_tool import head, main as canon_tool_main
 from knowledge import replay
 from launch import open_messages
-from runner import Runner, search_usage
+from accounting import search_usage
+from runner import Runner
 from runtime_support import InstanceLock, process_identity, read_json, write_json
 from settings import load_settings
+from canon import Canon
+from canon_tool import lean_text
 from support import PASS, InstanceCase, light_command_file, module_text, record_text, session_record, theorem
 
 NOTHING = '{"hits": [], "unpublished": []}'
 
 
-def related(place, count, after='', kinds=search.GROUPS):
-    """The line that begins the related hits of a section (search.section): `place` names the section as its
-    heading does, `count` is the number of its related hits, and `after` stands after that number as it does
-    in the heading."""
-    return f"Related hits in {place} ({count}){after}: {kinds['related']}"
-
-
-DIRECT = search.GROUPS['direct']  # the line above the direct hits of a section
 # The second reader of a search (search.SEARCH_FALLBACK). A test has the first reader alone unless it asks for the
 # second (SearchCase.setUp, second_reader). The process that a test starts for the work of a search has the second
 # reader of the program, so the settings of every test name a Codex CLI that is not there (NO_CODEX): a call of
@@ -55,8 +50,6 @@ DIRECT = search.GROUPS['direct']  # the line above the direct hits of a section
 # machine.
 SECOND = search.SEARCH_FALLBACK
 NO_CODEX = 'codex-absent-in-tests'
-# The third line of the answer a command prints, before the path of answer.txt (search.render).
-WHOLE = 'The whole answer, with the line of every element and the reason for every hit: '
 # The longest that the work of one search may take in a test. Work that has not ended by then fails the test
 # instead of holding it: a command waits for its work without a limit of its own (search.submit).
 WORK_SECONDS = 300
@@ -238,10 +231,16 @@ class SearchCase(InstanceCase):
     def searcher(self):
         return self.reader('ssearcher')
 
+    def answers(self, text):
+        """The answers whose files the list that a command prints names, in the order of its questions
+        (search.render): each line of the list ends in the path of one answer."""
+        return [Path(line.rsplit(': ', 1)[1]).read_text(encoding='utf-8')
+                for line in text.splitlines() if line.startswith('- Question ')]
+
     def whole(self, text):
-        """The whole answer, answer.txt, that a printed answer names on its line WHOLE."""
-        line, = (line for line in text.splitlines() if line.startswith(WHOLE))
-        return Path(line[len(WHOLE):]).read_text(encoding='utf-8')
+        """The answer of a search of one question, whose file the printed list names."""
+        answer, = self.answers(text)
+        return answer
 
     def folders(self):
         """The folders of the searches and tests, by name; not joint/, where searches wait for the reading of a
@@ -359,8 +358,8 @@ class SearchCase(InstanceCase):
         (history / '000002-record.md').write_text('# Small.sumTwo: record replaced\n\n+An earlier wording.\n',
                                                   encoding='utf-8')
 
-    def small_parts(self, limit=420):
-        """Parts of at most so many characters. At 420 the test canon is four of them: the two modules directly
+    def small_parts(self, limit=900):
+        """Parts of at most so many characters. At 900 the test canon is four of them: the two modules directly
         under the library together, the folder Small.Steps, and the two modules of Small.Sums, a folder
         longer than a part, each alone."""
         limited = patch.object(search, 'PART_CHARS', limit)
@@ -402,7 +401,7 @@ class CorpusTests(SearchCase):
              'Small.Mid.One': 2, 'Small.Wide.One': 10}
     # A part of so many characters. Of the folders of the wider canon Small.Big is then longer than a part,
     # and Small.Wide is longer than the four fifths to which a part is filled and not longer than a part.
-    PART = 1100
+    PART = 1900
 
     def parts(self, model=None, **request):
         model = model or replay(self.instance)
@@ -424,28 +423,42 @@ class CorpusTests(SearchCase):
                                            'description': f'Statement {number} of the module {module}.'}
         return model
 
+    def definitions(self, model):
+        """The heads of the parts of the index of the model (search.Definitions)."""
+        return search.Definitions(model, search.lean_blocks(self.instance, model, Canon(self.instance).load_index()))
+
     def alone(self, model, *folders):
-        """The texts of the parts into which the index of the modules of `folders`, taken by themselves, is cut
+        """The parts into which the index of the modules of `folders`, taken by themselves, is cut
         (search.pack_whole): what a part holds of those folders where it holds nothing else."""
         modules = search.scope_modules(canon_index.modules_of(model), folders)
-        units = search.canon_units(model, canon_index.read_summary(self.instance), modules)
-        return [part['text'] for part in search.pack_whole(units, search.PART_CHARS, search.PART_FILL, search.top_folder)]
+        blocks = search.lean_blocks(self.instance, model, Canon(self.instance).load_index())
+        units = search.canon_units(model, canon_index.read_summary(self.instance), modules, blocks)
+        return search.pack_whole(units, search.PART_CHARS, search.PART_FILL, search.top_folder, self.definitions(model))
+
+    def together(self, model, *pieces):
+        """The text of a part that holds the pieces cut by `alone`, one after another: the head of everything they
+        hold, and their texts without their own heads."""
+        return (self.definitions(model)([tag for piece in pieces for tag, _ in piece['held']])
+                + ''.join(piece['body'] for piece in pieces))
 
     def assert_whole(self, model, texts, limit):
-        """Every element and every module of the model stands once in the texts, and no text exceeds the limit."""
+        """Every element and every module of the model stands once in the texts, below their heads, and no text
+        exceeds the limit."""
+        bodies = [text[min(text.find(mark) for mark in ('\n## Folder ', '\n### Module ') if mark in text):]
+                  for text in texts]
         for name, element in model['elements'].items():
             line = '- ' + canon_index.one_line(head(element)) + '\n'
-            self.assertEqual(sum(text.count(line) for text in texts), 1, name)
-        self.assertEqual(sum(text.count('\n- ') for text in texts), len(model['elements']))
+            self.assertEqual(sum(body.count(line) for body in bodies), 1, name)
+        self.assertEqual(sum(body.count('\n- ') for body in bodies), len(model['elements']))
         for module in model['modules']:
             self.assertEqual(sum(text.count(f'### Module {module}\n') for text in texts), 1, module)
-        self.assertTrue(all(len(text) <= limit for text in texts), [len(text) for text in texts])
+        self.assertTrue(all(search.measure(text) <= limit for text in texts), [search.measure(text) for text in texts])
 
     def test_the_corpus_holds_every_element_once_and_is_cut_where_a_module_ends(self):
         self.small_parts()
         model, corpus, texts = self.parts()
         self.assertEqual(len(texts), 4)
-        self.assert_whole(model, texts, 420)
+        self.assert_whole(model, texts, 900)
         self.assertFalse(any('(continued)' in text for text in texts))
         # What parts.json says of the parts is what the texts hold.
         self.assertEqual(corpus['modules'], {module: len(names) for module, names in canon_index.modules_of(model).items()})
@@ -455,7 +468,10 @@ class CorpusTests(SearchCase):
         for part, text in zip(corpus['parts'], texts):
             for module, count in part['modules'].items():
                 self.assertIn(f'### Module {module}\n', text)
-            self.assertEqual(sum(part['modules'].values()), text.count('\n- '))
+            # The element lines of the modules, and the definition at the head of the parts that do not hold it.
+            self.assertEqual(sum(part['modules'].values()) + len(part.get('definitions', [])), text.count('\n- '))
+        self.assertEqual([part.get('definitions') for part in corpus['parts']],
+                         [None, ['Small.oddSum'], ['Small.oddSum'], ['Small.oddSum']])
 
     def test_a_part_shows_the_descriptions_above_its_elements(self):
         _, corpus, texts = self.parts()
@@ -496,17 +512,23 @@ class CorpusTests(SearchCase):
         direct, = self.alone(model, 'Small.Defs', 'Small.Root')
         alone = {folder: self.alone(model, 'Small.' + folder) for folder in ('Alpha', 'Big', 'Mid', 'Steps', 'Sums', 'Wide')}
         self.assertEqual([len(alone[folder]) for folder in ('Alpha', 'Big', 'Mid', 'Steps', 'Sums', 'Wide')], [1, 2, 1, 1, 1, 1])
-        self.assertEqual(texts, [direct + alone['Alpha'][0], *alone['Big'], alone['Mid'][0] + alone['Steps'][0],
-                                 alone['Sums'][0], alone['Wide'][0]])
+        self.assertEqual(texts, [self.together(model, direct, alone['Alpha'][0]),
+                                 *(piece['text'] for piece in alone['Big']),
+                                 self.together(model, alone['Mid'][0], alone['Steps'][0]),
+                                 alone['Sums'][0]['text'], alone['Wide'][0]['text']])
+        # A part that holds two folders gives the definitions they both use once, at its head.
+        self.assertEqual(texts[3].count('- Small.oddSum · '), 1)
+        self.assertTrue(texts[3].startswith('\n' + search.DEFINITIONS_ELSEWHERE + '\n'))
         self.assertEqual(self.parts(model, folders=['Small.Mid', 'Small.Steps'])[2], [texts[3]])
         # Whole folders fill a part to four fifths. Small.Sums would fit beside Small.Mid and Small.Steps in a
         # part and stands in the next one; Small.Wide, longer than four fifths by itself, is one part and whole.
         full = search.PART_FILL * self.PART
         self.assertEqual(search.PART_FILL, 0.8)
-        self.assertLessEqual(len(texts[3]) + len(texts[4]), self.PART)
-        self.assertGreater(len(texts[3]) + len(texts[4]), full)
-        self.assertGreater(len(texts[5]), full)
-        self.assertGreater(sum(len(text) for text in alone['Big']), self.PART)
+        beside = search.measure(self.together(model, alone['Mid'][0], alone['Steps'][0], alone['Sums'][0]))
+        self.assertLessEqual(beside, self.PART)
+        self.assertGreater(beside, full)
+        self.assertGreater(search.measure(texts[5]), full)
+        self.assertGreater(search.measure(self.together(model, *alone['Big'])), self.PART)
         self.assertNotIn('(continued)', ''.join(texts))
 
     def test_a_new_module_leaves_every_part_that_does_not_hold_its_top_level_folder_the_same(self):
@@ -548,7 +570,9 @@ class CorpusTests(SearchCase):
         self.assertEqual(texts_after[:3] + texts_after[5:], texts[:3] + texts[5:])
         self.assertNotIn(texts_after[4], texts)
         steps, = self.alone(model, 'Small.Steps')
-        self.assertEqual(texts_after[4], steps + texts[4])
+        sums, = self.alone(model, 'Small.Sums')
+        self.assertEqual(texts[4], sums['text'])
+        self.assertEqual(texts_after[4], self.together(model, steps, sums))
 
     def test_narrowing_selects_folders_and_modules_and_refuses_an_unknown_name(self):
         _, corpus, texts = self.parts(folders=['Small.Sums', 'Small.Defs'])
@@ -597,16 +621,16 @@ class CorpusTests(SearchCase):
         # The answer of such a search counts the scope alone, and a divided module of which one part was not read
         # stands under "Not read" with the lines of that part.
         _, corpus, _ = self.parts(model, folders=['Small.Big', 'Small.Huge'])
-        outcomes = [{'ok': True, 'answer': [{'name': 'Small.inHugeOne1', 'match': 'direct', 'why': 'One.', 'question': 1},
-                                            {'name': 'Small.inBigOne1', 'match': 'direct', 'why': 'Big.', 'question': 1},
-                                            {'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Beside.', 'question': 1}]}
+        outcomes = [{'ok': True, 'answer': [{'name': 'Small.inHugeOne1', 'why': 'One.', 'question': 1},
+                                            {'name': 'Small.inBigOne1', 'why': 'Big.', 'question': 1},
+                                            {'name': 'Small.sumTwo', 'why': 'Beside.', 'question': 1}]}
                     for _ in corpus['parts']]
         # The last part of Small.Huge.One is not read; its first, which holds Small.inHugeOne1, is.
         missed = max(number for number, part in enumerate(corpus['parts']) if 'Small.Huge.One' in part['modules'])
         outcomes[missed] = {'ok': False, 'reason': 'its light session died'}
         request = {'instance': str(self.instance), 'text': 'The statements of the big folders.', 'files': ['/q.md'],
                    'folders': ['Small.Big', 'Small.Huge'], 'history': False, 'model': 'claude/sonnet', 'effort': 'low'}
-        _, printed, read, hits = search.render(request, corpus, outcomes, search.compact(model), Path('/answer.txt'))
+        (printed,), _, read, hits = search.render(request, corpus, outcomes, search.compact(model), Path('/answers'))
         unread = corpus['parts'][missed]['modules']['Small.Huge.One']
         self.assertEqual((read['elements'], read['modules'], read['parts'], read['parts_not_read']),
                          (42 - unread, 4, 2 + huge, 1))
@@ -655,11 +679,11 @@ class CorpusTests(SearchCase):
         self.assertEqual([part['kind'] for part in corpus['parts']], ['canon', 'unpublished'])
         self.assertEqual((corpus['parts'][1]['sessions'], narrowed[1]), (['swithreview'], texts[2]))
 
-    def test_the_approaches_tried_on_a_statement_are_read_until_the_statement_is_settled(self):
-        # The runner moves the approaches tried on a statement into the history when the statement is settled, and
-        # a search leaves out the entries of the same statements (knowledge.settled_statements). An accepted proof
-        # that is not settled, as a derivation of the statement from an open conjecture, leaves the statement
-        # open: the approaches tried on it are what a session that takes it up has to find.
+    def test_the_approaches_tried_on_a_statement_are_read_whether_or_not_the_statement_is_settled(self):
+        # What an approach found about a method can bear on other work after its own statement is settled, so a
+        # search reads the approaches tried on every statement of its scope. An accepted proof that is not
+        # settled, as a derivation of the statement from an open conjecture, leaves the statement open, and a
+        # settled proof settles it; neither changes what is read.
         self.approach('Small.sumTwo', 'pairing', 'Pairing the odd numbers', 'Pair the first odd number with the last.',
                       'The pairing is not carried out.')
 
@@ -676,9 +700,182 @@ class CorpusTests(SearchCase):
         # Another declaration proves it from such a statement.
         self.assertEqual(read(sumThree={'statement_of': 'Small.sumTwo', 'standing': 'accepted', 'settled': False}),
                          [['Small.sumTwo']])
-        # Settled, by its own proof or by a proof under another declaration, its entries are left out.
-        self.assertEqual(read(sumTwo={'standing': 'accepted', 'settled': True}), [])
-        self.assertEqual(read(sumThree={'statement_of': 'Small.sumTwo', 'standing': 'accepted', 'settled': True}), [])
+        # Settled, by its own proof or by a proof under another declaration, its entries are read all the same.
+        self.assertEqual(read(sumTwo={'standing': 'accepted', 'settled': True}), [['Small.sumTwo']])
+        self.assertEqual(read(sumThree={'statement_of': 'Small.sumTwo', 'standing': 'accepted', 'settled': True}),
+                         [['Small.sumTwo']])
+
+
+
+class LeanReaderTests(SearchCase):
+    """What the reader of a part of the index is given of the Lean of the canon (search.lean_blocks, Definitions),
+    and the elements of its part that it is pointed at for a request (search.point)."""
+
+    def parts(self, **request):
+        model = replay(self.instance)
+        corpus, texts = search.build_parts(self.instance, {'folders': [], 'history': False, 'own': None, **request}, model,
+                                           read_json(self.instance / 'runner' / 'state.json'))
+        return model, corpus, texts
+
+    def notions(self):
+        """Two definitions in two further top-level folders, `Small.bump` and `Small.wide`, the second built from the
+        first and from the canon's `Small.oddSum`, and two statements in a third folder that use `Small.wide`."""
+        folder = self.candidate(
+            modules={'Small/Base/Core.lean': module_text('/-- One more than a number. -/\ndef bump (n : Nat) : Nat := n + 1'),
+                     'Small/Notions/Ext.lean': module_text(
+                         '/-- The sum of the odd numbers below one past twice n. -/\ndef wide (n : Nat) : Nat := oddSum (bump n)',
+                         imports=('Small.Defs', 'Small.Base.Core')),
+                     'Small/Far/Use.lean': module_text('\n\n'.join([
+                         theorem('wideZero', ': wide 0 = 1'),
+                         theorem('wideBump', '(n : Nat) : wide n = oddSum (bump n)')]), imports=('Small.Notions.Ext',))},
+            records={'Small/bump.md': record_text('One more than a number.', weight='unit'),
+                     'Small/wide.md': record_text('The sum of the first n + 1 odd numbers.', weight='unit'),
+                     'Small/wideZero.md': record_text('The first odd number is one.'),
+                     'Small/wideBump.md': record_text('The wider sum unfolds into the sum at one more term.')})
+        self.publish(folder)
+
+    def test_a_part_gives_each_statement_with_its_lean_and_each_definition_with_its_lean_text(self):
+        model, corpus, texts = self.parts()
+        text, = texts
+        elements = model['elements']
+        self.assertIn('- ' + canon_index.one_line(head(elements['Small.sumTwo'])) + '\n  Lean: Small.sumTwo : oddSum 2 = 4\n',
+                      text)
+        # A definition has its text as it stands in its module, indented under the line, with its doc comment.
+        self.assertIn('- ' + canon_index.one_line(head(elements['Small.oddSum'])) + '\n  Lean:\n'
+                      '    /-- The sum of the first `n` odd numbers. -/\n    def oddSum : Nat → Nat\n      | 0 => 0\n'
+                      '      | n + 1 => oddSum n + (2 * n + 1)\n', text)
+        # The part holds every definition its statements use, so it has no head.
+        self.assertNotIn(search.DEFINITIONS_ELSEWHERE, text)
+        self.assertNotIn('definitions', corpus['parts'][0])
+        # The instructions say what the indented lines and the head are.
+        self.assertIn('"Lean:"', search.GIVEN['canon'])
+        self.assertIn('"Uses:"', search.GIVEN['canon'])
+        self.assertIn(f'"{search.DEFINITIONS_ELSEWHERE}"', search.GIVEN['canon'])
+
+    def test_the_definitions_a_part_uses_from_other_parts_stand_at_its_head_followed_through_their_bodies(self):
+        self.notions()
+        # Every top-level folder a part of its own: no part holds two groups.
+        with patch.object(search, 'PART_FILL', 0):
+            model, corpus, texts = self.parts()
+        parts = {tuple(part['modules']): (part, text) for part, text in zip(corpus['parts'], texts)}
+        self.assertEqual({modules: part.get('definitions') for modules, (part, _) in parts.items()}, {
+            ('Small.Defs', 'Small.Root'): None,
+            ('Small.Base.Core',): None,
+            # `Small.wideZero` names `Small.wide` alone; the body of `Small.wide` uses the other two.
+            ('Small.Far.Use',): ['Small.bump', 'Small.oddSum', 'Small.wide'],
+            ('Small.Notions.Ext',): ['Small.bump', 'Small.oddSum'],
+            ('Small.Steps.Next',): ['Small.oddSum'],
+            ('Small.Sums.High', 'Small.Sums.Low'): ['Small.oddSum']})
+        _, far = parts[('Small.Far.Use',)]
+        elements = model['elements']
+        # The head stands first, each definition in the form of the index with the module it is filed in and its Lean;
+        # a definition's line ends in the full names of the definitions its type and body use.
+        self.assertTrue(far.startswith(
+            f'\n{search.DEFINITIONS_ELSEWHERE}\n\n'
+            f"- {head(elements['Small.bump'])}\n  filed in Small.Base.Core\n  Lean:\n"
+            '    /-- One more than a number. -/\n    def bump (n : Nat) : Nat := n + 1\n'
+            f"- {head(elements['Small.oddSum'])}\n  filed in Small.Defs\n  Lean:\n"), far[:400])
+        self.assertIn(f"- {head(elements['Small.wide'])}\n  filed in Small.Notions.Ext\n  Lean:\n"
+                      '    /-- The sum of the odd numbers below one past twice n. -/\n'
+                      '    def wide (n : Nat) : Nat := oddSum (bump n)\n  Uses: Small.bump, Small.oddSum\n'
+                      '\n## Folder Small.Far\n', far)
+        # The elements of the part follow, each once.
+        self.assertEqual(far.count('- Small.wideZero · '), 1)
+        # Cut with the parts filled as usual, the whole test canon is one part: every definition stands in it once,
+        # in its module, and none at a head.
+        _, corpus, texts = self.parts()
+        text, = texts
+        self.assertNotIn('definitions', corpus['parts'][0])
+        self.assertEqual(text.count('- Small.wide · '), 1)
+
+    def test_a_definition_whose_lean_text_is_long_is_given_by_its_signature_and_its_length(self):
+        entry = Canon(self.instance).load_index()['entries']['Small.oddSum']
+        length = len(lean_text(Canon(self.instance), entry))
+        with patch.object(search, 'DEFINITION_CHARS', length - 1):
+            model, _, texts = self.parts()
+        oddsum = model['elements']['Small.oddSum']
+        self.assertIn('- ' + canon_index.one_line(head(oddsum)) + '\n  Lean: ' + canon_index.one_line(oddsum['statement'])
+                      + f'\n  Its Lean text, {length} characters, is too long to be given here.\n', texts[0])
+        self.assertNotIn('/-- The sum of the first `n` odd numbers. -/', texts[0])
+        with patch.object(search, 'DEFINITION_CHARS', length):
+            self.assertIn('/-- The sum of the first `n` odd numbers. -/', self.parts()[2][0])
+
+    def test_the_lean_text_of_a_definition_that_is_not_where_the_index_places_it_stops_the_search(self):
+        # No publication has come since the research was read, so reading it again would find the same files; the
+        # search ends with an error that says so, and does not wait.
+        path = self.instance / 'canon' / 'lean' / 'Small' / 'Defs.lean'
+        path.write_text('-- a line the index does not know\n' + path.read_text(encoding='utf-8'), encoding='utf-8',
+                        newline='\n')
+        with self.assertRaisesRegex(search.LeanMoved, '^the Lean text of Small.oddSum is not where'):
+            self.parts()
+        code, text = self.command(self.searcher(), '--file', self.request())
+        self.assertEqual(code, 1, text)
+        self.assertRegex(json.loads(text)['error'], r'^the search ended with an error: the Lean text of Small\.oddSum is '
+                                                     r'not where .* no publication has come since the research was read')
+        self.assertEqual(self.calls(), [])
+        # An index of another revision than the research is refused as well (search.lean_blocks).
+        model = replay(self.instance)
+        index = Canon(self.instance).load_index()
+        with self.assertRaisesRegex(search.LeanMoved, 'index is at revision'):
+            search.lean_blocks(self.instance, {**model, 'revision': model['revision'] - 1}, index)
+
+    def test_the_reader_is_pointed_at_the_elements_that_use_the_most_definitions_a_request_names(self):
+        self.notions()
+        questions = ['Is `Small.wide` ever described through `Small.bump`?',
+                     # Most elements of the canon use `Small.oddSum`, so it singles out nothing.
+                     'What is `Small.oddSum` of three?',
+                     'Where is the sum of the first two odd numbers worked out?',
+                     # A plain word is no name, as `bump` here.
+                     'Is Small.wide of n the sum up to bump n?']
+        model, corpus, _ = self.parts()
+        search.point(corpus, model, questions)
+        part, = corpus['parts']
+        self.assertEqual(part['pointers'], [
+            {'named': ['Small.bump', 'Small.wide'], 'most': 2, 'elements': ['Small.wideBump']},
+            None, None,
+            {'named': ['Small.wide'], 'most': 1, 'elements': ['Small.wideBump', 'Small.wideZero']}])
+        # A narrowed search is pointed at elements of its scope alone, in the same part.
+        model, corpus, _ = self.parts(folders=['Small.Notions'])
+        search.point(corpus, model, questions[:1])
+        part, = corpus['parts']
+        self.assertEqual(part['pointers'], [{'named': ['Small.bump', 'Small.wide'], 'most': 1, 'elements': ['Small.wide']}])
+        # The elements taken are those of the whole scope that use the most of the names, and each part is pointed
+        # at those of them it holds: a part that holds none has no entry.
+        with patch.object(search, 'PART_FILL', 0):
+            model, corpus, _ = self.parts()
+        search.point(corpus, model, questions)
+        self.assertEqual({tuple(part['modules']): part.get('pointers') for part in corpus['parts'] if part.get('pointers')}, {
+            ('Small.Far.Use',): [
+                {'named': ['Small.bump', 'Small.wide'], 'most': 2, 'elements': ['Small.wideBump']}, None, None,
+                {'named': ['Small.wide'], 'most': 1, 'elements': ['Small.wideBump', 'Small.wideZero']}]})
+        # The turn of each question carries its pointers, and the part is the same text for both turns.
+        files = [self.request(questions[0], 'first.md'), self.request(questions[2], 'second.md')]
+        code, text = self.command(self.searcher(), '--file', files[0], '--file', files[1])
+        self.assertEqual(code, 0, text)
+        first, second = self.calls()
+        self.assertEqual(first['system'], second['system'])
+        self.assertIn('END REQUEST\n\nThe request writes the names of the definitions `Small.bump` and `Small.wide` of '
+                      'the canon. Of the elements the search covers, those that use the most of them in their Lean use 2 '
+                      'of the 2, and these of them stand in this part: `Small.wideBump`. ' + search.POINTERS
+                      + '\n\nAnswer with the JSON object alone', first['request'])
+        self.assertIn('END REQUEST\n\nAnswer with the JSON object alone', second['request'])
+        folder, = self.folders()
+        self.assertEqual(read_json(folder / 'parts.json')['parts'][0]['pointers'][1], None)
+
+    def test_the_records_of_a_candidate_under_review_are_given_with_their_lean_statements(self):
+        self.unpublished()
+        # The review's candidate as a peer prepares it: its own check printed each statement (prepared.json).
+        candidate = self.candidate(modules={'Small/Cut.lean': module_text(theorem('cutByDistances', ': oddSum 3 ≤ 9'))},
+                                   records={'Small/cutByDistances.md': record_text('The sum is bounded by nine.')})
+        state = read_json(self.instance / 'runner' / 'state.json')
+        job, = (job for key, job in state['jobs'].items() if key.endswith(':review:speer'))
+        job['task']['candidate'] = str(candidate)
+        write_json(self.instance / 'runner' / 'state.json', state)
+        _, corpus, texts = self.parts()
+        work, = (text for part, text in zip(corpus['parts'], texts) if part.get('sessions') == ['swithreview'])
+        self.assertIn('<unpublished session="swithreview" role="attempt" stage="review" source="candidate records">\n'
+                      '- Small.cutByDistances — The sum is bounded by nine.\n'
+                      '  Lean: Small.cutByDistances : oddSum 3 ≤ 9\n</unpublished>\n', work)
 
 
 class LightTests(SearchCase):
@@ -935,7 +1132,7 @@ class LightTests(SearchCase):
         with patch.object(search, 'LIGHT_TRIES', 3):
             outcomes = self.read_turns(['Question one.', 'Question two.'], {})
         self.assertEqual(outcomes, [
-            {'ok': True, 'answer': [{'name': 'Small.one', 'match': 'related', 'why': 'One.'}]},
+            {'ok': True, 'answer': [{'name': 'Small.one', 'why': 'One.'}]},
             {'ok': False, 'reason': 'the light session did not answer in the form it was asked for'}])
         # Each session asked every question that had no outcome yet; the second was given up after three tries.
         calls = self.calls()
@@ -969,51 +1166,56 @@ class LightTests(SearchCase):
 
 class SearchTests(SearchCase):
     def test_a_search_returns_hits_filled_in_from_the_canon_and_drops_a_name_the_canon_does_not_have(self):
+        # A row may still carry keys that the form does not ask for, as a kind of match; they are not kept.
         self.script([{'answer': answer(hits=[
             {'name': '`Small.oddSum`', 'match': 'related', 'why': 'The definition of the sum.'},
-            {'name': 'Small.invented', 'match': 'direct', 'why': 'It would be exactly what is asked.'},
-            {'name': 'Small.sumTwo', 'match': 'direct', 'why': 'It states the value of the sum for two terms.'},
-            {'name': 'Small.sumTwo', 'match': 'related', 'why': 'Named twice.'}])}])
-        code, text = self.command(self.searcher(), '--file', self.request())
+            {'name': 'Small.invented', 'why': 'It would be exactly what is asked.'},
+            {'name': 'Small.sumTwo', 'why': 'It states the value of the sum for two terms.'},
+            {'name': 'Small.sumTwo', 'why': 'Named twice.'}])}])
+        request = self.request()
+        code, text = self.command(self.searcher(), '--file', request)
         self.assertEqual(code, 0, text)
         model = replay(self.instance)
         folder, = self.folders()
         first = (f"Search of the canon · revision {model['sequence']} · read by claude/sonnet at low effort · "
-                 f"{text.splitlines()[0][-16:]}\n\n")
-        # The sections come first, each with its direct hits alone, and the related hits of the canon follow them.
-        direct = f'''Hits in the canon (2): 1 direct, 1 related
+                 f"{text.splitlines()[0][-16:]}")
+        # The command prints the list of the answer files: one file, for the one question.
+        self.assertEqual(text, f"""{first}
 
-Direct: these state or decide what the request asks for, in this or another formulation, more generally, as a special case, or by showing that it fails.
+{search.READ_WHOLE}
+
+- Question in {request.resolve()}: {folder / 'answers' / '1.txt'}
+  hits: 2 in the canon, 0 among the approaches tried, 0 in unpublished work
+""")
+        # The answer gives the question it answers, every hit with the line of its element in the order in which
+        # its reader named them, and what was read and what was not.
+        self.assertEqual((folder / 'answers' / '1.txt').read_text(encoding='utf-8'), f"""{first}
+Question in {request.resolve()}: Where is the sum of the first two odd numbers worked out?
+
+Hits in the canon (2)
+
+- {head(model['elements']['Small.oddSum'])}
+  filed in Small.Defs
+  why: The definition of the sum.
 
 - {head(model['elements']['Small.sumTwo'])}
   filed in Small.Sums.Low
-  why: [Small.sumTwo] It states the value of the sum for two terms.
+  why: It states the value of the sum for two terms.
 
 Hits in approaches tried on statements of the canon (0)
 
 Hits in unpublished work (0), not reviewed
 
-Related hits in the canon (1): definitions, lemmas, steps and neighbouring statements that the request would use or that do part of its work.
-
-'''
-        rest = '''
 Read:
 - 6 of 6 elements in 5 of 5 modules: the whole canon
 - the approaches tried on 0 elements of that scope
 - the unpublished work of 0 sessions
 Not read:
-- the canon's history, which holds the replaced texts and the approaches that were set aside when their statement was settled: not asked for; --history adds it
+- the canon's history, which holds the replaced texts: not asked for; --history adds it
 
 A search can miss: that it found nothing is no evidence that the canon holds nothing on the matter. The descent returns the whole of a scope: `index`, then `index <folder>` and `index <module>`.
-'''
-        # The printed answer names the whole answer on its third line and gives a related hit on one line.
-        self.assertEqual(text, first + WHOLE + str(folder / 'answer.txt') + '\n\n' + direct
-                         + '- Small.oddSum · def · in Small.Defs — The definition of the sum.\n' + rest)
-        # The whole answer, answer.txt, gives every hit with the line of its element.
-        self.assertEqual((folder / 'answer.txt').read_text(encoding='utf-8'), first + direct + f'''- {head(model['elements']['Small.oddSum'])}
-  filed in Small.Defs
-  why: [Small.oddSum] The definition of the sum.
-''' + rest)
+""")
+        text = self.whole(text)
         self.assertIn('The first two odd numbers sum to four.', text)  # the self-description, from the record
         self.assertNotIn('Small.invented', text)
         self.assertNotIn('Named twice', text)  # the first time an element is named is the one that counts
@@ -1039,72 +1241,64 @@ A search can miss: that it found nothing is no evidence that the canon holds not
         self.assertEqual(list((folder / 'parts' / '01').glob('run-*')), [])
         result = read_json(folder / 'result.json')
         self.assertTrue(result['complete'])
-        self.assertEqual(result['text'] + '\n', text)  # what the command prints is the printed answer
-        self.assertEqual([(hit['name'], hit['match']) for hit in result['hits']['canon']],
-                         [('Small.sumTwo', 'direct'), ('Small.oddSum', 'related')])
+        self.assertEqual(result['answers'], [str(folder / 'answers' / '1.txt')])
+        self.assertEqual(result['text'] + '\n', self.command(self.searcher(), '--file', request)[1])
+        self.assertEqual([(hit['name'], hit['why']) for hit in result['hits']['canon']],
+                         [('Small.oddSum', 'The definition of the sum.'),
+                          ('Small.sumTwo', 'It states the value of the sum for two terms.')])
+        self.assertEqual(len(self.calls()), 1)  # the same command, given again, is answered from the search
         self.assertEqual((result['hits']['approaches'], result['read']['approach_elements']), ([], 0))
 
-    def test_a_direct_hit_of_a_later_part_stands_before_a_related_hit_of_an_earlier_one(self):
+    def test_the_hits_of_the_canon_stand_by_how_close_their_readers_judged_them_with_no_kinds(self):
         self.small_parts()
-        # Four parts: the modules directly under the library, Small.Steps, Small.Sums.High and Small.Sums.Low.
-        # A hit without the key, or with a value that is neither of the two, counts as related.
+        # Four parts: the modules directly under the library, Small.Steps, Small.Sums.High and Small.Sums.Low. A row
+        # that still says what kind of match it is keeps its place: the order is the reader's order alone.
         self.script([{'system': '### Module Small.Defs', 'answer': answer(hits=[
                          {'name': 'Small.oddSum', 'why': 'The definition of the sum.'},
-                         {'name': 'Small.root', 'match': 'related', 'why': 'The root.'}])},
+                         {'name': 'Small.root', 'why': 'The root.'}])},
                      {'system': '### Module Small.Steps.Next', 'answer': answer(hits=[
-                         {'name': 'Small.sumSucc', 'match': 'Direct', 'why': 'The step gives every value.'}])},
+                         {'name': 'Small.sumSucc', 'why': 'The step gives every value.'}])},
                      {'system': '### Module Small.Sums.High', 'answer': answer(hits=[
-                         {'name': 'Small.sumThree', 'match': 'nearly', 'why': 'Nine.'}])},
+                         {'name': 'Small.sumThree', 'why': 'Nine.'}])},
                      {'system': '### Module Small.Sums.Low', 'answer': answer(hits=[
                          {'name': 'Small.sumZero', 'match': 7, 'why': 'Zero.'},
                          {'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Four.'}])}])
         code, text = self.command(self.searcher(), '--file', self.request())
         self.assertEqual(code, 0, text)
+        self.assertIn('  hits: 6 in the canon, 0 among the approaches tried, 0 in unpublished work\n', text)
         elements = replay(self.instance)['elements']
-        # Within a group the first hit of every part comes first, in the order of the parts, and then the second
-        # of each: Small.root, the second hit of the first part, stands after the first hits of the other parts.
-        order = ('Small.oddSum', 'Small.sumThree', 'Small.sumZero', 'Small.root')
+        # The first hit of every part comes first, in the order of the parts, and then the second of each:
+        # Small.root and Small.sumTwo, the second hits of the first and the last part, follow the first hits.
+        order = ('Small.oddSum', 'Small.sumSucc', 'Small.sumThree', 'Small.sumZero', 'Small.root', 'Small.sumTwo')
         hits = self.whole(text).split('\nRead:\n')[0]
-        lines = [line for line in hits.splitlines() if line.startswith(('Hits in', 'Direct', 'Related', '- '))]
-        self.assertEqual(lines, ['Hits in the canon (6): 2 direct, 4 related', DIRECT, '- ' + head(elements['Small.sumSucc']),
-                                 '- ' + head(elements['Small.sumTwo']),
-                                 'Hits in approaches tried on statements of the canon (0)',
-                                 'Hits in unpublished work (0), not reviewed', related('the canon', 4)]
-                         + ['- ' + head(elements[name]) for name in order])
-        # The printed answer has the same order, with a related hit on one line.
-        lines = [line.split(' · ')[0] for line in text.split('\nRead:\n')[0].splitlines()
-                 if line.startswith(('Hits in', 'Direct', 'Related', '- '))]
-        self.assertEqual(lines, ['Hits in the canon (6): 2 direct, 4 related', DIRECT, '- Small.sumSucc', '- Small.sumTwo',
-                                 'Hits in approaches tried on statements of the canon (0)',
-                                 'Hits in unpublished work (0), not reviewed', related('the canon', 4)]
-                         + ['- ' + name for name in order])
-        # With related hits only, the heading says so and the group of direct hits is not printed.
-        self.script([{'system': '### Module Small.Sums.Low', 'answer': answer(hits=[{'name': 'Small.sumTwo', 'why': 'Four.'}])}])
-        code, text = self.command(self.searcher(), '--file', self.request('Another request.', 'other.md'))
-        self.assertEqual(code, 0, text)
-        self.assertIn('Hits in the canon (1): 0 direct, 1 related\n\nHits in approaches tried', text)
-        self.assertIn(f"Hits in unpublished work (0), not reviewed\n\n{related('the canon', 1)}\n\n- Small.sumTwo · ", text)
-        self.assertNotIn(DIRECT, text)
+        lines = [line for line in hits.splitlines() if line.startswith(('Hits in', '- '))]
+        self.assertEqual(lines, ['Hits in the canon (6)'] + ['- ' + head(elements[name]) for name in order]
+                         + ['Hits in approaches tried on statements of the canon (0)',
+                            'Hits in unpublished work (0), not reviewed'])
+        for said in ('direct', 'related', 'Direct', 'Related'):
+            self.assertNotIn(said, hits)
 
     def test_a_hit_counts_only_where_the_element_stood_in_the_part_that_named_it(self):
         self.small_parts()
         # The part of the modules directly under the library names an element of another part, as a light
-        # session can that knows the name from the request. The element's own part calls it direct.
-        elsewhere = {'name': 'Small.sumTwo', 'match': 'related', 'why': 'Named from the request, not from this part.'}
+        # session can that knows the name from the request. The element's own part names it with its own sentence.
+        elsewhere = {'name': 'Small.sumTwo', 'why': 'Named from the request, not from this part.'}
         self.script([{'system': '### Module Small.Defs', 'answer': answer(hits=[
-                         elsewhere, {'name': 'Small.oddSum', 'match': 'related', 'why': 'The definition of the sum.'}])},
+                         elsewhere, {'name': 'Small.oddSum', 'why': 'The definition of the sum.'}])},
                      {'system': '### Module Small.Sums.Low', 'answer': answer(hits=[
-                         {'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Four.'}])}])
+                         {'name': 'Small.sumTwo', 'why': 'Four.'}])}])
         code, text = self.command(self.searcher(), '--file', self.request())
         self.assertEqual(code, 0, text)
-        self.assertIn('Hits in the canon (2): 1 direct, 1 related', text)
-        self.assertIn('  why: [Small.sumTwo] Four.\n', text)
+        text = self.whole(text)
+        self.assertIn('Hits in the canon (2)', text)
+        self.assertIn('  why: Four.\n', text)
         self.assertNotIn('Named from the request', text)
         # Where the element's own part was not read, the name is no hit at all.
         self.script([{'system': '### Module Small.Defs', 'answer': answer(hits=[elsewhere])},
                      {'system': '### Module Small.Sums.Low', 'exit': 3}])
         code, text = self.command(self.searcher(), '--file', self.request('Another request.', 'other.md'))
         self.assertEqual(code, 0, text)
+        text = self.whole(text)
         self.assertIn('Hits in the canon (0)', text)
         self.assertIn('Not read:\n- Small.Sums (1 of its 2 modules: Small.Sums.Low)', text)
         self.assertNotIn('Small.sumTwo', text)
@@ -1112,7 +1306,8 @@ A search can miss: that it found nothing is no evidence that the canon holds not
         self.script([{'answer': answer(hits=[elsewhere, {'name': 'Small.sumSucc', 'why': 'The step.'}])}])
         code, text = self.command(self.searcher(), '--file', self.request(), '--folder', 'Small.Steps')
         self.assertEqual(code, 0, text)
-        self.assertIn('Hits in the canon (1): 0 direct, 1 related', text)
+        text = self.whole(text)
+        self.assertIn('Hits in the canon (1)', text)
         self.assertNotIn('Small.sumTwo', text)
 
     def test_a_name_with_the_module_before_the_elements_own_name_is_the_one_element_of_the_part_that_ends_so(self):
@@ -1120,31 +1315,33 @@ A search can miss: that it found nothing is no evidence that the canon holds not
         # an element whose line it read. The first two names are such names of elements of the part. The third
         # begins with another library, and no element ends as the fourth does.
         self.script([{'answer': answer(hits=[
-            {'name': 'Small.Sums.Low.sumTwo', 'match': 'direct', 'why': 'Four.'},
+            {'name': 'Small.Sums.Low.sumTwo', 'why': 'Four.'},
             {'name': 'Small.Steps.sumSucc', 'why': 'The step.'},
-            {'name': 'Other.Sums.Low.sumZero', 'match': 'direct', 'why': 'Of another library.'},
-            {'name': 'Small.Sums.Low.sumFour', 'match': 'direct', 'why': 'No element ends so.'}])}])
+            {'name': 'Other.Sums.Low.sumZero', 'why': 'Of another library.'},
+            {'name': 'Small.Sums.Low.sumFour', 'why': 'No element ends so.'}])}])
         code, text = self.command(self.searcher(), '--file', self.request())
         self.assertEqual(code, 0, text)
-        self.assertIn('Hits in the canon (2): 1 direct, 1 related', text)
+        text = self.whole(text)
+        self.assertIn('Hits in the canon (2)', text)
         elements = replay(self.instance)['elements']
         # The hit is the element, with its line from the canon and the sentence of the reader that named it.
-        self.assertIn('- ' + head(elements['Small.sumTwo']) + '\n  filed in Small.Sums.Low\n  why: [Small.sumTwo] Four.\n',
+        self.assertIn('- ' + head(elements['Small.sumTwo']) + '\n  filed in Small.Sums.Low\n  why: Four.\n',
                       text)
-        self.assertIn(' · in Small.Steps.Next — The step.\n', text)
+        self.assertIn('- ' + head(elements['Small.sumSucc']) + '\n  filed in Small.Steps.Next\n  why: The step.\n',
+                      text)
         for said in ('Small.Sums.Low.sumTwo', 'Small.Steps.sumSucc', 'Of another library', 'No element ends so'):
-            self.assertNotIn(said, text + self.whole(text))
+            self.assertNotIn(said, text)
         result = read_json(self.folders()[0] / 'result.json')
-        self.assertEqual([(hit['name'], hit['match']) for hit in result['hits']['canon']],
-                         [('Small.sumTwo', 'direct'), ('Small.sumSucc', 'related')])
+        self.assertEqual([hit['name'] for hit in result['hits']['canon']], ['Small.sumTwo', 'Small.sumSucc'])
 
     def test_the_last_object_of_an_answer_that_corrects_itself_is_the_answer(self):
-        self.script([{'answer': answer(hits=[{'name': 'Small.sumZero', 'match': 'direct', 'why': 'Zero.'}])
+        self.script([{'answer': answer(hits=[{'name': 'Small.sumZero', 'why': 'Zero.'}])
                       + '\n\nOn reflection that element is about no terms. Corrected:\n\n```json\n'
-                      + answer(hits=[{'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Four.'}]) + '\n```\nThat is all.'}])
+                      + answer(hits=[{'name': 'Small.sumTwo', 'why': 'Four.'}]) + '\n```\nThat is all.'}])
         code, text = self.command(self.searcher(), '--file', self.request())
         self.assertEqual((code, len(self.calls())), (0, 1), text)
-        self.assertIn('Hits in the canon (1): 1 direct, 0 related', text)
+        text = self.whole(text)
+        self.assertIn('Hits in the canon (1)', text)
         self.assertIn('- Small.sumTwo · ', text)
         self.assertNotIn('Small.sumZero', text)
         # An object of another form after the answer does not hide it, and a text without the form is no answer.
@@ -1164,45 +1361,37 @@ A search can miss: that it found nothing is no evidence that the canon holds not
         engine.state['sessions']['sreviewer'] = {'id': 'sreviewer', 'role': 'review', 'job': job['id'], 'status': 'publishing'}
         engine.save()
         self.script([{'system': '<unpublished session="swithreview"', 'answer': answer(unpublished=[
-                         {'session': 'swithreview', 'match': 'direct', 'where': 'Part 2 of the report', 'why': 'It bounds the sum.'}])},
+                         {'session': 'swithreview', 'where': 'Part 2 of the report', 'why': 'It bounds the sum.'}])},
                      {'system': '<unpublished session="swithpeer"', 'answer': answer(unpublished=[
                          {'session': 'swithpeer', 'where': 'Part 2', 'why': 'The same inequality, earlier.'}])}])
         code, text = self.command(self.searcher(), '--file', self.request('An inequality cut by distances.'))
         self.assertEqual(code, 0, text)
         sessions = self.instance / 'sessions'
-        self.assertIn(f'''Hits in unpublished work (1), not reviewed: 0 direct, 1 related
+        # Each of the two sections says what is known of its work above its hits.
+        self.assertIn(f'''Hits in unpublished work (1), not reviewed
 
 This work is not in the canon and no review has judged it. A hit says that the work exists; check it yourself before you rest anything on it.
-
-Hits in work accepted by its review and waiting to be published (1): 1 direct, 0 related
-
-This work is not in the canon yet. Its review has accepted it, and it waits for its turn to be published; it enters the canon when its publication has built it on the canon as the canon stands then.
-
-{DIRECT}
-
-- session swithreview · attempt · accepted by its review · waiting to be published
-  report {sessions / 'swithreview' / 'output' / 'report.md'} · candidate {candidate}
-  where: Part 2 of the report
-  why: [session swithreview] It bounds the sum.
-
-{related('unpublished work', 1, ', not reviewed')}
 
 - session swithpeer · attempt · with a peer · not reviewed
   report {sessions / 'swithpeer' / 'output' / 'report.md'}
   where: Part 2
-  why: [session swithpeer] The same inequality, earlier.
+  why: The same inequality, earlier.
+
+Hits in work accepted by its review and waiting to be published (1)
+
+This work is not in the canon yet. Its review has accepted it, and it waits for its turn to be published; it enters the canon when its publication has built it on the canon as the canon stands then.
+
+- session swithreview · attempt · accepted by its review · waiting to be published
+  report {sessions / 'swithreview' / 'output' / 'report.md'} · candidate {candidate}
+  where: Part 2 of the report
+  why: It bounds the sum.
 
 Read:
 - 6 of 6 elements in 5 of 5 modules: the whole canon
 - the approaches tried on 0 elements of that scope
-- the unpublished work of 2 sessions: swithpeer and swithreview
+- the unpublished work of 2 sessions
 ''', self.whole(text))
-        # The printed answer gives the related hit on one line, after the direct one, which it gives whole.
-        self.assertIn(f"{related('unpublished work', 1, ', not reviewed')}\n\n- session swithpeer · attempt · with a "
-                      'peer · at Part 2 — The same inequality, earlier.\n\nRead:\n', text)
-        self.assertLess(text.index('Hits in work accepted by its review and waiting to be published (1): 1 direct, 0 related\n'),
-                        text.index('Related hits in unpublished work'))
-        self.assertIn('- session swithreview · attempt · accepted by its review · waiting to be published\n', text)
+        self.assertIn('  hits: 0 in the canon, 0 among the approaches tried, 2 in unpublished work\n', text)
         # The light session is told the stage, and what it is told of the work says what that stage means.
         given = next(call['system'] for call in self.calls() if '<unpublished session="swithreview"' in call['system'])
         self.assertIn('<unpublished session="swithreview" role="attempt" stage="accepted" source="report">', given)
@@ -1212,12 +1401,12 @@ Read:
         # review has judged the work is not printed either.
         self.script([{'system': '<unpublished session="swithreview"', 'answer': answer(unpublished=[
             {'session': 'swithreview', 'where': 'Part 2', 'why': 'It bounds the sum.'}])}])
-        code, text = self.command(self.searcher(), '--file', self.request('Another request.', 'other.md'))
+        text = self.whole(self.command(self.searcher(), '--file', self.request('Another request.', 'other.md'))[1])
         self.assertIn('Hits in unpublished work (0), not reviewed\n\nHits in work accepted by its review and waiting '
-                      'to be published (1): 0 direct, 1 related\n', text)
+                      'to be published (1)\n', text)
         self.assertNotIn(search.NOT_JUDGED, text)
         self.script([])
-        code, text = self.command(self.searcher(), '--file', self.request('A third request.', 'third.md'))
+        text = self.whole(self.command(self.searcher(), '--file', self.request('A third request.', 'third.md'))[1])
         self.assertIn('Hits in unpublished work (0), not reviewed\n\nRead:', text)
         self.assertNotIn('accepted by its review', text)
 
@@ -1264,7 +1453,7 @@ Read:
         folder = self.candidate(modules={'Small/Sums/Five.lean': module_text(theorem('sumFive', ': oddSum 5 = 25'))},
                                 records={'Small/sumFive.md': record_text('The first five odd numbers sum to twenty-five.')})
         self.script([{'system': '### Module Small.Sums.Five', 'answer': answer(hits=[
-            {'name': 'Small.sumFive', 'match': 'direct', 'why': 'It is the sum asked for.'}])}])
+            {'name': 'Small.sumFive', 'why': 'It is the sum asked for.'}])}])
         arguments = (self.searcher(), '--file', self.request('What do the first five odd numbers add up to?'))
         real, given = runner_module.render, []
 
@@ -1284,7 +1473,7 @@ Read:
         self.assertEqual((installed, status, stages[-1], code), (True, 'publishing', 'review', 0), text)
         # The elements of the change are hits in the canon, and its work is no unpublished work: no light
         # session was given it, and no section says that it waits to be published.
-        self.assertIn('Hits in the canon (1): 1 direct, 0 related\n', text)
+        self.assertIn('Hits in the canon (1)\n', text)
         self.assertIn('- Small.sumFive · theorem · ', text)
         self.assertIn('Hits in unpublished work (0), not reviewed\n\nRead:\n'
                       '- 7 of 7 elements in 6 of 6 modules: the whole canon\n'
@@ -1295,11 +1484,13 @@ Read:
         # The answer is final: the same command after the publication has ended is given the same text.
         self.assertEqual(self.command(*arguments), (0, text))
 
-    def test_a_search_of_the_history_given_while_a_publication_sets_approaches_aside_reads_nothing_before_its_end(self):
-        import runner as runner_module
+    def test_a_search_given_once_a_publication_is_installed_reads_the_canon_it_leaves(self):
         # Small.sumTwo is settled: its proof is accepted and names no statement. A later change brings an approach
-        # that was tried on it, and the publication of that change moves the approach into the history after it
-        # is marked as installed.
+        # that was tried on it. Once the runner has marked that publication as installed it writes nothing more
+        # into the canon, its history included: it renders the views, commits and ends the publication. A search
+        # given in that time, with the history or without, is answered with the canon the publication leaves, and
+        # the approach stands among the approaches tried, read like those of a statement that is not settled.
+        import runner as runner_module
         proved = self.candidate(
             replace={'Small.sumTwo': theorem('sumTwo', ': oddSum 2 = 4', proof='-- one and three\n  sorry')},
             records={'Small/sumTwo.md': record_text('The first two odd numbers sum to four.', weight='unit',
@@ -1310,100 +1501,35 @@ Read:
         tried = self.candidate(approaches={'Small/sumTwo/pairing.md': (
             '---\ntitle: Pairing the odd numbers\nsessions: searly\n---\n## Idea\n\n'
             'Pair the first odd number with the last.\n\n## Where it stops\n\nThe pairing is not carried out.\n')})
-        self.script([{'system': '<history element="Small.sumTwo"', 'answer': answer(hits=[
-            {'name': 'Small.sumTwo', 'match': 'direct', 'why': 'A pairing of the odd numbers was tried on it.'}])}])
+        self.script([{'system': '<approaches element="Small.sumTwo"', 'answer': answer(hits=[
+            {'name': 'Small.sumTwo', 'approach': 'pairing', 'why': 'A pairing was tried on it.'}])}])
         plain = (self.searcher(), '--file', self.request('Was a pairing of the odd numbers tried?'))
         history = (*plain, '--history')
-        real, given = runner_module.retire_approaches, []
+        real, given = runner_module.render, []
 
-        def setting_aside(canon, name, revision):
-            """The runner has marked the publication as installed and is about to move the approach from
-            canon/approaches into the history. A session gives its commands then: the search of the history,
-            which ends at once here, where no runner process lives to end the publication, and the same search
-            without the history."""
-            if name == 'Small.sumTwo' and not given:
+        def rendering(*args, **kwargs):
+            """The runner has marked the publication as installed and renders the views. A session gives its
+            commands then: the search of the history and the same search without it."""
+            if not given:
                 state = read_json(self.instance / 'runner' / 'state.json')
-                still = (canon.approaches / 'Small' / 'sumTwo' / 'pairing.md').is_file()
-                # The process that does the work prints what ended it; here that process is the test's own.
-                with patch('traceback.print_exc'):
-                    waited = self.command(*history)
-                given.append((state['publication'].get('installed'), still, waited, len(self.calls()),
-                              self.command(*plain)))
-            return real(canon, name, revision)
+                given.append((state['publication'].get('installed'), self.command(*history), self.command(*plain)))
+            return real(*args, **kwargs)
 
-        with patch('runner.retire_approaches', side_effect=setting_aside):
+        with patch('runner.render', side_effect=rendering):
             self.publish(tried)
-        (installed, still, (code, text), calls, (plain_code, plain_text)), = given
-        # The search of the history read nothing and kept nothing: the history was not yet the one this
-        # publication leaves.
-        self.assertEqual((installed, still, code, calls), (True, True, 1, 0), text)
-        self.assertEqual(json.loads(text)['error'], (
-            'the search ended with an error: a publication is being put '
-            'in place and no runner of the instance is at work to end it. A search reads the canon as its latest '
-            'publication leaves it, so the same command ends with this error until a runner of the instance is '
-            'at work again'))
-        folder, = (path for path in self.folders() if not (path / 'parts.json').exists())
-        # The search that does not read the history was answered at that moment, as it was before.
-        self.assertEqual(plain_code, 0, plain_text)
-        self.assertTrue(plain_text.startswith('Search of the canon · revision 3 · '), plain_text)
-        self.assertIn("- the canon's history, which holds the replaced texts and the approaches that were set aside "
-                      'when their statement was settled: not asked for; --history adds it\n', plain_text)
-        # It did not read the approach that the publication was about to set aside: the statement is settled, and
-        # the approaches tried on such a statement are read with the history (search.approach_units).
-        self.assertIn('- the approaches tried on 0 elements of that scope\n', plain_text)
-        # The same command after the publication has ended reads the history with the approach in it.
-        self.assertIsNone(read_json(self.instance / 'runner' / 'state.json')['publication'])
-        code, text = self.command(*history)
-        self.assertEqual(code, 0, text)
-        self.assertTrue((folder / 'parts.json').is_file())
-        self.assertTrue(text.startswith('Search of the canon · revision 3 · '), text)
-        self.assertIn(f'Hits in the history of the canon (1): 1 direct, 0 related\n\n{DIRECT}\n\n'
-                      '- Small.sumTwo · ', text)
-        self.assertIn('  its history: view Small.sumTwo --part history\n'
-                      '  why: [Small.sumTwo] A pairing of the odd numbers was tried on it.\n', text)
-        read = next(call['system'] for call in self.calls() if '<history element="Small.sumTwo"' in call['system'])
-        self.assertIn('<history element="Small.sumTwo" file="000003-approaches/pairing.md">\n', read)
-        self.assertIn('Pair the first odd number with the last.', read)
-
-    def test_a_search_given_while_a_publication_brings_approaches_back_waits_for_its_end(self):
-        # The history holds an approach that was set aside for Small.sumTwo, and the statement is open: it has no
-        # proof. A publication whose review withdrew the confirmation of the proof that had settled a statement
-        # leaves the canon so until its end, when the runner brings the entry back (canon.restore_approaches). A
-        # runner of the instance is alive, here the process of the test, so the search asks again until the runner
-        # has brought the entry back, and reads it.
-        aside = self.instance / 'canon' / 'history' / 'Small' / 'sumTwo' / '000001-approaches'
-        aside.mkdir(parents=True)
-        (aside / 'pairing.md').write_text(
-            '---\ntitle: Pairing the odd numbers\nsessions: searly\n---\n## Idea\n\n'
-            'Pair the first odd number with the last.\n\n## Where it stops\n\nThe pairing is not carried out.\n',
-            encoding='utf-8', newline='\n')
-        arguments = (self.searcher(), '--file', self.request('Was a pairing of the odd numbers tried?'))
-        write_json(self.instance / 'runner' / 'process.json', {'process': process_identity(os.getpid())})
-        import runner as runner_module
-        real, given = runner_module.restore_approaches, []
-
-        def bringing_back(canon, name):
-            """The runner has marked the publication as installed and is about to bring the entry back. A session
-            gives its search then, here in a thread, and the runner goes on once the search has found that the
-            entry is still to come back and has asked whether a runner lives."""
-            if name == 'Small.sumTwo' and not given:
-                given.append(self.background(*arguments))
-                self.until(lambda: asked.call_count)
-                given.append(len(self.calls()))
-            return real(canon, name)
-
-        with patch.object(search, 'INDEX_POLL_SECONDS', 0.05), \
-                patch.object(search, 'runner_at_work', wraps=search.runner_at_work) as asked, \
-                patch('runner.restore_approaches', side_effect=bringing_back):
-            self.publish(self.candidate(
-                modules={'Small/Steps/Back.lean': module_text(theorem('sumOne', ': oddSum 1 = 1'))},
-                records={'Small/sumOne.md': record_text('The first odd number is one.')}))
-            waited, read_while_waiting = given
-            code, text = waited()
-        # While the entry was still to come back the search had read nothing. It was answered with the entry.
-        self.assertEqual((read_while_waiting, code), (0, 0), text)
-        self.assertIn('- the approaches tried on 1 element of that scope\n', text)
-        self.assertTrue(any('<approaches element="Small.sumTwo"' in call['system'] for call in self.calls()))
+        (installed, with_history, without), = given
+        self.assertTrue(installed)
+        for code, text in (with_history, without):
+            with self.subTest(text=text[:200]):
+                self.assertEqual(code, 0, text)
+                self.assertTrue(text.startswith('Search of the canon · revision 3 · '), text)
+                text = self.whole(text)
+                self.assertIn('- the approaches tried on 1 element of that scope\n', text)
+                self.assertIn('- approach pairing on Small.sumTwo: Pairing the odd numbers\n', text)
+                self.assertIn('  why: A pairing was tried on it.\n', text)
+        self.assertIn("- the canon's history, which holds the replaced texts: not asked for; --history adds it\n",
+                      self.whole(without[1]))
+        self.assertIn('- the history of ', self.whole(with_history[1]))
 
     def test_a_search_given_while_a_publication_without_lean_is_put_in_place_reads_nothing_until_it_is_in_place(self):
         from runner import main as runner_main
@@ -1455,20 +1581,26 @@ Read:
         self.assertEqual(code, 0, text)
         self.assertTrue(text.startswith('Search of the canon · revision 1 · '), text)
 
-    def test_each_kind_of_part_asks_for_the_kind_of_every_hit(self):
-        for kind in ('canon', 'unpublished', 'history', 'questions'):
+    def test_each_kind_of_part_asks_for_a_sentence_with_its_qualifications_and_for_no_kind_of_match(self):
+        for kind in ('canon', 'unpublished', 'history', 'questions', 'approaches'):
             with self.subTest(kind=kind):
                 asked = search.ASKED[kind]
-                self.assertIn(search.MATCHES, asked)
+                # Every reader is told what its sentence has to say, differences from what is needed included.
+                self.assertIn(search.WHY, asked)
+                if kind != 'approaches':
+                    self.assertIn(search.MATCHES, asked)
                 form, = (line for line in asked.splitlines() if line.startswith('{"'))
-                self.assertIn('"match": "<direct or related>"', form)
+                self.assertIn('"why": "<', form)
+                for word in ('match', 'direct', 'related'):
+                    self.assertNotIn(word, form)
                 # The form is JSON as it stands: each placeholder is the text of a string.
                 json.loads(form)
         # The approaches have a form of their own, which names each approach by its element and its key.
         form, = (line for line in search.ASKED['approaches'].splitlines() if line.startswith('{"'))
         self.assertIn('"approach": "<the key of the approach', form)
-        self.assertIn('"match": "<direct or related>"', form)
-        json.loads(form)
+        for text in (search.READER, search.REQUEST_SAID, *search.GIVEN.values(), *search.ASKED.values()):
+            self.assertNotIn('"direct"', text)
+            self.assertNotIn('"related"', text)
         # What a light session is given holds what is asked of its part.
         self.command(self.searcher(), '--file', self.request())
         call, = self.calls()
@@ -1498,12 +1630,13 @@ Read:
         first = self.command(*arguments)
         self.assertEqual((first[0], len(self.calls())), (0, 4))
         self.assertEqual(len(self.ledger()), 5)
-        # Added up, the lines are one search of four light sessions.
+        # Added up, the lines are one search of four light sessions. Their tokens are kept under the provider of
+        # the model they ran on, whose kinds they are.
         usage = search_usage(self.instance)
         self.assertEqual((round(usage.pop('cost_usd'), 6), round(usage.pop('seconds'), 6)), (0.05, 4.8))
         self.assertEqual(usage, {
-            'searches': 1, 'descent_tests': 0, 'light_sessions': 4, 'without_cost': 0,
-            'tokens': {'inputTokens': 12, 'outputTokens': 160, 'cacheReadInputTokens': 4000, 'cacheCreationInputTokens': 800}})
+            'searches': 1, 'descent_tests': 0, 'light_sessions': 4, 'without_cost': 0, 'tokens': {'claude': {
+                'inputTokens': 12, 'outputTokens': 160, 'cacheReadInputTokens': 4000, 'cacheCreationInputTokens': 800}}})
 
     def test_the_light_sessions_of_a_process_that_was_ended_are_in_the_ledger_and_the_next_run_adds_only_its_own(self):
         self.small_parts()
@@ -1558,7 +1691,7 @@ Read:
     def test_a_search_narrowed_to_a_folder_reads_that_folder_and_the_unpublished_work_and_says_what_it_left_out(self):
         self.unpublished()
         self.script([{'system': '<unpublished session="swithpeer"', 'answer': answer(unpublished=[
-            {'session': 'swithpeer', 'match': 'direct', 'where': 'Part 2', 'why': 'The same inequality, at work.'}])}])
+            {'session': 'swithpeer', 'where': 'Part 2', 'why': 'The same inequality, at work.'}])}])
         code, text = self.command(self.searcher(), '--file', self.request(), '--folder', 'Small.Sums')
         self.assertEqual(code, 0, text)
         canon, = (call['system'] for call in self.calls() if '<unpublished session="' not in call['system'])
@@ -1572,15 +1705,14 @@ Read:
                                 for call in self.calls() if '<unpublished session="' in call['system']),
                          ['swithpeer', 'swithreview'])
         self.assertEqual(len(self.calls()), 3)
-        self.assertIn('Hits in unpublished work (1), not reviewed: 1 direct, 0 related\n', text)
+        self.assertIn('Hits in unpublished work (1), not reviewed\n', text)
         self.assertIn('- session swithpeer · attempt · with a peer · not reviewed\n', text)
         self.assertIn('Read:\n- 3 of 3 elements in 2 of 2 modules: the scope named with --folder, Small.Sums\n'
                       '- the approaches tried on 0 elements of that scope\n'
                       '- the unpublished work of 2 sessions: swithpeer and swithreview\nNot read:\n'
                       '- the canon outside that scope and the understanding so far of questions: the search was '
                       'narrowed with --folder\n'
-                      "- the canon's history, which holds the replaced texts and the approaches that were set aside "
-                      'when their statement was settled: not asked for; --history adds it\n', text)
+                      "- the canon's history, which holds the replaced texts: not asked for; --history adds it\n", text)
         self.assertEqual(read_json(self.folders()[0] / 'result.json')['read']['unpublished_sessions'], 2)
         code, text = self.command(self.searcher(), '--file', self.request(), '--folder', 'Small.Nowhere')
         self.assertEqual((code, json.loads(text)), (1, {'error': 'no folder or module of the canon has the name Small.Nowhere'}))
@@ -1590,43 +1722,36 @@ Read:
         # The work of each session is a part of its own. The reader of one names a session that was not given
         # and the session of the other part; only the session whose work it read counts.
         self.script([{'system': '<unpublished session="swithreview"', 'answer': answer(unpublished=[
-            {'session': 'swithreview', 'match': 'direct', 'where': 'Part 2 of the report', 'why': 'It bounds the sum by distances.'},
-            {'session': 'sinvented', 'match': 'direct', 'where': 'somewhere', 'why': 'No such session was given.'},
+            {'session': 'swithreview', 'where': 'Part 2 of the report', 'why': 'It bounds the sum by distances.'},
+            {'session': 'sinvented', 'where': 'somewhere', 'why': 'No such session was given.'},
             {'session': 'swithpeer', 'where': 'Part 9', 'why': 'Its work stood in another part.'}])},
                      {'system': '<unpublished session="swithpeer"', 'answer': answer(unpublished=[
                          {'session': 'swithpeer', 'where': 'Part 2', 'why': 'The same inequality, earlier.'}])}])
         code, text = self.command(self.searcher(), '--file', self.request('An inequality cut by distances.'))
         self.assertEqual(code, 0, text)
         sessions = self.instance / 'sessions'
-        # The work of swithpeer is the earlier part; its hit has no kind, so it is related and stands second.
-        self.assertIn(f'''Hits in unpublished work (2), not reviewed: 1 direct, 1 related
+        # The work of swithpeer is the earlier part, and its reader's first hit stands first, as the first of
+        # swithreview's part does: the first hit of every part comes before the second of any.
+        text = self.whole(text)
+        self.assertIn(f'''Hits in unpublished work (2), not reviewed
 
 This work is not in the canon and no review has judged it. A hit says that the work exists; check it yourself before you rest anything on it.
-
-Direct: these state or decide what the request asks for, in this or another formulation, more generally, as a special case, or by showing that it fails.
-
-- session swithreview · attempt · with a review · not reviewed
-  report {sessions / 'swithreview' / 'output' / 'report.md'} · candidate {candidate}
-  where: Part 2 of the report
-  why: [session swithreview] It bounds the sum by distances.
-
-Related hits in unpublished work (1), not reviewed: definitions, lemmas, steps and neighbouring statements that the request would use or that do part of its work.
 
 - session swithpeer · attempt · with a peer · not reviewed
   report {sessions / 'swithpeer' / 'output' / 'report.md'}
   where: Part 2
-  why: [session swithpeer] The same inequality, earlier.
+  why: The same inequality, earlier.
+
+- session swithreview · attempt · with a review · not reviewed
+  report {sessions / 'swithreview' / 'output' / 'report.md'} · candidate {candidate}
+  where: Part 2 of the report
+  why: It bounds the sum by distances.
 
 Read:
 - 6 of 6 elements in 5 of 5 modules: the whole canon
 - the approaches tried on 0 elements of that scope
-- the unpublished work of 2 sessions: swithpeer and swithreview
-''', self.whole(text))
-        # The printed answer gives the direct hit whole and the related one on one line.
-        self.assertIn(f'- session swithreview · attempt · with a review · not reviewed\n'
-                      f"  report {sessions / 'swithreview' / 'output' / 'report.md'} · candidate {candidate}\n", text)
-        self.assertIn(f"{related('unpublished work', 1, ', not reviewed')}\n\n- session swithpeer · attempt · with a "
-                      'peer · at Part 2 — The same inequality, earlier.\n\nRead:\n', text)
+- the unpublished work of 2 sessions
+''', text)
         self.assertNotIn('sinvented', text)
         self.assertNotIn('Part 9', text)
         self.assertEqual(len(self.calls()), 3)
@@ -1634,15 +1759,16 @@ Read:
     def test_the_history_is_read_when_asked_for_and_a_hit_is_an_element_whose_texts_were_read(self):
         self.replaced_record()
         self.script([{'system': '<history', 'answer': answer(hits=[
-            {'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Its earlier record worded the value differently.'},
-            {'name': 'Small.sumZero', 'match': 'direct', 'why': 'An element of the canon, but none of its texts was given.'}])}])
+            {'name': 'Small.sumTwo', 'why': 'Its earlier record worded the value differently.'},
+            {'name': 'Small.sumZero', 'why': 'An element of the canon, but none of its texts was given.'}])}])
         code, text = self.command(self.searcher(), '--file', self.request(), '--history')
         self.assertEqual(code, 0, text)
-        self.assertIn(f'Hits in the history of the canon (1): 1 direct, 0 related\n\n{DIRECT}\n\n'
-                      '- Small.sumTwo · ', text)
-        self.assertNotIn(search.GROUPS['related'], text)
+        self.assertIn('  hits: 0 in the canon, 0 among the approaches tried, 0 in unpublished work, 1 in the history\n',
+                      text)
+        text = self.whole(text)
+        self.assertIn('Hits in the history of the canon (1)\n\n- Small.sumTwo · ', text)
         self.assertIn('  its history: view Small.sumTwo --part history\n'
-                      '  why: [Small.sumTwo] Its earlier record worded the value differently.\n', text)
+                      '  why: Its earlier record worded the value differently.\n', text)
         self.assertIn('- the history of 1 element\nNot read: nothing\n\nA search can miss', text)
         self.assertNotIn('--history adds it', text)
 
@@ -1654,10 +1780,11 @@ Read:
         history.mkdir(parents=True)
         for number in (2, 3):
             (history / f'00000{number}-record.md').write_text(
-                ''.join(f'+Line {line} of the wording that publication {number} replaced.\n' for line in range(1, 6)),
+                ''.join(f'+Line {line} of the wording that publication {number} replaced.\n' for line in range(1, 9)),
                 encoding='utf-8')
         code, text = self.command(self.searcher(), '--file', self.request(), '--history')
         self.assertEqual(code, 0, text)
+        text = self.whole(text)
         folder, = (path for path in self.folders())
         self.assertEqual([part['elements'] for part in read_json(folder / 'parts.json')['parts'] if part['kind'] == 'history'],
                          [['Small.sumTwo'], ['Small.sumTwo']])
@@ -1670,9 +1797,11 @@ Read:
         code, text = self.command(self.searcher(), '--file', self.request('Another request.', 'other.md'), '--history')
         self.assertEqual(code, 0, text)
         self.assertIn('Incomplete: 1 of the 6 parts of this search was not read', text)
-        # The CLI of each try ended at the turn without a result (light.run_turns).
-        self.assertRegex(text, r'- the history of 0 elements\nNot read:\n- the history of 1 element, '
-                               r'Small\.sumTwo: the Claude CLI ended with exit code 3 and gave this request no answer; '
+        text = self.whole(text)
+        # The CLI of each try ended at the turn without a result (light.run_turns). The part is named by where the
+        # elements whose history it holds are filed.
+        self.assertRegex(text, r'- the history of 0 elements\nNot read:\n- the history of 1 element, filed in '
+                               r'Small\.Sums \(1 of its 2 modules: Small\.Sums\.Low\): the Claude CLI ended with exit code 3 and gave this request no answer; '
                                r'what it wrote is in [^\n]+\n')
         closing = self.ledger()[-1]['read']
         self.assertEqual((closing['history_elements'], closing['parts_not_read']), (0, 1))
@@ -1685,9 +1814,13 @@ Read:
         arguments = (self.searcher(), '--file', self.request())
         code, text = self.command(*arguments)
         self.assertEqual(code, 0, text)
+        # The list says at its head that the search is incomplete, and where the parts not read are named.
+        self.assertIn('Incomplete: 1 of the 4 parts of this search was not read; each answer under "Not read" says '
+                      'which, each with the reason. Run the same command again to have them read; a part that the '
+                      'provider refused is read only once the provider takes sessions again.', text)
+        text = self.whole(text)
         # The answer that was not in the form asked for was asked for once more, in the same run, and then read.
-        self.assertIn('Hits in the canon (1): 0 direct, 1 related\n', text)
-        self.assertIn(f"{related('the canon', 1)}\n\n- Small.sumThree · ", text)
+        self.assertIn('Hits in the canon (1)\n\n- Small.sumThree · ', text)
         self.assertIn('Incomplete: 1 of the 4 parts of this search was not read; "Not read" below says which, each '
                       'with the reason. Run the same command again to have them read; a part that the provider '
                       'refused is read only once the provider takes sessions again.', text)
@@ -1706,8 +1839,10 @@ Read:
         code, text = self.command(*arguments)
         self.assertEqual((code, len(self.calls())), (0, 7), text)
         self.assertNotIn('Incomplete', text)
-        self.assertIn('Hits in the canon (2)', text)
-        self.assertIn('Read:\n- 6 of 6 elements in 5 of 5 modules: the whole canon\n', text)
+        answer_ = self.whole(text)
+        self.assertNotIn('Incomplete', answer_)
+        self.assertIn('Hits in the canon (2)', answer_)
+        self.assertIn('Read:\n- 6 of 6 elements in 5 of 5 modules: the whole canon\n', answer_)
         # Complete now: a third command is given the same answer and reads nothing.
         self.assertEqual((self.command(*arguments)[1], len(self.calls())), (text, 7))
         # Seven light sessions, each with its line, and the two runs of the one search, each with the line that
@@ -1730,7 +1865,9 @@ Read:
         kept, = folder.glob('parts/*/system.txt')
         self.assertEqual(kept, folder / 'parts' / '02' / 'system.txt')
         system = kept.read_text(encoding='utf-8')
-        self.assertIn('\nBEGIN PART\n\n## Folder Small.Steps\n', system)
+        # It begins with the definition its statement uses, which another part holds, and then its folder.
+        self.assertIn(f'\nBEGIN PART\n\n{search.DEFINITIONS_ELSEWHERE}\n\n- Small.oddSum · ', system)
+        self.assertIn('\n\n## Folder Small.Steps\n', system)
         self.assertEqual([call['system'] for call in self.calls()].count(system), search.LIGHT_TRIES)
         # What each part held is still told by parts.json. The folders of the light sessions are kept as the
         # text is: the part that was not read has one for each try, with what the CLI wrote, and no other has any.
@@ -1746,8 +1883,7 @@ Read:
         self.assertEqual((code, len(self.calls())), (0, 3 + search.LIGHT_TRIES + 1), text)
         self.assertEqual(self.calls()[-1]['system'], system)
         self.assertNotIn('Incomplete', text)
-        self.assertIn('Hits in the canon (1): 0 direct, 1 related\n', text)
-        self.assertIn(f"{related('the canon', 1)}\n\n- Small.sumSucc · ", text)
+        self.assertIn('Hits in the canon (1)\n\n- Small.sumSucc · ', self.whole(text))
         self.assertEqual(list(folder.glob('parts/*/system.txt')), [])
         self.assertEqual(list(folder.glob('parts/*/run-*')), [])  # the folders of its light sessions went with it
         for path in folder.rglob('*'):
@@ -1770,7 +1906,7 @@ Read:
         self.assertEqual(code, 0, second)
         # The canon has another revision and one element more, and the answer says so.
         self.assertNotEqual(first.splitlines()[0].split(' · ')[1], second.splitlines()[0].split(' · ')[1])
-        self.assertIn('Read:\n- 7 of 7 elements in 6 of 6 modules: the whole canon\n', second)
+        self.assertIn('Read:\n- 7 of 7 elements in 6 of 6 modules: the whole canon\n', self.whole(second))
         after = [call['system'] for call in self.calls()[4:]]
         # The system prompt is what the provider keeps in its cache. For every part without the folder that was
         # published to, it is, character for character, the one of the search before; so nothing in it tells
@@ -1815,7 +1951,7 @@ Read:
         self.assertIn('Incomplete: 1 of the 1 part of this search was not read', text)
         self.assertNotIn('fallback', text.splitlines()[0])
         self.assertIn(f': a safeguard of the model stopped the light session; the second reader, {SECOND}, did not '
-                      'read it either: the Codex CLI ended with exit code 1\n', text)
+                      'read it either: the Codex CLI ended with exit code 1\n', self.whole(text))
         folder, = self.folders()
         outcome = read_json(folder / 'parts' / '01' / 'outcome.json')
         self.assertEqual((outcome['ok'], outcome.get('unavailable'), outcome.get('fallback')), (False, 'model_refusal', None))
@@ -1858,6 +1994,7 @@ Read:
         self.assertEqual(code, 0, text)
         self.assertEqual(len(self.calls()), 1)
         self.assertIn('Incomplete: 4 of the 4 parts of this search were not read', text)
+        text = self.whole(text)
         self.assertIn('Hits in the canon (0)', text)
         self.assertIn('Read:\n- 0 of 6 elements in 0 of 5 modules: the whole canon\n', text)
         self.assertRegex(text, r'Not read:\n- module Small\.Defs; module Small\.Root \(2 elements of 2 modules\): the provider '
@@ -1866,7 +2003,12 @@ Read:
                                r'provider refused the light session \(usage_limit\); [^\n]*\n'
                                r'- Small\.Steps \(1 element of 1 module\): not started: the provider had refused '
                                r'another light session of the same work \(usage_limit\); it may take sessions again '
-                               r'from about \1; the second reader, ' + re.escape(SECOND) + r', did not read it either: not started: [^\n]*\n')
+                               r'from about \1; the second reader, ' + re.escape(SECOND) + r', did not read it either: not started: [^\n]*\n'
+                               # The parts after it were not read for the same reason, which is not given again.
+                               r'- Small\.Sums \(1 of its 2 modules: Small\.Sums\.High\) \(1 element of 1 module\): the '
+                               r'same reason as the line above\n'
+                               r'- Small\.Sums \(1 of its 2 modules: Small\.Sums\.Low\) \(2 elements of 1 module\): the '
+                               r'same reason as the line above\n')
 
     def test_the_operator_chooses_a_configuration_and_a_folder_and_a_session_does_not(self):
         out = self.root / 'kept'
@@ -1903,7 +2045,7 @@ Read:
         go = self.scenario_folder / 'go-1'
         self.addCleanup(go.touch)
         self.script([{'hold': go.name, 'answer': answer(hits=[
-            {'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Four.'}])}])
+            {'name': 'Small.sumTwo', 'why': 'Four.'}])}])
         started = []
         with patch.object(search, 'start', side_effect=lambda folder: started.append(Working(folder)) or started[-1]), \
                 patch.object(search, 'time', Leaping()):
@@ -1916,7 +2058,7 @@ Read:
             started[0].thread.join(WORK_SECONDS)
         self.assertEqual(code, 0, text)
         self.assertTrue(text.startswith('Search of the canon · revision 1 · '), text)
-        self.assertIn('Hits in the canon (1): 1 direct, 0 related', text)
+        self.assertIn('Hits in the canon (1)', self.whole(text))
 
     def test_a_command_whose_work_has_no_process_says_so_and_waits_no_longer(self):
         # A process holds the lock of the work and ends without a result: the command waits while that process
@@ -1971,9 +2113,9 @@ Read:
         two = self.request('Where is the sum of three odd numbers?', 'two.md')
         # Each turn is given one question.
         self.script([{'request': 'two odd numbers', 'answer': answer(hits=[
-                         {'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Four.'}])},
+                         {'name': 'Small.sumTwo', 'why': 'Four.'}])},
                      {'request': 'three odd numbers', 'answer': answer(hits=[
-                         {'name': 'Small.sumThree', 'match': 'direct', 'why': 'Nine.'},
+                         {'name': 'Small.sumThree', 'why': 'Nine.'},
                          {'name': 'Small.sumTwo', 'why': 'Two terms, beside three.'}])}])
         code, text = self.command(self.searcher(), '--file', one, '--file', two)
         self.assertEqual(code, 0, text)
@@ -1982,29 +2124,39 @@ Read:
         self.assertEqual([(call['pid'], call['turn']) for call in calls], [(calls[0]['pid'], 1), (calls[0]['pid'], 2)])
         for call, question in zip(calls, ('Where is the sum of two odd numbers?', 'Where is the sum of three odd numbers?')):
             self.assertIn(f'BEGIN REQUEST\n{question}\nEND REQUEST\n', call['request'])
-        # The answer has a part for each question, in the order of the files, under a line that names the file and
-        # with the sections an answer of one question has; what was read stands once, at the end.
-        heads = [f'Question 1 of 2: {one.resolve()}', f'Question 2 of 2: {two.resolve()}']
-        self.assertEqual([line for line in text.splitlines() if line.startswith('Question ')], heads)
-        first, second = text.split(heads[0])[1].split(heads[1])
-        self.assertIn('Hits in the canon (1): 1 direct, 0 related\n', first)
+        # Each question has an answer file of its own, in the order of the files, and the list names each file with
+        # its question's request file and its hits.
+        folder, = self.folders()
+        self.assertEqual(text.split(search.READ_WHOLE + '\n\n')[1], f'''- Question 1 of 2, in {one.resolve()}: {folder / 'answers' / '1.txt'}
+  hits: 1 in the canon, 0 among the approaches tried, 0 in unpublished work
+- Question 2 of 2, in {two.resolve()}: {folder / 'answers' / '2.txt'}
+  hits: 2 in the canon, 0 among the approaches tried, 0 in unpublished work
+''')
+        # Each answer stands by itself: it says which question it answers, and what was read and what was not.
+        first, second = self.answers(text)
+        self.assertEqual(first.splitlines()[1], f'Question 1 of 2, in {one.resolve()}: Where is the sum of two odd numbers?')
+        self.assertEqual(second.splitlines()[1],
+                         f'Question 2 of 2, in {two.resolve()}: Where is the sum of three odd numbers?')
+        self.assertIn('Hits in the canon (1)\n', first)
         self.assertIn('- Small.sumTwo · ', first)
         self.assertNotIn('Small.sumThree', first)
-        self.assertIn('Hits in the canon (2): 1 direct, 1 related\n', second)
+        self.assertIn('Hits in the canon (2)\n', second)
         self.assertIn('- Small.sumThree · ', second)
-        self.assertIn(' — Two terms, beside three.\n', second)
-        self.assertEqual((text.count('Hits in the canon ('), text.count('Hits in unpublished work ('),
-                          text.count('\nRead:\n')), (2, 2, 1))
-        self.assertLess(second.index('Hits in the canon'), second.index('\nRead:\n'))
-        self.assertEqual([line for line in self.whole(text).splitlines() if line.startswith('Question ')], heads)
-        folder, = self.folders()
+        self.assertIn('  why: Two terms, beside three.\n', second)
+        for answer_ in (first, second):
+            self.assertEqual((answer_.count('Hits in the canon ('), answer_.count('Hits in unpublished work ('),
+                              answer_.count('\nRead:\n')), (1, 1, 1))
+            self.assertLess(answer_.index('Hits in the canon'), answer_.index('\nRead:\n'))
+            self.assertTrue(answer_.endswith(search.CAN_MISS + '\n'))
+        self.assertEqual(first.split('\nRead:\n')[1], second.split('\nRead:\n')[1])
         asked = read_json(folder / 'request.json')
         self.assertEqual((asked['file'], asked['files'], asked['text']),
                          (str(one.resolve()), [str(one.resolve()), str(two.resolve())],
                           ['Where is the sum of two odd numbers?', 'Where is the sum of three odd numbers?']))
         result = read_json(folder / 'result.json')
-        self.assertEqual([(hit['question'], hit['name'], hit['match']) for hit in result['hits']['canon']],
-                         [(1, 'Small.sumTwo', 'direct'), (2, 'Small.sumThree', 'direct'), (2, 'Small.sumTwo', 'related')])
+        self.assertEqual([(hit['question'], hit['name']) for hit in result['hits']['canon']],
+                         [(1, 'Small.sumTwo'), (2, 'Small.sumThree'), (2, 'Small.sumTwo')])
+        self.assertEqual(result['answers'], [str(folder / 'answers' / '1.txt'), str(folder / 'answers' / '2.txt')])
         self.assertEqual(result['read']['questions'], 2)
 
         # The `text` of a request of one file is the text itself, and the key is made of it; two files are
@@ -2020,6 +2172,7 @@ Read:
         self.assertEqual(self.folders(), sorted([folder, alone]))
         self.assertEqual(read_json(alone / 'request.json')['text'], 'Where is the sum of two odd numbers?')
         self.assertNotIn('Question 1 of', single)
+        self.assertIn(f'- Question in {one.resolve()}: ', single)
         # Each file holds one question, and the error names the file that does not.
         code, text = self.command(self.searcher(), '--file', one, '--file', self.request(' \n', 'empty.md'))
         self.assertEqual(code, 1, text)
@@ -2092,7 +2245,7 @@ class JointTests(SearchCase):
                   'What do three odd numbers add up to?': 'Small.sumThree', 'How does one more odd number change it?':
                   'Small.sumSucc'}
         self.script([{'request': f'\n{question}\n', 'answer': answer(hits=[
-            {'name': name, 'match': 'direct', 'why': 'For: ' + question}])} for question, name in hit_of.items()])
+            {'name': name, 'why': 'For: ' + question}])} for question, name in hit_of.items()])
         questions = list(hit_of)
         first_files = [self.request(text, f'a{number}.md') for number, text in enumerate(questions[:3], 1)]
         second_files = [self.request(text, f'b{number}.md') for number, text in enumerate(questions[3:], 1)]
@@ -2119,12 +2272,14 @@ class JointTests(SearchCase):
             result = read_json(folder / 'result.json')
             self.assertEqual([(hit['question'], hit['name']) for hit in result['hits']['canon']],
                              [(number, hit_of[question]) for number, question in enumerate(own, 1)])
-            for number, (path, question) in enumerate(zip(files, own), 1):
-                self.assertIn(f'Question {number} of 3: {path.resolve()}', text)
-                self.assertIn(f'For: {question}', self.whole(text))
+            answers = self.answers(text)
+            for number, (path, question, answer_) in enumerate(zip(files, own, answers), 1):
+                self.assertIn(f'- Question {number} of 3, in {path.resolve()}: ', text)
+                self.assertIn(f'Question {number} of 3, in {path.resolve()}: {question}\n', answer_)
+                self.assertIn(f'For: {question}', answer_)
             for question in questions:
                 if question not in own:
-                    self.assertNotIn(f'For: {question}', self.whole(text))
+                    self.assertNotIn(f'For: {question}', ''.join(answers))
             outcome = read_json(folder / 'parts' / '01' / 'outcome.json')
             self.assertEqual(sorted(outcome), ['answer', 'ok', 'searches'])
             self.assertEqual((outcome['ok'], outcome['searches']), (True, 2))
@@ -2192,7 +2347,7 @@ class JointTests(SearchCase):
     def test_a_question_whose_reading_was_cut_off_is_read_by_the_next_reader(self):
         # Every request a light session is given has a hit, so that each search's hit is there whichever reading
         # takes its question.
-        self.script([{'answer': answer(hits=[{'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Four.'}])}])
+        self.script([{'answer': answer(hits=[{'name': 'Small.sumTwo', 'why': 'Four.'}])}])
         real, runs = light.run_turns, []
 
         def cut(*args, **kwargs):
@@ -2210,7 +2365,7 @@ class JointTests(SearchCase):
                 first()
             code, text = second()
         self.assertEqual(code, 0, text)
-        self.assertIn('Hits in the canon (1): 1 direct, 0 related', text)
+        self.assertIn('Hits in the canon (1)', self.whole(text))
         # The session of the reading that was cut off was asked both questions, one in each turn.
         cut_off, after = self.calls()[:2], self.calls()[2]
         self.assertEqual({call['pid'] for call in cut_off}, {cut_off[0]['pid']})
@@ -2223,7 +2378,7 @@ class JointTests(SearchCase):
         # The command of the search whose process was ended, given again, has its question read or finds it read.
         code, text = self.command(self.searcher(), '--file', one)
         self.assertEqual(code, 0, text)
-        self.assertIn('Hits in the canon (1): 1 direct, 0 related', text)
+        self.assertIn('Hits in the canon (1)', self.whole(text))
         self.assertEqual(self.entries(), [])
 
     def test_a_joint_reading_that_was_not_had_leaves_the_part_not_read_for_every_search_it_answered(self):
@@ -2234,7 +2389,7 @@ class JointTests(SearchCase):
         for code, text in texts:
             self.assertEqual(code, 0, text)
             self.assertIn('Incomplete: 1 of the 1 part of this search was not read', text)
-            self.assertIn('the Claude CLI ended with exit code 3 and gave this request no answer', text)
+            self.assertIn('the Claude CLI ended with exit code 3 and gave this request no answer', self.whole(text))
         # The CLI of each session ended at its first turn, so the question after it was not asked there and was
         # asked in the next session without counting as tried: each question was tried LIGHT_TRIES times, each in
         # a session of its own.
@@ -2259,7 +2414,7 @@ class JointTests(SearchCase):
 
 
 class AnswerTests(SearchCase):
-    """What a search reads besides the canon, and the two forms of its answer (search.render)."""
+    """What a search reads besides the canon, and the answers it gives (search.render)."""
 
     def test_a_session_that_continues_a_task_is_read_in_the_report_before_it_until_it_writes_its_own(self):
         engine = Runner(self.instance, self.skill)
@@ -2342,7 +2497,7 @@ class AnswerTests(SearchCase):
             '# Report of sproducing\n\n## Part 1\n\nThe same sum, bounded by pairs, as far as it goes.\n', encoding='utf-8')
         report = self.instance / 'sessions' / 'sproducing' / 'output' / 'report.md'
         self.script([{'system': '<unpublished session="sproducing"', 'answer': answer(unpublished=[
-            {'session': 'sproducing', 'match': 'direct', 'where': 'Part 1', 'why': 'It is at work on the same bound.'}])}])
+            {'session': 'sproducing', 'where': 'Part 1', 'why': 'It is at work on the same bound.'}])}])
         code, text = self.command(self.searcher(), '--file', self.request())
         self.assertEqual(code, 0, text)
         # The light session is given the report as the session last wrote it, under the stage `producing`, and is
@@ -2351,18 +2506,17 @@ class AnswerTests(SearchCase):
         self.assertIn('\n<unpublished session="sproducing" role="attempt" stage="producing" source="report">\n'
                       '# Report of sproducing\n', given)
         self.assertIn('"producing" when its session is still at work on it', given)
-        self.assertIn(f'''Hits in unpublished work (1), not reviewed: 1 direct, 0 related
+        text = self.whole(text)
+        self.assertIn(f'''Hits in unpublished work (1), not reviewed
 
 {search.NOT_JUDGED}
-
-{DIRECT}
 
 - session sproducing · attempt · still being produced · not reviewed
   report {report}
   where: Part 1
-  why: [session sproducing] It is at work on the same bound.
+  why: It is at work on the same bound.
 ''', text)
-        self.assertIn('- the unpublished work of 1 session: sproducing\n', text)
+        self.assertIn('- the unpublished work of 1 session\n', text)
         corpus = read_json(self.folders()[0] / 'parts.json')
         self.assertEqual(corpus['unpublished'], {'sproducing': {'role': 'attempt', 'stage': 'producing',
                                                                 'report': str(report), 'candidate': None}})
@@ -2383,13 +2537,14 @@ class AnswerTests(SearchCase):
             code, text = self.command(self.searcher(), '--file', self.request())
         self.assertEqual(code, 0, text)
         self.assertIn('Incomplete: 2 of the 3 parts of this search were not read', text)
+        text = self.whole(text)
         # Neither counts as read, each stands under "Not read" with what happened, and the session that has no
-        # report yet stands there as well.
+        # report yet stands there as well. The part of the approaches is named by where its statements are filed.
         died = r'the Claude CLI ended with exit code 3 and gave this request no answer; what it wrote is in [^\n]+\n'
         self.assertRegex(text, r'Read:\n- 6 of 6 elements in 5 of 5 modules: the whole canon\n'
                                r'- the approaches tried on 0 elements of that scope\n'
                                r'- the unpublished work of 0 sessions\nNot read:\n'
-                               r'- the approaches tried on 1 element, Small\.sumSucc: ' + died
+                               r'- the approaches tried on 1 element, filed in Small\.Steps: ' + died
                                + r'- the unpublished work of sproducing: ' + died
                                + r'- the unpublished work of sstarting: no report\.md and no candidate records were found\n')
 
@@ -2406,9 +2561,9 @@ class AnswerTests(SearchCase):
         systems = [call['system'] for call in self.calls()]
         self.assertFalse(any('<unpublished session="swithpeer"' in system for system in systems))
         self.assertEqual(sum('<unpublished session="swithreview"' in system for system in systems), 1)
-        self.assertIn('- the unpublished work of 1 session: swithreview\nNot read:\n'
+        self.assertIn('- the unpublished work of 1 session\nNot read:\n'
                       '- the work of session swithpeer, which belongs to the pipeline of the session that asked: it is '
-                      'left out, since that session has it before it\n', text)
+                      'left out, since that session has it before it\n', self.whole(text))
         folder, = self.folders()
         corpus = read_json(folder / 'parts.json')
         self.assertEqual((sorted(corpus['unpublished']), corpus['own']), (['swithreview'], 'session swithpeer'))
@@ -2418,7 +2573,7 @@ class AnswerTests(SearchCase):
         self.assertEqual(code, 0, text)
         self.assertEqual(len(self.folders()), 2)
         self.assertEqual(sum('<unpublished session="swithpeer"' in call['system'] for call in self.calls()), 1)
-        self.assertNotIn('which belongs to the pipeline of the session that asked', text)
+        self.assertNotIn('which belongs to the pipeline of the session that asked', self.whole(text))
 
     def test_what_a_producing_session_submitted_is_not_read_in_its_own_search_and_is_named_under_not_read(self):
         # A producing session gives part of its work to a peer while its task goes on (coordination.submit). The
@@ -2443,7 +2598,7 @@ class AnswerTests(SearchCase):
                       '- the work of session ssubmitter, which belongs to the pipeline of the session that asked: it is '
                       'left out, since that session has it before it\n'
                       f'- the work that the task of the session that asked submitted to a peer, in the folder {folder} '
-                      'under sessions/: it is left out, since that session has it before it\n', text)
+                      'under sessions/: it is left out, since that session has it before it\n', self.whole(text))
         corpus = read_json(self.folders()[0] / 'parts.json')
         self.assertEqual((corpus['unpublished'], corpus['own'], corpus['own_submissions']),
                          ({}, 'session ssubmitter', [folder]))
@@ -2452,7 +2607,7 @@ class AnswerTests(SearchCase):
         self.assertEqual(code, 0, text)
         self.assertEqual(sum(f'<unpublished session="{folder}" role="submission" stage="peer" source="report">'
                              in call['system'] for call in self.calls()), 1)
-        self.assertNotIn('submitted to a peer', text)
+        self.assertNotIn('submitted to a peer', self.whole(text))
 
     def test_a_search_of_the_whole_canon_reads_the_accounts_of_the_questions_other_than_that_of_q0(self):
         self.questions('qops', [{'id': 'op-scale', 'statement': 'What sets the scale\nof the sum?',
@@ -2462,9 +2617,9 @@ class AnswerTests(SearchCase):
         (folder / 'op-scale.md').write_text('The last term sets the scale.\n\n## Review\n\nSound.\n', encoding='utf-8')
         (folder / 'q0.md').write_text('The problem as a whole.\n', encoding='utf-8')
         self.script([{'system': '<question id="op-scale"', 'answer': answer(hits=[
-            {'name': 'op-scale', 'match': 'direct', 'why': 'The account says what sets the scale.'},
-            {'name': 'op-scale', 'match': 'related', 'why': 'Named a second time.'},
-            {'name': 'q0', 'match': 'direct', 'why': 'Its account was not in the part.'}])}])
+            {'name': 'op-scale', 'why': 'The account says what sets the scale.'},
+            {'name': 'op-scale', 'why': 'Named a second time.'},
+            {'name': 'q0', 'why': 'Its account was not in the part.'}])}])
         code, text = self.command(self.searcher(), '--file', self.request())
         self.assertEqual(code, 0, text)
         given, = [call['system'] for call in self.calls() if '<question id="' in call['system'].split('BEGIN PART')[-1]]
@@ -2472,13 +2627,14 @@ class AnswerTests(SearchCase):
         self.assertIn('\n<question id="op-scale">\nWhat sets the scale of the sum?\n\nThe last term sets the scale.\n\n'
                       '## Review\n\nSound.\n</question>\n', given)
         self.assertNotIn('The problem as a whole.', given)
-        self.assertIn(f'''Hits in the understanding so far of questions (1): 1 direct, 0 related
-
-{search.GROUPS['direct']}
+        self.assertIn('  hits: 0 in the canon, 0 among the approaches tried, 1 in the understanding so far of questions, '
+                      '0 in unpublished work\n', text)
+        text = self.whole(text)
+        self.assertIn('''Hits in the understanding so far of questions (1)
 
 - question op-scale: What sets the scale of the sum?
   its understanding so far: question op-scale
-  why: [question op-scale] The account says what sets the scale.
+  why: The account says what sets the scale.
 
 Hits in unpublished work (0), not reviewed
 ''', text)
@@ -2487,6 +2643,8 @@ Hits in unpublished work (0), not reviewed
         count = len(self.calls())
         code, text = self.command(self.searcher(), '--file', self.request(), '--folder', 'Small.Sums')
         self.assertEqual(code, 0, text)
+        self.assertNotIn('in the understanding so far of questions', text)
+        text = self.whole(text)
         self.assertFalse(any('<question id="' in call['system'].split('BEGIN PART')[-1] for call in self.calls()[count:]))
         self.assertNotIn('Hits in the understanding so far of questions', text)
         self.assertNotIn('\n- the understanding so far of', text)
@@ -2508,10 +2666,10 @@ Hits in unpublished work (0), not reviewed
                                + '\n## Review\n\nThe review found the\ndifference of squares sound.\n',
                                encoding='utf-8', newline='\n')
         self.script([{'system': '<approaches element="Small.sumSucc"', 'answer': answer(hits=[
-            {'name': 'Small.sumTwo', 'approach': 'invented', 'match': 'direct', 'why': 'No such approach.'},
-            {'name': 'Small.sumZero', 'approach': 'pairing', 'match': 'direct', 'why': 'Its approaches were not in the part.'},
-            {'name': 'Small.sumTwo', 'match': 'direct', 'why': 'It names no approach.'},
-            {'name': 'Small.sumTwo', 'approach': 'pairing', 'match': 'direct', 'why': 'A pairing was tried on two terms.'},
+            {'name': 'Small.sumTwo', 'approach': 'invented', 'why': 'No such approach.'},
+            {'name': 'Small.sumZero', 'approach': 'pairing', 'why': 'Its approaches were not in the part.'},
+            {'name': 'Small.sumTwo', 'why': 'It names no approach.'},
+            {'name': 'Small.sumTwo', 'approach': 'pairing', 'why': 'A pairing was tried on two terms.'},
             {'name': 'Small.sumSucc', 'approach': 'telescoping', 'why': 'A telescoping of the step.'}])}])
         code, text = self.command(self.searcher(), '--file', self.request())
         self.assertEqual(code, 0, text)
@@ -2525,7 +2683,9 @@ Hits in unpublished work (0), not reviewed
         given = next(call['system'] for call in self.calls() if '<approaches element="Small.sumSucc"' in call['system'])
         self.assertTrue(given.startswith(search.READER + search.GIVEN['approaches']))
         self.assertIn(search.ASKED['approaches'], given)
+        # The block begins with the statement the approaches were tried on, as Lean printed it.
         self.assertIn('\n<approaches element="Small.sumSucc" module="Small.Steps.Next">\n'
+                      'Lean: Small.sumSucc (n : Nat) : oddSum (n + 1) = oddSum n + (2 * n + 1)\n'
                       '- telescoping: A telescoping sum\n'
                       '  Idea: Write each term as a difference of squares.\n'
                       '  Established: Small.sumZero\n'
@@ -2533,51 +2693,36 @@ Hits in unpublished work (0), not reviewed
                       '  Review: The review found the difference of squares sound.\n'
                       '</approaches>\n', given)
         self.assertIn('\n<approaches element="Small.sumTwo" module="Small.Sums.Low">\n'
+                      'Lean: Small.sumTwo : oddSum 2 = 4\n'
                       '- pairing: Pairing the odd numbers\n'
                       f"  Idea: {canon_index.one_line(idea)}\n"
                       f'  Where it stops: {stops}\n'
                       '</approaches>\n', given)
         self.assertNotIn('…', given)
-        # A hit names its entry and holds no text of it. In full it gives the key and the title, the statement, the
-        # number of characters of the entry's file with the command that prints that one entry, and the reader's
-        # sentence; on one line, the key, the statement, that number and the sentence.
+        # A hit names its entry and holds no text of it. It gives the key and the title, the statement, the number
+        # of characters of the entry's file with the command that prints that one entry, and the reader's sentence.
         approaches = self.instance / 'canon' / 'approaches' / 'Small'
         pairing = len((approaches / 'sumTwo' / 'pairing.md').read_text(encoding='utf-8'))
         stepping = len(telescoping.read_text(encoding='utf-8'))
-        self.assertIn(f'''Hits in approaches tried on statements of the canon (2): 1 direct, 1 related
-
-{search.TRIED['direct']}
+        whole = self.whole(text)
+        self.assertIn(f'''Hits in approaches tried on statements of the canon (2)
 
 - approach pairing on Small.sumTwo: Pairing the odd numbers
   the entry, {pairing} characters: view Small.sumTwo --approach pairing
-  why: [approach pairing on Small.sumTwo] A pairing was tried on two terms.
+  why: A pairing was tried on two terms.
+
+- approach telescoping on Small.sumSucc: A telescoping sum
+  the entry, {stepping} characters: view Small.sumSucc --approach telescoping
+  why: A telescoping of the step.
 
 Hits in unpublished work (0), not reviewed
 
-{related('approaches tried on statements of the canon', 1, kinds=search.TRIED)}
-
-- approach telescoping on Small.sumSucc · {stepping} characters — A telescoping of the step.
-
 Read:
-''', text)
-        # The whole answer gives the related hit in the form of the direct one.
-        whole = self.whole(text)
-        self.assertIn('- approach telescoping on Small.sumSucc: A telescoping sum\n'
-                      f'  the entry, {stepping} characters: view Small.sumSucc --approach telescoping\n'
-                      '  why: [approach telescoping on Small.sumSucc] A telescoping of the step.\n', whole)
-        # Neither form holds a text of an entry. Each says so in one line at its head, before the first section,
-        # with the command that prints an entry.
-        entries = ('A hit among the approaches gives the key, the statement and the length of an entry and none of its '
-                   'text: `view <statement> --approach <key>` prints the entry whole, with its idea, what it '
-                   "established, where it stops and review's assessment.")
-        self.assertEqual(search.ENTRIES, entries)
-        for form in (text, whole):
-            for kept in ('  where it stops:', 'is not carried out', 'The squares are not yet defined', 'mirror',
-                         'difference of squares', '--part approaches', 'the statement is filed in'):
-                self.assertNotIn(kept, form)
-            self.assertEqual(form.count(entries + '\n\nHits in the canon (0)\n'), 1)
-        self.assertEqual(text.splitlines()[2:5], [WHOLE + str(folder / 'answer.txt'), '', entries])
-        self.assertEqual(whole.splitlines()[1:3], ['', entries])
+''', whole)
+        # The answer holds no text of an entry.
+        for kept in ('  where it stops:', 'is not carried out', 'The squares are not yet defined', 'mirror',
+                     'difference of squares', '--part approaches', 'the statement is filed in'):
+            self.assertNotIn(kept, whole)
         # The command a hit names prints the entry whole, where it stops among the rest.
         code, entry = self.command('view', self.searcher(), 'Small.sumTwo', '--approach', 'pairing', main=canon_tool_main)
         self.assertEqual(code, 0, entry)
@@ -2587,11 +2732,12 @@ Read:
         # A hit under a key its element does not have, of an element whose approaches the part did not hold, or
         # without a key is no hit.
         for said in ('No such approach.', 'were not in the part', 'It names no approach.'):
-            self.assertNotIn(said, text + whole)
-        self.assertIn('- the approaches tried on 2 elements of that scope\n', text)
+            self.assertNotIn(said, whole)
+        self.assertIn('- the approaches tried on 2 elements of that scope\n', whole)
+        self.assertIn('  hits: 0 in the canon, 2 among the approaches tried, 0 in unpublished work\n', text)
         result = read_json(folder / 'result.json')
-        self.assertEqual([(hit['name'], hit['approach'], hit['match']) for hit in result['hits']['approaches']],
-                         [('Small.sumTwo', 'pairing', 'direct'), ('Small.sumSucc', 'telescoping', 'related')])
+        self.assertEqual([(hit['name'], hit['approach']) for hit in result['hits']['approaches']],
+                         [('Small.sumTwo', 'pairing'), ('Small.sumSucc', 'telescoping')])
         self.assertEqual(result['read']['approach_elements'], 2)
 
     def test_a_hit_among_the_approaches_counts_only_where_its_entry_stood_in_the_part_that_named_it(self):
@@ -2600,18 +2746,18 @@ Read:
         # an assessment of review, so each is a block of its own, and the two stand in two parts.
         for key, verb in (('folding', 'Fold'), ('pairing', 'Pair')):
             self.approach('Small.sumTwo', key, f'The {key} way',
-                          ' '.join(f'{verb} term {number} onto the middle.' for number in range(4)),
+                          ' '.join(f'{verb} term {number} onto the middle.' for number in range(12)),
                           f'The {key} stops at the middle term.')
         pairing = self.instance / 'canon' / 'approaches' / 'Small' / 'sumTwo' / 'pairing.md'
         pairing.write_text(pairing.read_text(encoding='utf-8')
                            + '\n## Review\n\nChange c1 (revision 2): The middle term has no partner.\n',
                            encoding='utf-8', newline='\n')
         # The reader of the first part names the entry of the second, as a light session can that knows the key
-        # from another entry. The reader of the second part, which holds the entry, calls it direct.
+        # from another entry. The reader of the second part, which holds the entry, names it with its own sentence.
         self.script([{'system': '- folding: The folding way', 'answer': answer(hits=[
                          {'name': 'Small.sumTwo', 'approach': 'pairing', 'why': 'Named by its key and not read.'}])},
                      {'system': '- pairing: The pairing way', 'answer': answer(hits=[
-                         {'name': 'Small.sumTwo', 'approach': 'pairing', 'match': 'direct',
+                         {'name': 'Small.sumTwo', 'approach': 'pairing',
                           'why': 'It paired the terms.'}])}])
         code, text = self.command(self.searcher(), '--file', self.request())
         self.assertEqual(code, 0, text)
@@ -2619,51 +2765,39 @@ Read:
         self.assertEqual([part['entries'] for part in read_json(folder / 'parts.json')['parts']
                           if part['kind'] == 'approaches'],
                          [{'Small.sumTwo': ['folding']}, {'Small.sumTwo': ['pairing']}])
-        # The hit is that of the reader whose part held the entry, with its kind and its sentence.
-        self.assertIn('Hits in approaches tried on statements of the canon (1): 1 direct, 0 related\n', text)
-        self.assertIn('  why: [approach pairing on Small.sumTwo] It paired the terms.\n', text)
-        self.assertNotIn('Named by its key', text + self.whole(text))
+        # The hit is that of the reader whose part held the entry, with its sentence.
+        text = self.whole(text)
+        self.assertIn('Hits in approaches tried on statements of the canon (1)\n', text)
+        self.assertIn('  why: It paired the terms.\n', text)
+        self.assertNotIn('Named by its key', text)
 
-    def test_a_hit_whose_entry_went_to_the_history_after_its_part_was_read_stays_in_the_answer_and_says_so(self):
-        from canon import Canon, retire_approaches
+    def test_a_hit_whose_entry_the_canon_no_longer_holds_is_left_out_of_the_answer(self):
+        # An approach entry stays in the canon once it is written, whether or not its statement is settled since,
+        # and a later text of the same key takes its place. Should the canon still not hold an entry that a
+        # reader named, as where its file was removed by hand after the part was read, the answer leaves the hit
+        # out rather than point to an entry that no command prints.
+        from canon import Canon
         self.approach('Small.sumTwo', 'pairing', 'Pairing the odd numbers', 'Pair the first odd number with the last.',
                       'The pairing is not carried out.')
-        self.script([{'system': '<approaches element="Small.sumTwo"', 'request': 'a pairing', 'answer': answer(hits=[
-                         {'name': 'Small.sumTwo', 'approach': 'pairing', 'match': 'direct', 'why': 'It tried the pairing.'}])},
-                     {'system': '<approaches element="Small.sumTwo"', 'request': 'an induction', 'answer': answer(hits=[
-                         {'name': 'Small.sumTwo', 'approach': 'pairing', 'why': 'Its obstacle meets an induction too.'}])}])
+        self.script([{'system': '<approaches element="Small.sumTwo"', 'answer': answer(hits=[
+                         {'name': 'Small.sumTwo', 'approach': 'pairing', 'why': 'It tried the pairing.'}])}])
         real = search.read_search_parts
 
-        def settled_meanwhile(folder, corpus, request):
-            """The parts are read, and before the answer is put together a publication settles the statement and
-            ends: the runner has moved the entries of the statement into its history (canon.retire_approaches)."""
+        def removed_meanwhile(folder, corpus, request):
             outcomes = real(folder, corpus, request)
-            self.assertTrue(retire_approaches(Canon(self.instance), 'Small.sumTwo', 2))
+            (Canon(self.instance).approaches / 'Small' / 'sumTwo' / 'pairing.md').unlink()
             return outcomes
 
-        with patch.object(search, 'read_search_parts', side_effect=settled_meanwhile):
-            code, text = self.command(self.searcher(), '--file', self.request('Has a pairing been tried?', 'one.md'),
-                                      '--file', self.request('What would an induction meet?', 'two.md'))
+        with patch.object(search, 'read_search_parts', side_effect=removed_meanwhile):
+            code, text = self.command(self.searcher(), '--file', self.request('Has a pairing been tried?'))
         self.assertEqual(code, 0, text)
-        self.assertFalse((self.instance / 'canon' / 'approaches' / 'Small' / 'sumTwo' / 'pairing.md').exists())
-        # The reader read the entry and named it, so both hits stand. In the place of the title, the length and
-        # the command of the entry each says that the entry is in the history now, with the command that prints it.
-        first, second = text.split('Question 1 of 2: ')[1].split('Question 2 of 2: ')
-        self.assertIn('Hits in approaches tried on statements of the canon (1): 1 direct, 0 related\n', first)
-        self.assertIn(f'- approach pairing on Small.sumTwo: {search.SET_ASIDE}\n'
-                      '  the entry: view Small.sumTwo --part history\n'
-                      '  why: [approach pairing on Small.sumTwo] It tried the pairing.\n', first)
-        self.assertIn(f'- approach pairing on Small.sumTwo · {search.SET_ASIDE}: view Small.sumTwo --part history — '
-                      'Its obstacle meets an induction too.\n', second)
-        self.assertNotIn('view Small.sumTwo --approach pairing', text + self.whole(text))
-        code, history = self.command('view', self.searcher(), 'Small.sumTwo', '--part', 'history', main=canon_tool_main)
-        self.assertEqual(code, 0, history)
-        self.assertIn('Pair the first odd number with the last.', history)
+        self.assertNotIn('approach pairing on Small.sumTwo', text + self.whole(text))
 
     def test_an_assessment_that_several_entries_of_a_statement_share_is_given_to_the_light_session_once(self):
-        # Publication writes review's assessment of a change under every entry the change carried
-        # (canon.apply_written). Two entries of Small.sumTwo end in the same assessment; between them in the
-        # order of the keys stands an entry with an assessment of its own, and a fourth entry has none.
+        # Publication writes beneath each entry review's commentary on it (canon.apply_written), and one review can
+        # write the same commentary on several entries. Two entries of Small.sumTwo end in the same assessment;
+        # between them in the order of the keys stands an entry with an assessment of its own, and a fourth entry
+        # has none.
         shared = 'Change c1 (revision 2): Both ways stop at\nthe middle term.'
         for key, review in (('folding', shared), ('halving', 'Change c2 (revision 3): The halves differ.'),
                             ('pairing', shared), ('summing', None)):
@@ -2673,12 +2807,12 @@ Read:
                 path.write_text(path.read_text(encoding='utf-8') + f'\n## Review\n\n{review}\n', encoding='utf-8',
                                 newline='\n')
         self.script([{'system': '<approaches element="Small.sumTwo"', 'answer': answer(hits=[
-            {'name': 'Small.sumTwo', 'approach': 'pairing', 'match': 'direct', 'why': 'It paired the terms.'},
+            {'name': 'Small.sumTwo', 'approach': 'pairing', 'why': 'It paired the terms.'},
             {'name': 'Small.sumTwo', 'approach': 'halving', 'why': 'It halved the sum.'}])}])
         code, text = self.command(self.searcher(), '--file', self.request())
         self.assertEqual(code, 0, text)
         given = next(call['system'] for call in self.calls() if '<approaches element="Small.sumTwo"' in call['system'])
-        opening = '\n<approaches element="Small.sumTwo" module="Small.Sums.Low">\n'
+        opening = '\n<approaches element="Small.sumTwo" module="Small.Sums.Low">\nLean: Small.sumTwo : oddSum 2 = 4\n'
 
         def entry(key):
             return f'- {key}: The {key} way\n  Idea: Try {key}.\n  Where it stops: The {key} stops.\n'
@@ -2700,51 +2834,40 @@ Read:
         self.assertEqual([part['elements'] for part in read_json(folder / 'parts.json')['parts'][1:]],
                          [['Small.sumTwo']])
         result = read_json(folder / 'result.json')
-        self.assertEqual([(hit['name'], hit['approach'], hit['match']) for hit in result['hits']['approaches']],
-                         [('Small.sumTwo', 'pairing', 'direct'), ('Small.sumTwo', 'halving', 'related')])
-        self.assertIn('- the approaches tried on 1 element of that scope\n', text)
+        self.assertEqual([(hit['name'], hit['approach']) for hit in result['hits']['approaches']],
+                         [('Small.sumTwo', 'pairing'), ('Small.sumTwo', 'halving')])
+        self.assertIn('- the approaches tried on 1 element of that scope\n', self.whole(text))
 
-    def test_an_answer_says_once_that_the_entries_of_approaches_are_not_shown_and_only_where_it_names_one(self):
+    def test_the_answer_to_each_question_names_an_entry_with_its_own_sentence_and_the_command_that_prints_it(self):
         self.approach('Small.sumTwo', 'pairing', 'Pairing the odd numbers', 'Pair the first odd number with the last.',
                       'The pairing is not carried out.')
         one = self.request('Has a pairing of the odd numbers been tried?', 'one.md')
         two = self.request('What would an induction on the number of terms meet?', 'two.md')
         hit = {'name': 'Small.sumTwo', 'approach': 'pairing'}
-        # One entry is a hit of both questions: direct for the first, related for the second, each with the
-        # sentence its question drew.
+        # One entry is a hit of both questions, each with the sentence its question drew.
         self.script([{'system': '<approaches element="Small.sumTwo"', 'request': 'a pairing', 'answer': answer(hits=[
-                         {**hit, 'match': 'direct', 'why': 'It tried the pairing the request asks about.'}])},
+                         {**hit, 'why': 'It tried the pairing the request asks about.'}])},
                      {'system': '<approaches element="Small.sumTwo"', 'request': 'an induction', 'answer': answer(hits=[
                          {**hit, 'why': 'Its obstacle, the middle term, is one an induction meets as well.'}])}])
         code, text = self.command(self.searcher(), '--file', one, '--file', two)
         self.assertEqual(code, 0, text)
-        whole = self.whole(text)
-        # The line stands once in each form, above the first question, however many questions name an entry, and
-        # no text of the entry stands under either question.
-        for form in (text, whole):
-            self.assertEqual(form.count(search.ENTRIES), 1)
-            self.assertLess(form.index(search.ENTRIES), form.index('Question 1 of 2: '))
-            self.assertNotIn('The pairing is not carried out.', form)
-            self.assertNotIn('Pair the first odd number with the last.', form)
-        # Each question names the entry with its own sentence. The direct hit carries the command of the entry,
-        # and the related hit of the printed answer is one line, from which the command follows by the head.
-        first, second = text.split('Question 1 of 2: ')[1].split('Question 2 of 2: ')
         size = len((self.instance / 'canon/approaches/Small/sumTwo/pairing.md').read_text(encoding='utf-8'))
-        self.assertIn('- approach pairing on Small.sumTwo: Pairing the odd numbers\n'
-                      f'  the entry, {size} characters: view Small.sumTwo --approach pairing\n'
-                      '  why: [approach pairing on Small.sumTwo] It tried the pairing the request asks about.\n', first)
-        self.assertIn(f'- approach pairing on Small.sumTwo · {size} characters — Its obstacle, the middle term, is one an '
-                      'induction meets as well.\n', second)
-        self.assertEqual((text.count('view Small.sumTwo --approach pairing'),
-                          whole.count('view Small.sumTwo --approach pairing')), (1, 2))
+        for answer_, why in zip(self.answers(text), ('It tried the pairing the request asks about.',
+                                                     'Its obstacle, the middle term, is one an induction meets as well.')):
+            self.assertIn('- approach pairing on Small.sumTwo: Pairing the odd numbers\n'
+                          f'  the entry, {size} characters: view Small.sumTwo --approach pairing\n'
+                          f'  why: {why}\n', answer_)
+            self.assertEqual(answer_.count('view Small.sumTwo --approach pairing'), 1)
+            # No text of the entry stands in the answer: the command prints it.
+            self.assertNotIn('The pairing is not carried out.', answer_)
+            self.assertNotIn('Pair the first odd number with the last.', answer_)
         result = read_json(self.folders()[0] / 'result.json')
-        self.assertEqual([(row['question'], row['name'], row['approach'], row['match']) for row in result['hits']['approaches']],
-                         [(1, 'Small.sumTwo', 'pairing', 'direct'), (2, 'Small.sumTwo', 'pairing', 'related')])
-        # An answer that names no approach does not carry the line, in either form.
+        self.assertEqual([(row['question'], row['name'], row['approach']) for row in result['hits']['approaches']],
+                         [(1, 'Small.sumTwo', 'pairing'), (2, 'Small.sumTwo', 'pairing')])
+        # An answer that names no approach names no such command.
         self.script([])
         code, text = self.command(self.searcher(), '--file', self.request('Another matter.', 'other.md'))
         self.assertEqual(code, 0, text)
-        self.assertNotIn(search.ENTRIES, text + self.whole(text))
         self.assertNotIn('--approach', text + self.whole(text))
 
     def test_a_search_narrowed_to_a_folder_reads_the_approaches_of_its_scope_alone(self):
@@ -2753,8 +2876,8 @@ Read:
         self.approach('Small.sumSucc', 'telescoping', 'A telescoping sum', 'Write each term as a difference of squares.',
                       'The squares are not yet defined.')
         self.script([{'system': '<approaches element="Small.sumTwo"', 'answer': answer(hits=[
-            {'name': 'Small.sumTwo', 'approach': 'pairing', 'match': 'direct', 'why': 'A pairing was tried on two terms.'},
-            {'name': 'Small.sumSucc', 'approach': 'telescoping', 'match': 'direct', 'why': 'Outside the scope.'}])}])
+            {'name': 'Small.sumTwo', 'approach': 'pairing', 'why': 'A pairing was tried on two terms.'},
+            {'name': 'Small.sumSucc', 'approach': 'telescoping', 'why': 'Outside the scope.'}])}])
         code, text = self.command(self.searcher(), '--file', self.request(), '--folder', 'Small.Sums')
         self.assertEqual(code, 0, text)
         folder, = self.folders()
@@ -2764,19 +2887,20 @@ Read:
         # The part is the one a search of the whole canon reads, so its reader is given the entry outside the
         # scope as well and names it; the answer holds only what is of the scope.
         self.assertTrue(any('telescoping' in call['system'] for call in self.calls()))
-        self.assertIn('Hits in approaches tried on statements of the canon (1): 1 direct, 0 related\n', text)
+        text = self.whole(text)
+        self.assertIn('Hits in approaches tried on statements of the canon (1)\n', text)
         self.assertNotIn('Outside the scope', text)
         self.assertIn('Read:\n- 3 of 3 elements in 2 of 2 modules: the scope named with --folder, Small.Sums\n'
                       '- the approaches tried on 1 element of that scope\n- the unpublished work of 0 sessions\n'
                       'Not read:\n', text)
 
-    def test_the_printed_answer_gives_every_related_hit_on_one_line_with_its_whole_reason(self):
+    def test_the_answer_gives_every_hit_with_the_line_of_its_element_and_its_whole_reason(self):
         # A reason longer than the 220 characters a printed line once gave of it and the 500 characters a hit
         # once kept of it.
         long = ' '.join(f'reason{number}' for number in range(120))
         self.assertGreater(len(long), 500)
         self.script([{'answer': answer(hits=[
-            {'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Four.'},
+            {'name': 'Small.sumTwo', 'why': 'Four.'},
             {'name': 'Small.oddSum', 'why': long},
             {'name': 'Small.root', 'why': 'The root.'},
             {'name': 'Small.sumZero', 'why': 'Zero.'},
@@ -2785,29 +2909,22 @@ Read:
         self.assertEqual(code, 0, text)
         folder, = self.folders()
         elements = replay(self.instance)['elements']
-        self.assertEqual(text.splitlines()[2], WHOLE + str(folder / 'answer.txt'))
-        # The direct hit is printed whole, and every related one on a line of its own, closest first, with its
-        # whole reason.
-        self.assertIn('- ' + head(elements['Small.sumTwo']) + '\n  filed in Small.Sums.Low\n  why: [Small.sumTwo] Four.\n', text)
-        self.assertIn(f"{related('the canon', 4)}\n\n- Small.oddSum · def · in Small.Defs — {long}\n"
-                      f"- Small.root · {search.line_standing(elements['Small.root'])} · in Small.Root — The root.\n"
-                      f"- Small.sumZero · {search.line_standing(elements['Small.sumZero'])} · in Small.Sums.Low — Zero.\n"
-                      f"- Small.sumThree · {search.line_standing(elements['Small.sumThree'])} · in Small.Sums.High — Nine.\n\n"
-                      'Read:', text)
-        self.assertLess(text.index('Hits in unpublished work'), text.index('Related hits in the canon'))
-        self.assertNotIn('…', text)
-        # The whole answer gives every hit with the line of its element and its whole reason, and names no file.
-        whole = (folder / 'answer.txt').read_text(encoding='utf-8')
-        for name, why in (('Small.oddSum', long), ('Small.root', 'The root.'), ('Small.sumZero', 'Zero.'),
-                          ('Small.sumThree', 'Nine.')):
-            self.assertIn(f"- {head(elements[name])}\n  filed in {elements[name]['module']}\n  why: [{name}] {why}\n", whole)
-        self.assertNotIn(WHOLE, whole)
+        # The list names the answer file and holds no hit; the answer holds every hit, closest first, each in one
+        # form: the line of its element, where it is filed, and its whole reason.
+        self.assertNotIn('Small.sumTwo', text)
+        whole = self.whole(text)
+        self.assertIn(''.join(f"- {head(elements[name])}\n  filed in {elements[name]['module']}\n  why: {why}\n\n"
+                              for name, why in (('Small.sumTwo', 'Four.'), ('Small.oddSum', long),
+                                                ('Small.root', 'The root.'), ('Small.sumZero', 'Zero.'),
+                                                ('Small.sumThree', 'Nine.'))), whole)
+        self.assertNotIn('…', whole)
         result = read_json(folder / 'result.json')
         self.assertEqual((result['text'] + '\n', len(result['hits']['canon'])), (text, 5))
 
-    def test_a_hit_whose_proof_is_accepted_and_not_settled_says_so_on_its_line_in_both_forms_of_the_answer(self):
+    def test_a_hit_whose_statement_follows_from_an_open_one_says_so_on_its_line(self):
         # Small.sumTwo gets a written proof that names Small.sumZero, which has no proof, and its review accepts
-        # it: the proof is accepted and not settled, as a derivation of a statement from an open one is.
+        # it: the proof is accepted and not settled, as a derivation of a statement from an open one is, and the
+        # line says that the statement is open and follows from open statements.
         self.publish(self.candidate(
             replace={'Small.sumTwo': theorem('sumTwo', ': oddSum 2 = 4', uses=['sumZero'])},
             records={'Small/sumTwo.md': record_text('The first two odd numbers sum to four.', weight='unit',
@@ -2817,39 +2934,38 @@ Read:
         self.script([{'answer': answer(hits=[{'name': 'Small.sumTwo', 'why': 'Four.'}])}])
         code, text = self.command(self.searcher(), '--file', self.request())
         self.assertEqual(code, 0, text)
-        line = 'Small.sumTwo · theorem · unit · accepted, not settled — The first two odd numbers sum to four.'
-        # The reader is given the line so, the whole answer gives the hit with it, and the one line of the printed
-        # answer gives the standing in the same words.
+        line = ('Small.sumTwo · theorem · unit · open; follows from open statements — The first two odd numbers sum '
+                'to four.')
+        # The reader is given the line so, and the answer gives the hit with it.
         self.assertIn(f'\n- {line}\n', self.calls()[0]['system'])
-        self.assertIn(f'- {line}\n  filed in Small.Sums.Low\n  why: [Small.sumTwo] Four.\n', self.whole(text))
-        self.assertIn(f"{related('the canon', 1)}\n\n- Small.sumTwo · accepted, not settled · in Small.Sums.Low — Four.\n", text)
+        self.assertIn(f'- {line}\n  filed in Small.Sums.Low\n  why: Four.\n', self.whole(text))
 
-    def test_hits_named_in_the_request_are_collected_in_the_printed_answer_and_marked_in_the_whole(self):
+    def test_hits_named_in_the_request_follow_the_other_hits_of_the_canon_and_are_marked(self):
         self.script([{'answer': answer(hits=[
-            {'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Four.'},
+            {'name': 'Small.sumTwo', 'why': 'Four.'},
             {'name': 'Small.oddSum', 'why': 'The definition of the sum.'},
             {'name': 'Small.sumThree', 'why': 'Nine.'}])}])
         # The request names Small.sumTwo in full and Small.sumThree without the library in front.
         code, text = self.command(self.searcher(), '--file', self.request('Prove Small.sumTwo; what lies beside sumThree?'))
         self.assertEqual(code, 0, text)
         elements = replay(self.instance)['elements']
-        # The one direct hit is named in the request, so the canon's heading stands alone before the other
-        # sections, and its related group, which follows them, ends with the line of the named hits.
-        self.assertIn('Hits in the canon (3): 1 direct, 2 related\n\nHits in approaches tried', text)
-        self.assertIn(f'''{related('the canon', 2)}
+        # The researcher has the named elements in hand, so what the request does not name comes first; the named
+        # ones follow in their readers' order, each whole, with its reason and a mark.
+        self.assertIn(f'''Hits in the canon (3)
 
-- Small.oddSum · def · in Small.Defs — The definition of the sum.
+- {head(elements['Small.oddSum'])}
+  filed in Small.Defs
+  why: The definition of the sum.
 
-Named in your request, and so not repeated here: `Small.sumTwo` (direct), `Small.sumThree` (related).
+- {head(elements['Small.sumTwo'])}
+  filed in Small.Sums.Low · named in your request
+  why: Four.
 
-Read:''', text)
-        whole = self.whole(text)
-        self.assertIn(f"{DIRECT}\n\n- {head(elements['Small.sumTwo'])} · named in your request\n"
-                      '  filed in Small.Sums.Low\n  why: [Small.sumTwo] Four.\n', whole)
-        self.assertIn(f"- {head(elements['Small.sumThree'])} · named in your request\n"
-                      '  filed in Small.Sums.High\n  why: [Small.sumThree] Nine.\n', whole)
-        self.assertIn(f"- {head(elements['Small.oddSum'])}\n  filed in Small.Defs\n", whole)
-        self.assertNotIn('Named in your request, and so not repeated here', whole)
+- {head(elements['Small.sumThree'])}
+  filed in Small.Sums.High · named in your request
+  why: Nine.
+
+Hits in approaches tried''', self.whole(text))
 
     def test_a_settings_file_refused_for_a_key_the_search_does_not_use_still_lets_a_search_run(self):
         # A key of the Lean settings that no program knows: the runner and the broker refuse the file.
@@ -2873,8 +2989,8 @@ Read:''', text)
     def test_what_a_search_keeps_of_the_research_for_its_answer_gives_the_answer_the_research_gives(self):
         self.replaced_record()
         self.script([{'system': '<history element="Small.sumTwo"', 'answer': answer(hits=[
-                         {'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Its earlier record.'}])},
-                     {'answer': answer(hits=[{'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Four.'},
+                         {'name': 'Small.sumTwo', 'why': 'Its earlier record.'}])},
+                     {'answer': answer(hits=[{'name': 'Small.sumTwo', 'why': 'Four.'},
                                              {'name': 'Small.oddSum', 'why': 'The definition.'},
                                              {'name': 'Small.root', 'why': 'The root.'},
                                              {'name': 'Small.sumThree', 'why': 'Nine.'}])}])
@@ -2883,23 +2999,21 @@ Read:''', text)
         folder, = self.folders()
         request, corpus = read_json(folder / 'request.json'), read_json(folder / 'parts.json')
         outcomes = [read_json(path) for path in sorted(folder.glob('parts/*/outcome.json'))]
-        model, _ = search.current_research(self.instance, request['published'], request['history'])
+        model, _ = search.current_research(self.instance, request['published'])
         kept = search.compact(model)
         self.assertEqual(set(kept), {'elements'})
         self.assertEqual(set(kept['elements']), set(model['elements']))
-        self.assertTrue(all(set(element) == {'head', 'module', 'brief'} for element in kept['elements'].values()))
-        # The answer, both forms of it, as what was kept gives it, says of each hit what the research says of it: a
-        # direct hit with its line, related hits with their standing or kind, a hit named in the request, and one of
-        # the history.
-        whole, printed = search.render(request, corpus, outcomes, kept, folder / 'answer.txt')[:2]
+        self.assertTrue(all(set(element) == {'head', 'module'} for element in kept['elements'].values()))
+        # The answer, as what was kept gives it, says of each hit what the research says of it: a hit with its line,
+        # a hit named in the request, and one of the history.
+        (whole,), printed = search.render(request, corpus, outcomes, kept, folder / 'answers')[:2]
         elements = model['elements']
-        self.assertIn(f"- {head(elements['Small.sumTwo'])}\n  filed in Small.Sums.Low\n  why: [Small.sumTwo] Four.\n", printed)
-        self.assertIn('- Small.oddSum · def · in Small.Defs — The definition.\n', printed)
-        self.assertIn(f"- Small.root · {search.line_standing(elements['Small.root'])} · in Small.Root — The root.\n", printed)
-        self.assertIn('`Small.sumThree` (related)', printed)
-        self.assertIn(f"- {head(elements['Small.sumThree'])} · named in your request\n", whole)
-        self.assertIn('  its history: view Small.sumTwo --part history\n  why: [Small.sumTwo] Its earlier record.\n', whole)
+        for name, why in (('Small.sumTwo', 'Four.'), ('Small.oddSum', 'The definition.'), ('Small.root', 'The root.')):
+            self.assertIn(f"- {head(elements[name])}\n  filed in {elements[name]['module']}\n  why: {why}\n", whole)
+        self.assertIn(f"- {head(elements['Small.sumThree'])}\n  filed in Small.Sums.High · named in your request\n", whole)
+        self.assertIn('  its history: view Small.sumTwo --part history\n  why: Its earlier record.\n', whole)
         self.assertEqual(read_json(folder / 'result.json')['text'].split('\n', 1)[1], printed.split('\n', 1)[1])
+        self.assertEqual(self.whole(text).split('\n', 1)[1], whole.split('\n', 1)[1])
 
 
 class ReuseTests(SearchCase):
@@ -2923,9 +3037,9 @@ class ReuseTests(SearchCase):
                          ('-r1', old.name[:-len('-r1')] + '-r2', 2))
         lines = text.splitlines()
         self.assertTrue(lines[0].startswith('Search of the canon · revision 2 · '), lines[0])
-        self.assertNotIn('This answer was made at', text)
+        self.assertNotIn('These answers were made at', text)
         self.assertNotIn('Incomplete', text)
-        self.assertIn('Hits in the canon (1): 0 direct, 1 related', text)
+        self.assertIn('Hits in the canon (1)', self.whole(text))
         self.assertEqual(len(self.calls()), search.LIGHT_TRIES + 1)
 
     def test_an_answer_no_command_printed_is_given_after_a_publication_and_says_so_and_then_a_new_search_follows(self):
@@ -2944,13 +3058,15 @@ class ReuseTests(SearchCase):
         lines = text.splitlines()
         self.assertTrue(lines[0].startswith('Search of the canon · revision 1 · '), lines[0])
         self.assertEqual((lines[1], lines[3]), ('', ''))
-        self.assertRegex(lines[2], r'^This answer was made at \d\d:\d\d from the canon as it stood when this search '
-                                   r'began, and the canon has had 1 publication since; `log` shows the changes published '
-                                   r'since, each with its revision\. The same request given again once this answer has '
-                                   r'been printed is a new search of the canon as it then stands\.$')
+        self.assertRegex(lines[2], r'^These answers were made at \d\d:\d\d from the canon as it stood when this '
+                                   r'search began, and the canon has had 1 publication since; `log` shows the changes '
+                                   r'published since, each with its revision\. The same request given again once this '
+                                   r'list has been printed is a new search of the canon as it then stands\.$')
         made = read_json(folder / 'result.json')['text']
         first, _, rest = made.partition('\n')
         self.assertEqual(text, first + '\n\n' + lines[2] + '\n' + rest + '\n')
+        # The answer file holds the revision it was made from.
+        self.assertTrue(self.whole(text).startswith('Search of the canon · revision 1 · '))
         # Printed now, the answer is not given again after the publication: the same request is a new search.
         code, text = self.command(*arguments)
         self.assertEqual(code, 0, text)
@@ -2958,7 +3074,7 @@ class ReuseTests(SearchCase):
         old, new = self.folders()
         self.assertEqual((old, new.name), (folder, folder.name[:-len('-r1')] + '-r2'))
         self.assertTrue(text.startswith('Search of the canon · revision 2 · '), text)
-        self.assertNotIn('This answer was made at', text)
+        self.assertNotIn('These answers were made at', text)
         # Each is a search of its own in the ledger, which counts the searches by their keys.
         self.assertEqual(search_usage(self.instance)['searches'], 2)
 
@@ -2984,7 +3100,7 @@ class ReuseTests(SearchCase):
         self.assertEqual(new.name, old.name[:-len('-r1')] + '-r2')
         self.assertEqual(read_json(new / 'request.json')['published'], 2)
         self.assertTrue(text.startswith('Search of the canon · revision 2 · '), text)
-        self.assertNotIn('This answer was made at', text)
+        self.assertNotIn('These answers were made at', text)
 
     def test_a_publication_between_the_command_and_the_reading_of_the_canon_is_none_that_came_since(self):
         arguments = (self.searcher(), '--file', self.request())
@@ -2997,7 +3113,7 @@ class ReuseTests(SearchCase):
         code, text = self.command(*arguments)
         self.assertEqual(code, 0, text)
         self.assertTrue(text.startswith('Search of the canon · revision 2 · '), text)
-        self.assertNotIn('This answer was made at', text)
+        self.assertNotIn('These answers were made at', text)
         self.assertEqual(self.command(*arguments), (0, text))
         self.assertEqual((len(self.calls()), self.folders()), (1, [folder]))
 
@@ -3005,7 +3121,7 @@ class ReuseTests(SearchCase):
         arguments = (self.searcher(), '--file', self.request())
         code, text = self.command(*arguments)
         self.assertEqual(code, 0, text)
-        self.assertIn('Hits in the canon (0)', text)
+        self.assertIn('Hits in the canon (0)', self.whole(text))
         folder, = self.folders()
         # `cleanup` empties the folder of a finished search, the result and the list of its parts first
         # (cleanup.sweep). Cut short after those, it leaves the request and the outcome of every part in place.
@@ -3014,15 +3130,15 @@ class ReuseTests(SearchCase):
         self.assertTrue(read_json(folder / 'parts' / '01' / 'outcome.json')['ok'])
         # The same command carries the search out again in that folder: it cuts the parts anew and has each of
         # them read, and takes no outcome of the earlier cut for the reading of a part.
-        self.script([{'answer': answer(hits=[{'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Four.'}])}])
+        self.script([{'answer': answer(hits=[{'name': 'Small.sumTwo', 'why': 'Four.'}])}])
         code, text = self.command(*arguments)
         self.assertEqual((code, len(self.calls()), self.folders()), (0, 2, [folder]), text)
-        self.assertIn('Hits in the canon (1): 1 direct, 0 related', text)
+        self.assertIn('Hits in the canon (1)', self.whole(text))
 
 
 class NoticeTests(SearchCase):
     """A session whose command was ended while it waited is told by a message when its search has ended
-    (search.ask_notice, tell); a session whose command waits, and so prints the answer, is not."""
+    (search.ask_notice, tell); a session whose command waits, and so prints the list of the answers, is not."""
 
     def setUp(self):
         super().setUp()
@@ -3051,60 +3167,64 @@ class NoticeTests(SearchCase):
         self.assertEqual(code, 0, text)
         self.assertEqual((self.messages(session), list((folder / 'notify').glob('*.json'))), ([], []))
 
-    def test_the_message_names_the_request_files_searched_and_counts_the_hits_of_each_question(self):
+    def test_the_message_gives_the_list_of_the_answer_files_with_the_hits_of_each_question(self):
         session = self.told()
         one = self.request('Where is the sum of two odd numbers?', 'one.md')
         two = self.request('Where is the sum of three odd numbers?', 'two.md')
         self.script([{'request': 'two odd numbers', 'answer': answer(hits=[
-                         {'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Four.'}])},
+                         {'name': 'Small.sumTwo', 'why': 'Four.'}])},
                      {'request': 'three odd numbers', 'answer': answer(hits=[
-                         {'name': 'Small.sumThree', 'match': 'direct', 'why': 'Nine.'},
+                         {'name': 'Small.sumThree', 'why': 'Nine.'},
                          {'name': 'Small.sumTwo', 'why': 'Two terms, beside three.'}])}])
         folder = self.interrupted(session, '--file', one, '--file', two)
         # The first file holds another question by now; the message names the files the search was given and
-        # quotes no question.
+        # quotes no question. The answers say what they answer.
         one.write_text('A later question in the same file.', encoding='utf-8')
         search.work(folder)
         message, = self.messages(session)
-        self.assertIn(f'Request: {one.resolve()}, {two.resolve()}\nRevision 1.\n'
-                      f'Question 1, {one.resolve()}: In the canon: 1 direct and 0 related. Among the approaches tried: '
-                      '0 direct and 0 related. In work not yet published: 0 direct and 0 related.\n'
-                      'Direct in the canon: `Small.sumTwo`.\n'
-                      f'Question 2, {two.resolve()}: In the canon: 1 direct and 1 related. Among the approaches tried: '
-                      '0 direct and 0 related. In work not yet published: 0 direct and 0 related.\n'
-                      'Direct in the canon: `Small.sumThree`.\n', message['text'])
+        result = read_json(folder / 'result.json')
+        self.assertEqual(message['text'], (
+            'A search of the canon that was given from your session folder has ended. This message tells you where its '
+            'answers are; it asks nothing else of you.\n\n' + result['text']
+            + '\n\nThe same search command, given again, prints this list.'))
+        self.assertIn(search.READ_WHOLE, message['text'])
+        self.assertIn(f"- Question 1 of 2, in {one.resolve()}: {folder / 'answers' / '1.txt'}\n"
+                      '  hits: 1 in the canon, 0 among the approaches tried, 0 in unpublished work\n'
+                      f"- Question 2 of 2, in {two.resolve()}: {folder / 'answers' / '2.txt'}\n"
+                      '  hits: 2 in the canon, 0 among the approaches tried, 0 in unpublished work\n', message['text'])
         self.assertNotIn('question in the same file', message['text'])
         self.assertNotIn('Where is the sum', message['text'])
+        self.assertIn('Where is the sum of two odd numbers?', (folder / 'answers' / '1.txt').read_text(encoding='utf-8'))
 
     def test_the_message_of_a_search_that_read_the_history_counts_the_hits_in_the_history(self):
         self.replaced_record()
         self.script([{'system': '<history element="Small.sumTwo"', 'answer': answer(hits=[
-            {'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Its earlier record worded the value differently.'}])}])
+            {'name': 'Small.sumTwo', 'why': 'Its earlier record worded the value differently.'}])}])
         session = self.told()
         folder = self.interrupted(session, '--file', self.request(), '--history')
         search.work(folder)
         message, = self.messages(session)
         # The history has a section of its own in the answer, and the message counts its hits as well.
-        self.assertIn('In the canon: 0 direct and 0 related.', message['text'])
-        self.assertIn('In the history: 1 direct and 0 related.', message['text'])
+        self.assertIn('  hits: 0 in the canon, 0 among the approaches tried, 0 in unpublished work, 1 in the history\n',
+                      message['text'])
 
     def test_a_session_told_to_wait_receives_one_message_when_its_search_ends(self):
         session, request = self.told(), self.request()
-        self.script([{'answer': answer(hits=[{'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Four.'}])}])
+        self.script([{'answer': answer(hits=[{'name': 'Small.sumTwo', 'why': 'Four.'}])}])
         folder = self.interrupted(session, '--file', request)
         self.assertEqual(read_json(folder / 'notify' / 'stold.json')['file'], str(request.resolve()))
         self.assertEqual(self.messages(session), [])
         search.work(folder)  # the process ends the search
         message, = self.messages(session)
         self.assertEqual(message['from'], 'runner')
-        for said in (f'Request: {request.resolve()}\nRevision 1.\nIn the canon: 1 direct and 0 related.',
-                     'Direct in the canon: `Small.sumTwo`.', f"{folder / 'answer.txt'} holds it whole."):
+        for said in ('\n\nSearch of the canon · revision 1 · ',
+                     f"- Question in {request.resolve()}: {folder / 'answers' / '1.txt'}\n  hits: 1 in the canon, "):
             self.assertIn(said, message['text'])
         self.assertEqual(list((folder / 'notify').glob('*.json')), [])  # the lock file of a waiting command stays
-        # The command given again prints the answer, and no second message comes.
+        # The command given again prints the list, and no second message comes.
         code, text = self.command(session, '--file', request)
         self.assertEqual(code, 0, text)
-        self.assertIn('Hits in the canon (1): 1 direct, 0 related', text)
+        self.assertIn('Hits in the canon (1)', self.whole(text))
         self.assertEqual((len(self.messages(session)), len(self.calls())), (1, 1))
 
     def test_a_session_whose_command_printed_the_answer_receives_no_message(self):
@@ -3122,7 +3242,7 @@ class NoticeTests(SearchCase):
 
     def test_a_session_whose_command_waits_while_the_search_ends_is_printed_the_answer_and_sent_no_message(self):
         session, request = self.told(), self.request()
-        self.script([{'hold': 'go', 'answer': answer(hits=[{'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Four.'}])}])
+        self.script([{'hold': 'go', 'answer': answer(hits=[{'name': 'Small.sumTwo', 'why': 'Four.'}])}])
         self.addCleanup((self.scenario_folder / 'go').touch)
         started = []
         with patch.object(search, 'start', side_effect=lambda folder: started.append(Working(folder)) or started[-1]):
@@ -3136,7 +3256,7 @@ class NoticeTests(SearchCase):
             code, text = finished()
             started[0].thread.join(WORK_SECONDS)
         self.assertEqual(code, 0, text)
-        self.assertIn('Hits in the canon (1): 1 direct, 0 related', text)
+        self.assertIn('Hits in the canon (1)', self.whole(text))
         self.assertEqual((self.messages(session), list((folder / 'notify').glob('*.json'))), ([], []))
 
     def test_the_operator_receives_no_message(self):
@@ -3158,16 +3278,16 @@ class NoticeTests(SearchCase):
         folder = self.interrupted(session, '--file', request)
         search.work(folder)
         message, = self.messages(session)
-        self.assertIn('Incomplete: 1 of its 1 part was not read. The same command, given again, has them read; a part '
-                      'that the provider refused is read only once the provider takes sessions again, and the answer '
-                      'gives the reason for each part.', message['text'])
+        self.assertIn('Incomplete: 1 of the 1 part of this search was not read; each answer under "Not read" says which, '
+                      'each with the reason. Run the same command again to have them read; a part that the provider '
+                      'refused is read only once the provider takes sessions again.', message['text'])
         self.assertFalse(read_json(folder / 'result.json')['complete'])
         # The message counts as the one time an incomplete result is given: the next command has the part read.
         self.script([{'answer': answer(hits=[{'name': 'Small.sumTwo', 'why': 'Four.'}])}])
         code, text = self.command(session, '--file', request)
         self.assertEqual((code, len(self.calls())), (0, search.LIGHT_TRIES + 1), text)
         self.assertNotIn('Incomplete', text)
-        self.assertIn('Hits in the canon (1): 0 direct, 1 related', text)
+        self.assertIn('Hits in the canon (1)', self.whole(text))
         self.assertEqual(len(self.messages(session)), 1)
 
     def test_a_session_whose_search_ended_with_an_error_is_told_that_it_has_no_answer_and_why(self):
@@ -3185,7 +3305,7 @@ class NoticeTests(SearchCase):
             'only tells you why; it asks nothing else of you.\n'
             f'Request: {request.resolve()}\n'
             "The search ended with an error: KeyError: 'pipelines'. The same command, given again, starts the search again."))
-        self.assertFalse((folder / 'answer.txt').exists())
+        self.assertFalse((folder / 'answers').exists())
 
     def test_the_notice_is_taken_back_while_the_command_still_holds_the_lock_by_which_it_waits(self):
         session, request = self.told(), self.request()
@@ -3225,7 +3345,7 @@ class NoticeTests(SearchCase):
 
     def test_a_command_whose_shell_has_gone_ends_and_the_session_is_told_by_a_message(self):
         session = self.told()
-        self.script([{'answer': answer(hits=[{'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Four.'}])}])
+        self.script([{'answer': answer(hits=[{'name': 'Small.sumTwo', 'why': 'Four.'}])}])
         started = []
 
         def gone(work):
@@ -3251,20 +3371,20 @@ class NoticeTests(SearchCase):
         self.assertEqual(self.messages(session), [])
         search.work(folder)  # the process ends the search and sends the message
         message, = self.messages(session)
-        self.assertIn(f'Request: {request.resolve()}\n', message['text'])
+        self.assertIn(f'- Question in {request.resolve()}: ', message['text'])
         # The search ends while the command still waits, and the process sends no message to a session whose command
         # waits: the command that finds nobody listening sends it itself.
         other = self.request('Another request.', 'other.md')
         code, text = command(other, lambda: search.work(started[-1]))
         self.assertEqual((code, json.loads(text)['waiting']), (124, True))
         self.assertEqual(len(self.messages(session)), 2)
-        self.assertIn(f'Request: {other.resolve()}\n', self.messages(session)[-1]['text'])
-        self.assertIn('Direct in the canon: `Small.sumTwo`.', self.messages(session)[-1]['text'])
+        self.assertIn(f'- Question in {other.resolve()}: ', self.messages(session)[-1]['text'])
+        self.assertIn('  hits: 1 in the canon, ', self.messages(session)[-1]['text'])
         self.assertEqual(list((started[-1] / 'notify').glob('*.json')), [])
-        # The same command given again prints the answer, and no further message comes.
+        # The same command given again prints the list, and no further message comes.
         code, text = self.command(session, '--file', other)
         self.assertEqual(code, 0, text)
-        self.assertIn('Hits in the canon (1): 1 direct, 0 related', text)
+        self.assertIn('Hits in the canon (1)', self.whole(text))
         self.assertEqual(len(self.messages(session)), 2)
 
     def test_a_command_that_cannot_tell_whether_it_is_read_prints_the_answer_and_lets_the_message_come(self):
@@ -3272,14 +3392,14 @@ class NoticeTests(SearchCase):
         # that runs another (search.GO_BETWEENS): the command holds no lock while it waits, so the process that
         # ends the search sends the message, and the command prints the answer as well.
         session, request = self.told(), self.request()
-        self.script([{'answer': answer(hits=[{'name': 'Small.sumTwo', 'match': 'direct', 'why': 'Four.'}])}])
+        self.script([{'answer': answer(hits=[{'name': 'Small.sumTwo', 'why': 'Four.'}])}])
         with patch.object(search, 'listener', return_value=((lambda: True), False)):
             code, text = self.command(session, '--file', request)
         self.assertEqual(code, 0, text)
-        self.assertIn('Hits in the canon (1): 1 direct, 0 related', text)
+        self.assertIn('Hits in the canon (1)', self.whole(text))
         folder, = self.folders()
         message, = self.messages(session)
-        self.assertIn(f'Request: {request.resolve()}\n', message['text'])
+        self.assertIn(f'- Question in {request.resolve()}: ', message['text'])
         self.assertEqual(list((folder / 'notify').glob('*.json')), [])
         # Such a command can find the answer before the process that wrote it has sent the message. The notice
         # stays, and the message comes all the same: here the process sends it once the command has printed.
@@ -3292,7 +3412,7 @@ class NoticeTests(SearchCase):
         self.assertEqual(code, 0, text)
         search.tell(folder, read_json(folder / 'result.json'))
         self.assertEqual(len(self.messages(session)), 2)
-        self.assertIn(f'Request: {other.resolve()}\n', self.messages(session)[-1]['text'])
+        self.assertIn(f'- Question in {other.resolve()}: ', self.messages(session)[-1]['text'])
         self.assertEqual(list((folder / 'notify').glob('*.json')), [])
 
 
@@ -3317,18 +3437,49 @@ class PiecesTests(unittest.TestCase):
         self.assertIn('[b again]', parts[2]['text'])
         self.assertEqual(text.count('[b]') + text.count('[b again]'), text.count('[/b]'))
 
-    def test_within_a_group_the_first_hit_of_every_part_comes_before_the_second_of_any(self):
-        hits = [{'name': f'p{part}r{rank}', 'match': 'related', 'rank': rank, 'part': part}
+    def test_the_head_of_a_part_is_counted_with_each_unit_it_takes_and_a_part_takes_groups_under_one_head(self):
+        def unit(tag, text):
+            return {'tag': tag, 'intro': lambda shown, continued: ('', shown), 'outro': '', 'lines': [text]}
+
+        # The head of a part: what its units use and it does not hold. `a` holds d; `b` and `c` use it.
+        def head(tags):
+            return '' if 'a' in tags or not tags else '[d]' * 10
+
+        # `b` and `c` together are 82 characters and fit in 100 without their head, which is 30 more.
+        parts = search.pack([unit('b', 'b' * 40), unit('c', 'c' * 40)], 100, head)
+        self.assertEqual([part['held'] for part in parts], [[('b', 1)], [('c', 1)]])
+        self.assertEqual(parts[0]['text'], '[d]' * 10 + 'b' * 40 + '\n')
+        self.assertEqual(parts[0]['body'], 'b' * 40 + '\n')
+        self.assertTrue(all(search.measure(part['text']) <= 100 for part in parts))
+        # A part that holds `a` beside `b` has no head, and it takes `b` where the two fit without one.
+        parts = search.pack_whole([unit('a', 'a' * 40), unit('b', 'b' * 40)], 120, 1.0, lambda tag: tag, head)
+        self.assertEqual([part['text'] for part in parts], ['a' * 40 + '\n' + 'b' * 40 + '\n'])
+        # Two groups that both use d stand under one head where they fit beside each other with it.
+        parts = search.pack_whole([unit('b', 'b' * 20), unit('c', 'c' * 20)], 100, 1.0, lambda tag: tag, head)
+        self.assertEqual([part['text'] for part in parts], ['[d]' * 10 + 'b' * 20 + '\n' + 'c' * 20 + '\n'])
+
+    def test_a_part_counts_a_character_as_the_bytes_of_its_utf8_form(self):
+        # Two lines of thirty arrows: 91 bytes each with its line end, and 31 characters.
+        line = {'intro': lambda shown, continued: ('', shown), 'outro': '', 'lines': ['→' * 30]}
+        parts = search.pack([{**line, 'tag': 'a'}, {**line, 'tag': 'b'}], 150)
+        self.assertEqual([part['held'] for part in parts], [[('a', 1)], [('b', 1)]])
+        self.assertEqual(len(search.pack([{**line, 'tag': 'a'}, {**line, 'tag': 'b'}], 182)), 1)
+
+    def test_within_a_section_the_first_hit_of_every_part_comes_before_the_second_of_any(self):
+        hits = [{'name': f'p{part}r{rank}', 'rank': rank, 'part': part}
                 for part, count in ((2, 2), (0, 3), (1, 1)) for rank in range(count)]
-        hits.append({'name': 'p2r2', 'match': 'direct', 'rank': 2, 'part': 2})
-        lines, after, ordered = search.section('a place', hits, lambda hit: ['- ' + hit['name']])
-        order = ['p2r2', 'p0r0', 'p1r0', 'p2r0', 'p0r1', 'p2r1', 'p0r2']
+        hits.append({'name': 'p2r2', 'rank': 2, 'part': 2})
+        lines, ordered = search.section('a place', hits, lambda hit: ['- ' + hit['name']])
+        order = ['p0r0', 'p1r0', 'p2r0', 'p0r1', 'p2r1', 'p0r2', 'p2r2']
         self.assertEqual([hit['name'] for hit in ordered], order)
-        # The heading and the direct hit in the first piece, the related hits in the second, under their own line.
-        self.assertEqual([line for line in lines if line.startswith('- ')], ['- p2r2'])
-        self.assertEqual([line for line in after if line.startswith('- ')], ['- ' + name for name in order[1:]])
-        self.assertEqual(lines[0], 'Hits in a place (7): 1 direct, 6 related')
-        self.assertEqual(after[0], related('a place', 6))
+        self.assertEqual(lines, ['Hits in a place (7)', ''] + [line for name in order for line in ('- ' + name, '')])
+        # The hits for which `last` holds follow the others, in the same order among themselves.
+        lines, ordered = search.section('a place', hits, lambda hit: ['- ' + hit['name']], preface=('Said once.', ''),
+                                        last=lambda hit: hit['part'] == 0)
+        self.assertEqual([hit['name'] for hit in ordered], ['p1r0', 'p2r0', 'p2r1', 'p2r2', 'p0r0', 'p0r1', 'p0r2'])
+        self.assertEqual(lines[:4], ['Hits in a place (7)', '', 'Said once.', ''])
+        # A section without hits is its heading alone.
+        self.assertEqual(search.section('a place', [], None, preface=('Said once.', '')), (['Hits in a place (0)', ''], []))
 
     def test_a_request_names_an_element_by_its_full_name_or_by_a_shorter_form_that_has_the_look_of_a_lean_name(self):
         named = search.named_in('Is sum_two_eq proved? It would give Small.root, and oddSum. Compare `sumThree`.')
@@ -3385,7 +3536,7 @@ class PiecesTests(unittest.TestCase):
         # since no other request was asked.
         rows = search.hits_of('canon')(json.dumps({'hits': [
             {'name': 'A'}, {'request': 1, 'name': 'B'}, {'request': 2, 'name': 'C'}]}))
-        self.assertEqual(rows, [{'name': name, 'match': 'related', 'why': ''} for name in 'ABC'])
+        self.assertEqual(rows, [{'name': name, 'why': ''} for name in 'ABC'])
         # Every row is kept, more than the ten a light session was once asked for, with its place and its reason
         # whole, each on one line.
         long = 'word\n' * 300
@@ -3406,30 +3557,54 @@ class PiecesTests(unittest.TestCase):
         self.assertEqual(len(others), 3)
         self.assertNotIn(sha, others)
 
-    def test_the_message_names_every_direct_hit_of_each_question(self):
-        canon = ([{'question': 1, 'name': f'Small.direct{number}', 'match': 'direct'} for number in range(15)]
-                 + [{'question': 2, 'name': 'Small.other', 'match': 'related'}])
-        work = [{'question': 2, 'session': f's{number}', 'where': f'Part {number}', 'match': 'direct'} for number in range(8)]
-        result = {'complete': True, 'hits': {'canon': canon, 'approaches': [], 'unpublished': work, 'history': []},
-                  'read': {'revision': 4, 'parts': 2, 'parts_not_read': 0, 'history_elements': 0}}
-        text = search.notice(result, {'file': '/first.md'}, Path('/answer.txt'), {'files': ['/first.md', '/second.md']})
-        # More than the twelve hits in the canon and the six in unpublished work that the message once named.
-        self.assertIn('Request: /first.md, /second.md\nRevision 4.\n'
-                      'Question 1, /first.md: In the canon: 15 direct and 0 related. Among the approaches tried: 0 direct '
-                      'and 0 related. In work not yet published: 0 direct and 0 related.\n'
-                      'Direct in the canon: ' + ', '.join(f'`Small.direct{number}`' for number in range(15)) + '.\n'
-                      'Question 2, /second.md: In the canon: 0 direct and 1 related. Among the approaches tried: 0 direct '
-                      'and 0 related. In work not yet published: 8 direct and 0 related.\n'
-                      'Direct in work not yet published, which no review has judged unless the answer says so: '
-                      + '; '.join(f'session s{number} at Part {number}' for number in range(8)) + '.\n', text)
-        self.assertNotIn('more', text)
-        # A search of one question has no heading for it.
-        single = search.notice({**result, 'hits': {'canon': [{'question': 1, 'name': 'Small.a', 'match': 'direct'}],
-                                                   'approaches': [], 'unpublished': [], 'history': []}},
-                               {'file': '/only.md'}, Path('/answer.txt'), {'files': ['/only.md']})
-        self.assertIn('Request: /only.md\nRevision 4.\nIn the canon: 1 direct and 0 related.', single)
-        self.assertIn('\nDirect in the canon: `Small.a`.\n', single)
-        self.assertNotIn('Question', single)
+    def test_what_every_answer_repeats_stays_short_however_much_was_not_read(self):
+        # A part of the approaches that holds the entries of 300 statements, and the unpublished work of a session,
+        # neither read for the same refusal; two questions, the first longer than an answer repeats.
+        statements = [f'Lib.step{number}' for number in range(300)]
+        elements = {name: {'head': f'{name} · theorem · step · open — A step.', 'module': 'Lib.A.M'} for name in statements}
+        elements['Lib.goal'] = {'head': 'Lib.goal · theorem · unit · open — The goal.', 'module': 'Lib.B.N'}
+        corpus = {'revision': 4, 'library': 'Lib', 'modules': {'Lib.A.M': 300, 'Lib.B.N': 1},
+                  'unpublished': {'swork': {'role': 'attempt', 'stage': 'producing', 'report': '/r.md', 'candidate': None}},
+                  'own': None, 'own_submissions': [],
+                  'parts': [{'kind': 'canon', 'modules': {'Lib.A.M': 300, 'Lib.B.N': 1}},
+                            {'kind': 'approaches', 'elements': statements,
+                             'entries': {name: ['tried'] for name in statements}},
+                            {'kind': 'unpublished', 'sessions': ['swork']}]}
+        refused = 'the provider refused the light session (usage_limit); it may take sessions again from about 12:00'
+        outcomes = [{'ok': True, 'answer': [{'name': 'Lib.goal', 'why': 'The goal itself.', 'question': 1},
+                                            {'name': 'Lib.step7', 'why': 'One step.', 'question': 2}]},
+                    {'ok': False, 'reason': refused}, {'ok': False, 'reason': refused}]
+        long = ' '.join(f'word{number}' for number in range(200))
+        request = {'instance': str(Path(tempfile.gettempdir()) / 'no-instance'), 'text': [long, 'Which step?'],
+                   'files': ['/a.md', '/b.md'], 'folders': [], 'history': False, 'model': 'claude/sonnet', 'effort': 'low'}
+        answers, listing, read, hits = search.render(request, corpus, outcomes, {'elements': elements}, Path('/answers'))
+        self.assertEqual(len(answers), 2)
+        coverage = answers[0].split('\nRead:\n')[1]
+        self.assertEqual(coverage, answers[1].split('\nRead:\n')[1])
+        # The part of the approaches is named by where its statements are filed, and the second part, refused for
+        # the same reason, does not repeat it.
+        self.assertIn(f'Not read:\n- the approaches tried on 300 elements, filed in Lib.A: {refused}\n'
+                      '- the unpublished work of swork: the same reason as the line above\n', coverage)
+        self.assertNotIn('Lib.step', coverage)
+        self.assertLess(len(coverage), 1000)
+        # The first answer repeats its question cut after QUESTION_SHOWN characters, the second whole.
+        shown = answers[0].splitlines()[1]
+        self.assertTrue(shown.startswith('Question 1 of 2, in /a.md: word0 word1 '), shown)
+        self.assertTrue(shown.endswith(' [cut here]'), shown)
+        self.assertLessEqual(len(shown), len('Question 1 of 2, in /a.md: ') + search.QUESTION_SHOWN + len(' [cut here]'))
+        self.assertEqual(answers[1].splitlines()[1], 'Question 2 of 2, in /b.md: Which step?')
+        self.assertIn('- Lib.goal · theorem · unit · open — The goal.\n  filed in Lib.B.N\n  why: The goal itself.\n',
+                      answers[0])
+        self.assertNotIn('Lib.goal', answers[1])
+        # The list names each answer once, with its hits, and holds no hit itself.
+        self.assertIn(f"- Question 1 of 2, in /a.md: {Path('/answers') / '1.txt'}\n"
+                      '  hits: 1 in the canon, 0 among the approaches tried, 0 in unpublished work\n'
+                      f"- Question 2 of 2, in /b.md: {Path('/answers') / '2.txt'}\n"
+                      '  hits: 1 in the canon, 0 among the approaches tried, 0 in unpublished work', listing)
+        self.assertNotIn('Lib.goal', listing)
+        self.assertNotIn('word0', listing)
+        self.assertEqual((read['parts'], read['parts_not_read'], [hit['name'] for hit in hits['canon']]),
+                         (3, 2, ['Lib.goal', 'Lib.step7']))
 
     def test_the_listener_of_a_command_follows_its_shells_to_the_program_that_gave_it(self):
         # The command (python) was started by a shell (12), which a second shell (13) started, which the CLI (14)
@@ -3533,8 +3708,7 @@ class WaitingTests(SearchCase):
         (self.scenario_folder / 'go').touch()
         code, text = first()
         self.assertEqual(code, 0, text)
-        self.assertIn('Hits in the canon (1): 0 direct, 1 related\n\nHits in approaches tried', text)
-        self.assertIn(f"{related('the canon', 1)}\n\n- Small.sumTwo · ", text)
+        self.assertIn('Hits in the canon (1)\n\n- Small.sumTwo · ', self.whole(text))
         self.assertEqual(other(), (0, text))
         self.assertEqual((len(self.calls()), len(self.started)), (1, 1))  # one process did the work, once
         # Another request, another scope and another option are each another search.

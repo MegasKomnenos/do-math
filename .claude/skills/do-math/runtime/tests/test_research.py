@@ -14,19 +14,20 @@ import unittest
 from unittest.mock import patch
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
-from availability import availability_view
+from availability import no_research_outcome
 from canon import Canon
-from coordination import (board, claims_lock, lease, lease_table, main as coordination_main, message, release,
-                          section, updates, wait)
+from coordination import board, claims_lock, main as coordination_main, message, updates, work as coordination_work
 from ending import authorize
 from knowledge import STANDINGS, canonical_question, formalizable, render, replay, rests_on, root_settlement, root_solved
 from lean_broker import Paths, broker_alive, broker_status, cached_entry, ensure_broker, job_record
 from runner import Runner, archive_finished, initialize, main, start, status
 from runtime_support import InstanceLock, alive, git, read_json, remove_tree, terminate_process, write_json
 from settings import defaults, validate
+from retention import model_blocked
+from test_cli_adapter import FABLE_LIMIT, FABLE_REFUSED_AT, FABLE_RESET
 from support import (GAP_REASON, HELD_REASON, RECORDS, ROOT, ROOT_STATEMENTS, SUM_SUCC, SUM_ZERO, RefutedRootCase,
                      ScenarioCase, comprehensive, finding, fixture_settings, kept_copy, module_text, record_text,
-                     session_record, shorten_pauses, stop_broker, take, theorem, write_canon)
+                     session_record, shorten_pauses, stop_broker, describe, theorem, write_canon)
 
 # An entry of the approaches tried on a statement, as a candidate carries one.
 ENTRY = ('---\ntitle: Induction on the number of terms\nsessions: s-early\n---\n'
@@ -350,13 +351,10 @@ class KnowledgeTests(ScenarioCase):
                          [('Small.root', 'accepted', False), ('Small.sumZero', 'accepted', True)])
         self.assertEqual(model['remaining'], [])
         view = frontier_view(self.instance)
-        self.assertIn('  - `Small.sumZero` — The empty sum is zero. — accepted · contested: it and its negation both carry '
-                      'settled proofs\n', view)
-        self.assertIn('Contested: a statement and its negation both carry settled proofs, and nothing rests on either '
-                      'until a comprehensive review locates the failure: `Small.sumZero`.', view)
-        runner = Runner(self.instance, self.skill)
-        session = self.session(runner, 'sa')
-        self.assertIn('contested', lease(session, 'Small.sumZero')['reason'])
+        self.assertIn('  - `Small.sumZero` — The empty sum is zero. — contested: both it and its negation have been '
+                      'proved\n', view)
+        self.assertIn('Contested: both a statement and its negation have been proved, so one of the proofs is wrong, and '
+                      'nothing rests on either until a comprehensive review finds the error: `Small.sumZero`.', view)
 
         # With the proof withdrawn the refutation stands alone: the statement is refuted, not contested.
         self.event('v1', 'review', comprehensive([finding('The empty sum was miscounted.', invalidates=['Small.sumZero'])]))
@@ -375,12 +373,10 @@ class KnowledgeTests(ScenarioCase):
         self.assertEqual(model['remaining'], ['Small.root'])
         render(self.instance, model, [])
         view = frontier_view(self.instance)
-        self.assertIn('- `Small.root` — odd numbers sum to a square — accepted · its proof names `Small.sumZero`, refuted since; '
-                      'the statement needs another proof\n', view)
-        self.assertIn('  - `Small.sumZero` — The empty sum is zero. — refuted by `Small.notZero`\n', view)
+        self.assertIn('- `Small.root` — odd numbers sum to a square — open; the proof uses `Small.sumZero`, which has '
+                      'been disproved\n', view)
+        self.assertIn('  - `Small.sumZero` — The empty sum is zero. — disproved by `Small.notZero`\n', view)
         self.assertNotIn('Contested:', view)
-        self.assertIn('refuted by Small.notZero', lease(session, 'Small.sumZero')['reason'])
-        self.assertTrue(lease(session, 'Small.root')['leased'])
 
     def test_a_concern_annotates_without_changing_standing_and_a_finding_changes_it(self):
         self.half()
@@ -589,10 +585,10 @@ class RefutationTests(RefutedRootCase):
         self.assertEqual((root_solved(model), root_settlement(model), model['questions']['q0']['state']),
                          (False, None, 'open'))
         view = frontier_view(self.instance)
-        self.assertIn('State: contested', view)
-        self.assertIn('- `Small.root` — odd numbers sum to a square — accepted · contested: it and its negation both carry '
-                      'settled proofs\n', view)
-        self.assertIn('nothing rests on either until a comprehensive review locates the failure: `Small.root`.', view)
+        self.assertIn('State: contested: both it and its negation have been proved', view)
+        self.assertIn('- `Small.root` — odd numbers sum to a square — contested: both it and its negation have been '
+                      'proved\n', view)
+        self.assertIn('nothing rests on either until a comprehensive review finds the error: `Small.root`.', view)
 
 
 class FrontierTests(ScenarioCase):
@@ -732,604 +728,182 @@ class CoordinationTests(ScenarioCase):
     def runner(self):
         return Runner(self.instance, self.skill)
 
-    def table(self):
-        return {name: ([h['session'] for h in entry['holders']], [w['session'] for w in entry['queue']])
-                for name, entry in lease_table(self.instance).items()}
+    def pipeline(self, runner, sid):
+        return runner.state['jobs'][runner.state['sessions'][sid]['job']]['pipeline']
 
-    def test_lease_is_first_wins_and_a_refusal_records_nothing(self):
-        self.split()
-        runner = self.runner()
-        first, second = (self.session(runner, sid) for sid in ('sfirst', 'ssecond'))
-        self.assertTrue(lease(first, 'Small.sumZero')['leased'])
-        refused = lease(second, 'Small.sumZero')
-        self.assertFalse(refused['leased'])
-        self.assertEqual((refused['element'], refused['holders'], refused['queue']), ('Small.sumZero', ['sfirst'], []))
-        self.assertEqual(self.table(), {'Small.sumZero': (['sfirst'], [])})
-        self.assertFalse((second / 'declaration.json').exists())
-        # Repeating one's own lease is accepted; the refused attempt can take another element.
-        self.assertTrue(lease(first, 'Small.sumZero')['leased'])
-        self.assertTrue(lease(second, 'Small.sumSucc')['leased'])
-
-    def test_simultaneous_leases_from_separate_processes_admit_one_holder(self):
-        runner = self.runner()
-        folders = [self.session(runner, 's' + str(i)) for i in range(6)]
-        runtime = str(Path(__file__).resolve().parents[1])
-        # Every process imports first and leaves a file that says so. When all six have, the file `go` is made,
-        # which each of them looks for every few milliseconds, so that they ask at the same instant.
-        launcher = ('import os, sys, time\n'
-                    'sys.path.insert(0, %r)\n'
-                    'import coordination\n'
-                    'session, imported, go = sys.argv[1:]\n'
-                    'open(imported, "w").close()\n'
-                    'while not os.path.exists(go):\n'
-                    '    time.sleep(0.005)\n'
-                    'sys.argv = ["coordination.py", "lease", session, "Small.root"]\n'
-                    'raise SystemExit(coordination.main())\n') % runtime
-        imported, go = [self.root / ('imported-' + f.name) for f in folders], self.root / 'go'
-        processes = [subprocess.Popen([sys.executable, '-B', '-c', launcher, str(f), str(mark), str(go)],
-                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE) for f, mark in zip(folders, imported)]
-        deadline = time.monotonic() + 60
-        while not all(mark.exists() for mark in imported) and time.monotonic() < deadline:
-            time.sleep(0.02)
-        # The sixty seconds keep the test from hanging on a process that never comes to its import. When they
-        # end the wait, the processes are let go all the same, so that each of them ends, and the test fails
-        # below: they did not ask at the same instant.
-        together = all(mark.exists() for mark in imported)
-        go.touch()
-        results = []
-        for process in processes:
-            # communicate() reads and closes both pipes; a child that printed no answer shows its traceback.
-            out, err = process.communicate(timeout=60)
-            self.assertTrue(out.strip(), err.decode('utf-8', 'replace'))
-            results.append((process.returncode, json.loads(out.decode('utf-8'))))
-        self.assertTrue(together, 'not every process had imported when the wait of sixty seconds ended')
-        self.assertEqual(sorted(code for code, _ in results), [0, 1, 1, 1, 1, 1], results)
-        holders = lease_table(self.instance)['Small.root']['holders']
-        self.assertEqual(len(holders), 1)
-        self.assertEqual([r['holders'] for code, r in results if code == 0], [[holders[0]['session']]])
-
-    def test_waiters_are_served_in_order_and_registration_passes_the_lease(self):
-        runner = self.runner()
-        a, b, c = (self.session(runner, sid) for sid in ('sa', 'sb', 'sc'))
-        self.assertTrue(lease(a, 'Small.root')['leased'])
-        self.assertEqual(wait(b, 'Small.root', timeout=0)['position'], 1)
-        self.assertEqual(wait(c, 'Small.root', timeout=0)['position'], 2)
-        # The board view shows who holds the element's lease and who waits, in order.
-        render(self.instance, replay(self.instance), board(self.instance), lease_table(self.instance))
-        self.assertIn('- Small.root · lease: sa · waiting: sb, sc',
-                      (self.instance / 'knowledge/board.md').read_text(encoding='utf-8'))
-        first = take(a, 'Small.root', 'The identity for every even n.', leased=True)
-        self.assertTrue(first['registered'], first)
-        sid_a = first['section']['id']
-        self.assertEqual(self.table(), {'Small.root': (['sb'], ['sc'])})
-        self.assertTrue(wait(b, 'Small.root', timeout=0)['leased'])
-        # The tool refuses what it can decide; overlap itself is the registering session's reasoned judgement.
-        self.assertIn('whole element cannot', take(b, 'Small.root', leased=True)['reason'])
-        self.assertIn('exact statement', take(b, 'Small.root', 'The identity  for every even n.', leased=True)['reason'])
-        missing = take(b, 'Small.root', 'The identity for every odd n.', leased=True)
-        self.assertIn(sid_a, missing['reason'])
-        self.assertFalse((b / 'declaration.json').exists())
-        second = take(b, 'Small.root', 'The identity for every odd n.',
-                      {sid_a: 'Mine concerns odd n only, where the other section does not apply.'}, leased=True)
-        self.assertTrue(second['registered'], second)
-        self.assertEqual(second['section']['reasons'], {sid_a: 'Mine concerns odd n only, where the other section does not apply.'})
-        self.assertEqual(self.table(), {'Small.root': (['sc'], [])})
-        rows = {r['session']: [s['id'] for s in r['sections']] for r in board(self.instance)}
-        self.assertEqual(rows, {'sa': [sid_a], 'sb': [second['section']['id']], 'sc': []})
-        self.assertEqual({r['session']: r['elements'] for r in board(self.instance)},
-                         {'sa': ['Small.root'], 'sb': ['Small.root'], 'sc': []})
-        # Parts of an element leave it available to a further attempt.
-        self.assertEqual(runner.available_elements(), ['Small.root'])
-        # A section's exact statement reaches board.md as written.
-        render(self.instance, replay(self.instance), board(self.instance))
-        self.assertIn(f'  Section {sid_a} on Small.root (session sa): The identity for every even n.',
-                      (self.instance / 'knowledge/board.md').read_text(encoding='utf-8'))
-
-    def test_updates_gives_the_board_without_the_reasons_of_its_sections_and_a_lease_gives_them(self):
-        runner = self.runner()
-        a, b, c = (self.session(runner, sid) for sid in ('sa', 'sb', 'sc'))
-        first = take(a, 'Small.root', 'The identity for every even n.')['section']
-        reasons = {first['id']: 'Mine concerns odd n only, where the other section does not apply.'}
-        second = take(b, 'Small.root', 'The identity for every odd n.', reasons)['section']
-        # A session that chooses on the element is given each section there with the reasons its session
-        # recorded: these are the sections its own choice has to respect.
-        leased = lease(c, 'Small.root')
-        self.assertTrue(leased['leased'], leased)
-        self.assertEqual([(s['id'], s['reasons']) for s in leased['sections']],
-                         [(first['id'], {}), (second['id'], reasons)])
-        # updates gives the same sections on its board, each without its reasons: sessions ask for that answer
-        # again and again, and nothing reads the reasons from it.
-        sections = [s for row in updates(c)['board'] for s in row['sections']]
-        self.assertEqual([(s['id'], s['element'], s['statement'], s['session']) for s in sections],
-                         [(first['id'], 'Small.root', 'The identity for every even n.', 'sa'),
-                          (second['id'], 'Small.root', 'The identity for every odd n.', 'sb')])
-        self.assertEqual([s['id'] for s in sections if 'reasons' in s], [])
-        # The declaration keeps them, and a lease asked for after that answer still gives them.
-        self.assertEqual(read_json(b / 'declaration.json')['sections'][0]['reasons'], reasons)
-        self.assertEqual([s['reasons'] for s in lease(c, 'Small.root')['sections']], [{}, reasons])
-
-    def test_lease_of_an_ended_session_passes_to_the_next_waiter(self):
-        runner = self.runner()
-        a, b = (self.session(runner, sid) for sid in ('sa', 'sb'))
-        self.assertTrue(lease(a, 'Small.root')['leased'])
-        self.assertFalse(wait(b, 'Small.root', timeout=0)['leased'])
-        runner.state['sessions']['sa']['status'] = 'ended'
-        runner.save()
-        self.assertTrue(wait(b, 'Small.root', timeout=0)['leased'])
-        # A running session whose host and CLI are both gone has ended as well.
-        c = self.session(runner, 'sc')
-        self.assertFalse(wait(c, 'Small.root', timeout=0)['leased'])
-        gone = {'pid': 2 ** 22, 'birth': 'gone'}
-        runner.state['sessions']['sb'].update(host=gone, cli=gone)
-        runner.save()
-        self.assertTrue(wait(c, 'Small.root', timeout=0)['leased'])
-
-    def test_a_wait_looks_again_until_the_lease_arrives_or_the_element_closes(self):
-        # Every other test asks with a timeout of 0, which is one look. A waiting command looks again after
-        # each pause until its timeout, and reference/sections.md promises both ways it then ends. Only the
-        # pause is replaced, and what happens during it is another session's command, so the test waits for
-        # nothing.
-        from types import SimpleNamespace
-        runner = self.runner()
-        a, b, c = (self.session(runner, sid) for sid in ('sa', 'sb', 'sc'))
-        self.assertTrue(lease(a, 'Small.root')['leased'])
-
-        def waiting(session, meanwhile):
-            pauses = []
-
-            def pause(seconds):
-                pauses.append(seconds)
-                if len(pauses) == 1:
-                    meanwhile()
-
-            with patch('coordination.time', SimpleNamespace(time=time.time, monotonic=time.monotonic, sleep=pause)):
-                answer = wait(session, 'Small.root', timeout=60)
-            self.assertEqual(len(pauses), 1)
-            return answer
-
-        # sa gives the lease up while sb waits: the next look finds the lease sb's.
-        served = waiting(b, lambda: release(a, 'Small.root'))
-        self.assertEqual((served['leased'], served['holders']), (True, ['sb']))
-        # sb registers the whole element while sc waits: the next look refuses sc, which gives up its place.
-        refused = waiting(c, lambda: self.assertTrue(take(b, 'Small.root', leased=True)['registered']))
-        self.assertFalse(refused['leased'])
-        self.assertIn('holds this whole element', refused['reason'])
-        self.assertEqual(lease_table(self.instance), {})
-
-    def test_a_wait_that_still_runs_ends_when_a_later_command_of_its_session_gives_the_place_up(self):
-        # A shell tool can return to its session while a waiting command goes on. The session then takes another
-        # lease, which ends its place here. The waiting command does not join the queue again, which would end
-        # that other lease in turn: its next look ends it, and both elements stay as the later command left them.
-        from types import SimpleNamespace
-        self.split()
-        runner = self.runner()
-        holder, mover = (self.session(runner, sid) for sid in ('sholder', 'smover'))
-        self.assertTrue(lease(holder, 'Small.sumZero')['leased'])
-        pauses = []
-
-        def pause(seconds):
-            pauses.append(seconds)
-            self.assertLess(len(pauses), 3, 'the waiting command joined the queue again')
-            if len(pauses) == 1:
-                self.assertTrue(lease(mover, 'Small.sumSucc')['leased'])
-
-        with patch('coordination.time', SimpleNamespace(time=time.time, monotonic=time.monotonic, sleep=pause)):
-            ended = wait(mover, 'Small.sumZero', timeout=60)
-        self.assertEqual((ended['leased'], ended.get('timeout'), len(pauses)), (False, None, 1))
-        self.assertIn('gave up its place', ended['reason'])
-        self.assertEqual(self.table(), {'Small.sumZero': (['sholder'], []), 'Small.sumSucc': (['smover'], [])})
-
-    def test_a_waiting_command_reads_the_runner_state_again_once_it_is_saved_and_the_research_only_once_it_has_changed(self):
-        # A waiting command looks once a second, and in a long run the canon's index and the runner's state
-        # are megabytes. What the commands of sessions change without the runner, the leases and the
-        # sections, is read at every look. The runner's state is read again once the runner has saved it,
-        # and the research is built again only where a publication has changed it since the model was built
-        # (coordination.Research). Here the runner saves its state without a publication. Only the pause is
-        # replaced, so the test waits for nothing.
-        from types import SimpleNamespace
-        runner = self.runner()
-        a, b = (self.session(runner, sid) for sid in ('sa', 'sb'))
-        self.assertTrue(lease(a, 'Small.root')['leased'])
-        table = self.instance / 'runner/leases.json'
-        pauses = []
-
-        def pause(seconds):
-            # The table of leases as the look before this pause left it: which file stands there, and when
-            # it was written.
-            written = os.stat(table)
-            pauses.append((written.st_ino, written.st_mtime_ns))
-            self.assertLess(len(pauses), 4, 'the waiting command did not read what the runner saved')
-            if len(pauses) == 3:
-                # The holder's session ends. No command of a session says so; the runner's state does.
-                runner.state['sessions']['sa']['status'] = 'ended'
-                runner.save()
-
-        with patch('coordination.time', SimpleNamespace(time=time.time, monotonic=time.monotonic, sleep=pause)), \
-                patch('coordination.replay', wraps=replay) as read:
-            served = wait(b, 'Small.root', timeout=60)
-        # Four looks: the next two after the first find the runner's state as it was, and the fourth reads
-        # what the runner saved, in which the holder's session has ended.
-        self.assertEqual((served['leased'], served['holders'], len(pauses)), (True, ['sb'], 3))
-        # The research was built once, before the first look. Nothing was published while the command
-        # waited, so the fourth look found the model still standing and did not build it again.
-        self.assertEqual(read.call_count, 1)
-        # The first look put sb into the queue and wrote the table. The next two found sb still waiting and
-        # left the file as the first look had written it.
-        self.assertEqual(len(set(pauses)), 1)
-
-    def lock_free(self):
-        """Whether no command holds the coordination lock at this moment. While one holds it, a second
-        handle on the lock file is refused, in the same process as well."""
-        try:
-            with patch('coordination.CLAIM_LOCK_SECONDS', 0), claims_lock(self.instance):
-                return True
-        except RuntimeError:
-            return False
-
-    def test_a_command_builds_the_research_outside_the_lock_and_again_under_it_only_when_a_publication_came_between(self):
-        # A coordination command builds the research before it takes the lock, and under the lock it asks
-        # whether what a replay reads is as it was when the build began (coordination.Research). The root of
-        # this instance is settled, so its lease is refused. While the first command builds, after the build
-        # has read the research, a comprehensive review that withdraws the confirmation of the root's proof
-        # is published. The command decides under the lock, so it decides against the research with that
-        # review: it builds once more, under the lock, and the lease is given.
-        self.direct()
+    def test_a_description_is_kept_in_the_declaration_and_a_new_one_replaces_it(self):
         runner = self.runner()
         a = self.session(runner, 'sa')
-        self.assertIn('settled', lease(a, 'Small.root')['reason'])
-        builds = []
-        meanwhile = [lambda: self.event('v1', 'review', comprehensive([
-            finding('The induction step fails.', invalidates=['Small.root'])]))]
+        first = describe(a, 'Small.root', objective='Prove the root.', investigation='An induction on n.')
+        self.assertEqual((first['described'], first['work']['objective'], first['work']['elements']),
+                         (True, 'Prove the root.', ['Small.root']))
+        # The investigation moves on, and the elements it names change: the description written last stands.
+        second = describe(a, 'Small.oddSum', 'Small.root', 'Small.root', objective='  Prove the root.  ',
+                          investigation='Unfold oddSum and telescope.')
+        held = read_json(a / 'declaration.json')
+        self.assertEqual(held['work'], second['work'])
+        self.assertEqual((held['work']['objective'], held['work']['investigation'], held['work']['elements']),
+                         ('Prove the root.', 'Unfold oddSum and telescope.', ['Small.oddSum', 'Small.root']))
+        [row] = board(self.instance)
+        self.assertEqual((row['work'], row['elements'], row['element']),
+                         ({**second['work'], 'session': 'sa'}, ['Small.oddSum', 'Small.root'], None))
+        # A session that wrote a description has undertaken research.
+        write_json(a / 'output/outcome.json', {'disposition': 'no_research'})
+        with self.assertRaisesRegex(ValueError, 'incompatible with a description of work'):
+            no_research_outcome(a, 'attempt')
 
-        def build(instance):
-            builds.append(self.lock_free())
-            model = replay(instance)
-            if meanwhile:
-                meanwhile.pop()()
-            return model
-
-        with patch('coordination.replay', side_effect=build):
-            taken = lease(a, 'Small.root')
-            self.assertEqual((taken['leased'], taken['holders'], builds), (True, ['sa'], [True, False]))
-            # Nothing is published while the next commands build: each builds once, outside the lock.
-            self.assertEqual(updates(a)['revision'], 2)
-            self.assertTrue(release(a, 'Small.root')['released'])
-        self.assertEqual(builds, [True, False, True, True])
-
-    def open_root(self):
-        """The scenario `direct` after a comprehensive review has withdrawn the confirmation of the root's
-        proof: the root is not settled, and its lease can be taken."""
-        self.direct()
-        self.event('v1', 'review', comprehensive([finding('The induction step fails.', invalidates=['Small.root'])]))
-
-    def settle_root(self, eid):
-        """A comprehensive review that restores the confirmation of the root's proof, which settles the root."""
-        self.event(eid, 'review', comprehensive([finding('The step holds after all.', status='cleared',
-                                                         validates=['Small.root'])]))
-
-    def test_a_waiting_command_builds_the_research_again_outside_the_lock_once_a_publication_has_changed_it(self):
-        # sb waits for the lease of the root, which sa holds. During the first pause a review that settles the
-        # root is published, and the runner saves its state, as it does at the end of every publication. The
-        # next look finds the state saved and the research changed. It builds nothing while it holds the lock:
-        # the command leaves the lock, builds the research and looks again at once. That look refuses the
-        # wait, because no work remains on a settled statement. Only the pause is replaced.
-        from types import SimpleNamespace
-        self.open_root()
+    def test_several_tasks_describe_work_on_the_same_objective_and_nothing_refuses_any_of_them(self):
+        # No element is held: two attempts pursue the same statement, a third the same objective under a
+        # declaration that is another proof of it, and none of them is refused or holds the others back. Whether
+        # one would reproduce another's mathematics is the judgment of the sessions that read the board.
+        self.ways()
         runner = self.runner()
-        a, b = (self.session(runner, sid) for sid in ('sa', 'sb'))
-        self.assertTrue(lease(a, 'Small.root')['leased'])
-        builds, pauses = [], []
+        a, b, c = (self.session(runner, sid) for sid in ('sa', 'sb', 'sc'))
+        for folder, element, investigation in ((a, 'Small.monoB', 'Add the terms one at a time.'),
+                                               (b, 'Small.monoB', 'Compare with the square directly.'),
+                                               (c, 'Small.monoBAlt', 'Repair the addition in the other proof.')):
+            self.assertTrue(describe(folder, element, objective='Prove Mono.', investigation=investigation)['described'])
+        rows = {row['session']: row for row in board(self.instance)}
+        self.assertEqual({sid: (row['work']['objective'], row['elements']) for sid, row in rows.items()},
+                         {'sa': ('Prove Mono.', ['Small.monoB']), 'sb': ('Prove Mono.', ['Small.monoB']),
+                          'sc': ('Prove Mono.', ['Small.monoBAlt'])})
+        # A settled statement and a definition can be named as well: a description points at the canon.
+        self.assertTrue(describe(a, 'Small.unitG', 'Small.oddSum', objective='Prove Mono.')['described'])
+        # The runner launches another attempt on the same work that remains: what the descriptions name holds
+        # nothing back (Runner.dispatch_pending, Runner.schedule_research).
+        self.assertTrue(runner.attempt_dispatch_ready())
+        runner.settings['max_sessions'] = 8  # the three sessions above leave room for another
+        key = runner.producer('attempt')
+        with patch('runner.subprocess.Popen') as host:
+            host.return_value.pid = runner.identity['pid']
+            runner.dispatch_pending()
+        self.assertEqual(runner.state['jobs'][key]['status'], 'running')
 
-        def build(instance):
-            builds.append(self.lock_free())
-            return replay(instance)
-
-        def pause(seconds):
-            pauses.append(seconds)
-            self.assertLess(len(pauses), 2, 'the waiting command did not read what was published')
-            self.settle_root('v2')
-            runner.save()
-
-        with patch('coordination.time', SimpleNamespace(time=time.time, monotonic=time.monotonic, sleep=pause)), \
-                patch('coordination.replay', side_effect=build):
-            refused = wait(b, 'Small.root', timeout=60)
-        self.assertEqual((refused['leased'], len(pauses)), (False, 1))
-        self.assertIn('settled', refused['reason'])
-        # Two builds, the one before the first look and the one after the publication, each with the lock free.
-        self.assertEqual(builds, [True, True])
-        self.assertEqual(self.table(), {'Small.root': (['sa'], [])})
-
-    def test_a_waiting_command_builds_under_the_lock_when_the_research_changes_again_while_it_builds_outside(self):
-        # As in the test above, a review that settles the root is published during the first pause. While the
-        # waiting command then builds the research outside the lock, a further review withdraws the
-        # confirmation again. The look that follows finds the model it has just built out of date and builds
-        # under the lock, so that it decides against the research as it stands: the root is open, and sb
-        # keeps its place. During the second pause sa gives the lease up, and the next look gives it to sb.
-        from types import SimpleNamespace
-        self.open_root()
+    def test_the_board_shows_the_description_written_last_by_a_session_of_the_pipeline(self):
         runner = self.runner()
-        a, b = (self.session(runner, sid) for sid in ('sa', 'sb'))
-        self.assertTrue(lease(a, 'Small.root')['leased'])
-        builds, pauses = [], []
+        a = self.session(runner, 'sa')
+        describe(a, 'Small.root', objective='Prove the root.', investigation='An induction on n.')
+        pipeline = self.pipeline(runner, 'sa')
+        # Its peer has written none: the board shows the producer's, and the peer is given it in its assignment.
+        peer = self.peer_session(runner, 'sa', 'speer')
+        self.assertEqual(board(self.instance)[0]['work']['session'], 'sa')
+        self.assertEqual(runner.task_work(runner.state['pipelines'][pipeline]),
+                         {'objective': 'Prove the root.', 'investigation': 'An induction on n.',
+                          'elements': ['Small.root'], 'session': 'sa'})
+        # The peer develops the work and describes it: its description is the pipeline's from then on, also
+        # after the peer failed and another took its place.
+        describe(peer, 'Small.root', 'Small.oddSum', objective='Prove the root.', investigation='The peer telescopes.')
+        self.assertEqual((board(self.instance)[0]['work']['session'], board(self.instance)[0]['elements']),
+                         ('speer', ['Small.oddSum', 'Small.root']))
+        runner.state['pipelines'][pipeline].update(peer='slater', previous_peers=['speer'])
+        runner.save()
+        self.assertEqual(board(self.instance)[0]['work']['investigation'], 'The peer telescopes.')
+        runner.state['pipelines'][pipeline]['stage'] = 'done'
+        runner.save()
+        self.assertEqual(board(self.instance), [])
 
-        def build(instance):
-            builds.append(self.lock_free())
-            model = replay(instance)
-            if len(builds) == 2:
-                self.event('v3', 'review', comprehensive([finding('The step fails at one.', invalidates=['Small.root'])]))
-            return model
+    def test_a_description_names_only_elements_of_the_canon_and_leaves_one_that_left_it(self):
+        runner = self.runner()
+        a = self.session(runner, 'sa')
+        with self.assertRaisesRegex(ValueError, r'not elements of the canon: Small\.absent, Small\.other;'):
+            describe(a, 'Small.root', 'Small.absent', 'Small.other')
+        self.assertFalse((a / 'declaration.json').exists())
+        describe(a, 'Small.root')
+        # An organizer can retire a declaration that a description names; the board leaves it out.
+        held = read_json(a / 'declaration.json')
+        held['work']['elements'].append('Small.retired')
+        write_json(a / 'declaration.json', held)
+        self.assertEqual(board(self.instance)[0]['elements'], ['Small.root'])
 
-        def pause(seconds):
-            pauses.append(seconds)
-            self.assertLess(len(pauses), 3, 'the waiting command did not take the lease that was given up')
-            if len(pauses) == 1:
-                self.settle_root('v2')
-                runner.save()
-            else:
-                self.assertTrue(release(a, 'Small.root')['released'])
+    def test_the_command_refuses_only_what_is_no_description(self):
+        runner = self.runner()
+        a = self.session(runner, 'sa')
+        request = a / 'request.json'
+        right = {'objective': 'Prove the root.', 'investigation': 'An induction on n.', 'elements': []}
+        fields = 'a description of work is an object with exactly the fields'
+        for refusal, wrong in ((fields, [right]), (fields, {k: v for k, v in right.items() if k != 'elements'}),
+                               (fields, {**right, 'whole': True}),
+                               ('"objective" is the text of the description', {**right, 'objective': ' '}),
+                               ('"investigation" is the text of the description', {**right, 'investigation': 3}),
+                               ('"elements" is a list of the names', {**right, 'elements': 'Small.root'}),
+                               ('"elements" is a list of the names', {**right, 'elements': [None]})):
+            write_json(request, wrong)
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(ValueError, refusal):
+                coordination_work(a, request)
+        # A file that is not JSON is refused by its path, where the parser's own sentence names no file.
+        request.write_text('{"objective": tru', encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, r'request\.json is not UTF-8 JSON: Expecting'):
+            coordination_work(a, request)
+        with self.assertRaisesRegex(ValueError, 'is not a file'):
+            coordination_work(a, a / 'missing.json')
+        self.assertFalse((a / 'declaration.json').exists())
+        # An explorer occupies a question instead, and the other roles describe no work.
+        write_json(request, right)
+        for role in ('explore', 'formalizer', 'review', 'organizer'):
+            other = self.reader('s' + role, role)
+            with self.subTest(role=role), self.assertRaisesRegex(ValueError, 'only attempts and peers'):
+                coordination_work(other, request)
+        self.assertTrue(coordination_work(a, request)['described'])
 
-        with patch('coordination.time', SimpleNamespace(time=time.time, monotonic=time.monotonic, sleep=pause)), \
-                patch('coordination.replay', side_effect=build):
-            served = wait(b, 'Small.root', timeout=60)
-        self.assertEqual((served['leased'], served['holders'], len(pauses)), (True, ['sb'], 2))
-        # The build before the first look and the build after the publication were made with the lock free,
-        # the third under the lock, and the fourth is the build of sa's release.
-        self.assertEqual(builds, [True, True, False, True])
-
-    def test_element_commands_answer_through_the_command_line_with_the_documented_exit_codes(self):
+    def test_coordination_commands_answer_through_the_command_line_with_the_documented_exit_codes(self):
         # Attempts and peers reach these commands only through the argv in input.json.
         runner = self.runner()
-        a, b = (self.session(runner, sid) for sid in ('sa', 'sb'))
-        request = a / 'section.json'
-        write_json(request, {'statement': 'The identity for every even n.'})
+        a = self.session(runner, 'sa')
+        request = a / 'work.json'
+        write_json(request, {'objective': 'Prove the root.', 'investigation': 'An induction on n.',
+                             'elements': ['Small.missing']})
 
         def run(*argv):
             with patch('sys.argv', ['coordination.py', *argv]), patch('builtins.print') as shown:
                 code = coordination_main()
             return code, json.loads(shown.call_args.args[0])
 
-        code, answer = run('section', str(a), 'Small.root', '--file', str(request))
-        self.assertEqual((code, answer['registered']), (1, False))
-        code, answer = run('lease', str(a), 'Small.root')
-        self.assertEqual((code, answer['leased'], answer['element']), (0, True, 'Small.root'))
-        code, answer = run('wait', str(b), 'Small.root', '--timeout', '0')
-        self.assertEqual((code, answer['timeout'], answer['position']), (124, True, 1))
-        code, answer = run('section', str(a), 'Small.root', '--file', str(request))
-        self.assertEqual((code, answer['registered'], answer['section']['element']), (0, True, 'Small.root'))
-        code, answer = run('wait', str(b), 'Small.root', '--timeout', '0')
-        self.assertEqual((code, answer['leased']), (0, True))
-        code, answer = run('release', str(b), 'Small.root')
-        self.assertEqual((code, answer['released']), (0, True))
-        code, answer = run('lease', str(b), 'Small.missing')
-        self.assertEqual((code, answer['error']), (1, 'unknown element; use the declaration name as the canon shows it'))
-        # A refusal is exit code 1 with its reason: a definition carries no section.
-        code, answer = run('lease', str(b), 'Small.oddSum')
-        self.assertEqual((code, answer['leased']), (1, False))
-        self.assertIn('definition', answer['reason'])
-        code, answer = run('wait', str(b), 'Small.oddSum', '--timeout', '0')
-        self.assertEqual((code, answer['leased']), (1, False))
-        code, answer = run('updates', str(b))
-        self.assertEqual((code, answer['root_state']), (0, 'unresolved'))
+        code, answer = run('work', str(a), '--file', str(request))
+        self.assertEqual(code, 1)
+        self.assertIn('not elements of the canon: Small.missing', answer['error'])
+        write_json(request, {'objective': 'Prove the root.', 'investigation': 'An induction on n.',
+                             'elements': ['Small.root']})
+        code, answer = run('work', str(a), '--file', str(request))
+        self.assertEqual((code, answer['described'], answer['work']['elements']), (0, True, ['Small.root']))
+        code, answer = run('updates', str(a))
+        self.assertEqual((code, answer['root_state'], answer['board'][0]['work']['objective']),
+                         (0, 'unresolved', 'Prove the root.'))
+        # The element commands are gone.
+        for gone in ('lease', 'wait', 'release', 'section'):
+            with self.subTest(command=gone), patch('sys.argv', ['coordination.py', gone, str(a), 'Small.root']), \
+                    patch('sys.stderr'), self.assertRaises(SystemExit):
+                coordination_main()
         # A command that still finds the coordination lock held when its wait for it ends answers in the same
         # form. Another command holds the lock here, and only the length of the wait is cut, to nothing.
         with claims_lock(self.instance), patch('coordination.CLAIM_LOCK_SECONDS', 0):
-            code, answer = run('lease', str(b), 'Small.root')
+            code, answer = run('updates', str(a))
         self.assertEqual((code, answer), (1, {'error': 'another coordination change is still in progress; '
                                                        'run the command again'}))
 
-    def test_a_session_stands_in_one_lease_relation(self):
-        self.split()
-        runner = self.runner()
-        holder, mover = (self.session(runner, sid) for sid in ('sholder', 'smover'))
-        self.assertTrue(lease(holder, 'Small.sumZero')['leased'])
-        self.assertFalse(wait(mover, 'Small.sumZero', timeout=0)['leased'])
-        self.assertTrue(lease(mover, 'Small.sumSucc')['leased'])
-        self.assertEqual(lease_table(self.instance)['Small.sumZero']['queue'], [])
-        # Leaving without registering frees the lease for everyone.
-        release(mover, 'Small.sumSucc')
-        self.assertNotIn('Small.sumSucc', lease_table(self.instance))
-        # A refused wait on an element held whole keeps the place already taken on another element.
-        self.assertFalse(wait(mover, 'Small.sumZero', timeout=0)['leased'])
-        blocked_by = self.session(runner, 'swhole')
-        self.assertTrue(take(blocked_by, 'Small.sumSucc')['registered'])
-        self.assertIn('whole element', wait(mover, 'Small.sumSucc', timeout=0)['reason'])
-        self.assertEqual(self.table()['Small.sumZero'], (['sholder'], ['smover']))
-        self.assertIn('already holds', take(blocked_by, 'Small.sumSucc')['reason'])
-
-    def test_whole_element_section_blocks_others_until_its_pipeline_is_done(self):
-        runner = self.runner()
-        a, b = (self.session(runner, sid) for sid in ('sa', 'sb'))
-        taken = take(a, 'Small.root')
-        self.assertTrue(taken['registered'])
-        self.assertEqual((taken['section']['whole'], taken['section']['statement'], taken['section']['new']), (True, None, None))
-        self.assertIn('holds this whole element', lease(b, 'Small.root')['reason'])
-        self.assertEqual(runner.available_elements(), [])
-        pipeline = runner.state['jobs'][runner.state['sessions']['sa']['job']]['pipeline']
-        runner.state['pipelines'][pipeline]['stage'] = 'done'
-        runner.save()
-        self.assertEqual(runner.available_elements(), ['Small.root'])
-        self.assertTrue(lease(b, 'Small.root')['leased'])
-
-    def test_a_statement_settled_under_the_lease_refuses_registration_waiting_and_leasing(self):
-        self.split()
-        runner = self.runner()
-        a, b = (self.session(runner, sid) for sid in ('sa', 'sb'))
-        self.assertTrue(lease(a, 'Small.sumZero')['leased'])
-        self.assertFalse(wait(b, 'Small.sumZero', timeout=0)['leased'])
-        # The proof of sumZero is accepted, and it names nothing: sumZero is settled while sa holds its lease
-        # and sb waits for it.
-        self.replace_proof('Small.sumZero', theorem('sumZero', SUM_ZERO), 'A sum without terms is zero.', engine=runner)
-        request = a / 'section.json'
-        write_json(request, {'whole': False, 'statement': 'The empty sum, read from the definition.', 'reasons': {}})
-        refused = section(a, 'Small.sumZero', request)
-        self.assertFalse(refused['registered'])
-        self.assertIn('is settled', refused['reason'])
-        self.assertEqual(refused['holders'], ['sa'])  # the refusal keeps the lease for its release
-        self.assertFalse((a / 'declaration.json').exists())
-        waiting = wait(b, 'Small.sumZero', timeout=0)
-        self.assertFalse(waiting['leased'])
-        self.assertIn('is settled', waiting['reason'])
-        self.assertEqual(lease_table(self.instance)['Small.sumZero']['queue'], [])  # the waiting place is given up
-        self.assertIn('is settled', lease(b, 'Small.sumZero')['reason'])
-        # The root's own proof is accepted too, and it rests on sumSucc, which has no proof. The root is
-        # not settled, and an accepted proof alone is no reason to refuse work on its statement.
-        self.assertTrue(lease(b, 'Small.root')['leased'])
-
-    def test_a_definition_carries_no_section(self):
+    def test_a_description_carried_over_to_the_session_that_continues_the_task_stays_the_tasks(self):
         runner = self.runner()
         a = self.session(runner, 'sa')
-        for command in (lease, lambda session, name: wait(session, name, timeout=0)):
-            refused = command(a, 'Small.oddSum')
-            self.assertFalse(refused['leased'])
-            self.assertIn('definition', refused['reason'])
-        self.assertEqual(lease_table(self.instance), {})
-        with self.assertRaisesRegex(ValueError, 'unknown element'):
-            lease(a, 'Small.absent')
-
-    def test_sections_expand_through_the_lease_and_are_not_released(self):
-        runner = self.runner()
-        a = self.session(runner, 'sa')
-        self.assertTrue(take(a, 'Small.root', 'The identity for every even n.')['registered'])
-        request = a / 'next.json'
-        write_json(request, {'whole': False, 'statement': 'The identity for n = 1 and n = 3.', 'reasons': {}})
-        self.assertIn('lease', section(a, 'Small.root', request)['reason'])
-        self.assertTrue(lease(a, 'Small.root')['leased'])
-        # Its own earlier section needs no non-overlap reason.
-        self.assertTrue(section(a, 'Small.root', request)['registered'])
-        self.assertTrue(lease(a, 'Small.root')['leased'])
-        release(a, 'Small.root')
-        self.assertEqual([s['id'] for s in read_json(a / 'declaration.json')['sections']], ['sa-1', 'sa-2'])
-        self.assertEqual([s['id'] for s in board(self.instance)[0]['sections']], ['sa-1', 'sa-2'])
-
-    def test_peers_register_within_their_pipeline_and_other_roles_cannot(self):
-        runner = self.runner()
-        a = self.session(runner, 'sa')
-        self.assertTrue(take(a, 'Small.root', 'The identity for every even n.')['registered'])
-        peer = self.peer_session(runner, 'sa', 'speer')
-        # The source's sections belong to the same pipeline, so the peer may take the rest of the element.
-        self.assertTrue(take(peer, 'Small.root')['registered'])
-        self.assertEqual([s['session'] for s in board(self.instance)[0]['sections']], ['sa', 'speer'])
-        for role in ('explore', 'formalizer', 'review', 'organizer'):
-            other = self.reader('s' + role, role)
-            with self.subTest(role=role), self.assertRaisesRegex(ValueError, 'only attempts and peers'):
-                lease(other, 'Small.root')
-
-    def test_a_statement_not_yet_in_the_canon_is_registered_on_the_element_it_is_aimed_at(self):
-        self.split()
-        runner = self.runner()
-        a, b, c = (self.session(runner, sid) for sid in ('sa', 'sb', 'sc'))
-        bridge = {'lean': 'theorem sumDouble (n : Nat) : oddSum (n + 2) = oddSum n + 4 * n + 4',
-                  'statement': 'Two more odd numbers add 4n + 4.'}
-        first = take(a, 'Small.sumSucc', new=bridge)
-        self.assertTrue(first['registered'], first)
-        entry = first['section']
-        self.assertEqual((entry['element'], entry['whole'], entry['statement'], entry['new']),
-                         ('Small.sumSucc', False, bridge['lean'], bridge))
-        self.assertEqual(self.table(), {})  # registration ends the lease
-        # Two attempts that hold different parts and aim at the same statement see each other on the board.
-        render(self.instance, replay(self.instance), board(self.instance))
-        self.assertIn(f"  Section {entry['id']} on Small.sumSucc (session sa): a new statement aimed at this element: "
-                      + bridge['lean'], (self.instance / 'knowledge/board.md').read_text(encoding='utf-8'))
-        # The same Lean statement is not registered twice on the element, and another one needs its reason.
-        self.assertIn('exact statement', take(b, 'Small.sumSucc', new={**bridge, 'statement': 'The same, said otherwise.'})['reason'])
-        other = {'lean': 'theorem sumEven (n : Nat) : oddSum (2 * n) = 4 * n * n', 'statement': 'An even number of terms.'}
-        self.assertIn(entry['id'], take(b, 'Small.sumSucc', new=other, leased=True)['reason'])
-        second = take(b, 'Small.sumSucc', new=other, reasons={entry['id']: 'A different statement; neither implies the other.'},
-                      leased=True)
-        self.assertTrue(second['registered'], second)
-        # The whole element cannot be taken beside them, and a new statement is not the whole element.
-        self.assertIn('whole element cannot', take(c, 'Small.sumSucc')['reason'])
-        request = c / 'malformed.json'
-        new_form, part_form, whole_form = ('a new statement is registered as "new"', 'a section needs its exact "statement"',
-                                           'the request needs "whole" as Boolean')
-        for message, wrong in ((new_form, {'new': bridge, 'whole': True}), (new_form, {'new': {'lean': bridge['lean']}}),
-                               (new_form, {'new': {**bridge, 'statement': ' '}}), (new_form, {'new': 'theorem sumDouble'}),
-                               (part_form, {'statement': ' '}), (whole_form, {'whole': 'yes'}),
-                               ('a section request is an object', [{'whole': True}])):
-            write_json(request, wrong)
-            with self.subTest(wrong=wrong), self.assertRaisesRegex(ValueError, message):
-                section(c, 'Small.sumSucc', request)
-        # A file that is not JSON is refused by its path, where the parser's own sentence names no file.
-        request.write_text('{"whole": tru', encoding='utf-8')
-        with self.assertRaisesRegex(ValueError, r'malformed\.json is not UTF-8 JSON: Expecting'):
-            section(c, 'Small.sumSucc', request)
-        # The peer's assignment and the availability report carry the section like any other.
-        self.assertEqual(runner.producer_sections('sa'), [{'id': entry['id'], 'element': 'Small.sumSucc', 'whole': False,
-                                                          'statement': bridge['lean'], 'new': bridge}])
-        self.assertEqual(runner.current_availability()['elements'],
-                         {'Small.sumSucc': sorted([entry['id'], second['section']['id']]), 'Small.sumZero': []})
-
-    def test_a_declaration_that_is_another_proof_is_held_under_the_statement_it_proves(self):
-        self.ways()
-        runner = self.runner()
-        a, b = (self.session(runner, sid) for sid in ('sa', 'sb'))
-        # monoBAlt is another proof of monoB: its lease is the statement's, and so is its section.
-        taken = lease(a, 'Small.monoBAlt')
-        self.assertEqual((taken['leased'], taken['element']), (True, 'Small.monoB'))
-        self.assertEqual(self.table(), {'Small.monoB': (['sa'], [])})
-        refused = lease(b, 'Small.monoB')
-        self.assertEqual((refused['leased'], refused['holders']), (False, ['sa']))
-        registered = take(a, 'Small.monoBAlt', leased=True)
-        self.assertEqual((registered['registered'], registered['section']['element']), (True, 'Small.monoB'))
-        self.assertEqual(board(self.instance)[0]['elements'], ['Small.monoB'])
-        # The whole statement is held, under either name.
-        for name in ('Small.monoB', 'Small.monoBAlt'):
-            self.assertIn('holds this whole element', lease(b, name)['reason'])
-
-    def test_a_second_proof_that_remains_work_can_be_taken_on_when_the_statements_own_proof_is_accepted(self):
-        # rootAlt is correct and held back, so the frontier lists it as work that remains, and replacing
-        # its proof requires a section on the statement (design record, sections 5 and 9). The root's own
-        # proof is accepted and the root is not settled, which is no reason to refuse the work on the other proof.
-        self.ways()
-        runner = self.runner()
-        self.assertIn('Small.rootAlt', runner.model['remaining'])
-        a = self.session(runner, 'sa')
-        taken = lease(a, 'Small.rootAlt')
-        self.assertTrue(taken['leased'], taken.get('reason'))
-        self.assertEqual(taken['element'], 'Small.root')
-        self.assertTrue(take(a, 'Small.rootAlt', 'The case split of way 2.', leased=True)['registered'])
-
-    def test_a_second_proof_is_not_available_while_its_statement_is_held_whole(self):
-        # Sections attach to the statement, so a whole section on monoB covers monoBAlt as well, and the
-        # runner launches no attempt for it. The elements left are those no session holds whole.
-        self.ways()
-        runner = self.runner()
-        a = self.session(runner, 'sa')
-        self.assertTrue(take(a, 'Small.monoB')['registered'])
-        available = runner.available_elements()
-        self.assertNotIn('Small.monoB', available)
-        self.assertNotIn('Small.monoBAlt', available)
-
-    def test_the_availability_view_holds_only_the_work_that_remains(self):
-        self.split()
-        runner = self.runner()
-        part = take(self.session(runner, 'sa'), 'Small.sumZero', 'The empty sum, read from the definition.')['section']
-        view = availability_view(runner.model, board(self.instance, runner.state, runner.model), 3)
-        # The root's proof is accepted and sumTwo is not on the way to the root; neither is work that remains.
-        self.assertEqual(view, {'epoch': 3, 'elements': {'Small.sumSucc': [], 'Small.sumZero': [part['id']]}})
-
-    def test_a_section_on_a_statement_is_listed_under_each_of_its_proofs_that_remains(self):
-        # A section stands on the statement, so it occupies every proof of that statement that is work that remains.
-        self.ways()
-        runner = self.runner()
-        remaining = runner.model['remaining']
-        # monoB and its other proof monoBAlt both remain; of the root, only its other proof rootAlt does.
-        self.assertLessEqual({'Small.monoB', 'Small.monoBAlt', 'Small.rootAlt'}, set(remaining))
-        self.assertNotIn('Small.root', remaining)
-        mono = take(self.session(runner, 'sa'), 'Small.monoB', 'Three terms, added one at a time.')['section']
-        root = take(self.session(runner, 'sb'), 'Small.rootAlt', 'The case split of way 2.')['section']
-        self.assertEqual((mono['element'], root['element']), ('Small.monoB', 'Small.root'))
-        view = availability_view(runner.model, board(self.instance, runner.state, runner.model), 0)
-        self.assertEqual(sorted(view['elements']), remaining)
-        self.assertEqual({name: ids for name, ids in view['elements'].items() if ids},
-                         {'Small.monoB': [mono['id']], 'Small.monoBAlt': [mono['id']], 'Small.rootAlt': [root['id']]})
+        describe(a, 'Small.root', investigation='The first half of an induction.')
+        job = runner.state['jobs'][runner.state['sessions']['sa']['job']]
+        authorize(a, {'maximum': 3, 'resumptions': 0, 'request': None}, 'worker', 'handed_over',
+                  'The conversation is nearly full; the task goes on in a new session.')
+        runner.state['sessions']['sa'].update(exit_code=0, retained=True, retention={'cli_activity': True})
+        runner.finish('sa', runner.state['sessions']['sa'])
+        with patch('runner.subprocess.Popen') as host:
+            host.return_value.pid = runner.identity['pid']
+            self.assertTrue(runner.dispatch(job['id']))
+        later = job['session']
+        self.assertEqual(read_json(runner.session_dir(later) / 'declaration.json'), read_json(a / 'declaration.json'))
+        [row] = board(self.instance)
+        self.assertEqual((row['session'], row['work']['session'], row['work']['investigation']),
+                         (later, later, 'The first half of an induction.'))
 
     def test_messages_reach_the_recipient_inbox_and_its_updates(self):
         runner = self.runner()
         sender, recipient = (self.session(runner, sid) for sid in ('ssender', 'srecipient'))
         note = sender / 'note.md'
         # A message file can begin with a byte order mark, as Windows PowerShell writes UTF-8; it is no part of the text.
-        note.write_text('Our sections meet at n = 7; I leave that case to you.', encoding='utf-8-sig')
+        note.write_text('Our arguments meet at n = 7; I leave that case to you.', encoding='utf-8-sig')
         delivered = Path(message(sender, 'srecipient', note)['delivered'])
         self.assertEqual(delivered.resolve().parent, (recipient / 'inbox').resolve())
         with self.assertRaisesRegex(ValueError, 'unknown recipient'):
@@ -1350,25 +924,25 @@ class CoordinationTests(ScenarioCase):
                 os.utime(path, (arrived[path.name], arrived[path.name]))
         received = updates(recipient)['messages']
         self.assertEqual([m.get('from') or m.get('event') for m in received], ['ssender', 'c9', 'c1'])
-        self.assertEqual(received[0]['text'], 'Our sections meet at n = 7; I leave that case to you.')
+        self.assertEqual(received[0]['text'], 'Our arguments meet at n = 7; I leave that case to you.')
         self.assertEqual([(m['event'], m['kind'], m['revision']) for m in updates(sender)['messages']],
                          [('c9', 'change', 1), ('c1', 'review', 2)])
 
     def test_a_message_to_a_session_that_held_the_work_before_reaches_the_session_that_holds_it_now(self):
-        # A section goes on naming the session that registered it, so a message about its work is sent to that
-        # session also after it has ended. The session that holds the work now is given the message by updates,
+        # A description of work goes on naming the session that wrote it, so a message about its work is sent to
+        # that session also after it has ended. The session that holds the work now is given the message by updates,
         # with the session it was sent to: first one that continues the task after a hand-over, then the peer.
         runner = self.runner()
         sender, producer = (self.session(runner, sid) for sid in ('ssender', 'sproducer'))
         note = sender / 'note.md'
-        note.write_text('Our sections meet at n = 7; I leave that case to you.', encoding='utf-8')
+        note.write_text('Our arguments meet at n = 7; I leave that case to you.', encoding='utf-8')
         message(sender, 'sproducer', note)
         # The notice of a publication told the producer that the canon had changed. It is not passed on.
         runner.notify({'id': 'c1', 'kind': 'change', 'sequence': 1})
         own = updates(producer)['messages']
         self.assertCountEqual([m.get('from') or m.get('event') for m in own], ['ssender', 'c1'])
         self.assertFalse([m for m in own if 'to' in m])
-        passed_on = [('ssender', 'sproducer', 'Our sections meet at n = 7; I leave that case to you.')]
+        passed_on = [('ssender', 'sproducer', 'Our arguments meet at n = 7; I leave that case to you.')]
         job = runner.state['jobs'][runner.state['sessions']['sproducer']['job']]
         runner.hand_over(job, runner.state['sessions']['sproducer'])
         later = runner.session_dir('slater')
@@ -1385,13 +959,12 @@ class CoordinationTests(ScenarioCase):
         # A session of another pipeline is given nothing of it.
         self.assertEqual([m.get('from') or m.get('event') for m in updates(sender)['messages']], ['c1'])
 
-    def test_updates_report_the_board_the_leases_and_the_work_that_remains(self):
+    def test_updates_report_the_board_the_questions_and_the_work_that_remains(self):
         self.split()
         self.event('v1', 'review', comprehensive(concerns=[concern('gap', 'Small.sumTwo')]))
         runner = self.runner()
         a, b = (self.session(runner, sid) for sid in ('sa', 'sb'))
-        part = take(a, 'Small.sumZero', 'The empty sum, read from the definition.')['section']
-        self.assertTrue(lease(b, 'Small.sumSucc')['leased'])
+        describe(a, 'Small.sumZero', objective='Prove the empty sum is zero.', investigation='Unfold the definition.')
         runner.populate()
         peer = self.peer_session(runner, 'sa', 'speer')
         seen = updates(b)
@@ -1399,21 +972,22 @@ class CoordinationTests(ScenarioCase):
         rows = {row['session']: row for row in seen['board']}
         self.assertEqual((rows['sa']['role'], rows['sa']['stage'], rows['sa']['elements'], rows['sa']['question']),
                          ('attempt', 'peer', ['Small.sumZero'], None))
-        self.assertEqual([(s['id'], s['element'], s['whole'], s['statement'], s['session']) for s in rows['sa']['sections']],
-                         [(part['id'], 'Small.sumZero', False, 'The empty sum, read from the definition.', 'sa')])
-        self.assertEqual((rows['sb']['stage'], rows['sb']['elements'], rows['sb']['sections']), ('producing', [], []))
-        self.assertEqual({name: [h['session'] for h in entry['holders']] for name, entry in seen['leases'].items()},
-                         {'Small.sumSucc': ['sb']})
+        work = rows['sa']['work']
+        self.assertEqual((work['objective'], work['investigation'], work['elements'], work['session']),
+                         ('Prove the empty sum is zero.', 'Unfold the definition.', ['Small.sumZero'], 'sa'))
+        self.assertEqual((rows['sb']['stage'], rows['sb']['elements'], rows['sb']['work']), ('producing', [], None))
+        self.assertNotIn('leases', seen)
         self.assertEqual(seen['questions'], [{'id': 'q0', 'state': 'open', 'occupied_by': [], 'free': True}])
         self.assertEqual({cid: (c['targets'], c['status']) for cid, c in seen['concerns'].items()},
                          {'v1/gap': (['Small.sumTwo'], 'pending')})
         self.assertEqual([(r['status'], r['task']['concerns']) for r in seen['comprehensive_reviews']],
                          [('pending', ['v1/gap'])])
-        # An attempt receives the token of what it saw: the elements that remain and the sections on each.
+        # An attempt receives the token of what it saw: the elements that remain and the work under way.
         snapshot = read_json(b / 'availability' / (seen['availability_snapshot'] + '.json'))
-        self.assertEqual(snapshot, {'epoch': 0, 'elements': {'Small.sumSucc': [], 'Small.sumZero': [part['id']]}})
+        self.assertEqual(snapshot, {'epoch': 0, 'remaining': ['Small.sumSucc', 'Small.sumZero'], 'work': {
+            self.pipeline(runner, 'sa'): {'objective': 'Prove the empty sum is zero.', 'by': 'sa'}}})
         self.assertEqual(updates(b)['availability_snapshot'], seen['availability_snapshot'])
-        # Only attempts judge whether the remaining work is occupied; a peer receives no token.
+        # Only attempts judge whether worthwhile nonduplicative work remains; a peer receives no token.
         self.assertIsNone(updates(peer)['availability_snapshot'])
         self.assertFalse((peer / 'availability').exists())
 
@@ -1583,17 +1157,18 @@ class RunnerTests(ScenarioCase):
 
     def test_what_each_session_used_is_recorded_when_it_is_collected_and_status_gives_the_total_of_the_run(self):
         # A call of the CLI ends with a report of what it used. Claude's `result` event gives the cost and, for
-        # each model, the token counts of the whole conversation so far, the turns before it included; Codex's
-        # `turn.completed` event gives token counts and no cost. When the runner collects a session it writes
-        # the last report of each turn into the session's usage.json and keeps the session's totals, those of
-        # the last turn that has a report, in its state, where status adds them up. The attempt has a first and
-        # a resumed turn, whose stream holds two reports; the resumed turn of the explorer was ended from
-        # outside and reports nothing; the formalizer ran on Codex; one more session is still running.
+        # each model, the token counts and the cost of the whole conversation so far, the turns before it
+        # included; Codex's `turn.completed` event gives token counts and no cost. When the runner collects a
+        # session it writes the last report of each turn into the session's usage.json and keeps the session's
+        # totals, those of the last turn that has a report, in its state, where status adds them up. The attempt
+        # has a first and a resumed turn, whose stream holds two reports; the resumed turn of the explorer was
+        # ended from outside and reports nothing; the formalizer ran on Codex; one more session is still running.
         runner = self.runner()
 
-        def counts(read, written):
+        def counts(read, written, cost=None):
             return {'inputTokens': 10, 'outputTokens': written, 'cacheReadInputTokens': read,
-                    'cacheCreationInputTokens': 5, 'thinkingTokens': 3, 'maxOutputTokens': 128000}
+                    'cacheCreationInputTokens': 5, 'thinkingTokens': 3, 'maxOutputTokens': 128000,
+                    **({'costUSD': cost} if cost is not None else {})}
 
         def report(cost, **models):
             return {'type': 'result', 'is_error': False, 'total_cost_usd': cost, 'usage': {'output_tokens': 1},
@@ -1611,35 +1186,58 @@ class RunnerTests(ScenarioCase):
             runner.collect()
             return session['usage'], read_json(folder / 'usage.json')
 
+        def kinds(read, written):
+            return {'inputTokens': 10, 'outputTokens': written, 'cacheReadInputTokens': read, 'cacheCreationInputTokens': 5}
+
         said = {'type': 'assistant', 'message': {'role': 'assistant', 'content': [{'type': 'text', 'text': 'At work.'}]}}
-        first = report(1.5, main=counts(1000, 100), helper=counts(200, 20))
-        last = report(2.75, main=counts(1800, 160), helper=counts(200, 20))
-        used, record = collected('attempt', 'claude', [said, first], [report(2.0, main=counts(1500, 140)), last])
+        # The attempt's sub-agent ran on another model, which its reports name with its own use and cost.
+        first = report(1.5, main=counts(1000, 100, 1.25), helper=counts(200, 20, 0.25))
+        last = report(2.75, main=counts(1800, 160, 2.5), helper=counts(200, 20, 0.25))
+        used, record = collected('attempt', 'claude', [said, first],
+                                 [report(2.0, main=counts(1500, 140, 1.75), helper=counts(200, 20, 0.25)), last])
         tokens = {'inputTokens': 20, 'outputTokens': 180, 'cacheReadInputTokens': 2000, 'cacheCreationInputTokens': 10}
-        self.assertEqual(used, {'tokens': tokens, 'cost_usd': 2.75, 'turns': 2, 'turns_without_report': 0})
+        self.assertEqual(used, {'tokens': tokens, 'cost_usd': 2.75, 'turns': 2, 'turns_without_report': 0,
+                                'models': {'claude/main': {'tokens': kinds(1800, 160), 'cost_usd': 2.5},
+                                           'claude/helper': {'tokens': kinds(200, 20), 'cost_usd': 0.25}}})
         self.assertEqual(record, {'provider': 'claude', 'totals': used, 'turns': [
             {'stream': 'cli.stdout.jsonl', 'report': {'total_cost_usd': 1.5, 'modelUsage': first['modelUsage']}},
             {'stream': 'turns/0001/cli.stdout.jsonl',
              'report': {'total_cost_usd': 2.75, 'modelUsage': last['modelUsage']}}]})
+        # The explorer's report gives no cost for its model, so the total is put on the model it was launched on.
         used, record = collected('explore', 'claude', [report(0.5, main=counts(300, 30))], [said])
-        self.assertEqual(used, {'tokens': {'inputTokens': 10, 'outputTokens': 30, 'cacheReadInputTokens': 300,
-                                           'cacheCreationInputTokens': 5},
-                                'cost_usd': 0.5, 'turns': 2, 'turns_without_report': 1})
+        self.assertEqual(used, {'tokens': kinds(300, 30), 'cost_usd': 0.5, 'turns': 2, 'turns_without_report': 1,
+                                'models': {'claude/main': {'tokens': kinds(300, 30), 'cost_usd': None},
+                                           'claude/model': {'tokens': {}, 'cost_usd': 0.5}}})
         self.assertIsNone(record['turns'][1]['report'])
         given = {'input_tokens': 700, 'cached_input_tokens': 600, 'output_tokens': 50, 'reasoning_output_tokens': 9}
         used, record = collected('formalizer', 'codex', [{'type': 'turn.completed', 'usage': given}])
-        self.assertEqual(used, {'tokens': given, 'cost_usd': None, 'turns': 1, 'turns_without_report': 0})
+        self.assertEqual(used, {'tokens': given, 'cost_usd': None, 'turns': 1, 'turns_without_report': 0,
+                                'models': {'codex/model': {'tokens': given, 'cost_usd': None}}})
         self.assertEqual(record['turns'], [{'stream': 'cli.stdout.jsonl', 'report': {'usage': given}}])
         self.session(runner, 'srunning')
-        self.assertEqual(status(self.instance)['usage'], {
-            'cost_usd': 3.25, 'sessions': 3, 'sessions_without_cost': 1, 'sessions_with_unreported_turns': 1,
-            'sessions_without_record': 1,
-            'tokens': {'claude': {'inputTokens': 30, 'outputTokens': 210, 'cacheReadInputTokens': 2300,
-                                  'cacheCreationInputTokens': 15},
-                       'codex': given},
-            # No search and no blind descent test has run in this instance (runner.search_usage).
-            'search': {'searches': 0, 'descent_tests': 0, 'light_sessions': 0, 'cost_usd': 0, 'without_cost': 0,
-                       'seconds': 0, 'tokens': {}}})
+        shown = status(self.instance)['usage']
+        claude = {'inputTokens': 30, 'outputTokens': 210, 'cacheReadInputTokens': 2300, 'cacheCreationInputTokens': 15}
+        self.assertEqual({key: shown[key] for key in ('cost_usd', 'tokens', 'gaps', 'sessions', 'external_invocations')}, {
+            'cost_usd': 3.25, 'tokens': {'claude': claude, 'codex': given},
+            # The explorer's last turn left no report; the formalizer's report gives no cost; one session runs.
+            'gaps': {'running': 1, 'unreported': 0, 'partial': 1, 'unpriced': 2, 'unreadable_lines': 0},
+            'sessions': 4, 'external_invocations': 0})
+        # The breakdowns divide the same total. The explorer is unpriced through its model `main`, whose cost its
+        # report does not give.
+        self.assertEqual(shown['by_model'], {
+            'claude/helper': {'cost_usd': 0.25, 'tokens': {'claude': kinds(200, 20)}, 'unpriced': 0, 'unmeasured': 0},
+            'claude/main': {'cost_usd': 2.5, 'tokens': {'claude': {
+                'inputTokens': 20, 'outputTokens': 190, 'cacheReadInputTokens': 2100, 'cacheCreationInputTokens': 10}},
+                'unpriced': 1, 'unmeasured': 1},
+            'claude/model': {'cost_usd': 0.5, 'tokens': {}, 'unpriced': 0, 'unmeasured': 1},
+            'codex/gpt-6.1-sol': {'cost_usd': 0, 'tokens': {}, 'unpriced': 0, 'unmeasured': 1},
+            'codex/model': {'cost_usd': 0, 'tokens': {'codex': given}, 'unpriced': 1, 'unmeasured': 0}})
+        self.assertEqual({role: (row['cost_usd'], row['unmeasured']) for role, row in shown['by_role'].items()},
+                         {'attempt': (2.75, 1), 'explore': (0.5, 1), 'formalizer': (0, 0)})
+        self.assertEqual(list(shown['by_purpose']), ['session'])
+        # No search and no blind descent test has run in this instance (accounting.search_ledger).
+        self.assertEqual(shown['search'], {'searches': 0, 'descent_tests': 0, 'light_sessions': 0, 'cost_usd': 0,
+                                           'without_cost': 0, 'seconds': 0, 'tokens': {}})
 
     def test_retention_file_error_retries_preservation_after_restart(self):
         runner = self.runner()
@@ -1739,7 +1337,7 @@ class RunnerTests(ScenarioCase):
         write_json(runner.session_dir(sid) / 'output/outcome.json', {'disposition': 'no_research'})
         for reader in ('runner.no_research_outcome', 'runner.reported_availability'):
             with self.subTest(reader=reader):
-                with patch(reader, side_effect=KeyError('sections')), self.assertRaises(KeyError):
+                with patch(reader, side_effect=KeyError('work')), self.assertRaises(KeyError):
                     runner.finish(sid, session)
                 self.assertEqual((session['status'], job['status']), ('running', 'running'))
                 self.assertNotIn(job['pipeline'] + ':peer', runner.state['jobs'])
@@ -1825,6 +1423,8 @@ class RunnerTests(ScenarioCase):
                 (1480, 1480, 'claude/opus')):
             with self.subTest(deadline=deadline):
                 runner = self.runner()
+                runner.settings['roles']['attempt'] = [{'model': name, 'effort': 'xhigh'}
+                                                      for name in ('codex/gpt-6.1-sol', 'claude/opus')]
                 key = runner.enqueue('review', {'kind': 'comprehensive', 'concerns': []})
                 session = {'id': 'spartial', 'model': 'codex/gpt-6.1-sol', 'provider': 'codex'}
                 block_key = 'model:' + session['model']
@@ -1927,6 +1527,83 @@ class RunnerTests(ScenarioCase):
                                          'api_error': 'model_requires_usage_credits'},
                                         'model:claude/opus', 'claude/sonnet', model='claude/opus',
                                         models=('claude/opus', 'claude/sonnet', 'codex/gpt-6.1-sol'))
+
+    def fable_limit(self, runner, role='organizer'):
+        """A processing session on Fable that the recorded Fable limit refused at its first request
+        (test_cli_adapter.FABLE_LIMIT), as the runner collects it: the session, its job and its folder."""
+        key = runner.enqueue(role, {'batch': []})
+        sid = 's' + role + 'fable'
+        folder = runner.session_dir(sid)
+        (folder / 'output').mkdir(parents=True)
+        (folder / 'work').mkdir()
+        write_json(folder / 'input.json', {'instance': str(self.instance), 'session': sid, 'role': role,
+                                           'task': {'batch': []}})
+        (folder / 'cli.stdout.jsonl').write_text('\n'.join(json.dumps(row) for row in FABLE_LIMIT), encoding='utf-8')
+        (folder / 'cli.stderr.log').write_text('', encoding='utf-8')
+        self.cut_off(folder)
+        session = session_record(sid, role, key, started_at=FABLE_REFUSED_AT - 4, exit_code=1,
+                                 model='claude/claude-fable-5-2', provider='claude')
+        runner.state['sessions'][sid] = session
+        job = runner.state['jobs'][key]
+        job.update(status='running', session=sid)
+        runner.save()
+        return sid, session, job
+
+    def test_a_usage_limit_of_one_claude_model_holds_back_that_model_alone_until_the_reset_it_names(self):
+        # The research of 12 December 2026: the Fable limit refused a review, the runner blocked the whole Claude
+        # provider with a fallback wait because no reset was read, so the configured Opus never took the review,
+        # no Opus peer started, and each expiry relaunched the review on Fable to be refused again. The refusal
+        # now blocks Fable alone, until the reset of 18 December that it names; the job is free within a second
+        # and takes Opus, the next model of its list, and Opus sessions of every other role go on.
+        runner = self.runner()
+        fable, opus = 'claude/claude-fable-5-2', 'claude/claude-opus-5-5'
+        runner.settings['roles']['organizer'] = [{'model': fable, 'effort': 'xhigh'}, {'model': opus, 'effort': 'xhigh'}]
+        runner.settings['roles']['peer'] = [{'model': opus, 'effort': 'xhigh'}]
+        write_json(self.instance / 'settings.json', runner.settings)
+        sid, session, job = self.fable_limit(runner)
+        now = FABLE_REFUSED_AT + 6
+        with patch('retention.time.time', return_value=now), patch('runner.time.time', return_value=now):
+            runner.finish(sid, session)
+        self.assertEqual(runner.state['blocks'], {'model:' + fable: {
+            'key': 'model:' + fable, 'until': FABLE_RESET, 'reason': 'usage_limit', 'source': 'provider',
+            'attempts': 1}})
+        self.assertEqual(read_json(runner.session_dir(sid) / 'termination.json')['refusal']['key'], 'model:' + fable)
+        self.assertEqual((session['status'], job['status'], job['retries'], job['not_before'], job['last_error']),
+                         ('failed', 'pending', 1, now + 1, 'usage_limit'))
+        with patch('runner.time.time', return_value=now + 2):
+            self.assertEqual(runner.selection('organizer', job)['model'], opus)
+            self.assertEqual(runner.selection('peer')['model'], opus)
+        # A session host that waits to resume a turn reads the same rule (ending.wait_to_resume).
+        self.assertTrue(model_blocked(runner.state['blocks'], 'claude', fable, now))
+        self.assertFalse(model_blocked(runner.state['blocks'], 'claude', opus, now))
+        # The block holds Fable until that reset and no longer: the job is not sent to Fable before it.
+        with patch('runner.time.time', return_value=FABLE_RESET - 1):
+            self.assertEqual(runner.selection('organizer', job)['model'], opus)
+        with patch('runner.time.time', return_value=FABLE_RESET):
+            self.assertEqual(runner.selection('organizer', job)['model'], fable)
+        # The block survives a restart of the runner.
+        self.assertEqual(set(self.runner().state['blocks']), {'model:' + fable})
+
+    def test_a_usage_limit_of_one_model_without_a_reset_backs_off_on_that_model_alone(self):
+        # A limit of one model whose reset cannot be read blocks that model for the doubling wait of a refusal
+        # (Runner.backoff), counted on its own key: the provider and its other models stay free throughout.
+        runner = self.runner()
+        no_reset = {'type': 'assistant', 'is_api_error_message': True, 'api_error': 'usage_limit_reached',
+                    'message': {'model': '<synthetic>', 'content': [{'type': 'text', 'text': "You've hit your Fable limit"}]},
+                    'api_error_params': {'rate_limit_info': {'status': 'rejected'}}}
+
+        def refused(role, started, now):
+            sid, session, _ = self.fable_limit(runner, role)
+            session['started_at'] = started
+            (runner.session_dir(sid) / 'cli.stdout.jsonl').write_text(json.dumps(no_reset), encoding='utf-8')
+            with patch('retention.time.time', return_value=now), patch('runner.time.time', return_value=now):
+                runner.finish(sid, session)
+            self.assertEqual(set(runner.state['blocks']), {'model:claude/claude-fable-5-2'})
+            block = runner.state['blocks']['model:claude/claude-fable-5-2']
+            return block['attempts'], block['until'], block['source']
+
+        self.assertEqual(refused('organizer', 1000, 2000), (1, 2060, 'fallback'))
+        self.assertEqual(refused('review', 2070, 2100), (2, 2220, 'fallback'))
 
     def test_a_task_that_a_safeguard_stopped_goes_on_in_a_new_session_on_another_model(self):
         # A safeguard of the AI system stopped a turn of a Claude attempt that had left work: the result of the
@@ -2033,26 +1710,11 @@ class RunnerTests(ScenarioCase):
         self.assertEqual((job['task']['previous_error'], job['last_error']),
                          ('the earlier session was cut off before it finished', 'model_refusal'))
 
-    def test_approaches_are_set_aside_for_settled_statements_and_not_for_a_derivation_from_an_open_one(self):
-        # A proof is settled when it is accepted and what it names is settled (knowledge.replay). A derivation of
-        # a statement from a conjecture is an accepted proof of that statement and is not settled, so the
-        # statement stays open and keeps the approaches tried on it; a settled proof under another declaration
-        # sets aside the approaches of the statement it proves as well as its own.
-        from knowledge import settled_statements
-        elements = {'Small.root': {'settled': False, 'statement_of': 'Small.root'},
-                    'Small.root_of_conjecture': {'settled': False, 'statement_of': 'Small.root'},
-                    'Small.conjecture': {'settled': False, 'statement_of': 'Small.conjecture'},
-                    'Small.lemma': {'settled': True, 'statement_of': 'Small.lemma'},
-                    'Small.step': {'settled': False, 'statement_of': 'Small.step'},
-                    'Small.step_again': {'settled': True, 'statement_of': 'Small.step'},
-                    'Small.Object': {'settled': False, 'statement_of': None}}
-        self.assertEqual(settled_statements({'elements': elements}), {'Small.lemma', 'Small.step', 'Small.step_again'})
-
-    def test_a_publication_leaves_the_approaches_of_an_open_statement_and_sets_aside_those_of_a_settled_one(self):
-        # The rule above as the runner applies it at the end of a publication (Runner.publish). The root's
-        # proof is accepted and names statements without a proof, so the root is not settled; Small.sumTwo is
-        # settled. One change brings an approach entry on each. The entry on the root stays where a search
-        # and the view of the root read it, and the entry on Small.sumTwo goes to its history.
+    def test_a_publication_leaves_the_approaches_of_an_open_statement_and_of_a_settled_one_where_they_are(self):
+        # The root's proof is accepted and names statements without a proof, so the root is not settled;
+        # Small.sumTwo is settled. One change brings an approach entry on each. Both entries stay where a search
+        # and the view of the statement read them: what an approach found can bear on other work after its own
+        # statement is settled.
         self.split()
         runner = self.runner()
         self.publish(self.candidate(approaches={'Small/root/induction.md': ENTRY, 'Small/sumTwo/induction.md': ENTRY}),
@@ -2060,24 +1722,30 @@ class RunnerTests(ScenarioCase):
         canon, elements = Canon(self.instance), runner.model['elements']
         self.assertEqual((elements['Small.root']['standing'], elements['Small.root']['settled']), ('accepted', False))
         self.assertTrue(elements['Small.sumTwo']['settled'])
-        self.assertTrue((canon.approaches / 'Small/root/induction.md').is_file())
-        self.assertEqual(elements['Small.root']['approaches'], ['induction'])
-        self.assertFalse((canon.approaches / 'Small/sumTwo').exists())
-        self.assertEqual([p.name for p in (canon.history / 'Small/sumTwo').glob('*-approaches/*.md')], ['induction.md'])
-        self.assertEqual(elements['Small.sumTwo']['approaches'], [])
+        for name, folder in (('Small.root', 'Small/root'), ('Small.sumTwo', 'Small/sumTwo')):
+            with self.subTest(name=name):
+                self.assertTrue((canon.approaches / folder / 'induction.md').is_file())
+                self.assertEqual(elements[name]['approaches'], ['induction'])
+                self.assertEqual(read_json(canon.root / 'records.json')[name]['approaches'], ['induction'])
+        self.assertFalse(canon.history.exists() and any(canon.history.rglob('*induction*')))
 
     def test_unblock_lifts_the_blocks_that_the_usage_of_the_provider_s_account_set_and_no_other(self):
         # The operator says that the account of one provider has usage again (the command `unblock`). The
-        # blocks that a refusal set for that account end: the provider's after a usage limit, and a model's
-        # after the provider asked for usage credits for it. A block that stands for another reason stays, and
+        # blocks that a refusal set for that account end: the provider's after a usage limit, a model's after a
+        # usage limit of that model alone, and a model's after the provider asked for usage credits for it. A block that stands for another reason stays, and
         # so does every block of the other provider. The saved state loses the blocks as well, since a session
         # host that waits to resume reads them there (ending.wait_to_resume).
         runner = self.runner()
+        runner.settings['roles']['review'] = [{'model': 'claude/claude-fable-5-2', 'effort': 'xhigh'},
+                                              {'model': 'claude/opus', 'effort': 'xhigh'}]
+        write_json(self.instance / 'settings.json', runner.settings)
         later = time.time() + 600
         runner.state['blocks'].update({
             'provider:claude': {'key': 'provider:claude', 'until': later, 'reason': 'usage_limit',
                                 'source': 'fallback', 'attempts': 4},
             'model:claude/opus': {'until': later, 'reason': 'model_requires_usage_credits', 'source': 'backoff'},
+            'model:claude/claude-fable-5-2': {'key': 'model:claude/claude-fable-5-2', 'until': later,
+                                              'reason': 'usage_limit', 'source': 'provider', 'attempts': 1},
             'model:claude/sonnet': {'until': later, 'reason': 'session ended without retained research material',
                                     'source': 'retry'},
             'provider:codex': {'until': later, 'reason': 'usage_limit', 'source': 'provider'},
@@ -2090,7 +1758,8 @@ class RunnerTests(ScenarioCase):
         self.assertEqual(sorted(runner.state['blocks']),
                          ['model:claude/sonnet', 'model:codex/gpt-6.1-sol', 'provider:codex'])
         self.assertEqual(read_json(self.instance / 'runner/state.json')['blocks'], runner.state['blocks'])
-        self.assertEqual(runner.selection('review')['model'], 'claude/opus')
+        # Fable, first in the list, is free again: the limit of that model alone was the account's as well.
+        self.assertEqual(runner.selection('review')['model'], 'claude/claude-fable-5-2')
         # The request is collected once, and a provider must be named.
         runner.state['blocks']['provider:claude'] = {'until': later, 'reason': 'usage_limit'}
         runner.ingest_inputs()
@@ -2104,6 +1773,8 @@ class RunnerTests(ScenarioCase):
         # (Runner.selection). The rule holds for every role, and it reads the sessions of the job alone: a
         # review job here, with a session that a safeguard stopped on the first model of the list.
         runner = self.runner()
+        runner.settings['roles']['review'] = [{'model': name, 'effort': 'xhigh'}
+                                              for name in ('claude/opus', 'codex/gpt-6.1-sol')]
         key = runner.enqueue('review', {'kind': 'comprehensive', 'concerns': []})
         job = runner.state['jobs'][key]
         stopped = {'key': 'model:claude/opus', 'until': 0, 'reason': 'model_refusal', 'source': 'backoff'}
@@ -2303,26 +1974,26 @@ class RunnerTests(ScenarioCase):
             launch.assert_called_once()
             self.assertEqual(launch.call_args.args[0][-2:], ['_archive', str(self.instance)])
 
-    def test_occupancy_survives_producer_exit(self):
+    def test_the_description_stays_on_the_board_after_the_producer_exits(self):
         runner = self.runner()
         sid, session, job = self.ended(runner, 'attempt')
-        self.assertTrue(take(runner.session_dir(sid), 'Small.root')['registered'])
+        describe(runner.session_dir(sid), 'Small.root', objective='Prove the root.')
         for stage in ('producing', 'peer'):
             if stage == 'peer':
                 runner.finish(sid, session)
             rows = board(self.instance, runner.state)
-            self.assertEqual(rows[0]['elements'], ['Small.root'])
+            self.assertEqual((rows[0]['elements'], rows[0]['work']['objective']), (['Small.root'], 'Prove the root.'))
             self.assertEqual(rows[0]['stage'], stage)
             render(self.instance, replay(self.instance), rows)
             visible = (self.instance / 'knowledge/board.md').read_text(encoding='utf-8')
             self.assertIn(f'producer: {sid}', visible)
-            self.assertIn(f'· {stage} · elements: Small.root', visible)
+            self.assertIn(f'· {stage} · elements: Small.root\n  Objective, as {sid} described it: Prove the root.', visible)
 
-    def test_the_board_view_is_drawn_again_when_a_lease_changes_hands_and_not_on_every_pass(self):
+    def test_the_board_view_is_drawn_again_when_a_description_changes_and_not_on_every_pass(self):
         # The runner looks at the board on every pass (Runner.refresh) and renders the views only when the
-        # pipelines, the holders and waiters of the leases, the revision or the comprehensive reviews have changed.
+        # pipelines, their descriptions, the revision or the comprehensive reviews have changed.
         runner = self.runner()
-        a, b = (self.session(runner, sid) for sid in ('sa', 'sb'))
+        a = self.session(runner, 'sa')
         view = self.instance / 'knowledge/board.md'
         research = [self.instance / 'knowledge' / name for name in ('index.md', 'state.json')]
         with patch('runner.render', wraps=render) as drawn:
@@ -2334,37 +2005,38 @@ class RunnerTests(ScenarioCase):
             # here, so that a refresh which handled them would be seen to put them back.
             for path in research:
                 path.unlink()
-            self.assertTrue(lease(a, 'Small.root')['leased'])
+            describe(a, 'Small.root', objective='Prove the root.', investigation='An induction on n.')
             runner.refresh()
             runner.refresh()
             self.assertEqual(drawn.call_count, 2)
-            self.assertIn('- Small.root · lease: sa · waiting: (none)', view.read_text(encoding='utf-8'))
-            self.assertFalse(wait(b, 'Small.root', timeout=0)['leased'])
+            self.assertIn('  Investigation: An induction on n.', view.read_text(encoding='utf-8'))
+            describe(a, 'Small.root', objective='Prove the root.', investigation='A telescoping sum.')
             runner.refresh()
             runner.refresh()
             self.assertEqual(drawn.call_count, 3)
-            self.assertIn('- Small.root · lease: sa · waiting: sb', view.read_text(encoding='utf-8'))
+            self.assertIn('  Investigation: A telescoping sum.', view.read_text(encoding='utf-8'))
             self.assertFalse(any(path.exists() for path in research))
         self.runner().refresh()
         self.assertTrue(all(path.is_file() for path in research))
 
-    def test_peer_task_carries_the_producers_sections(self):
+    def test_peer_task_carries_the_description_of_the_tasks_work(self):
         runner = self.runner()
         sid, session, job = self.ended(runner, 'attempt')
-        taken = take(runner.session_dir(sid), 'Small.root', 'The identity for every even n.')
-        self.assertTrue(taken['registered'])
+        describe(runner.session_dir(sid), 'Small.root', objective='Prove the root for every even n.',
+                 investigation='Pair the terms.')
         runner.finish(sid, session)
         task = runner.state['jobs'][job['pipeline'] + ':peer']['task']
-        self.assertEqual(task['sections'], [{'id': taken['section']['id'], 'element': 'Small.root', 'whole': False,
-                                             'statement': 'The identity for every even n.', 'new': None}])
+        self.assertEqual(task['work'], {'objective': 'Prove the root for every even n.', 'investigation': 'Pair the terms.',
+                                        'elements': ['Small.root'], 'session': sid})
         self.assertEqual((task['source_role'], task['element'], task['question']), ('attempt', None, None))
+        self.assertNotIn('sections', task)
 
-    def test_the_sections_of_a_failed_peer_stay_with_its_pipeline_under_the_peer_that_replaces_it(self):
-        # A peer can register sections of its own. When it fails, its job launches another peer, which takes the
-        # pipeline's peer slot; what the failed peer registered still occupies its element until review ends.
+    def test_the_description_of_a_failed_peer_stays_with_its_pipeline_under_the_peer_that_replaces_it(self):
+        # A peer can describe the work it develops. When it fails, its job launches another peer, which takes the
+        # pipeline's peer slot; what the failed peer described stays the pipeline's until a later one is written.
         runner = self.runner()
         producer = self.session(runner, 'sa')
-        self.assertTrue(take(producer, 'Small.root', 'The identity for every even n.')['registered'])
+        describe(producer, 'Small.root', objective='Prove the root.', investigation='Pair the terms.')
         pid = runner.state['jobs'][runner.state['sessions']['sa']['job']]['pipeline']
         runner.state['pipelines'][pid]['stage'] = 'peer'
         key = runner.enqueue('peer', {'source': str(producer), 'source_role': 'attempt'}, pid, pid + ':peer')
@@ -2373,7 +2045,8 @@ class RunnerTests(ScenarioCase):
             host.return_value.pid = runner.identity['pid']
             self.assertTrue(runner.dispatch(key))
             first = job['session']
-            self.assertTrue(take(runner.session_dir(first), 'Small.root')['registered'])
+            describe(runner.session_dir(first), 'Small.root', 'Small.oddSum', objective='Prove the root.',
+                     investigation='The peer telescopes instead.')
             runner.retry(job, runner.state['sessions'][first], 'incomplete output', availability=False)
             self.assertTrue(runner.dispatch(key))
         second = job['session']
@@ -2381,102 +2054,39 @@ class RunnerTests(ScenarioCase):
         self.assertEqual((pipeline['previous_peers'], pipeline['peer']), ([first], second))
         self.assertEqual(job['task']['previous_partial_sessions'], [str(runner.session_dir(first))])
         [row] = board(self.instance, runner.state)
-        self.assertEqual([(s['session'], s['whole']) for s in row['sections']], [('sa', False), (first, True)])
-        self.assertEqual(runner.available_elements(), [])
+        self.assertEqual((row['work']['session'], row['work']['investigation'], row['elements']),
+                         (first, 'The peer telescopes instead.', ['Small.oddSum', 'Small.root']))
 
     # -- a publication that the next runner completes ----------------------------------------------------
 
-    def test_approaches_moved_before_a_runner_ended_are_taken_out_of_the_summary_by_the_next_runner(self):
-        # A publication moves the approaches tried on a statement that is settled to its history, and
-        # then writes the summary of the records again, from which the research state takes the approaches of
-        # each element. A runner that ended between the two left the summary listing an entry that is gone.
-        # The runner that completes the publication finds nothing to move, and writes the summary all the same.
-        self.direct()  # the root's proof is accepted and names no statement, so the root is settled
-        runner = self.runner()
-        folder = self.candidate(approaches={'Small/root/induction.md': ENTRY})
-        summaries = []
-
-        def ended_at_the_second_summary(path, value):
-            if Path(path).name == 'records.json':
-                summaries.append(value)
-                if len(summaries) == 2:  # the first follows the installation of the change, the second the move
-                    raise RuntimeError('simulated end of the runner')
-            return write_json(path, value)
-
-        with patch('runner.write_json', side_effect=ended_at_the_second_summary), \
-                self.assertRaisesRegex(RuntimeError, 'simulated'):
-            self.publish(folder, engine=runner, expect=False)
-        canon = Canon(self.instance)
-        self.assertFalse((canon.approaches / 'Small/root').exists())
-        self.assertEqual(read_json(canon.root / 'records.json')['Small.root']['approaches'], ['induction'])
-        recovered = self.runner()
-        self.drain(recovered)
-        self.assertIsNone(recovered.state['publication'])
-        self.assertEqual(read_json(canon.root / 'records.json')['Small.root']['approaches'], [])
-        self.assertEqual(recovered.model['elements']['Small.root']['approaches'], [])
-        self.assertEqual([p.name for p in (canon.history / 'Small/root').glob('*-approaches/*.md')], ['induction.md'])
-
-    def test_approaches_set_aside_come_back_when_their_statement_is_no_longer_settled_and_go_again_when_it_is(self):
-        # A review's finding can withdraw the confirmation of the proof through which a statement is settled.
-        # The statement is then open again, and a session that takes it up looks for the approaches tried on
-        # it where those of an open statement stand. So the publication that leaves the statement unsettled
-        # moves its entries back from the history, and the summary of the records lists them again. The
-        # entry and the review are published by the runner, as in a research.
+    def test_approaches_stay_in_place_when_their_statement_is_no_longer_settled_and_when_it_is_again(self):
+        # A review's finding can withdraw the confirmation of the proof through which a statement is settled, and a
+        # later one can restore it. Neither moves the approaches tried on the statement: a session that takes it up
+        # while it is open finds them where it looks, and so does a search after it is settled again. The entry and
+        # the reviews are published by the runner, as in a research.
         self.direct()  # the root is settled
         runner = self.runner()
         self.publish(self.candidate(approaches={'Small/root/induction.md': ENTRY}), engine=runner)
         canon = Canon(self.instance)
-        self.assertFalse((canon.approaches / 'Small/root').exists())
+        entry = (canon.approaches / 'Small/root/induction.md').read_text(encoding='utf-8')
+        self.assertEqual(runner.model['elements']['Small.root']['approaches'], ['induction'])
+
+        def tried():
+            root = runner.model['elements']['Small.root']
+            return ((root['standing'], root['settled'], root['approaches']),
+                    (canon.approaches / 'Small/root/induction.md').read_text(encoding='utf-8'),
+                    read_json(canon.root / 'records.json')['Small.root']['approaches'])
+
         job = runner.state['jobs'][runner.enqueue('review', {'kind': 'comprehensive', 'concerns': [], 'conflicts': []})]
         publish_comprehensive(runner, job, comprehensive([finding('The induction step fails.',
                                                                   invalidates=['Small.root'])]))
-        root = runner.model['elements']['Small.root']
-        self.assertEqual((root['standing'], root['settled'], root['approaches']), ('not_confirmed', False, ['induction']))
-        self.assertEqual([p.name for p in (canon.approaches / 'Small/root').glob('*.md')], ['induction.md'])
-        self.assertEqual(list((canon.history / 'Small/root').glob('*-approaches/*.md')), [])
-        self.assertEqual(read_json(canon.root / 'records.json')['Small.root']['approaches'], ['induction'])
-        # A later review restores the confirmation. The root is settled again through the same proof, and the
-        # publication of that review sets the entry aside once more, as the publication of a change that
-        # settles a statement does (Runner.publish).
+        self.assertEqual(tried(), (('not_confirmed', False, ['induction']), entry, ['induction']))
         job = runner.state['jobs'][runner.enqueue('review', {'kind': 'comprehensive', 'concerns': [], 'conflicts': []})]
         restored = comprehensive([finding('The induction step holds after all.', status='cleared',
                                           validates=['Small.root'])])
         publish_comprehensive(runner, job, restored, sid='srestoring')
-        root = runner.model['elements']['Small.root']
-        self.assertEqual((root['standing'], root['settled'], root['approaches']), ('accepted', True, []))
-        self.assertFalse((canon.approaches / 'Small/root').exists())
-        self.assertEqual([p.name for p in (canon.history / 'Small/root').glob('*-approaches/*.md')], ['induction.md'])
-        self.assertEqual(read_json(canon.root / 'records.json')['Small.root']['approaches'], [])
-
-    def test_approaches_that_came_back_before_a_runner_ended_are_put_into_the_summary_by_the_next_runner(self):
-        # The same end of a runner in the other direction. A review's finding leaves the root unsettled, and its
-        # publication moves the entry back from the history and then writes the summary of the records again. A
-        # runner that ended between the two left the summary without the entry. The runner that completes the
-        # publication finds nothing in the history to move, and writes the summary all the same, because the
-        # folder of the root holds an entry that the research state does not list.
-        self.direct()  # the root is settled
-        runner = self.runner()
-        self.publish(self.candidate(approaches={'Small/root/induction.md': ENTRY}), engine=runner)
-        job = runner.state['jobs'][runner.enqueue('review', {'kind': 'comprehensive', 'concerns': [], 'conflicts': []})]
-
-        def ended_at_the_summary(path, value):
-            if Path(path).name == 'records.json':  # the publication of a review writes it only after entries moved
-                raise RuntimeError('simulated end of the runner')
-            return write_json(path, value)
-
-        with patch('runner.write_json', side_effect=ended_at_the_summary), \
-                self.assertRaisesRegex(RuntimeError, 'simulated'):
-            publish_comprehensive(runner, job, comprehensive([finding('The induction step fails.',
-                                                                      invalidates=['Small.root'])]))
-        canon = Canon(self.instance)
-        self.assertEqual([p.name for p in (canon.approaches / 'Small/root').glob('*.md')], ['induction.md'])
-        self.assertEqual(read_json(canon.root / 'records.json')['Small.root']['approaches'], [])
-        recovered = self.runner()
-        self.drain(recovered)
-        self.assertIsNone(recovered.state['publication'])
-        self.assertEqual(read_json(canon.root / 'records.json')['Small.root']['approaches'], ['induction'])
-        self.assertEqual(recovered.model['elements']['Small.root']['approaches'], ['induction'])
-        self.assertEqual(list((canon.history / 'Small/root').glob('*-approaches/*.md')), [])
+        self.assertEqual(tried(), (('accepted', True, ['induction']), entry, ['induction']))
+        self.assertEqual(list((canon.history / 'Small/root').glob('*approach*')), [])
 
     def test_a_review_refused_at_publication_while_another_session_is_collected_is_left_alone_in_that_pass(self):
         # A pass collects the sessions that were active when it began (Runner.collect), and collecting a review
@@ -2597,8 +2207,8 @@ class RunnerTests(ScenarioCase):
 
     # -- launch spacing, exploration requests and priority ----------------------------------------------
 
-    def test_attempts_and_explorations_share_one_spacing_and_a_queued_element_launches_none(self):
-        self.split()  # sumZero and sumSucc are both available
+    def test_attempts_and_explorations_share_one_spacing(self):
+        self.split()  # sumZero and sumSucc are work that remains
         runner = self.runner()
         self.assertEqual(runner.settings['launch_interval'], 180)
         with patch('runner.subprocess.Popen') as host:
@@ -2621,12 +2231,6 @@ class RunnerTests(ScenarioCase):
             runner.schedule()
             attempts = self.launched(runner, 'attempt')
             self.assertEqual((len(attempts), len(self.launched(runner, 'explore'))), (2, 1))
-        first, second = (runner.session_dir(sid) for sid in attempts)
-        self.assertTrue(lease(first, 'Small.sumZero')['leased'])
-        self.assertEqual(runner.available_elements(), ['Small.sumSucc', 'Small.sumZero'])
-        self.assertFalse(wait(second, 'Small.sumZero', timeout=0)['leased'])
-        # Another attempt launched for an element with a waiting session would only lengthen its queue.
-        self.assertEqual(runner.available_elements(), ['Small.sumSucc'])
 
     def test_waiting_attempt_and_exploration_jobs_also_keep_the_shared_spacing(self):
         # Pending or retried jobs launch from dispatch_pending(), not schedule(); they wait too.
@@ -2657,7 +2261,7 @@ class RunnerTests(ScenarioCase):
         write_json(self.instance / 'settings.json', runner.settings)
 
         def launch_attempt():
-            # The launch alone counts; whether the attempt later registers a section does not matter.
+            # The launch alone counts; whether the attempt later describes its work does not matter.
             self.assertTrue(runner.dispatch(runner.producer('attempt')))
 
         self.assertIs(runner.state['explore_requested'], False)
@@ -2947,49 +2551,32 @@ class RunnerTests(ScenarioCase):
         self.assertEqual(sum(p['role'] == 'explore' and p['stage'] != 'done'
                              for p in runner.state['pipelines'].values()), 1)
 
-    # -- attempts launch only where an element can still be taken on ------------------------------------
+    # -- attempts launch while work remains for the root ----------------------------------------------------
 
-    def test_attempt_retry_respects_lease_queue_and_whole_element_occupancy(self):
+    def test_attempt_retry_launches_while_the_work_under_way_names_every_element_that_remains(self):
+        # The work under way holds nothing. The root, the only element that remains, is the objective of an
+        # attempt and of a peer and the statement of a formalizer, and a waiting attempt is launched all the same:
+        # whether it would reproduce their mathematics is its own judgment (finish_no_research).
         runner = self.runner()
-        runner.settings['max_sessions'] = 3
+        runner.settings['max_sessions'] = 4
         sid, session, job = self.without_material(runner)
         runner.finish(sid, session)
         self.assertEqual(job['status'], 'pending')
         job['not_before'] = 0
         runner.state['blocks'].clear()
         holder = self.session(runner, 'sholder')
-        waiter = self.session(runner, 'swaiter')
-        self.assertTrue(lease(holder, 'Small.root')['leased'])
-        self.assertTrue(wait(waiter, 'Small.root', timeout=0)['waiting'])
-        exploration = runner.producer('explore')
-        runner.state['jobs'][exploration]['status'] = 'done'
-        pipeline = runner.state['pipelines'][runner.state['jobs'][exploration]['pipeline']]
-        pipeline.update(stage='peer', producer='sprevious')
+        describe(holder, 'Small.root', objective='Prove the root.')
+        self.peer_session(runner, 'sholder', 'speer')
+        describe(runner.session_dir('speer'), 'Small.root', objective='Prove the root.', investigation='The peer goes on.')
+        formalizer = runner.state['jobs'][runner.producer('formalizer', {'element': 'Small.root'})]
+        formalizer['status'] = 'done'
         runner.save()
         self.assertEqual(runner.model['remaining'], ['Small.root'])
-        self.assertLess(len(runner.active()), runner.settings['max_sessions'])
-        self.assertTrue(runner.launch_due())
-        self.assertIsNotNone(runner.selection('attempt'))
+        self.assertEqual({row['role']: row['elements'] for row in board(self.instance, runner.state)},
+                         {'attempt': ['Small.root'], 'formalizer': ['Small.root']})
         before = set(runner.state['sessions'])
         with patch('runner.subprocess.Popen') as host:
             host.return_value.pid = runner.identity['pid']
-            self.assertEqual(runner.available_elements(), [])
-            runner.dispatch_pending()
-            self.assertEqual(job['status'], 'pending')
-            self.assertEqual(set(runner.state['sessions']), before)
-            release(waiter, 'Small.root')
-            self.assertTrue(take(holder, 'Small.root', leased=True)['registered'])
-            holder_job = runner.state['sessions']['sholder']['job']
-            holder_pipeline = runner.state['pipelines'][runner.state['jobs'][holder_job]['pipeline']]
-            holder_pipeline['stage'] = 'peer'
-            runner.save()
-            self.assertEqual(runner.available_elements(), [])
-            runner.dispatch_pending()
-            self.assertEqual(job['status'], 'pending')
-            self.assertEqual(set(runner.state['sessions']), before)
-            holder_pipeline['stage'] = 'done'
-            runner.save()
-            self.assertEqual(runner.available_elements(), ['Small.root'])
             runner.dispatch_pending()
         self.assertEqual(job['status'], 'running')
         self.assertEqual(set(runner.state['sessions']) - before, {job['session']})
@@ -3090,12 +2677,11 @@ class RunnerTests(ScenarioCase):
             host.return_value.pid = runner.identity['pid']
             runner.dispatch_pending()
         self.assertEqual(job['status'], 'running')
-        # The assigned element is the formalizer's whole section; it registers nothing itself.
-        declared = read_json(runner.session_dir(job['session']) / 'declaration.json')['sections']
-        self.assertEqual([(s['id'], s['element'], s['whole'], s['statement'], s['new']) for s in declared],
-                         [(job['session'] + '-1', 'Small.sumZero', True, None, None)])
+        # The board shows the assigned statement from the pipeline; nothing is declared for the formalizer.
+        self.assertFalse((runner.session_dir(job['session']) / 'declaration.json').exists())
         row = next(r for r in board(self.instance, runner.state) if r['role'] == 'formalizer')
-        self.assertEqual((row['elements'], row['stage']), (['Small.sumZero'], 'producing'))
+        self.assertEqual((row['element'], row['elements'], row['work'], row['stage']),
+                         ('Small.sumZero', ['Small.sumZero'], None, 'producing'))
         self.assertEqual(read_json(runner.session_dir(job['session']) / 'input.json')['task']['element'], 'Small.sumZero')
 
     def test_a_formalizer_whose_element_is_no_longer_ready_is_cancelled_at_dispatch(self):
@@ -3126,11 +2712,9 @@ class RunnerTests(ScenarioCase):
             host.return_value.pid = runner.identity['pid']
             runner.dispatch_pending()
         self.assertEqual(job['status'], 'running')
-        # Sections attach to the statement, so the formalizer's whole section is on the root.
-        declared = read_json(runner.session_dir(job['session']) / 'declaration.json')['sections']
-        self.assertEqual([(s['element'], s['whole']) for s in declared], [('Small.root', True)])
+        # The board shows the statement the proof proves, which is what the formalizer settles formally.
         row = next(r for r in board(self.instance, runner.state) if r['role'] == 'formalizer')
-        self.assertEqual(row['elements'], ['Small.root'])
+        self.assertEqual((row['element'], row['elements']), ('Small.root', ['Small.root']))
 
     def test_one_formalizer_at_a_time_holds_a_statement_whichever_of_its_proofs_is_to_be_formalized(self):
         # The root's own proof and rootAlt both settle the root. A finding withdraws the own proof, so rootAlt is
@@ -3155,9 +2739,8 @@ class RunnerTests(ScenarioCase):
         self.assertEqual(self.formalizers(runner), [('Small.rootAlt', 'producing')])
         # The formalizer's conversation fills, and it hands its task over. The job is work under way and no new
         # launch: the session that continues it is launched although rootAlt is no longer the proof a new formalizer
-        # would be given, it holds the root under the section its predecessor held, and no second formalizer is sent.
+        # would be given, its pipeline still shows the root on the board, and no second formalizer is sent.
         first = job['session']
-        held = read_json(runner.session_dir(first) / 'declaration.json')['sections']
         authorize(runner.session_dir(first), {'maximum': 3, 'resumptions': 0, 'request': None}, 'worker',
                   'handed_over', 'The conversation is nearly full; the task goes on in a new session.')
         runner.finish(first, runner.state['sessions'][first])
@@ -3167,7 +2750,8 @@ class RunnerTests(ScenarioCase):
             runner.dispatch_pending()
         self.assertEqual(job['status'], 'running')
         self.assertNotEqual(job['session'], first)
-        self.assertEqual(read_json(runner.session_dir(job['session']) / 'declaration.json')['sections'], held)
+        row = next(r for r in board(self.instance, runner.state) if r['role'] == 'formalizer')
+        self.assertEqual((row['session'], row['elements']), (job['session'], ['Small.root']))
         runner.populate()
         self.assertEqual(self.formalizers(runner), [('Small.rootAlt', 'producing')])
 
@@ -3752,7 +3336,7 @@ class RunnerTests(ScenarioCase):
         runner = self.runner()
         runner.refresh()
         self.assertTrue(root_solved(runner.model))
-        self.assertIn('State: formal_proved', frontier_view(self.instance))
+        self.assertIn('State: proved; formally verified in Lean', frontier_view(self.instance))
         self.configure(lean={'allowed_axioms': ['Classical.choice', 'Quot.sound']})
         runner.reload_settings()
         self.assertEqual(runner.settings['lean']['allowed_axioms'], ['Classical.choice', 'Quot.sound'])
@@ -3760,7 +3344,7 @@ class RunnerTests(ScenarioCase):
         # The views that hold the research are written again from that model when the runner next looks at
         # the board, although nothing on the board has changed.
         runner.refresh()
-        self.assertIn('State: informal_proved', frontier_view(self.instance))
+        self.assertIn('State: proved; not yet formally verified in Lean', frontier_view(self.instance))
 
     def test_start_does_not_replace_a_live_runner(self):
         # A live runner holds the instance lock. The runner that start launches cannot take it and exits,

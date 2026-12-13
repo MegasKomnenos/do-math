@@ -1,0 +1,339 @@
+"""The examinations that a peer, an organizer and a review launch in a fresh conversation of a CLI (examine.py),
+with the stand-in tests/examiner_cli.py in place of both CLIs."""
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import time
+import unittest
+sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
+from check import check_session
+from context import assemble
+import ending
+from examine import MANDATE_FAULT, main as examine_main, mandate_fault
+from runtime_support import appended_objects, read_json, write_json
+from settings import validate
+from support import PASS, InstanceCase, examiner_clis
+
+HERE = Path(__file__).resolve().parent
+SOL = {'model': 'codex/gpt-6.2-sol', 'effort': 'xhigh'}
+OWN = {'model': 'claude/claude-opus-5-5', 'effort': 'xhigh'}
+
+
+class ExaminationCase(InstanceCase):
+    def setUp(self):
+        super().setUp()
+        self.scenario = self.root / 'examiner'
+        self.scenario.mkdir()
+        self.clis = examiner_clis(self.root, self.scenario)
+
+    def script(self, *rules):
+        write_json(self.scenario / 'script.json', list(rules))
+
+    def calls(self):
+        return [read_json(path) for path in sorted((self.scenario / 'calls').glob('*.json'))]
+
+    def session(self, role, sid='sexam', task=None, adversarial=(SOL,), own=OWN):
+        """A session folder as dispatch leaves it, with input.json and launch.json, and the output it has made."""
+        folder = self.instance / 'sessions' / sid
+        settings = validate({**read_json(self.instance / 'settings.json'), 'cli': self.clis,
+                             'adversarial_models': list(adversarial)})
+        task = task if task is not None else ({'batch': []} if role == 'organizer' else {})
+        folder.mkdir(parents=True)
+        for name in ('output', 'work', 'inbox'):
+            (folder / name).mkdir()
+        assemble(self.skill, self.instance, folder, role, task, None, 0, settings)
+        if own is not None:
+            write_json(folder / 'launch.json', {'end_check': {**own, 'role': role}})
+        if role == 'peer':
+            write_json(folder / 'output/change.json', {'title': 'A step', 'description': 'The induction step.'})
+        elif role == 'organizer':
+            write_json(folder / 'output/organization.json', PASS)
+        return folder
+
+    def examine(self, session, *argv, brief='The sum of odd numbers, Small.oddSum, and its step.'):
+        if brief is not None:
+            path = self.root / 'brief.md'
+            path.write_text(brief, encoding='utf-8')
+            argv = ('--brief', path, *argv)
+        code, printed = self.command_line('examine', session, *argv, program=examine_main)
+        return code, json.loads(printed)
+
+    def usage(self, session):
+        return list(appended_objects(session / 'external-usage.jsonl'))
+
+
+class AdversarialTests(ExaminationCase):
+    def test_a_peer_has_its_candidate_examined_by_the_first_configured_model(self):
+        session = self.session('peer')
+        code, result = self.examine(session)
+        self.assertEqual(code, 0, result)
+        folder = session / 'work/examinations/1'
+        self.assertEqual((result['examination'], result['report'], result['examiner']),
+                         (folder.as_posix(), (folder / 'report.md').as_posix(), SOL))
+        self.assertEqual((folder / 'report.md').read_text(encoding='utf-8'), 'A stand-in report. 1\n')
+        [call] = self.calls()
+        # A fresh conversation in the attempt's own folder, on the configured model, and a prompt that carries the
+        # research, the commands, the candidate and the peer's briefing.
+        self.assertEqual((call['provider'], call['model'], call['resumed']), ('codex', 'gpt-6.2-sol', False))
+        self.assertEqual(Path(call['cwd']).resolve(), (folder / '1').resolve())
+        prompt = call['prompt']
+        for text in ('the sum of the first n odd numbers is n * n', 'theorem root', (session / 'output').as_posix(),
+                     '- change.json', 'The sum of odd numbers, Small.oddSum, and its step.',
+                     json.dumps(read_json(session / 'input.json')['commands']['canon']),
+                     (session / 'context/reference/canon.md').as_posix(), 'Your report is your final message',
+                     'canon_tool.py view ' + session.as_posix() + ' <element> --full'):
+            self.assertIn(text, prompt)
+        record = read_json(folder / 'examination.json')
+        self.assertEqual((record['status'], record['material']['file'], [a['status'] for a in record['attempts']]),
+                         ('completed', 'change.json', ['completed']))
+        self.assertEqual((folder / 'brief.md').read_text(encoding='utf-8'),
+                         'The sum of odd numbers, Small.oddSum, and its step.\n')
+        # One line when the call started, with nothing reported yet, and one with what the CLI reported at its end.
+        invocation = f'sexam/work/examinations/1/1'
+        self.assertEqual(self.usage(session), [
+            {'invocation': invocation, 'provider': 'codex', 'model': 'codex/gpt-6.2-sol', 'purpose': 'adversarial',
+             'tokens': {}, 'cost_usd': None, 'reported': False, 'at': self.usage(session)[0]['at']},
+            {'invocation': invocation, 'provider': 'codex', 'model': 'codex/gpt-6.2-sol', 'purpose': 'adversarial',
+             'tokens': {'input_tokens': 100, 'cached_input_tokens': 60, 'output_tokens': 30,
+                        'reasoning_output_tokens': 7}, 'cost_usd': None, 'reported': True,
+             'at': self.usage(session)[1]['at']}])
+        self.assertIsNone(mandate_fault(session, read_json(session / 'input.json')))
+
+    def test_a_peer_gives_its_context_and_examines_a_change(self):
+        session = self.session('peer')
+        code, result = self.examine(session, brief=None)
+        self.assertEqual((code, result['ok']), (1, False))
+        self.assertIn('--brief', result['error'])
+        (session / 'output/change.json').unlink()
+        code, result = self.examine(session)
+        self.assertEqual(code, 1)
+        self.assertIn('no change.json', result['error'])
+        self.assertEqual(self.calls(), [])
+
+    def test_unavailable_models_are_passed_over_in_order_down_to_the_sessions_own(self):
+        session = self.session('peer', adversarial=(SOL, {'model': 'claude/claude-fable-5-2', 'effort': 'high'}))
+        # The runner holds Codex blocked, and the configured Claude model is refused at its usage limit.
+        state = read_json(self.instance / 'runner/state.json')
+        state['blocks']['provider:codex'] = {'until': time.time() + 600, 'reason': 'usage_limit', 'source': 'provider'}
+        write_json(self.instance / 'runner/state.json', state)
+        self.script({'model': 'fable', 'refuse': 'usage_limit'})
+        code, result = self.examine(session)
+        self.assertEqual(code, 0, result)
+        self.assertEqual([(t['model'], t['status']) for t in result['tried']],
+                         [('codex/gpt-6.2-sol', 'unavailable'), ('claude/claude-fable-5-2', 'unavailable'),
+                          ('claude/claude-opus-5-5', 'completed')])
+        self.assertIn('blocked', result['tried'][0]['reason'])
+        self.assertIn('usage_limit', result['tried'][1]['reason'])
+        self.assertEqual(result['examiner'], OWN)
+        # The blocked model was never called; the refused one was, once.
+        # A Claude worker is launched with the window of a million tokens (launch.worker_command).
+        self.assertEqual([call['model'] for call in self.calls()], ['claude-fable-5-2[1m]', 'claude-opus-5-5[1m]'])
+        record = read_json(session / 'work/examinations/1/examination.json')
+        self.assertEqual([c['source'] for c in record['choices']], ['configured', 'configured', 'own'])
+        # The blocked model was never launched and used nothing. The refused call ended with a report of its CLI,
+        # which named no use; the last line of each invocation is what counts.
+        last = {}
+        for line in self.usage(session):
+            last[line['invocation']] = line
+        self.assertEqual({key: (line['tokens'], line['cost_usd'], line['reported']) for key, line in last.items()},
+                         {'sexam/work/examinations/1/2': ({}, None, True),
+                          'sexam/work/examinations/1/3': (
+                              {'inputTokens': 10, 'outputTokens': 20, 'cacheReadInputTokens': 300,
+                               'cacheCreationInputTokens': 40}, 0.25, True)})
+
+    def test_a_call_without_a_final_message_moves_on_and_a_failed_examination_can_be_given_again(self):
+        session = self.session('peer', own=None)
+        self.script({'exit': 3, 'times': 1})
+        code, result = self.examine(session)
+        self.assertEqual((code, result['ok']), (1, False))
+        self.assertEqual([t['status'] for t in result['tried']], ['failed'])
+        self.assertIn('--resume 1', result['error'])
+        self.assertEqual(mandate_fault(session, read_json(session / 'input.json')), MANDATE_FAULT)
+        code, result = self.examine(session, '--resume', 1, brief=None)
+        self.assertEqual(code, 0, result)
+        self.assertEqual([t['status'] for t in result['tried']], ['failed', 'completed'])
+
+    def test_an_organizers_examiner_investigates_before_it_sees_the_output(self):
+        session = self.session('organizer', task={'batch': ['c1', 'c2']})
+        (session / 'output/questions').mkdir()
+        (session / 'output/questions/q0.md').write_text('The account.\n', encoding='utf-8')
+        code, result = self.examine(session, brief='Is the account fair to the second line of work?')
+        self.assertEqual(code, 0, result)
+        first, second = self.calls()
+        output = (session / 'output').as_posix()
+        self.assertNotIn(output, first['prompt'])
+        self.assertNotIn('second line of work', first['prompt'])
+        self.assertIn('c1, c2', first['prompt'])
+        self.assertIn('form your own understanding', first['prompt'])
+        # The output follows in the same conversation, with the organizer's briefing.
+        self.assertEqual((second['resumed'], second['conversation']), (True, first['conversation']))
+        self.assertIn(output, second['prompt'])
+        self.assertIn('- questions/q0.md', second['prompt'])
+        self.assertIn('second line of work', second['prompt'])
+        folder = session / 'work/examinations/1'
+        self.assertEqual((folder / 'understanding.md').read_text(encoding='utf-8'), 'A stand-in report. 1\n')
+        self.assertEqual((folder / 'report.md').read_text(encoding='utf-8'), 'A stand-in report. 2\n')
+        self.assertEqual(result['understanding'], (folder / 'understanding.md').as_posix())
+        # One invocation: the second report includes the first, and the last line holds both turns.
+        lines = self.usage(session)
+        self.assertEqual({line['invocation'] for line in lines}, {'sexam/work/examinations/1/1'})
+        self.assertEqual(lines[-1]['tokens']['output_tokens'], 60)
+
+    def test_the_check_of_an_organizer_asks_for_an_examination_of_its_task(self):
+        session = self.session('organizer')
+        self.assertEqual(check_session(session), [MANDATE_FAULT])
+        code, result = self.examine(session, brief=None)
+        self.assertEqual(code, 0, result)
+        self.assertEqual(check_session(session), [])
+        # A later session of the same task, which the earlier one handed over to, has its examination.
+        later = self.session('organizer', 'slater', task={'batch': [], 'continues': [str(session)]})
+        self.assertEqual(check_session(later), [])
+        other = self.session('organizer', 'sother', task={'batch': [],
+                                                          'previous_partial_sessions': [str(self.root)]})
+        self.assertEqual(check_session(other), [MANDATE_FAULT])
+
+    def test_a_peer_cannot_end_before_its_examination(self):
+        session = self.session('peer')
+        turn = session / 'turns/0001'
+        turn.mkdir(parents=True)
+        state = {'request': {'id': 'r1', 'round': 1, 'previous_error': None}}
+
+        def decide():
+            write_json(turn / 'submitted-end-decision.json',
+                       {'request_id': 'r1', 'decision': 'end', 'basis': 'task_completed', 'explanation': 'Done.'})
+            return ending.own_ending(session, turn / 'submitted-end-decision.json', state, 'peer')
+
+        decision, problem = decide()
+        self.assertIsNone(decision)
+        self.assertEqual(problem, 'The session cannot end yet: ' + MANDATE_FAULT + '.')
+        self.assertEqual(read_json(turn / 'decision-check.json'), {'decision': None, 'error': problem})
+        self.assertEqual(self.examine(session)[0], 0)
+        decision, problem = decide()
+        self.assertEqual((decision['basis'], problem), ('task_completed', None))
+
+    def test_an_ended_command_is_continued_from_the_examiners_conversation(self):
+        session = self.session('peer')
+        self.script({'hold': 'release', 'times': 1})
+        brief = self.root / 'brief.md'
+        brief.write_text('Context.', encoding='utf-8')
+        command = read_json(session / 'input.json')['commands']['examine']
+        command = [str(brief) if part == '<file>' else part for part in command]
+        running = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: running.poll() is None and running.kill())
+        deadline = time.monotonic() + 60
+        while not list((self.scenario / 'calls').glob('*.json')) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        [held] = list((self.scenario / 'calls').glob('*.json'))
+        stream = session / 'work/examinations/1/1/turns/1/cli.stdout.jsonl'
+        while 'thread.started' not in (stream.read_text(encoding='utf-8') if stream.is_file() else ''):
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
+        # The command is ended, and then the CLI it left behind: the turn has no final message.
+        running.kill()
+        running.wait()
+        os.kill(int(held.stem.split('-')[1]), signal.SIGTERM)
+        self.assertEqual(read_json(session / 'work/examinations/1/examination.json')['status'], 'running')
+        code, result = self.examine(session, '--resume', 1, brief=None)
+        self.assertEqual(code, 0, result)
+        first, second = self.calls()
+        self.assertEqual((second['resumed'], second['conversation']), (True, first['conversation']))
+        self.assertIn('Your previous turn ended before you gave your final message', second['prompt'])
+        self.assertEqual([t['status'] for t in result['tried']], ['completed'])
+        lines = self.usage(session)
+        self.assertEqual([line['reported'] for line in lines], [False, False, False, True])
+
+    def test_a_report_given_after_the_command_ended_is_read_without_a_new_call(self):
+        session = self.session('peer')
+        self.script({'hold': 'release', 'times': 1})
+        brief = self.root / 'brief.md'
+        brief.write_text('Context.', encoding='utf-8')
+        command = [str(brief) if part == '<file>' else part
+                   for part in read_json(session / 'input.json')['commands']['examine']]
+        running = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: running.poll() is None and running.kill())
+        stream = session / 'work/examinations/1/1/turns/1/cli.stdout.jsonl'
+        deadline = time.monotonic() + 60
+        while 'thread.started' not in (stream.read_text(encoding='utf-8') if stream.is_file() else ''):
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
+        running.kill()
+        running.wait()
+        (self.scenario / 'release').touch()
+        while 'turn.completed' not in stream.read_text(encoding='utf-8'):
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
+        code, result = self.examine(session, '--resume', 1, brief=None)
+        self.assertEqual(code, 0, result)
+        self.assertEqual(len(self.calls()), 1)
+        self.assertEqual((session / 'work/examinations/1/report.md').read_text(encoding='utf-8'), 'A stand-in report. 1\n')
+
+
+class SubreviewTests(ExaminationCase):
+    def brief(self, text='Examine the candidate. The commands are in the briefing.'):
+        path = self.root / 'subreview-brief.md'
+        path.write_text(text, encoding='utf-8')
+        return path
+
+    def subreview(self, session, *argv):
+        code, printed = self.command_line('subreview', session, *argv, program=examine_main)
+        return code, json.loads(printed)
+
+    def test_a_review_gives_a_subreview_to_exactly_the_model_it_names(self):
+        session = self.session('review', task={'kind': 'comprehensive'}, adversarial=())
+        self.assertIn('subreview', read_json(session / 'input.json')['commands'])
+        self.assertNotIn('examine', read_json(session / 'input.json')['commands'])
+        folder = session / 'work/sol'
+        self.script({'refuse': 'usage_limit', 'times': 1})
+        code, result = self.subreview(session, '--model', 'codex/gpt-6.2-sol', '--folder', folder,
+                                      '--brief', self.brief())
+        # No other model is tried in its place.
+        self.assertEqual((code, [(t['model'], t['status']) for t in result['tried']]),
+                         (1, [('codex/gpt-6.2-sol', 'unavailable')]))
+        # The same command, given again, starts it again on the same model.
+        code, result = self.subreview(session, '--model', 'codex/gpt-6.2-sol', '--folder', folder)
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result['report'], (folder / 'report.md').as_posix())
+        calls = self.calls()
+        self.assertEqual([(c['model'], c['resumed']) for c in calls], [('gpt-6.2-sol', False)] * 2)
+        self.assertIn('Examine the candidate. The commands are in the briefing.', calls[1]['prompt'])
+        self.assertIn(folder.as_posix(), calls[1]['prompt'])
+        # The effort is the review's own, from launch.json.
+        self.assertEqual(read_json(folder / 'examination.json')['choices'][0]['effort'], 'xhigh')
+        self.assertEqual({line['purpose'] for line in self.usage(session)}, {'subreview'})
+        # A completed sub-review is printed again, and a different briefing needs a new folder.
+        self.assertEqual(self.subreview(session, '--model', 'codex/gpt-6.2-sol', '--folder', folder)[1]['ok'], True)
+        code, result = self.subreview(session, '--model', 'codex/gpt-6.2-sol', '--folder', folder,
+                                      '--brief', self.brief('Something else.'))
+        self.assertEqual(code, 1)
+        self.assertIn('another briefing', result['error'])
+        self.assertEqual(len(self.calls()), 2)
+
+    def test_only_the_roles_that_have_the_command_give_it(self):
+        peer = self.session('peer', 'speer')
+        code, result = self.subreview(peer, '--model', 'codex/gpt-6.2-sol', '--folder', peer / 'work/x',
+                                      '--brief', self.brief())
+        self.assertEqual(code, 1)
+        review = self.session('review', 'sreview', task={'kind': 'comprehensive'})
+        self.assertEqual(self.examine(review)[0], 1)
+        code, result = self.subreview(review, '--model', 'codex/gpt-6.2-sol', '--folder', self.root / 'outside',
+                                      '--brief', self.brief())
+        self.assertEqual(code, 1)
+        self.assertIn('under', result['error'])
+        self.assertEqual(self.calls(), [])
+
+
+class SettingsTests(unittest.TestCase):
+    def test_the_adversarial_models_default_to_sol_and_may_be_empty(self):
+        self.assertEqual(validate({})['adversarial_models'], [SOL])
+        self.assertEqual(validate({'adversarial_models': []})['adversarial_models'], [])
+        for wrong in ({'adversarial_models': SOL}, {'adversarial_models': [{'model': 'gpt'}]},
+                      {'adversarial_models': [{'model': 'other/x', 'effort': 'high'}]}):
+            with self.assertRaises(ValueError):
+                validate(wrong)
+
+
+if __name__ == '__main__':
+    unittest.main()

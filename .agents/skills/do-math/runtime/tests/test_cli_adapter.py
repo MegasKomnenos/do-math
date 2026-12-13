@@ -9,7 +9,7 @@ import tomllib
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from cli_adapter import build_command, detect_usage_limit, provider_for_model
+from cli_adapter import UsageLimit, build_command, detect_usage_limit, provider_for_model
 
 
 KST = timezone(timedelta(hours=9))
@@ -20,6 +20,42 @@ def refusal(info=None):
     return {"type": "assistant", "is_api_error_message": True,
             "api_error": "usage_limit_reached",
             "api_error_params": {"rate_limit_info": info}}
+
+
+# The stream of a review on claude-fable-5-2 that the Fable limit refused at its first request, on 12 December
+# 2026 at 12:14 KST (session s1929af795f3248b6ab521ebdd67e770d of the research happy-ending-20261212), with the
+# fields that are read here, as the CLI wrote them. resetsAt is 18 December, 10:00 KST, the reset its message
+# names. Nine such reviews were refused while the runner held every Claude model on a block of the provider with
+# a fallback wait, and Opus took reviews once the operator moved the role there.
+FABLE_REFUSED_AT = 1797045298.505
+FABLE_RESET = 1797555600
+FABLE_LINE = "You've hit your Fable limit \u00b7 resets Dec 18, 10am (Asia/Seoul)"
+FABLE_LIMIT = [
+    {"type": "system", "subtype": "init", "model": "claude-fable-5-2"},
+    {"type": "rate_limit_event", "rate_limit_info": {
+        "status": "rejected", "resetsAt": FABLE_RESET, "rateLimitType": "seven_day_overage_included",
+        "overageStatus": "rejected", "overageDisabledReason": "org_level_disabled", "isUsingOverage": False,
+        "unifiedWindows": {
+            "seven_day": {"utilization": 0.94, "resetsAt": FABLE_RESET, "status": "allowed_warning",
+                          "surpassedThreshold": 0.75},
+            "seven_day_overage_included": {"utilization": 1, "resetsAt": FABLE_RESET, "status": "rejected",
+                                           "surpassedThreshold": 1}}},
+     "written_at": "2026-12-12T03:14:58.505Z"},
+    {"type": "assistant", "parent_tool_use_id": None, "timestamp": "2026-12-12T03:14:58.505Z",
+     "message": {"model": "<synthetic>", "role": "assistant", "content": [{"type": "text", "text": (
+         FABLE_LINE + ". Switch to another model, or manage usage credits at "
+         "https://claude.ai/settings/usage?from=cc_cli_limit_message, to continue.")}]},
+     "error": "rate_limit", "is_api_error_message": True, "api_error_status": 429,
+     "api_error": "usage_limit_reached",
+     "api_error_params": {"rate_limit_info": {
+         "status": "rejected", "resetsAt": FABLE_RESET, "rateLimitType": "seven_day_overage_included",
+         "overageStatus": "rejected", "overageDisabledReason": "org_level_disabled", "isUsingOverage": False},
+         "plan_limit_line": FABLE_LINE}},
+    {"type": "result", "subtype": "success", "is_error": True, "terminal_reason": "api_error",
+     "api_error": "usage_limit_reached", "total_cost_usd": 0, "modelUsage": {},
+     "result": FABLE_LINE + ". Switch to another model, or manage usage credits at "
+               "https://claude.ai/settings/usage?from=cc_cli_limit_message, to continue."},
+]
 
 
 class AdapterTests(unittest.TestCase):
@@ -121,11 +157,13 @@ class AdapterTests(unittest.TestCase):
         info.update(overageStatus="rejected", overageResetsAt=NOW + 1800)
         self.assertEqual(self.detect("claude", [refusal(info)]).retry_at, NOW + 1800)
         for change in ({"limitScope": "group_pool"},
-                       {"overageDisabledReason": "org_level_disabled_until"},
                        {"overageResetsAt": NOW - 1}, {"isUsingOverage": True}):
             with self.subTest(change=change):
                 limit = self.detect("claude", [refusal(info | change)])
                 self.assertEqual((limit.retry_at, limit.source), (NOW + 600, "fallback"))
+        # Where the account cannot use overage, only the window's own reset frees it.
+        limit = self.detect("claude", [refusal(info | {"overageDisabledReason": "org_level_disabled"})])
+        self.assertEqual((limit.retry_at, limit.source), (NOW + 3600, "provider"))
 
     def test_claude_bad_or_missing_info_does_not_erase_refusal(self):
         for info in (None, [], {"status": []},
@@ -187,6 +225,120 @@ class AdapterTests(unittest.TestCase):
         rows = [{"type": "error", "message": "You've hit your usage limit. Try again later."},
                 {"type": "item.completed", "item": {"type": "agent_message", "text": "A step."}}]
         self.assertEqual(self.detect("codex", rows).source, "fallback")
+
+    def test_the_recorded_fable_limit_is_a_limit_of_fable_until_the_reset_it_names(self):
+        def detect(rows, model="claude/claude-fable-5-2"):
+            self.out.write_text("\n".join(json.dumps(row) for row in rows), encoding="utf-8")
+            self.err.write_bytes(b"")
+            return detect_usage_limit("claude", self.out, self.err, now=FABLE_REFUSED_AT + 5,
+                                      fallback_seconds=600, model=model)
+
+        # The record of the refusal gives the reset: overage is disabled, so the window's own reset frees Fable.
+        # The window counts some models alone, so the limit is Fable's and not the account's.
+        self.assertEqual(detect(FABLE_LIMIT), UsageLimit(FABLE_RESET, "provider", "model"))
+        # The CLI's words alone say the same: they name the model, and the reset in Seoul time.
+        refused = json.loads(json.dumps(FABLE_LIMIT[2]))
+        del refused["api_error_params"]["rate_limit_info"]
+        self.assertEqual(detect([refused]), UsageLimit(FABLE_RESET, "provider", "model"))
+        del refused["api_error_params"]["plan_limit_line"]
+        self.assertEqual(detect([refused]), UsageLimit(FABLE_RESET, "provider", "model"))
+        # Words that name another model and a window of the account make a limit of the account.
+        self.assertEqual(detect([refused], model="claude/claude-opus-5-5").scope, "provider")
+        account = json.loads(json.dumps(FABLE_LIMIT[2]))
+        account["api_error_params"]["rate_limit_info"]["rateLimitType"] = "seven_day"
+        account["api_error_params"]["plan_limit_line"] = "You've hit your limit \u00b7 resets Dec 18, 10am (Asia/Seoul)"
+        account["message"]["content"][0]["text"] = "You've hit your limit"
+        self.assertEqual(detect([account]), UsageLimit(FABLE_RESET, "provider", "provider"))
+
+    def test_claude_limit_scope_by_window_and_by_the_model_named(self):
+        def scope(info, text, model):
+            row = refusal(info)
+            row["api_error_params"]["plan_limit_line"] = text
+            return self.detect("claude", [row], model=model).scope
+
+        five_hour = {"status": "rejected", "rateLimitType": "five_hour", "resetsAt": NOW + 3600}
+        self.assertEqual(scope(five_hour, "You've hit your usage limit", "claude/claude-opus-5-5"), "provider")
+        self.assertEqual(scope(five_hour, "You've hit your session limit", "claude/sonnet"), "provider")
+        self.assertEqual(scope(five_hour, "Opus weekly limit reached", "claude/claude-opus-5-5"), "model")
+        self.assertEqual(scope(five_hour, "You've hit your Opus limit", "claude/opus"), "model")
+        for window in ("seven_day_opus", "seven_day_sonnet", "seven_day_overage_included"):
+            with self.subTest(window=window):
+                self.assertEqual(scope({**five_hour, "rateLimitType": window}, "", "claude/opus"), "model")
+        # Without the session's model only the window can say that a limit is one model's.
+        self.assertEqual(scope(five_hour, "You've hit your Opus limit", None), "provider")
+        # A sub-agent that met the limit of its own model says nothing of the session's model; one that met the
+        # limit of the account says that the account is at its limit.
+        agent = refusal({**five_hour, "rateLimitType": "seven_day_overage_included"})
+        agent["parent_tool_use_id"] = "toolu_1"
+        self.assertIsNone(self.detect("claude", [agent], model="claude/claude-opus-5-5"))
+        agent["api_error_params"]["rate_limit_info"]["rateLimitType"] = "seven_day"
+        self.assertEqual(self.detect("claude", [agent], model="claude/claude-opus-5-5").scope, "provider")
+
+    def test_claude_reset_from_the_cli_s_words(self):
+        # NOW is 21 October 2026, 18:00 in Seoul. The refusal's own `timestamp` dates the words; a refusal read
+        # some hours after it was written still names the reset of that day.
+        def reset(text, written=None):
+            row = refusal(None)
+            row["api_error_params"]["plan_limit_line"] = text
+            if written is not None:
+                row["timestamp"] = datetime.fromtimestamp(written, timezone.utc).isoformat()
+            limit = self.detect("claude", [row])
+            return limit.retry_at if limit.source == "provider" else None
+
+        def at(month, day, hour, minute=0, year=2026, zone=KST):
+            return datetime(year, month, day, hour, minute, tzinfo=zone).timestamp()
+
+        self.assertEqual(reset("You've hit your limit \u00b7 resets 7pm (Asia/Seoul)"), at(10, 21, 19))
+        self.assertEqual(reset("You've hit your limit \u00b7 resets 3pm (Asia/Seoul)"), at(10, 22, 15))
+        self.assertEqual(reset("You've hit your limit \u00b7 resets 7:30pm"), at(10, 21, 19, 30))
+        self.assertEqual(reset("You've hit your limit \u00b7 resets 9am (UTC)"), at(10, 22, 9, zone=timezone.utc))
+        self.assertEqual(reset("You've hit your limit \u00b7 resets Oct 25, 10am (Asia/Seoul)"), at(10, 25, 10))
+        self.assertEqual(reset("You've hit your limit \u00b7 resets Oct 25 at 10am (Asia/Seoul)"), at(10, 25, 10))
+        self.assertEqual(reset("You've hit your weekly limit \u00b7 resets November 2, 1am"), at(11, 2, 1))
+        # Written at 17:00 and read at 18:00: "7pm" is that day's, and a reset that has passed is unknown.
+        self.assertEqual(reset("You've hit your limit \u00b7 resets 7pm (Asia/Seoul)", NOW - 3600), at(10, 21, 19))
+        self.assertIsNone(reset("You've hit your limit \u00b7 resets 5:30pm (Asia/Seoul)", NOW - 3600))
+        # A date that has passed, a time that no clock shows, a month, a date or a zone that does not exist, and
+        # words without a reset leave the reset unknown.
+        for text in ("You've hit your limit \u00b7 resets Oct 20, 10am (Asia/Seoul)",
+                     "You've hit your limit \u00b7 resets 13pm", "You've hit your limit \u00b7 resets 7:75pm",
+                     "You've hit your limit \u00b7 resets Foo 3, 10am", "You've hit your limit \u00b7 resets Feb 30, 10am",
+                     "You've hit your limit \u00b7 resets 7pm (Mars/Olympus)", "You've hit your limit",
+                     "You've hit your limit \u00b7 resets soon"):
+            with self.subTest(text=text):
+                self.assertIsNone(reset(text))
+
+    def test_claude_reset_year_across_the_new_year(self):
+        def reset(text, now):
+            row = refusal(None)
+            row["api_error_params"]["plan_limit_line"] = text
+            self.out.write_text(json.dumps(row), encoding="utf-8")
+            self.err.write_bytes(b"")
+            limit = detect_usage_limit("claude", self.out, self.err, now=now, fallback_seconds=600,
+                                       local_timezone=KST)
+            return limit.retry_at if limit.source == "provider" else None
+
+        december = datetime(2026, 12, 30, 12, 0, tzinfo=KST).timestamp()
+        self.assertEqual(reset("resets Jan 2, 10am", december), datetime(2027, 1, 2, 10, 0, tzinfo=KST).timestamp())
+        january = datetime(2027, 1, 1, 12, 0, tzinfo=KST).timestamp()
+        self.assertIsNone(reset("resets Dec 31, 10am", january))  # passed the day before, not a year ahead
+
+    def test_codex_limit_of_one_model_and_of_the_account(self):
+        def detect(message):
+            return self.detect("codex", [{"type": "error", "message": message}], model="codex/gpt-5.3-codex-spark")
+
+        model = detect("You\u2019ve hit your usage limit for GPT-5.3-Codex-Spark. Switch to another model now, "
+                       "or try again at Oct 22nd, 2026 7:11 PM.")
+        self.assertEqual(model, UsageLimit(datetime(2026, 10, 22, 19, 11, tzinfo=KST).timestamp(), "provider", "model"))
+        self.assertEqual(detect("You've hit your usage limit for GPT-5.3-Codex-Spark. Switch to another model now, "
+                                "or try again later."), UsageLimit(NOW + 600, "fallback", "model"))
+        for message in ("You've hit your usage limit. Try again at Oct 22nd, 2026 7:11 PM.",
+                        "You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit "
+                        "https://chatgpt.com/settings/usage to purchase more credits or try again later.",
+                        "Your workspace is out of credits. Add credits to continue.",
+                        "You hit your spend cap set in your workspace. Increase your spend cap to continue."):
+            with self.subTest(message=message):
+                self.assertEqual(detect(message).scope, "provider")
 
     def test_multiple_refusals_and_io_errors(self):
         # The latest deadline is kept, whether it is the first, the last or neither of the refusals read.

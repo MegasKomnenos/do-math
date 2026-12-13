@@ -54,7 +54,7 @@ class LaunchTests(SubinstanceCase):
         output.mkdir()
 
         def checked(*items):
-            organization_check({**PASS, 'batch': [], 'subinstances': list(items)}, output, model, [])
+            organization_check({**PASS, 'subinstances': list(items)}, output, model)
 
         checked({'goal': ZERO, 'reason': 'Why.'})
         for item, said in (({'goal': 'Small.root', 'reason': 'Why.'}, 'narrower than the root'),
@@ -137,8 +137,8 @@ class LaunchTests(SubinstanceCase):
 
 class SettingsTests(unittest.TestCase):
     def test_the_settings_are_whole_numbers(self):
-        self.assertEqual(defaults()['subinstances'], {'max': 1, 'sessions': 1})
-        self.assertEqual(validate({'subinstances': {'max': 0}})['subinstances'], {'max': 0, 'sessions': 1})
+        self.assertEqual(defaults()['subinstances'], {'max': 2, 'sessions': 2})
+        self.assertEqual(validate({'subinstances': {'max': 0}})['subinstances'], {'max': 0, 'sessions': 2})
         for bad in ({'max': -1}, {'sessions': 0}, {'sessions': True}, {'most': 1}):
             with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, 'subinstances'):
                 validate({'subinstances': bad})
@@ -219,7 +219,8 @@ class SlotTests(SubinstanceCase):
         self.assertEqual((engine.pool(producing), engine.pool(peer)), (ZERO, ZERO))
         engine.state['subinstances'][ZERO]['status'] = 'stopped'
         self.assertIsNone(engine.pool(peer))
-        # A task that goes on in a further session holds its sections until it ends; one that has not begun holds none.
+        # A task that goes on in a further session is carried on in the slots of the research; one that has not
+        # begun is cancelled.
         going = engine.state['jobs'][engine.producer('attempt', subinstance=ZERO)]
         before = engine.session_dir('sbefore')
         (before / 'output').mkdir(parents=True)
@@ -351,16 +352,17 @@ class ViewTests(SubinstanceCase):
         pack = (folder / 'pack.md').read_text(encoding='utf-8')
         self.assertIn('# The goal of your subinstance\n\nYou work in a **subinstance**', pack)
         self.assertIn(f'The goal of yours is `{ZERO}`', pack)
+        self.assertIn(f'Every line of work stops at {ZERO}.', pack)
         self.assertIn('In Lean: Small.sumZero', pack)
         self.assertIn('Root: `Small.sumZero`', pack)
         self.assertNotIn('Root: `Small.root`', pack)
         self.assertIn(f'Understanding so far of the goal (question {QUESTION})', pack)
         code, shown = self.command_line('frontier', folder)
         self.assertEqual(code, 0, shown)
-        self.assertIn('Root: Small.sumZero · state: unresolved', shown)
+        self.assertIn('Root: Small.sumZero · state: open', shown)
         self.assertEqual(self.command_line('list', folder, '--remaining')[1].splitlines()[0].split(' ·')[0], ZERO)
         snapshot = updates(folder)['availability_snapshot']
-        self.assertEqual(list(read_json(folder / 'availability' / (snapshot + '.json'))['elements']), [ZERO])
+        self.assertEqual(read_json(folder / 'availability' / (snapshot + '.json'))['remaining'], [ZERO])
         # A session of the research sees it from the root, before and after.
         self.assertIn('Root: Small.root', self.command_line('frontier', self.reader())[1])
         self.assertIn('Root: `Small.root`', (self.instance / 'knowledge/frontier.md').read_text(encoding='utf-8'))

@@ -732,9 +732,10 @@ class LaunchFailureTests(InstanceCase):
         self.assertEqual(support.read_json(engine.session_dir(sid) / 'termination.json')['cause'], 'launch_error')
         # The host made the stream of the turn before it tried to start the CLI, and nothing was written into
         # it. No CLI ran, so the session's record of use counts no turn, and status does not count the session
-        # among those whose totals lack what a turn used (retention.usage, runner.run_usage).
+        # among those whose totals lack what a turn used (retention.usage, accounting.usage).
         self.assertEqual((engine.session_dir(sid) / 'cli.stdout.jsonl').read_bytes(), b'')
-        self.assertEqual(session['usage'], {'tokens': {}, 'cost_usd': None, 'turns': 0, 'turns_without_report': 0})
+        self.assertEqual(session['usage'], {'tokens': {}, 'cost_usd': None, 'models': {}, 'turns': 0,
+                                            'turns_without_report': 0})
         self.assertEqual(engine.state['blocks']['model:codex/gpt-6.1-sol']['source'], 'retry')
         # The block lasts retry_seconds, one second in the fixture, so the choice is read at an instant within it.
         block = engine.state['blocks']['model:codex/gpt-6.1-sol']
@@ -761,7 +762,8 @@ class LaunchFailureTests(InstanceCase):
         self.assertEqual(support.read_json(folder / 'termination.json')['cause'], 'launch_error')
         # No host ran, so the folder holds no stream of a turn, and the session's record of use counts none.
         self.assertFalse((folder / 'cli.stdout.jsonl').exists())
-        self.assertEqual(session['usage'], {'tokens': {}, 'cost_usd': None, 'turns': 0, 'turns_without_report': 0})
+        self.assertEqual(session['usage'], {'tokens': {}, 'cost_usd': None, 'models': {}, 'turns': 0,
+                                            'turns_without_report': 0})
         block = engine.state['blocks']['model:codex/gpt-6.1-sol']
         self.assertEqual(block['source'], 'retry')
         with patch('runner.time.time', return_value=block['until'] - 0.5):

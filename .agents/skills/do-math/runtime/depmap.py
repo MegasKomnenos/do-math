@@ -30,7 +30,7 @@ shows every unit of the canon. Every other item is folded.
 
 A refuted root. A research can end with the root refuted: a statement that Lean confirmed as the
 negation of the root is settled. The result of that research is the refutation, so the map shows
-it. The root's card says that the root is refuted, each settled refutation is a unit whatever its
+it. The root's card says that the root is disproved, each settled refutation is a unit whatever its
 weight, the default scope starts from the refutations as well as from the root, and so the map
 shows what is reached from the refutation as well.
 
@@ -60,8 +60,11 @@ a result that uses S), so the map is not assumed to be acyclic.
 Each unit carries its Lean name as the stable identifier, a label (its short name, or the last
 component of the Lean name), its kind, and for a statement the standing of its own proof, whether
 the statement is settled through any of its proofs, and whether one of its proofs is complete in
-Lean from the allowed axioms. A proof card carries the same three for that proof. Units are
-grouped by the folder of their module, that is, the module name without its last component.
+Lean from the allowed axioms. A proof card carries the same three for that proof. Each also carries
+where it stands in the words the views of the canon use (knowledge.status_parts), which its card
+shows, under `words`, and the kind of that standing under `status` (knowledge.STATUSES), which
+gives the mark of the card its colour. Units are grouped by the folder of their module, that is,
+the module name without its last component.
 """
 import argparse
 import importlib.util
@@ -69,6 +72,7 @@ from pathlib import Path
 import sys
 
 from canon import name_parts
+from knowledge import status, status_parts
 
 HERE = Path(__file__).resolve().parent
 SCHEMA = 1
@@ -227,7 +231,9 @@ def derive(model, everything=False):
             proofs = element['proofs'] if role == 'statement' else [name]
             unit.update(standing=element['standing'],
                         settled=element['statement_settled'] if role == 'statement' else element['settled'],
-                        formal=any(elements[p]['formal'] for p in proofs))
+                        formal=any(elements[p]['formal'] for p in proofs),
+                        # Where it stands, in the words the views use, which the card shows (knowledge.status_parts).
+                        status=status(element, role == 'statement'), words=status_parts(element, role == 'statement'))
         if element.get('source'):
             unit['source'] = element['source']
         units.append(unit)

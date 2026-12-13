@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -14,23 +15,23 @@ import canon_tool
 import depmap
 import knowledge
 from canon import Canon
-from coordination import board, lease, lease_table, wait
+from coordination import board
 from runner import Runner, main
 from runtime_support import InstanceLock, file_stamp, read_json, write_json
-from support import (GAP_REASON, HELD_REASON, SUM_ZERO, ScenarioCase, comprehensive, finding, module_text, record_text,
-                     take, theorem)
+from support import (ENTRY_REVIEW, GAP_REASON, HELD_REASON, SUM_ZERO, ScenarioCase, comprehensive, describe, finding, module_text,
+                     record_text, theorem)
 
 FRONTIER = '''\
-- `Small.root` — odd numbers sum to a square — accepted
-  - `Small.colA` — Col — correct, held back: The two cases can be merged into one.
-    - `Small.leafH` — The first odd number is one. — no proof
-  - `Small.monoB` — Mono — no proof · 1 approach tried
-    - other proof: `Small.monoBAlt` — Mono from the first odd number. — proof not confirmed: The addition is not carried out.
+- `Small.root` — odd numbers sum to a square — open; follows from `Small.colA` and `Small.monoB`
+  - `Small.colA` — Col — open; follows from `Small.leafH`; a simpler or more explanatory proof is sought: The two cases can be merged into one.
+    - `Small.leafH` — The first odd number is one. — open
+  - `Small.monoB` — Mono — open · 1 approach tried
+    - other proof: `Small.monoBAlt` — Mono from the first odd number. — the proof has a gap or an error: The addition is not carried out.
       - `Small.leafH` — The first odd number is one. — shown above
-  - other proof: `Small.rootAlt` — The root by way 2, from Col and Diag. — correct, held back: Way 2 repeats the case split of way 1.
+  - other proof: `Small.rootAlt` — The root by way 2, from Col and Diag. — follows from `Small.colA` and `Small.diagD`; a simpler or more explanatory proof is sought: Way 2 repeats the case split of way 1.
     - `Small.colA` — Col — shown above
-    - `Small.diagD` — Diag — proof not confirmed: The induction step is not justified.
-      - `Small.stepF` (step) — The first five odd numbers sum to twenty-five. — no proof
+    - `Small.diagD` — Diag — open; the proof has a gap or an error: The induction step is not justified.
+      - `Small.stepF` (step) — The first five odd numbers sum to twenty-five. — open
 '''
 
 
@@ -57,27 +58,26 @@ class ViewTests(ScenarioCase):
         knowledge.render(self.instance, model, [])
         self.assertEqual(self.rewritten(before), [])
 
-    def test_a_board_change_writes_the_board_and_the_frontier_only_where_it_shows_the_holders(self):
+    def test_a_board_change_writes_the_board_and_the_frontier_only_where_it_shows_the_work(self):
         self.ways()
         model = knowledge.replay(self.instance)
         knowledge.render(self.instance, model, [])
-        row = {'pipeline': 'p1', 'session': 's1', 'role': 'attempt', 'stage': 'producing', 'elements': [],
-               'sections': [], 'question': None}
+        row = {'pipeline': 'p1', 'session': 's1', 'role': 'attempt', 'stage': 'producing', 'work': None,
+               'element': None, 'elements': [], 'question': None}
         before = self.stamps()
         knowledge.render(self.instance, model, [row])
         self.assertEqual(self.rewritten(before), ['board.md'])
-        self.assertIn('a row does not say whether its session is running at this moment', self.view('board.md'))
-        self.assertIn('- p1 · producer: s1 · attempt · producing · elements: (choosing)', self.view('board.md'))
-        # The frontier counts the pipelines that hold each element, so it follows a change of what is held. A row
-        # of the board is one pipeline and counts once, here with a section of its producer and one of its peer.
-        section = {'id': 's1-1', 'element': 'Small.colA', 'session': 's1', 'whole': False,
-                   'statement': 'The first of the two cases.', 'new': None}
-        further = {**section, 'id': 's2-1', 'session': 's2', 'statement': 'The second of the two cases.'}
-        held = {**row, 'stage': 'peer', 'elements': ['Small.colA'], 'sections': [section, further]}
+        self.assertIn('an entry does not say whether its session is running at this moment', self.view('board.md'))
+        self.assertIn('- p1 · producer: s1 · attempt · producing · elements: (not described yet)', self.view('board.md'))
+        # The frontier counts the pipelines whose work names each element, so it follows a change of the work. A
+        # row of the board is one pipeline and counts once.
+        work = {'objective': 'Merge the two cases.', 'investigation': 'A common form of both.',
+                'elements': ['Small.colA'], 'at': 1, 'session': 's2'}
+        described = {**row, 'stage': 'peer', 'work': work, 'elements': ['Small.colA']}
         before = self.stamps()
-        knowledge.render(self.instance, model, [held])
+        knowledge.render(self.instance, model, [described])
         self.assertEqual(self.rewritten(before), ['frontier.md', 'board.md'])
-        self.assertIn('  - `Small.colA` — Col — correct, held back: The two cases can be merged into one. · held by 1 pipeline\n',
+        self.assertIn('  - `Small.colA` — Col — open; follows from `Small.leafH`; a simpler or more explanatory proof is sought: The two cases can be merged into one. · named by the work of 1 pipeline under way\n',
                       self.view('frontier.md'))
 
     def test_unreadable_existing_view_is_not_treated_as_missing(self):
@@ -134,36 +134,40 @@ class ViewTests(ScenarioCase):
         self.assertEqual(saved, model)
         self.assertEqual((saved['root_state'], saved['remaining'], saved['elements']['Small.sumZero']['standing']),
                          ('unresolved', ['Small.sumSucc'], 'accepted'))
-        self.assertIn(f"Revision: {model['sequence']} · Root: `Small.root` · State: unresolved\n", self.view('frontier.md'))
+        self.assertIn(f"Revision: {model['sequence']} · Root: `Small.root` · State: open; follows from `Small.sumSucc`\n",
+                      self.view('frontier.md'))
         self.assertIn(f"Revision: {model['sequence']}\n", self.view('index.md'))
         self.assertIn(f"Research revision: {model['sequence']}\n", self.view('board.md'))
         self.assertNotIn('Small.sumZero', self.view('frontier.md'))
-        self.assertIn('- `Small.sumZero` · unit · accepted — The empty sum is zero.', self.view('index.md'))
+        self.assertIn('- `Small.sumZero` · unit · proved; formally verified in Lean — The empty sum is zero.', self.view('index.md'))
 
     def test_the_frontier_view_shows_every_way_with_standings_reasons_approaches_and_holders(self):
         self.ways()
         view = self.view('frontier.md')
-        self.assertTrue(view.startswith('# Frontier\n\nRevision: 2 · Root: `Small.root` · State: unresolved\n'))
-        # The head says which lines are work that remains, in the words that the standings have on the lines.
-        self.assertIn('A statement that is settled is not opened. The work that remains is every line whose standing '
-                      'is "no proof", "proof not confirmed" or "correct, held back", and every line whose proof names '
-                      'a statement that has since been refuted. A refuted statement is not among them.\n\n', view)
+        # The root's state is said in the words of its line: what it follows from are the open statements beneath it,
+        # Small.monoB reached through the step Small.stepE, which the view passes through.
+        self.assertTrue(view.startswith('# Frontier\n\nRevision: 2 · Root: `Small.root` · State: open; follows from '
+                                        '`Small.colA` and `Small.monoB`\n'))
+        # The head says which lines are work that remains, in the words that the lines use.
+        self.assertIn('The work that remains is every line whose own proof is missing, has a gap or an error, is not yet '
+                      'confirmed, uses a statement disproved since, or is correct while a simpler or more explanatory '
+                      'proof of it is sought. A settled proof of the negation removes a statement from this work', view)
         self.assertEqual(view.split('\n\n')[3] + '\n', FRONTIER)
         # Nothing the frontier passes over is listed: the settled unit, the accepted step, the unused statement.
         for name in ('unitG', 'stepE', 'strayS'):
             self.assertNotIn(name, view)
-        # Who holds what stands beside the element, wherever it is shown.
+        # How many pipelines' work names an element stands beside it, wherever it is shown.
         runner = Runner(self.instance, self.skill)
         a, b, c = (self.session(runner, sid) for sid in ('sa', 'sb', 'sc'))
-        first = take(a, 'Small.colA', 'The first of the two cases.')['section']
-        self.assertTrue(take(b, 'Small.colA', 'The second of the two cases.', {first['id']: 'The other case.'})['registered'])
-        self.assertTrue(take(c, 'Small.monoB')['registered'])
+        describe(a, 'Small.colA', objective='Merge the two cases.')
+        describe(b, 'Small.colA', objective='Merge the two cases.', investigation='Another way to merge them.')
+        describe(c, 'Small.monoB', objective='Prove Mono.')
         knowledge.render(self.instance, runner.model, board(self.instance))
         lines = self.view('frontier.md').splitlines()
-        self.assertIn('  - `Small.colA` — Col — correct, held back: The two cases can be merged into one. · held by 2 pipelines', lines)
-        self.assertIn('    - `Small.colA` — Col — shown above · held by 2 pipelines', lines)
-        self.assertIn('  - `Small.monoB` — Mono — no proof · 1 approach tried · held by 1 pipeline', lines)
-        self.assertIn('    - `Small.leafH` — The first odd number is one. — no proof', lines)
+        self.assertIn('  - `Small.colA` — Col — open; follows from `Small.leafH`; a simpler or more explanatory proof is sought: The two cases can be merged into one. · named by the work of 2 pipelines under way', lines)
+        self.assertIn('    - `Small.colA` — Col — shown above · named by the work of 2 pipelines under way', lines)
+        self.assertIn('  - `Small.monoB` — Mono — open · 1 approach tried · named by the work of 1 pipeline under way', lines)
+        self.assertIn('    - `Small.leafH` — The first odd number is one. — open', lines)
 
     def test_the_frontier_view_names_concerns_with_the_review_that_examines_them(self):
         self.ways()
@@ -210,58 +214,57 @@ class ViewTests(ScenarioCase):
             '## Small.Defs',
             '- `Small.oddSum` · unit · def — The sum of the first n odd numbers, defined by recursion on n.',
             '## Small.Root',
-            # A proof that review accepted and that is not settled says so here, as on its line in `list`: the root's
-            # own proof names Small.colA, whose proof is held back, and the proof of Small.stepE names Small.monoB,
-            # which has no proof. The line of a settled proof, as that of Small.unitG, reads `accepted`.
-            '- `Small.root` · unit · accepted, not settled — The sum of the first n odd numbers equals n times n.',
+            # A proof that review found correct and whose statement is not proved says what it follows from, as on
+            # its line in `list`: the root's own proof names Small.colA, which rests on Small.leafH, and Small.stepE,
+            # whose proof names Small.monoB, neither of which has a proof. Small.unitG is proved, in Lean as well.
+            '- `Small.root` · unit · open; follows from open statements — The sum of the first n odd numbers equals n times n.',
             '## Small.Way2',
-            '- `Small.monoBAlt` · unit · proof not confirmed — Mono from the first odd number.',
-            '- `Small.rootAlt` · unit · correct, held back — The root by way 2, from Col and Diag.',
+            # Another proof of a statement: what that proof does, apart from the statement's other proofs.
+            '- `Small.monoBAlt` · unit · the proof has a gap or an error — Mono from the first odd number.',
+            '- `Small.rootAlt` · unit · follows from open statements; a simpler or more explanatory proof is sought — The root by way 2, from Col and Diag.',
             '## Small.Ways',
-            '- `Small.colA` · unit · correct, held back — The first two odd numbers sum to four.',
-            '- `Small.diagD` · unit · proof not confirmed — The first six odd numbers sum to thirty-six.',
-            '- `Small.leafH` · unit · no proof — The first odd number is one.',
-            '- `Small.monoB` · unit · no proof — The first three odd numbers sum to nine.',
-            '- `Small.stepE` · step · accepted, not settled — The first four odd numbers sum to sixteen.',
-            '- `Small.stepF` · step · no proof — The first five odd numbers sum to twenty-five.',
+            '- `Small.colA` · unit · open; follows from open statements; a simpler or more explanatory proof is sought — The first two odd numbers sum to four.',
+            '- `Small.diagD` · unit · open; the proof has a gap or an error — The first six odd numbers sum to thirty-six.',
+            '- `Small.leafH` · unit · open — The first odd number is one.',
+            '- `Small.monoB` · unit · open — The first three odd numbers sum to nine.',
+            '- `Small.stepE` · step · open; follows from open statements — The first four odd numbers sum to sixteen.',
+            '- `Small.stepF` · step · open — The first five odd numbers sum to twenty-five.',
             # Text of a record is shown as text: a sign that Markdown would read as markup is escaped.
-            '- `Small.strayS` · unit · no proof — Seven odd numbers sum to forty-nine, which is &lt; 50.',
-            '- `Small.unitG` · unit · accepted — The empty sum is zero.'])
+            '- `Small.strayS` · unit · open — Seven odd numbers sum to forty-nine, which is &lt; 50.',
+            '- `Small.unitG` · unit · proved; formally verified in Lean — The empty sum is zero.'])
 
-    def test_the_board_shows_the_work_under_way_its_sections_and_the_leases(self):
+    def test_the_board_shows_the_work_under_way_as_its_sessions_last_described_it(self):
         self.split()
         runner = Runner(self.instance, self.skill)
-        a, b, c, d = (self.session(runner, sid) for sid in ('sa', 'sb', 'sc', 'sd'))
-        whole = take(a, 'Small.sumZero')['section']
-        # A part as long as sessions write them: the board and the view each show it whole.
-        passage = ('The passage from n to n + 1 for even n: for every even natural number n, the sum of the first '
-                   'n + 1 odd numbers is the sum of the first n odd numbers with the odd number 2n + 1 added to it.')
-        part = take(b, 'Small.sumSucc', passage)['section']
-        bridge = {'lean': 'theorem sumDouble (n : Nat) : oddSum (n + 2) = oddSum n + 4 * n + 4',
-                  'statement': 'Two more odd numbers add 4n + 4.'}
-        new = take(c, 'Small.sumSucc', new=bridge, reasons={part['id']: 'A different statement.'})['section']
-        self.assertTrue(lease(c, 'Small.sumSucc')['leased'])
-        self.assertFalse(wait(d, 'Small.sumSucc', timeout=0)['leased'])
-        knowledge.render(self.instance, runner.model, board(self.instance), lease_table(self.instance))
+        a, b, c = (self.session(runner, sid) for sid in ('sa', 'sb', 'sc'))
+        # Two tasks describe work on the same statement; a description as long as sessions write it, with
+        # paragraphs, is shown whole in the board and its objective whole in the view of the element.
+        objective = ('Prove the passage from n to n + 1: for every natural number n, the sum of the first n + 1 odd '
+                     'numbers is the sum of the first n odd numbers with the odd number 2n + 1 added to it.')
+        investigation = 'Unfold the definition of oddSum.\n\nThen compare both sides by rewriting.'
+        describe(a, 'Small.sumSucc', 'Small.oddSum', objective=objective, investigation=investigation)
+        describe(b, 'Small.sumSucc', objective='Prove the passage by a picture of nested squares.')
+        # A formalizer's pipeline shows the statement it was given, without a declaration.
+        formalizer = runner.state['jobs'][runner.producer('formalizer', {'element': 'Small.sumZero'})]['pipeline']
+        knowledge.render(self.instance, runner.model, board(self.instance))
         view = self.view('board.md')
-        self.assertTrue(view.startswith(f"# Research work and occupied sections\n\nResearch revision: {runner.model['sequence']}\n"))
-        self.assertIn('Sections and questions remain occupied through peer and review.', view)
-        pipelines = {sid: runner.state['jobs'][runner.state['sessions'][sid]['job']]['pipeline'] for sid in ('sa', 'sb', 'sc', 'sd')}
-        self.assertIn(f"- {pipelines['sa']} · producer: sa · attempt · producing · elements: Small.sumZero\n"
-                      f"  Section {whole['id']} on Small.sumZero (session sa): the whole element\n", view)
+        self.assertTrue(view.startswith(f"# Research work under way\n\nResearch revision: {runner.model['sequence']}\n"))
+        self.assertIn('an exploration holds its question, until the review of the pipeline has ended.', view)
+        pipelines = {sid: runner.state['jobs'][runner.state['sessions'][sid]['job']]['pipeline'] for sid in ('sa', 'sb', 'sc')}
+        self.assertIn(f"- {pipelines['sa']} · producer: sa · attempt · producing · elements: Small.oddSum, Small.sumSucc\n"
+                      f"  Objective, as sa described it: {objective}\n"
+                      '  Investigation: Unfold the definition of oddSum.\n\n  Then compare both sides by rewriting.\n', view)
         self.assertIn(f"- {pipelines['sb']} · producer: sb · attempt · producing · elements: Small.sumSucc\n"
-                      f"  Section {part['id']} on Small.sumSucc (session sb): {passage}\n", view)
-        self.assertIn(f"  Section {new['id']} on Small.sumSucc (session sc): a new statement aimed at this element: "
-                      'theorem sumDouble (n : Nat) : oddSum (n + 2) = oddSum n + 4 * n + 4\n', view)
-        self.assertIn(f"- {pipelines['sd']} · producer: sd · attempt · producing · elements: (choosing)\n", view)
-        self.assertIn('\n## Element leases\n\n- Small.sumSucc · lease: sc · waiting: sd\n', view)
-        # The view of an element says of each section held on it which of the three kinds it is.
-        zero = canon_tool.view(self.instance, runner.model, 'Small.sumZero').splitlines()
-        self.assertIn('held by       sa (attempt, producing): the whole element', zero)
+                      '  Objective, as sb described it: Prove the passage by a picture of nested squares.\n', view)
+        self.assertIn(f"- {pipelines['sc']} · producer: sc · attempt · producing · elements: (not described yet)\n", view)
+        self.assertIn(f"- {formalizer} · producer: (not launched) · formalizer · queued · elements: Small.sumZero\n", view)
+        self.assertNotIn('lease', view)
+        # The view of an element names each pipeline whose work names it, with that work's objective.
         succ = canon_tool.view(self.instance, runner.model, 'Small.sumSucc').splitlines()
-        self.assertIn('held by       sb (attempt, producing): ' + passage, succ)
-        self.assertIn('held by       sc (attempt, producing): a new statement aimed at it: '
-                      'theorem sumDouble (n : Nat) : oddSum (n + 2) = oddSum n + 4 * n + 4', succ)
+        self.assertIn('under way     sa (attempt, producing): ' + objective, succ)
+        self.assertIn('under way     sb (attempt, producing): Prove the passage by a picture of nested squares.', succ)
+        zero = canon_tool.view(self.instance, runner.model, 'Small.sumZero').splitlines()
+        self.assertIn(f'under way     {formalizer} (formalizer, queued): formalizing it', zero)
 
     def test_board_can_show_a_producer_waiting_for_its_first_model(self):
         runner = Runner(self.instance, self.skill)
@@ -269,27 +272,25 @@ class ViewTests(ScenarioCase):
         rows = board(self.instance, runner.state)
         self.assertEqual(rows[0]['stage'], 'queued')
         self.assertIsNone(rows[0]['session'])
-        self.assertEqual(runner.available_elements(), ['Small.root'])
         runner.producer('explore')
         knowledge.render(self.instance, knowledge.replay(self.instance), board(self.instance, runner.state))
         visible = self.view('board.md')
         self.assertIn('producer: (not launched)', visible)
-        # The attempt is still choosing an element; the exploration is still choosing a question.
-        self.assertIn('· attempt · queued · elements: (choosing)', visible)
+        # The attempt has not described its work yet; the exploration is still choosing a question.
+        self.assertIn('· attempt · queued · elements: (not described yet)', visible)
         self.assertIn('· explore · queued · question: (choosing)', visible)
 
-    def test_board_view_lists_the_sections_an_exploration_peer_registers(self):
-        # Any peer may register a further section through the element's lease. The board rows already count
-        # it as occupancy; board.md must show it under the exploration as well.
+    def test_board_view_shows_the_work_an_exploration_peer_describes(self):
+        # A peer of any pipeline may describe the work it develops; board.md shows it under the exploration.
         runner = Runner(self.instance, self.skill)
         self.session(runner, 'sexplore', role='explore')
         peer = self.peer_session(runner, 'sexplore', 'speer')
-        self.assertTrue(take(peer, 'Small.root')['registered'])
-        self.assertEqual(runner.available_elements(), [])
+        describe(peer, 'Small.root', objective='State the obstruction the exploration found as a lemma.')
         knowledge.render(self.instance, knowledge.replay(self.instance), board(self.instance, runner.state))
         visible = self.view('board.md')
         self.assertIn('· explore · peer · question: (none)', visible)
-        self.assertIn('  Section speer-1 on Small.root (session speer): the whole element', visible)
+        self.assertIn('  Objective, as speer described it: State the obstruction the exploration found as a lemma.',
+                      visible)
 
     def test_render_command_rebuilds_the_views_only_while_the_runner_is_off(self):
         self.direct()
@@ -301,12 +302,13 @@ class ViewTests(ScenarioCase):
         self.assertFalse(any(path.exists() for path in views))
         with patch('builtins.print'):
             self.assertEqual(main(['render', str(self.instance)]), 0)
-        self.assertIn('State: informal_proved', self.view('frontier.md'))
-        # A settled root is the whole frontier, and its line says that no formal proof settles it yet.
-        self.assertIn('- `Small.root` — odd numbers sum to a square — settled; no formal proof yet',
+        self.assertIn('State: proved; not yet formally verified in Lean', self.view('frontier.md'))
+        # A proved root is the whole frontier, and its line says that its proof is not formally verified yet.
+        self.assertIn('- `Small.root` — odd numbers sum to a square — proved; not yet formally verified in Lean',
                       self.view('frontier.md').splitlines())
-        self.assertIn('- `Small.root` · unit · accepted — The sum of the first n odd numbers equals n times n.', self.view('index.md'))
-        self.assertIn('Research work and occupied sections', self.view('board.md'))
+        self.assertIn('- `Small.root` · unit · proved; not yet formally verified in Lean — The sum of the first n odd '
+                      'numbers equals n times n.', self.view('index.md'))
+        self.assertIn('Research work under way', self.view('board.md'))
         self.assertEqual(read_json(views[3]), knowledge.replay(self.instance))
 
 
@@ -326,15 +328,16 @@ class CanonToolTests(ScenarioCase):
     def test_frontier_prints_the_view_with_the_holders_and_counts_the_work_that_remains(self):
         self.ways()
         runner = Runner(self.instance, self.skill)
-        self.assertTrue(take(self.session(runner, 'sa'), 'Small.diagD')['registered'])
+        describe(self.session(runner, 'sa'), 'Small.diagD', objective='Prove Diag.')
         text = self.tool('frontier')
         lines = text.splitlines()
-        self.assertEqual(lines[0], 'Root: Small.root · state: unresolved · revision 2')
+        self.assertEqual(lines[0], 'Root: Small.root · state: open; follows from Small.colA and Small.monoB · revision 2')
         expected = FRONTIER.splitlines()
-        expected[8] += ' · held by 1 pipeline'
+        expected[8] += ' · named by the work of 1 pipeline under way'
         self.assertEqual(lines[2:12], expected)
-        count = ('Elements of this view that are work that remains: 7. Each has one of the standings "no proof", '
-                 '"proof not confirmed", "correct, held back", or a proof that names a statement refuted since.')
+        count = ('Elements of this view that are work that remains: 7. Each is a line whose own proof is missing, has a '
+                 'gap or an error, is not yet confirmed, uses a statement disproved since, or is correct while a simpler '
+                 'or more explanatory proof of it is sought.')
         self.assertIn(count, lines)
         # The questions follow, as in frontier.md: what the list shows, then each open question with its
         # statement, its state and its source.
@@ -356,17 +359,22 @@ class CanonToolTests(ScenarioCase):
         model = knowledge.replay(self.instance)
         text = self.tool('view', 'Small.colA')
         lines = text.splitlines()
-        self.assertEqual(lines[0], 'Small.colA · theorem · unit · correct, held back — The first two odd numbers sum to four.')
+        self.assertEqual(lines[0], 'Small.colA · theorem · unit · open; follows from open statements; a simpler or more explanatory proof is sought — The '
+                                   'first two odd numbers sum to four.')
         for line in ('Lean          Small.colA : oddSum 2 = 4',
                      'short name    Col',
-                     'proof         written in the record; its Lean proof ends in sorry',
-                     'rests on      Small.leafH (no proof, unsettled, not formal)',
-                     'settled       no',
+                     # Where the statement stands, and what this declaration's proof does, with the statements named.
+                     'statement     open; follows from Small.leafH; a simpler or more explanatory proof is sought',
+                     'this proof    follows from Small.leafH; a simpler or more explanatory proof is sought',
+                     'proof form    written in the record; its Lean proof ends in sorry',
+                     'rests on      Small.leafH (open)',
                      'objects       Small.oddSum',
-                     'used by       Small.root (accepted), Small.rootAlt (correct, held back)',
+                     'used by       Small.root (open; follows from open statements); Small.rootAlt (follows from open '
+                     'statements; a simpler or more explanatory proof is sought)',
                      'axioms        sorryAx',
                      # Review's verdict is bound to the statement it saw, and carries its reason.
-                     f"verdict       for statement {model['elements']['Small.colA']['statement_hash']}: confirmed, not accepted ({first})",
+                     f"verdict       for statement {model['elements']['Small.colA']['statement_hash']}: review found the "
+                     f"proof correct and did not accept it: a simpler or more explanatory proof is sought ({first})",
                      '              ' + HELD_REASON,
                      'record parts  statement, proof (read one with --part, all with --full; --part source prints the Lean text)'):
             self.assertIn(line, lines)
@@ -387,23 +395,31 @@ class CanonToolTests(ScenarioCase):
     def test_view_shows_a_formal_proof_other_proofs_and_what_is_not_confirmed(self):
         self.ways()
         formal = self.tool('view', 'Small.unitG').splitlines()
-        self.assertIn('proof         complete in Lean', formal)
-        self.assertIn('settled       yes · proved in Lean from the allowed axioms', formal)
+        self.assertIn('statement     proved; formally verified in Lean', formal)
+        self.assertIn('proof form    complete in Lean; formally verified, with everything it rests on, from the allowed '
+                      'axioms', formal)
         self.assertIn('rests on      (none)', formal)
         self.assertFalse([line for line in formal if line.startswith('axioms')])
         open_statement = self.tool('view', 'Small.monoB').splitlines()
-        self.assertEqual(open_statement[0], 'Small.monoB · theorem · unit · no proof — The first three odd numbers sum to nine.')
-        self.assertIn('proof         none', open_statement)
-        self.assertIn('proofs        Small.monoB (no proof), Small.monoBAlt (proof not confirmed)', open_statement)
-        self.assertIn('used by       Small.stepE (accepted)', open_statement)
+        self.assertEqual(open_statement[0], 'Small.monoB · theorem · unit · open — The first three odd numbers sum to nine.')
+        self.assertIn('statement     open', open_statement)
+        self.assertIn('this proof    no proof', open_statement)
+        self.assertIn('proof form    none', open_statement)
+        # Each proof of the statement with what that proof does.
+        self.assertIn('proofs        Small.monoB (no proof); Small.monoBAlt (the proof has a gap or an error)', open_statement)
+        self.assertIn('used by       Small.stepE (open; follows from open statements)', open_statement)
         other = self.tool('view', 'Small.monoBAlt').splitlines()
-        self.assertEqual(other[0], 'Small.monoBAlt · theorem · unit · proof not confirmed · another proof of Small.monoB '
-                                   '— Mono from the first odd number.')
-        self.assertIn('rests on      Small.leafH (no proof, unsettled, not formal)', other)
+        self.assertEqual(other[0], 'Small.monoBAlt · theorem · unit · the proof has a gap or an error · another proof of '
+                                   'Small.monoB — Mono from the first odd number.')
+        # The view of another proof says where the statement it proves stands, under that statement's name.
+        self.assertIn('statement     Small.monoB: open', other)
+        self.assertIn('this proof    the proof has a gap or an error', other)
+        self.assertIn('rests on      Small.leafH (open)', other)
         self.assertIn('              The addition is not carried out.', other)
         gap = self.tool('view', 'Small.diagD').splitlines()
-        self.assertIn('rests on      Small.stepF (no proof, unsettled, not formal)', gap)
-        self.assertTrue([line for line in gap if line.startswith('verdict') and line.endswith(f': not_confirmed ({self.changes()[0]})')])
+        self.assertIn('rests on      Small.stepF (open)', gap)
+        self.assertTrue([line for line in gap if line.startswith('verdict') and
+                         line.endswith(f': review found a gap or an error in the proof ({self.changes()[0]})')])
         self.assertIn('              ' + GAP_REASON, gap)
 
     def test_the_verdict_of_a_proof_whose_confirmation_a_later_review_withdrew_names_that_review(self):
@@ -417,10 +433,10 @@ class CanonToolTests(ScenarioCase):
             return next(line for line in self.tool('view', name).splitlines() if line.startswith('verdict'))
 
         # Before: one proof accepted, one held back, both under the change that published them.
-        self.assertEqual(verdict('Small.stepE'),
-                         f"verdict       for statement {statement['Small.stepE']}: confirmed, accepted ({first})")
-        self.assertEqual(verdict('Small.colA'),
-                         f"verdict       for statement {statement['Small.colA']}: confirmed, not accepted ({first})")
+        self.assertEqual(verdict('Small.stepE'), f"verdict       for statement {statement['Small.stepE']}: review found "
+                                                 f"the proof correct and accepted it ({first})")
+        self.assertEqual(verdict('Small.colA'), f"verdict       for statement {statement['Small.colA']}: review found the "
+                                                f"proof correct and did not accept it: a simpler or more explanatory proof is sought ({first})")
         # A reason of the length a review writes: what is missing, and then where work on the proof begins.
         reason = ('The additions are asserted and not carried out: the record gives the value of each sum and adds no '
                   'two of its terms. Work on either proof begins with the first addition, which the record of the '
@@ -431,23 +447,27 @@ class CanonToolTests(ScenarioCase):
                 # The acceptance given with the confirmation is not in force, so the line says nothing of it,
                 # and it names the review that withdrew the confirmation and, after it, the change that
                 # brought the proof.
-                self.assertEqual(verdict(name), f'verdict       for statement {statement[name]}: not_confirmed '
-                                                f'(v1; the proof came with {first})')
+                self.assertEqual(verdict(name), f'verdict       for statement {statement[name]}: review found a gap or '
+                                                f'an error in the proof (v1; the proof came with {first})')
                 self.assertIn('              ' + reason, self.tool('view', name).splitlines())
         # The frontier carries the reason whole on the line of the proof, however long it is: an attempt chooses
         # its work from that view, and what it needs can stand anywhere in the reason.
-        self.assertIn('  - `Small.colA` — Col — proof not confirmed: ' + reason, self.tool('frontier').splitlines())
+        self.assertIn('  - `Small.colA` — Col — open; the proof has a gap or an error: ' + reason,
+                      self.tool('frontier').splitlines())
         # A later review that restores the confirmations brings back the reasons they were given with, so the
         # held proof shows again where it can be improved, in its view and on the frontier.
         self.event('v2', 'review', comprehensive([finding('The additions are carried out after all.', status='cleared',
                                                           validates=list(names))]))
         self.assertEqual(verdict('Small.stepE'), f"verdict       for statement {statement['Small.stepE']}: "
-                                                 f"confirmed, accepted (v2; the proof came with {first})")
+                                                 f"review found the proof correct and accepted it (v2; the proof came "
+                                                 f"with {first})")
         self.assertEqual(verdict('Small.colA'), f"verdict       for statement {statement['Small.colA']}: "
-                                                f"confirmed, not accepted (v2; the proof came with {first})")
+                                                f"review found the proof correct and did not accept it: a simpler or more explanatory proof is sought (v2; "
+                                                f"the proof came with {first})")
         self.assertIn('              Argument checked.', self.tool('view', 'Small.stepE').splitlines())
         self.assertIn('              ' + HELD_REASON, self.tool('view', 'Small.colA').splitlines())
-        self.assertIn('  - `Small.colA` — Col — correct, held back: ' + HELD_REASON, self.tool('frontier').splitlines())
+        self.assertIn('  - `Small.colA` — Col — open; follows from `Small.leafH`; a simpler or more explanatory proof is sought: ' + HELD_REASON,
+                      self.tool('frontier').splitlines())
 
     def test_the_reading_commands_take_the_instance_folder_and_the_others_refuse_it(self):
         # The operator reads the canon with the same commands, giving the instance folder for the session.
@@ -547,7 +567,8 @@ class CanonToolTests(ScenarioCase):
         self.event('v2', 'review', comprehensive([finding('The merged case fails at the boundary.', concerns=['v1/gap'],
                                                           invalidates=['Small.colA'])]))
         lines = self.tool('view', 'Small.colA').splitlines()
-        self.assertEqual(lines[0], 'Small.colA · theorem · unit · proof not confirmed — The first two odd numbers sum to four.')
+        self.assertEqual(lines[0], 'Small.colA · theorem · unit · open; the proof has a gap or an error — The first two '
+                                   'odd numbers sum to four.')
         self.assertIn('concern       v1/gap (confirmed): A boundary case needs checking.', lines)
         self.assertIn('later review  v2 (confirmed): The merged case fails at the boundary.', lines)
         self.assertIn('              The merged case fails at the boundary.', lines)
@@ -560,7 +581,7 @@ class CanonToolTests(ScenarioCase):
         approaches = self.tool('view', 'Small.monoB', '--part', 'approaches')
         self.assertTrue(approaches.startswith('### Approach induction\n\n---\ntitle: Induction on the number of terms\nsessions: s-early\n'))
         self.assertIn('## Idea\n\nCompare the sum of three terms with the sum of two.\n', approaches)
-        self.assertIn(f'## Review\n\nChange {first} (revision 1): Closed what it took on.\n', approaches)
+        self.assertIn(f'## Review\n\nChange {first} (revision 1): {ENTRY_REVIEW}\n', approaches)
         self.assertIn('### Approach induction', self.tool('view', 'Small.monoB', '--full'))
         self.assertEqual(self.tool('view', 'Small.colA', '--part', 'approaches'), 'No approaches recorded.\n')
         # The entries stand under the statement's own declaration, so the view of another proof of the statement
@@ -589,9 +610,9 @@ class CanonToolTests(ScenarioCase):
         # Several keys print their entries in the order given, each once.
         self.assertEqual(self.tool('view', 'Small.monoB', '--approach', 'pairing', '--approach', 'induction',
                                    '--approach', 'pairing'), one[:-1] + '\n\n' + approaches)
-        # Publication writes review's assessment of a change under every entry the change carried. Where several
-        # entries that one command prints end in the same assessment, it is printed under the first of them, and
-        # the later ones say where it stands; an entry printed by itself has it.
+        # Publication writes beneath each entry review's commentary on that entry. Where one review wrote the same
+        # commentary on several entries that one command prints, it is printed under the first of them, and the
+        # later ones say where it stands; an entry printed by itself has it.
         body = ('---\ntitle: Folding the sum\nsessions: s-late\n---\n## Idea\n\nFold the sum in the middle.\n\n'
                 '## Where it stops\n\nThe fold leaves one term over.\n')
         review = (folder / 'induction.md').read_text(encoding='utf-8').split('## Review\n\n')[1]
@@ -613,17 +634,6 @@ class CanonToolTests(ScenarioCase):
         for other in (('--part', 'approaches'), ('--full',)):
             refused = json.loads(self.tool('view', 'Small.monoB', '--approach', 'pairing', *other, code=1))
             self.assertIn('view takes --approach <key>, which prints approach entries alone', refused['error'])
-        # An entry that was set aside when its statement was settled is in the history of the statement, and
-        # the refusal says so for the key that is found there.
-        aside = Canon(self.instance).history / 'Small/colA/000001-approaches'
-        aside.mkdir(parents=True)
-        (aside / 'induction.md').write_text(body, encoding='utf-8', newline='\n')
-        refused = json.loads(self.tool('view', 'Small.colA', '--approach', 'induction', '--approach', 'folding', code=1))
-        self.assertEqual(refused['error'], 'no approach induction, folding is recorded on Small.colA. The history of the '
-                                           'statement holds induction, set aside when the statement was settled: '
-                                           'view Small.colA --part history')
-        (aside / 'induction.md').unlink()
-        aside.rmdir()
         (folder / 'pairing.md').unlink()
         # A text that goes on beyond its line ends there in ` ...`, and the part prints the text whole.
         once = 'The comparison needs the sum of two terms in a form not yet stated.'
@@ -633,14 +643,14 @@ class CanonToolTests(ScenarioCase):
         self.assertIn('approach      induction: Induction on the number of terms — stops: ' + stops[:200] + ' ...',
                       self.tool('view', 'Small.monoB').splitlines())
         self.assertIn('## Where it stops\n\n' + stops + '\n', self.tool('view', 'Small.monoB', '--part', 'approaches'))
-        # Who holds the element, or the statement it proves, stands in its view with the part held.
+        # Work that names the element, or another declaration of its statement, stands in its view with its
+        # objective, which is printed whole however long it is.
         runner = Runner(self.instance, self.skill)
-        # The part is printed whole, however long its statement is.
         part = ' '.join(['The addition of three and five, carried out term by term.'] * 4)
-        self.assertTrue(take(self.session(runner, 'sa'), 'Small.monoBAlt', part)['registered'])
+        describe(self.session(runner, 'sa'), 'Small.monoBAlt', objective=part)
         for name in ('Small.monoB', 'Small.monoBAlt'):
-            self.assertIn('held by       sa (attempt, producing): ' + part, self.tool('view', name).splitlines())
-        self.assertFalse([line for line in self.tool('view', 'Small.colA').splitlines() if line.startswith('held by')])
+            self.assertIn('under way     sa (attempt, producing): ' + part, self.tool('view', name).splitlines())
+        self.assertFalse([line for line in self.tool('view', 'Small.colA').splitlines() if line.startswith('under way')])
         # What a replacement left is shown only when asked for: the record and the proof that were replaced.
         history = self.tool('view', 'Small.root', '--part', 'history')
         self.assertIn(f'# Small.root: record replaced at revision 1 by {first}', history)
@@ -669,9 +679,10 @@ class CanonToolTests(ScenarioCase):
         self.replace_proof('Small.colA', theorem('colA', ': oddSum 2 = 4', uses=['leafH']), 'Add three to one.',
                            description='The first two odd numbers sum to four.')
         lines = self.tool('view', 'Small.colA').splitlines()
-        # The new proof names Small.leafH, which has no proof: review accepted it, and it is not settled.
-        self.assertEqual(lines[0], 'Small.colA · theorem · unit · accepted, not settled — The first two odd numbers sum '
-                                   'to four.')
+        # The new proof names Small.leafH, which has no proof: review accepted it, and the statement follows from an
+        # open one.
+        self.assertEqual(lines[0], 'Small.colA · theorem · unit · open; follows from open statements — The first two odd '
+                                   'numbers sum to four.')
         self.assertIn('concern       v1/gap (confirmed, raised about an earlier proof): ' + gap, lines)
         self.assertIn('concern       v1/order (pending, raised about an earlier proof): ' + order, lines)
         self.assertIn('concern       v1/gap (confirmed): ' + gap, self.tool('view', 'Small.diagD').splitlines())
@@ -715,8 +726,8 @@ class CanonToolTests(ScenarioCase):
 
     def test_the_history_of_an_element_leaves_out_the_elements_whose_names_extend_the_name(self):
         # `Small.root.even` is an element of its own, and its history folder lies inside that of `Small.root`.
-        # Its history gives what its replaced proof left and the approach entry that was set aside when it
-        # was settled; the history of `Small.root` gives neither.
+        # Its history gives what its replaced proof left, and the history of `Small.root` does not. The approach
+        # entry tried on it stays with it after it is settled, and the approaches of `Small.root` do not hold it.
         self.ways()
         even = ': oddSum 2 = 4'
         tried = ('---\ntitle: Split by parity\n---\n## Idea\n\nAdd the two terms one after the other.\n\n'
@@ -727,7 +738,9 @@ class CanonToolTests(ScenarioCase):
         self.publish(self.candidate(replace={'Small.root.even': theorem('root.even', even, proof='rfl')}))
         own = self.tool('view', 'Small.root.even', '--part', 'history')
         self.assertIn('# Small.root.even: proof replaced', own)
-        self.assertIn(tried, own)
+        self.assertNotIn('Split by parity', own)
+        self.assertIn(tried, self.tool('view', 'Small.root.even', '--part', 'approaches'))
+        self.assertNotIn('Split by parity', self.tool('view', 'Small.root', '--part', 'approaches'))
         history = self.tool('view', 'Small.root', '--part', 'history')
         self.assertIn('# Small.root: proof replaced', history)
         self.assertNotIn('Small.root.even', history)
@@ -740,28 +753,32 @@ class CanonToolTests(ScenarioCase):
             records={'Small/notZero.md': record_text('The empty sum is not zero.', weight='unit',
                                                      proof='A miscount of the empty sum.', refutes='Small.sumZero')})
         self.publish(folder)
-        contested = ('contested     it and its negation both carry settled proofs; nothing rests on either until a '
-                     'comprehensive review locates the failure')
+        contested = ('contested     both it and its negation have been proved, so one of the proofs is wrong; nothing '
+                     'rests on either until a comprehensive review finds the error')
         for name in ('Small.sumZero', 'Small.notZero'):
             self.assertIn(contested, self.tool('view', name).splitlines())
         self.assertNotIn(contested, self.tool('view', 'Small.root').splitlines())
         text = self.tool('frontier')
-        self.assertIn('  - `Small.sumZero` — The empty sum is zero. — accepted · contested: it and its negation both carry '
-                      'settled proofs\n', text)
-        self.assertIn('\nContested: a statement and its negation both carry settled proofs, and nothing rests on either '
-                      'until a comprehensive review locates the failure: `Small.sumZero`.\n', text)
+        self.assertIn('  - `Small.sumZero` — The empty sum is zero. — contested: both it and its negation have been '
+                      'proved\n', text)
+        self.assertIn('\nContested: both a statement and its negation have been proved, so one of the proofs is wrong, and '
+                      'nothing rests on either until a comprehensive review finds the error: `Small.sumZero`.\n', text)
         # Once the proof is withdrawn, the statement is refuted, and the proof above it names a refuted statement.
         self.event('v1', 'review', comprehensive([finding('The empty sum was miscounted.', invalidates=['Small.sumZero'])]))
         refuted = self.tool('view', 'Small.sumZero').splitlines()
-        self.assertIn('refuted by    Small.notZero (accepted)', refuted)
+        self.assertEqual(refuted[0], 'Small.sumZero · theorem · unit · disproved — The empty sum is zero.')
+        self.assertIn('statement     disproved by Small.notZero', refuted)
+        self.assertIn('disproved by  Small.notZero (proved; not yet formally verified in Lean)', refuted)
         self.assertNotIn(contested, refuted)
-        self.assertIn('names refuted Small.sumZero (its proof cannot become settled as it stands)',
+        self.assertIn('this proof    the proof uses Small.sumZero, which has been disproved',
                       self.tool('view', 'Small.root').splitlines())
         text = self.tool('frontier')
-        self.assertIn('  - `Small.sumZero` — The empty sum is zero. — refuted by `Small.notZero`\n', text)
-        self.assertIn('\nElements of this view that are work that remains: 1. Each has one of the standings "no proof", '
-                      '"proof not confirmed", "correct, held back", or a proof that names a statement refuted since.'
-                      '\n\n# Questions\n', text)
+        self.assertIn('- `Small.root` — odd numbers sum to a square — open; the proof uses `Small.sumZero`, which has been '
+                      'disproved\n', text)
+        self.assertIn('  - `Small.sumZero` — The empty sum is zero. — disproved by `Small.notZero`\n', text)
+        self.assertIn('\nElements of this view that are work that remains: 1. Each is a line whose own proof is missing, '
+                      'has a gap or an error, is not yet confirmed, uses a statement disproved since, or is correct while '
+                      'a simpler or more explanatory proof of it is sought.\n\n# Questions\n', text)
 
     def test_a_step_that_names_a_refuted_statement_and_a_refuted_step_are_not_passed_through(self):
         # The view passes through a step whose proof is accepted. Two such steps are shown all the same. The
@@ -784,13 +801,12 @@ class CanonToolTests(ScenarioCase):
                                                   proof='A miscount of the four terms.', refutes='Small.midT'),
                      'Small/root.md': self.root_record()})
         self.publish(folder)
-        another = ', refuted since; the statement needs another proof'
         self.assertEqual(self.tool('frontier').splitlines()[2:7], [
-            '- `Small.root` — odd numbers sum to a square — accepted · its proof names `Small.midT`' + another,
-            '  - `Small.midS` (step) — The first two odd numbers sum to four. — accepted · its proof names '
-            '`Small.leafR`' + another,
-            '    - `Small.leafR` — The first odd number is one. — refuted by `Small.notR`',
-            '  - `Small.midT` (step) — The first four odd numbers sum to sixteen. — refuted by `Small.notT`',
+            '- `Small.root` — odd numbers sum to a square — open; the proof uses `Small.midT`, which has been disproved',
+            '  - `Small.midS` (step) — The first two odd numbers sum to four. — open; the proof uses `Small.leafR`, '
+            'which has been disproved',
+            '    - `Small.leafR` — The first odd number is one. — disproved by `Small.notR`',
+            '  - `Small.midT` (step) — The first four odd numbers sum to sixteen. — disproved by `Small.notT`',
             ''])
         self.assertEqual(self.listed('--remaining'), ['midS', 'root'])
 
@@ -809,9 +825,10 @@ class CanonToolTests(ScenarioCase):
                                                   proof='Add five and seven to four.'),
                      'Small/root.md': self.root_record()})
         self.publish(folder)
+        # The root follows from the one statement shown beneath it, through the two steps passed through.
         self.assertEqual(self.tool('frontier').splitlines()[2:5], [
-            '- `Small.root` — odd numbers sum to a square — accepted',
-            '  - `Small.leafR` — The first odd number is one. — no proof',
+            '- `Small.root` — odd numbers sum to a square — open; follows from `Small.leafR`',
+            '  - `Small.leafR` — The first odd number is one. — open',
             ''])
 
     def test_view_names_the_questions_whose_text_names_the_element(self):
@@ -851,19 +868,19 @@ class CanonToolTests(ScenarioCase):
         self.ways()
         everything = ['colA', 'diagD', 'leafH', 'monoB', 'monoBAlt', 'oddSum', 'root', 'rootAlt', 'stepE', 'stepF', 'strayS', 'unitG']
         self.assertEqual(self.listed(), everything)
-        # One head line per element: what the record says of it, with the current standing.
+        # One head line per element: what the record says of it, with where it stands.
         lines = self.tool('list', '--module', 'Small.Way2').splitlines()
-        self.assertEqual(lines, ['Small.monoBAlt · theorem · unit · proof not confirmed · another proof of Small.monoB '
-                                 '— Mono from the first odd number.',
-                                 'Small.rootAlt · theorem · unit · correct, held back · another proof of Small.root '
-                                 '— The root by way 2, from Col and Diag.',
+        self.assertEqual(lines, ['Small.monoBAlt · theorem · unit · the proof has a gap or an error · another proof of '
+                                 'Small.monoB — Mono from the first odd number.',
+                                 'Small.rootAlt · theorem · unit · follows from open statements; a simpler or more explanatory proof is sought · another '
+                                 'proof of Small.root — The root by way 2, from Col and Diag.',
                                  '2 elements.'])
-        # A proof that review accepted and that is not settled says so on its line: the root's own proof names
-        # Small.colA, whose proof is held back. The line of a settled proof, as that of Small.unitG, reads `accepted`.
+        # A proof that review accepted, of a statement that is not proved, says what it follows from: the root's own
+        # proof names Small.colA, which rests on a statement without a proof. Small.unitG is proved.
         self.assertEqual(self.tool('list', '--module', 'Small.Root').splitlines(),
-                         ['Small.root · theorem · unit · accepted, not settled — The sum of the first n odd numbers '
-                          'equals n times n.', '1 element.'])
-        self.assertIn('Small.unitG · theorem · unit · accepted — The empty sum is zero.',
+                         ['Small.root · theorem · unit · open; follows from open statements — The sum of the first n odd '
+                          'numbers equals n times n.', '1 element.'])
+        self.assertIn('Small.unitG · theorem · unit · proved; formally verified in Lean — The empty sum is zero.',
                       self.tool('list', '--module', 'Small.Ways').splitlines())
         # Containment: a module, or every module under a prefix.
         self.assertEqual(self.listed('--module', 'Small.Ways'),
@@ -906,14 +923,14 @@ class CanonToolTests(ScenarioCase):
         change, _ = self.publish(folder, role='explore', question='block')
         text = self.tool('question', 'wide')
         self.assertIn('## Understanding so far\n\nThe sum grows by one odd number at a time.\n', text)
-        self.assertIn(f'## Review of the work that wrote it\n\nChange {change} (revision 2): Closed what it took on.\n', text)
+        self.assertIn(f'## Review of the work that wrote it\n\nChange {change} (revision 2): {ENTRY_REVIEW}\n', text)
         text = self.tool('question', 'block')
         self.assertTrue(text.startswith('block · resolved' + head))
         self.assertNotIn('No understanding has been written', text)
         # The statement, the understanding and review's assessment of the work that wrote it stand in that order.
         places = [text.index(part) for part in (head, '## Understanding so far', 'The block is the overlap of two squares.',
                                                 '## Review of the work that wrote it',
-                                                f'Change {change} (revision 2): Closed what it took on.')]
+                                                f'Change {change} (revision 2): {ENTRY_REVIEW}')]
         self.assertEqual(places, sorted(places))
         # The command prints the view as the function that makes it returns it.
         self.assertEqual(text, canon_tool.question_view(self.instance, knowledge.replay(self.instance), 'block') + '\n')
@@ -963,6 +980,103 @@ class CanonToolTests(ScenarioCase):
         # A number below 1 names no recent changes; read as a slice it would print every change.
         self.assertEqual(json.loads(self.tool('log', '--last', '0', code=1)),
                          {'error': '--last takes the number of recent changes to print, 1 or more'})
+
+
+class MathematicalWordsTests(unittest.TestCase):
+    """Where a statement stands and what a proof does, in the words of mathematics that the views share
+    (knowledge.status_parts), made from the standings and the settlement, which stay as they are. The canons are
+    made by hand, as the map's tests make them, with the verdict each row names."""
+
+    SOUGHT = 'a simpler or more explanatory proof is sought'
+
+    def model(self, rows):
+        from test_depmap import write_canon
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        return knowledge.replay(write_canon(temp.name, rows))
+
+    def test_a_correct_proof_that_review_holds_back_proves_its_statement_and_stays_work_that_remains(self):
+        from test_depmap import statement
+        model = self.model([statement('Lib.root', 'unit', uses=['Lib.a']),
+                            statement('Lib.a', 'unit', uses=['Lib.b'], standing='held'), statement('Lib.b', 'unit')])
+        elements = model['elements']
+        # The internal judgments are those they were: the root is not settled, and the held proof is the work.
+        self.assertEqual((model['root_state'], model['remaining'], elements['Lib.root']['settled']),
+                         ('unresolved', ['Lib.a'], False))
+        # The statement whose proof review found correct is proved; review seeks a better proof of it, and of the
+        # root only for part of its argument, which is no work on the root's own proof.
+        self.assertEqual(knowledge.line_standing(elements['Lib.a']), 'proved; ' + self.SOUGHT)
+        part = 'proved; ' + self.SOUGHT + ' for part of the argument'
+        self.assertEqual(knowledge.line_standing(elements['Lib.root']), part)
+        self.assertEqual(knowledge.root_words(model), part)
+        self.assertEqual(knowledge.frontier_lines(model), [
+            f'- `Lib.root` — What Lib.root is. — {part}',
+            f'  - `Lib.a` — What Lib.a is. — proved; {self.SOUGHT}: Read by review.'])
+
+    def test_a_proof_names_what_it_follows_from_and_another_proof_is_described_apart_from_its_statement(self):
+        from test_depmap import statement
+        model = self.model([statement('Lib.root', 'unit', proof=None),
+                            statement('Lib.rootAgain', 'unit', uses=['Lib.c'], proves='Lib.root', module='Lib.Later'),
+                            statement('Lib.rootThird', 'unit', uses=['Lib.d'], proves='Lib.root', module='Lib.Later',
+                                      standing='held'),
+                            statement('Lib.c', 'unit', proof=None), statement('Lib.d', 'unit', standing='not_confirmed')])
+        elements = model['elements']
+        # The statement has no proof of its own and no proof that review found correct and complete: it is open.
+        self.assertEqual(knowledge.line_standing(elements['Lib.root']), 'open')
+        # Each other proof says what that proof does: what it follows from, and review's request beside it.
+        self.assertEqual(knowledge.line_standing(elements['Lib.rootAgain']), 'follows from open statements')
+        self.assertEqual(knowledge.line_standing(elements['Lib.rootThird']), 'follows from open statements; ' + self.SOUGHT)
+        self.assertEqual(knowledge.line_standing(elements['Lib.d']), 'open; the proof has a gap or an error')
+        lines = knowledge.frontier_lines(model)
+        self.assertIn('  - other proof: `Lib.rootAgain` — What Lib.rootAgain is. — follows from `Lib.c`', lines)
+        self.assertIn(f'  - other proof: `Lib.rootThird` — What Lib.rootThird is. — follows from `Lib.d`; {self.SOUGHT}: '
+                      'Read by review.', lines)
+        self.assertIn('    - `Lib.d` — What Lib.d is. — open; the proof has a gap or an error: Read by review.', lines)
+        # Once one other proof is correct all the way down, the statement is proved by it.
+        model = self.model([statement('Lib.root', 'unit', proof=None),
+                            statement('Lib.rootAgain', 'unit', uses=['Lib.c'], proves='Lib.root', module='Lib.Later',
+                                      standing='held'),
+                            statement('Lib.c', 'unit')])
+        elements = model['elements']
+        self.assertEqual(knowledge.line_standing(elements['Lib.root']),
+                         'proved by another proof; ' + self.SOUGHT + ' for part of the argument')
+        self.assertEqual(knowledge.line_standing(elements['Lib.rootAgain']), 'proved; ' + self.SOUGHT)
+
+    def test_formally_verified_is_said_of_a_proved_statement_only_and_only_where_lean_checked_everything(self):
+        from test_depmap import statement
+        model = self.model([statement('Lib.root', 'unit', uses=['Lib.x', 'Lib.y'], proof='formal'),
+                            statement('Lib.x', 'unit', proof='formal'), statement('Lib.y', 'unit'),
+                            statement('Lib.z', 'unit', proof='formal', standing='not_confirmed')])
+        elements = model['elements']
+        self.assertEqual(knowledge.line_standing(elements['Lib.x']), 'proved; formally verified in Lean')
+        # Complete in Lean, and resting on a proof that ends in sorry.
+        self.assertEqual(knowledge.line_standing(elements['Lib.root']), 'proved; not yet formally verified in Lean')
+        self.assertEqual(model['root_state'], 'informal_proved')
+        self.assertEqual(knowledge.root_words(model), 'proved; not yet formally verified in Lean')
+        # A proof that Lean has checked and that review did not confirm proves nothing in these words.
+        self.assertEqual(knowledge.line_standing(elements['Lib.z']), 'open; the proof has a gap or an error')
+
+    def test_disproved_and_contested_follow_what_review_found_correct(self):
+        from test_depmap import statement
+        # A refutation that review found correct and held back disproves the statement all the same.
+        model = self.model([statement('Lib.root', 'unit', proof=None),
+                            statement('Lib.notRoot', 'unit', refutes='Lib.root', standing='held')])
+        elements = model['elements']
+        self.assertEqual((model['root_state'], elements['Lib.root']['refuted_by']), ('unresolved', []))
+        self.assertEqual(knowledge.line_standing(elements['Lib.root']),
+                         'disproved; a simpler or more explanatory proof of its negation is sought')
+        # A settled refutation names what disproves the statement where the line names names.
+        model = self.model([statement('Lib.root', 'unit', uses=['Lib.a']), statement('Lib.a', 'unit', proof=None),
+                            statement('Lib.notA', 'unit', refutes='Lib.a')])
+        elements = model['elements']
+        self.assertEqual(knowledge.line_standing(elements['Lib.a']), 'disproved')
+        self.assertEqual(knowledge.status_parts(elements['Lib.a'], mark='`'), ['disproved by `Lib.notA`'])
+        self.assertEqual(knowledge.line_standing(elements['Lib.root']), 'open; the proof uses a disproved statement')
+        # Proofs of a statement and of its negation that review found correct: one of them is wrong.
+        model = self.model([statement('Lib.root', 'unit'), statement('Lib.notRoot', 'unit', refutes='Lib.root',
+                                                                       standing='held')])
+        self.assertEqual(model['contested'], [])
+        self.assertEqual(knowledge.root_words(model), 'contested: both it and its negation have been proved')
 
 
 class DependencyMapTests(ScenarioCase):

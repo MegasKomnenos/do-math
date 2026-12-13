@@ -1,0 +1,390 @@
+"""Partial publication and reconciliation: a reviewed candidate that meets a canon changed under it.
+
+While a candidate waits for its review and for its turn, other publications change the canon. Where one of them
+replaced a text or a proof that the candidate replaces as well, the runner holds that part back with what cannot be
+published apart from it, publishes the rest with the verdicts of the review, and gives what it held back to one peer
+with the versions that conflict, the original candidate and the review (Runner.separate_candidate,
+Runner.queue_reconciliation). Where nothing can be published by itself, the whole candidate goes to that peer
+(Runner.reconcile). A candidate that Lean rejects on the current canon is no conflict: it goes to a replacement peer
+as before, which is now also given the review (test_publication.py).
+"""
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
+import runner as runtime
+from knowledge import replay
+from coordination import board, question_availability, question_blocked, repair_round
+from runner import intake_chain
+from runtime_support import read_json
+from support import InstanceCase, RECORDS
+from canon_tool import log
+from test_publication import (APPROACH, FURTHER, INFORMAL, ORIGINAL, PAIRING, ROOT_RECORD, SKETCH, STEP, STEP_RECORD,
+                              UNDERSTANDING, UNDERSTOOD, ZERO, ZERO_RECORD, PublicationCase, write)
+
+PAIRING_APPROACH = APPROACH.replace('Compare the sum', 'Relate the sum')
+
+
+class ReconciliationCase(PublicationCase):
+    def reconciliations(self, engine, parent):
+        """The pipelines whose submission reconciles or repairs the work of `parent`."""
+        return [pipeline for pipeline in engine.state['pipelines'].values()
+                if (pipeline.get('submission') or {}).get('task') == parent]
+
+    def parent(self, engine, folder):
+        return engine.state['pipelines'][self.review_job(engine, folder)['pipeline']]
+
+    def one_reconciliation(self, engine, folder):
+        """The one pipeline that reconciles the candidate `folder`, its submission folder's output and the task of
+        its peer, after checking what every reconciliation shares."""
+        parent = self.parent(engine, folder)
+        [pipeline] = self.reconciliations(engine, parent['id'])
+        source = engine.session_dir(pipeline['producer'])
+        job = engine.state['jobs'][pipeline['id'] + ':peer']
+        self.assertEqual((pipeline['role'], pipeline['stage'], job['status'], job['role']),
+                         ('submission', 'peer', 'pending', 'peer'))
+        self.assertEqual(job['task']['submission'], pipeline['submission'])
+        self.assertEqual(job['task']['source'], str(source))
+        self.assertEqual(read_json(source / 'submission.json')['task'], parent['id'])
+        # The parent's review is not cancelled and no peer of the parent's pipeline makes the candidate again.
+        self.assertFalse([j for j in engine.state['jobs'].values()
+                          if j['pipeline'] == parent['id'] and j['status'] == 'pending'])
+        self.assertEqual(engine.state['sessions'][parent['review']]['status'], 'integrated')
+        self.assertEqual(self.review_job(engine, folder)['status'], 'done')
+        # What descends from a pipeline is found through `task`, as the repairs of a part of an intake are.
+        self.assertIn(pipeline['id'], intake_chain(engine.state['pipelines'], parent['id']))
+        return pipeline, source / 'output', job['task']
+
+    def material(self, output, folder='reconciliation'):
+        return read_json(output / folder / 'conflicts.json')
+
+    def queued(self, folder, engine, **options):
+        """Queue the publication of a candidate and leave it there, so that a test can change what the review left
+        before the runner carries it through."""
+        with patch.object(InstanceCase, 'drain'):
+            self.publish(folder, engine=engine, expect=False, **options)
+        return self.review_job(engine, folder)
+
+
+class PartialPublicationTests(ReconciliationCase):
+    def test_the_elements_are_published_and_an_approach_entry_replaced_meanwhile_goes_to_reconciliation(self):
+        # Case L09 of the post-mortem: a candidate adds a module of new elements and carries an approach entry
+        # further. While it waits, another publication carries the same entry further in its own way. The elements
+        # do not depend on the entry, so they are published with the review's verdicts; the newer entry stays; the
+        # candidate's entry goes, with both versions and the one it was written against, to one peer.
+        _, engine = self.publish(self.candidate(approaches={'Small/root/induction.md': APPROACH}))
+        entry = self.canon().approaches / 'Small/root/induction.md'
+        against = entry.read_bytes()
+        waiting = self.candidate(modules={'Small/Step.lean': STEP}, records={'Small/oddSum_succ.md': STEP_RECORD},
+                                 approaches={'Small/root/induction.md': FURTHER})
+        self.publish(self.candidate(approaches={'Small/root/induction.md': PAIRING_APPROACH}), engine=engine)
+        newer = entry.read_bytes()
+        cid, engine = self.publish(waiting, engine=engine)
+        self.assertIsNotNone(cid)
+        canon = self.canon()
+        with self.subTest('the elements are published with the verdicts of the review'):
+            self.assertEqual((canon.lean / 'Small/Step.lean').read_text(encoding='utf-8'), STEP)
+            self.assertEqual((canon.records / 'Small/oddSum_succ.md').read_text(encoding='utf-8'), STEP_RECORD)
+            model = replay(self.instance)
+            self.assertEqual(model['elements']['Small.oddSum_succ']['standing'], 'accepted')
+            self.assertEqual(model['elements']['Small.oddSum_succ']['verdict']['change'], cid)
+        with self.subTest('the entry the other publication wrote stays'):
+            self.assertEqual(entry.read_bytes(), newer)
+        withheld = {'texts': ['approaches/Small/root/induction.md'], 'replace': [], 'resolutions': []}
+        with self.subTest('the published change names what it held back'):
+            folder = self.instance / 'knowledge/changes' / cid
+            applied = read_json(folder / 'applied.json')
+            self.assertEqual({key: applied['withheld'][key] for key in withheld}, withheld)
+            self.assertEqual(applied['added'], ['Small.oddSum_succ'])
+            self.assertIn('approaches/Small/root/induction.md is no longer the text this candidate was written against',
+                          applied['withheld']['conflicts'][0]['reason'])
+            self.assertEqual(replay(self.instance)['changes'][cid]['withheld'], applied['withheld'])
+            self.assertIn('Not published with this change, because other publications had changed the canon there: '
+                          'approaches/Small/root/induction.md; pipeline ' + applied['withheld']['pipeline'],
+                          log(replay(self.instance), 20, name=cid))
+        pipeline, output, task = self.one_reconciliation(engine, waiting)
+        parent = self.parent(engine, waiting)
+        with self.subTest('one peer reconciles it, with a submission of the review and no repair'):
+            self.assertEqual(pipeline['id'], applied['withheld']['pipeline'])
+            self.assertEqual({key: pipeline['submission'][key] for key in ('by', 'role', 'task', 'change', 'repair',
+                                                                         'reconciliation')},
+                             {'by': parent['review'], 'role': 'reconciliation', 'task': parent['id'], 'change': cid,
+                              'repair': False, 'reconciliation': 'reconciliation'})
+            self.assertEqual((parent['stage'], parent['record']), ('done', cid))
+            self.assertIn(parent['review'] + ':reconciliation', engine.state['seen_requests'])
+        with self.subTest('the material holds the three versions, the candidate and the review'):
+            material = self.material(output)
+            [row] = material['texts']
+            self.assertEqual((row['candidate'], row['canon'], row['base_state']),
+                             ('approaches/Small/root/induction.md', 'approaches/Small/root/induction.md', 'found'))
+            self.assertEqual((output / row['proposed']).read_text(encoding='utf-8'), FURTHER)
+            self.assertEqual((output / row['base']).read_bytes(), against)
+            self.assertEqual((output / row['current']).read_bytes(), newer)
+            self.assertEqual(row['base_commit'], runtime.git(self.instance, 'log', '-1', '--format=%H', '--',
+                                                             f"knowledge/events/{self.events()[0]['id']}.json"))
+            self.assertEqual((material['change'], material['whole'], material['candidate'], material['review']),
+                             (cid, False, str(waiting), str(engine.session_dir(parent['review']))))
+            report = (output / 'report.md').read_text(encoding='utf-8')
+            for named in (cid, str(waiting), str(engine.session_dir(parent['review'])), row['proposed'], row['base'],
+                          row['current'], 'is no longer the text this candidate was written against'):
+                self.assertIn(named, report)
+        with self.subTest('nothing remains of the publication'):
+            self.assertIsNone(engine.state['publication'])
+            self.assertEqual(self.leftovers(), [])
+            self.assertEqual(runtime.git(self.instance, 'status', '--porcelain', '--', 'canon', 'knowledge'), '')
+
+    def test_an_unrelated_record_edit_meanwhile_holds_back_that_record_and_its_evidence_alone(self):
+        # The candidate adds an element and rewords the record of Small.oddSum, a definition whose proof it does not
+        # replace, with a table beside it. Another publication rewords the same record and brings a table of the
+        # same name first. Only the record is held back: the element is published, the record and the table the
+        # canon holds stay, and a file of evidence the canon does not have enters.
+        reworded = RECORDS['Small/oddSum.md'] + '\n## Explanation\n\nThe sum of the first n odd numbers.\n'
+        waiting = self.candidate(modules={'Small/Step.lean': STEP},
+                                 records={'Small/oddSum_succ.md': STEP_RECORD, 'Small/oddSum.md': reworded},
+                                 prepare=False)
+        write(waiting / 'evidence/Small/oddSum/table.csv', 'n,sum\n1,1\n')
+        write(waiting / 'evidence/Small/oddSum/more.csv', 'n,sum\n2,4\n')
+        self.prepare(waiting)
+        first = self.note_candidate('Each term is odd.')
+        write(first / 'evidence/Small/oddSum/table.csv', 'n,sum\n0,0\n')
+        self.prepare(first)
+        _, engine = self.publish(first, role='explore', question='q0')
+        record = (self.canon().records / 'Small/oddSum.md').read_bytes()
+        cid, engine = self.publish(waiting, engine=engine)
+        canon = self.canon()
+        self.assertTrue((canon.lean / 'Small/Step.lean').is_file())
+        self.assertEqual((canon.records / 'Small/oddSum.md').read_bytes(), record)
+        self.assertEqual((canon.evidence / 'Small/oddSum/table.csv').read_text(encoding='utf-8'), 'n,sum\n0,0\n')
+        self.assertEqual((canon.evidence / 'Small/oddSum/more.csv').read_text(encoding='utf-8'), 'n,sum\n2,4\n')
+        applied = read_json(self.instance / 'knowledge/changes' / cid / 'applied.json')
+        self.assertEqual((applied['records'], applied['withheld']['texts']),
+                         (['Small.oddSum_succ'], ['records/Small/oddSum.md']))
+        _, output, _ = self.one_reconciliation(engine, waiting)
+        [row] = self.material(output)['texts']
+        self.assertEqual(((output / row['proposed']).read_text(encoding='utf-8'), (output / row['current']).read_bytes(),
+                          (output / row['base']).read_text(encoding='utf-8')),
+                         (reworded, record, RECORDS['Small/oddSum.md']))
+
+    def test_a_proof_replaced_meanwhile_is_held_back_with_its_record_and_entry_and_the_new_elements_are_published(self):
+        # The candidate adds the inductive step, gives the root an informal proof from it, rewrites the root's
+        # record and enters its approach. Another publication gives the root a proof first. The new proof, its
+        # record and the approach entry on the root belong together and are held back; the step is published.
+        waiting = self.induction()
+        _, engine = self.publish(self.candidate(replace={'Small.root': SKETCH}, records={'Small/root.md': ROOT_RECORD}))
+        current = self.root_declaration()
+        record = (self.canon().records / 'Small/root.md').read_bytes()
+        cid, engine = self.publish(waiting, self.verdicts(waiting), engine=engine)
+        canon = self.canon()
+        self.assertEqual((canon.lean / 'Small/Step.lean').read_text(encoding='utf-8'), STEP)
+        self.assertEqual((self.root_declaration(), (canon.records / 'Small/root.md').read_bytes()), (current, record))
+        self.assertFalse((canon.approaches / 'Small/root/induction.md').exists())
+        self.assertEqual(replay(self.instance)['elements']['Small.root']['uses'], [])
+        applied = read_json(self.instance / 'knowledge/changes' / cid / 'applied.json')
+        self.assertEqual((applied['added'], applied['replaced']), (['Small.oddSum_succ'], []))
+        self.assertEqual({key: applied['withheld'][key] for key in ('replace', 'texts')},
+                         {'replace': ['Small.root'],
+                          'texts': ['approaches/Small/root/induction.md', 'records/Small/root.md']})
+        # The change that a replay reads names no replacement it did not make.
+        self.assertEqual(read_json(self.instance / 'knowledge/changes' / cid / 'change.json')['replace'], [])
+        _, output, _ = self.one_reconciliation(engine, waiting)
+        material = self.material(output)
+        [proof] = material['proofs']
+        self.assertEqual((proof['declaration'], proof['imports'], proof['base_state']), ('Small.root', ['Small.Step'], 'found'))
+        self.assertEqual(((output / proof['proposed']).read_text(encoding='utf-8'),
+                          (output / proof['base']).read_text(encoding='utf-8'),
+                          (output / proof['current']).read_text(encoding='utf-8')), (INFORMAL, ORIGINAL, current))
+        self.assertIn('the proof of Small.root was replaced by another publication', material['conflicts'][0]['reason'])
+        self.assertEqual(sorted(row['candidate'] for row in material['texts']),
+                         ['approaches/Small/root/induction.md', 'records/Small/root.md'])
+
+    def test_an_understanding_text_replaced_meanwhile_is_held_back_with_the_resolution_it_carries(self):
+        self.questions('qops', [{'id': 'op-a', 'statement': 'What does op-a ask?', 'grounds': 'Unexplained.'}])
+        explored = {'role': 'explore', 'question': 'op-a'}
+        _, engine = self.publish(self.candidate(understanding={'op-a.md': UNDERSTANDING}), **explored)
+        waiting = self.candidate(modules={'Small/Step.lean': STEP}, records={'Small/oddSum_succ.md': STEP_RECORD},
+                                 understanding={'op-a.md': UNDERSTOOD},
+                                 resolutions=[{'id': 'r1', 'question': 'op-a', 'explanation': 'Settled.'}])
+        self.publish(self.candidate(understanding={'op-a.md': UNDERSTANDING.replace('grows', 'increases')}),
+                     engine=engine, **explored)
+        cid, engine = self.publish(waiting, engine=engine, **explored)
+        model = replay(self.instance)
+        self.assertEqual(model['questions']['op-a']['resolutions'], [])
+        self.assertEqual(read_json(self.instance / 'knowledge/changes' / cid / 'change.json')['resolutions'], [])
+        self.assertIn('Small.oddSum_succ', model['elements'])
+        _, output, _ = self.one_reconciliation(engine, waiting)
+        material = self.material(output)
+        self.assertEqual([item['id'] for item in material['resolutions']], ['r1'])
+        self.assertEqual([row['candidate'] for row in material['texts']], ['questions/op-a.md'])
+        # The old pipeline has ended, but a second explorer would start from an obsolete account.
+        recovered = runtime.Runner(self.instance, self.skill)
+        rows = board(self.instance, recovered.state, recovered.model)
+        self.assertNotIn('op-a', recovered.question_view()['free'])
+        self.assertIn('holds this question', question_blocked(model, rows, {}, 'op-a', 'new', 'other'))
+        pipeline, _, _ = self.one_reconciliation(recovered, waiting)
+        self.assertEqual(pipeline['submission']['held_question'], 'op-a')
+        pipeline['stage'] = 'done'
+        self.assertIn('op-a', question_availability(self.instance, recovered.state, model)['free'])
+
+    def test_review_s_commentary_is_published_for_the_texts_published_alone(self):
+        _, engine = self.publish(self.candidate(approaches={'Small/root/induction.md': APPROACH}))
+        pairing = APPROACH.replace('Induction on the number of terms', 'Pairing each odd number with a gnomon')
+        waiting = self.candidate(approaches={'Small/root/induction.md': FURTHER, 'Small/root/pairing.md': pairing})
+        self.publish(self.candidate(approaches={'Small/root/induction.md': PAIRING_APPROACH}), engine=engine)
+        assessment = {**self.verdicts(waiting), 'entry_reviews': {'approaches/Small/root/induction.md': 'Further.',
+                                                                  'approaches/Small/root/pairing.md': None}}
+        cid, engine = self.publish(waiting, assessment, engine=engine)
+        published = read_json(self.instance / 'knowledge/changes' / cid / 'assessment.json')
+        self.assertEqual(published['entry_reviews'], {'approaches/Small/root/pairing.md': None})
+        self.assertTrue((self.canon().approaches / 'Small/root/pairing.md').is_file())
+
+
+class CombinedAndRepairTests(ReconciliationCase):
+    def conflicting(self):
+        """A published entry, a candidate that carries it further with a new element, and a publication of another
+        continuation of the entry made while the candidate waits: (the candidate, the runner)."""
+        _, engine = self.publish(self.candidate(approaches={'Small/root/induction.md': APPROACH}))
+        waiting = self.candidate(modules={'Small/Step.lean': STEP}, records={'Small/oddSum_succ.md': STEP_RECORD},
+                                 approaches={'Small/root/induction.md': FURTHER})
+        self.publish(self.candidate(approaches={'Small/root/induction.md': PAIRING_APPROACH}), engine=engine)
+        return waiting, engine
+
+    def test_what_the_review_wants_repaired_goes_to_the_same_peer_as_the_reconciliation(self):
+        waiting, engine = self.conflicting()
+        job = self.queued(waiting, engine)
+        review = engine.session_dir(job['session'])
+        write(review / 'output/repairs/report.md', 'Repair the record of the step: name the parity.\n')
+        self.drain(engine)
+        parent = self.parent(engine, waiting)
+        pipeline, output, _ = self.one_reconciliation(engine, waiting)
+        # One peer, given the repairs as a submission of the review, which the repair allowance counts.
+        self.assertEqual({key: pipeline['submission'][key] for key in ('by', 'role', 'task', 'reconciliation')},
+                         {'by': parent['review'], 'role': 'review', 'task': parent['id'],
+                          'reconciliation': 'reconciliation'})
+        self.assertIn(parent['review'] + ':repairs', engine.state['seen_requests'])
+        self.assertNotIn(parent['review'] + ':reconciliation', engine.state['seen_requests'])
+        report = (output / 'report.md').read_text(encoding='utf-8')
+        self.assertTrue(report.startswith('Repair the record of the step: name the parity.'))
+        self.assertIn('reconciliation/report.md', report)
+        self.assertIn('approaches/Small/root/induction.md', (output / 'reconciliation/report.md').read_text(encoding='utf-8'))
+        self.assertEqual([row['candidate'] for row in self.material(output)['texts']],
+                         ['approaches/Small/root/induction.md'])
+
+    def test_only_an_explicit_exception_can_combine_a_further_repair_with_reconciliation(self):
+        waiting, engine = self.conflicting()
+        job = self.queued(waiting, engine)
+        parent = engine.state['pipelines'][job['pipeline']]
+        parent['submission'] = {'by': 'searlier', 'role': 'review', 'task': 'pearlier', 'reason': None}
+        review = engine.session_dir(job['session'])
+        write(review / 'output/repairs/report.md', 'Supply the missing base case.\n')
+        self.assertIsNone(engine.repair_submission(job['session'], job))
+        path = review / 'output/assessment.json'
+        exception = 'Without the base case the induction does not prove the theorem.'
+        runtime.write_json(path, {**read_json(path), 'repair_exception': exception})
+        engine.save()
+        self.drain(engine)
+        recovered = runtime.Runner(self.instance, self.skill)
+        pipeline, _, _ = self.one_reconciliation(recovered, waiting)
+        self.assertEqual(pipeline['submission']['repair_exception'], exception)
+        self.assertEqual(repair_round(recovered.state['pipelines'], pipeline['id']), 2)
+
+    def test_a_reconciliation_of_a_repair_says_that_it_is_one(self):
+        waiting, engine = self.conflicting()
+        job = self.queued(waiting, engine)
+        parent = engine.state['pipelines'][job['pipeline']]
+        parent['submission'] = {'by': 'searlier', 'role': 'review', 'task': 'pearlier', 'reason': None}
+        engine.save()
+        self.drain(engine)
+        pipeline, _, _ = self.one_reconciliation(engine, waiting)
+        self.assertEqual((pipeline['submission']['role'], pipeline['submission']['repair']), ('reconciliation', True))
+
+
+class WholeReconciliationTests(ReconciliationCase):
+    def assert_whole(self, engine, folder, reason, canon_before, events_before):
+        """Nothing of the candidate was published, and the whole of it goes to one peer with the review."""
+        self.assertEqual(self.canon_bytes(), canon_before)
+        self.assertEqual([event['id'] for event in self.events()], events_before)
+        parent = self.parent(engine, folder)
+        self.assertEqual((parent['stage'], parent['record']), ('done', None))
+        self.assertTrue(engine.state['sessions'][parent['review']]['withheld'])
+        pipeline, output, task = self.one_reconciliation(engine, folder)
+        material = self.material(output)
+        self.assertEqual((material['change'], material['whole'], pipeline['submission']['change']), (None, True, None))
+        self.assertIn(reason, ' '.join(conflict['reason'] for conflict in material['conflicts']))
+        self.assertIn('nothing of it was published', (output / 'report.md').read_text(encoding='utf-8'))
+        self.assertIsNone(engine.state['publication'])
+        self.assertEqual(engine.state['publish_queue'], [])
+        self.assertEqual(self.leftovers(), [])
+        return material, output
+
+    def test_a_module_whose_name_another_publication_took_meanwhile_sends_the_whole_candidate(self):
+        first = self.candidate(modules={'Small/Step.lean': STEP}, records={'Small/oddSum_succ.md': STEP_RECORD})
+        second = self.candidate(modules={'Small/Step.lean': ZERO}, records={'Small/oddSum_zero.md': ZERO_RECORD},
+                                approaches={'Small/root/induction.md': APPROACH})
+        cid, engine = self.publish(first)
+        before = self.canon_bytes()
+        # The review was made before the other publication, so it compiled the candidate; that compile is not
+        # made again here, and the proof is left undetermined, which needs none (InstanceCase.publish).
+        unconfirmed = self.verdicts(second, **{'Small.oddSum_zero': {'correct': 'undetermined', 'accepted': False}})
+        with patch('runner.start_build', wraps=runtime.start_build) as started:
+            record, _ = self.publish(second, unconfirmed, engine=engine, expect=False)
+        started.assert_not_called()
+        self.assertIsNone(record)
+        self.assert_whole(engine, second, 'the module Small/Step.lean already exists in the canon', before, [cid])
+
+    def test_a_name_that_another_publication_declared_meanwhile_sends_the_whole_candidate(self):
+        first = self.candidate(modules={'Small/Step.lean': STEP}, records={'Small/oddSum_succ.md': STEP_RECORD})
+        second = self.candidate(modules={'Small/Next.lean': STEP}, records={'Small/oddSum_succ.md': STEP_RECORD})
+        cid, engine = self.publish(first)
+        before = self.canon_bytes()
+        unconfirmed = self.verdicts(second, **{'Small.oddSum_succ': {'correct': 'undetermined', 'accepted': False}})
+        record, _ = self.publish(second, unconfirmed, engine=engine, expect=False)
+        self.assertIsNone(record)
+        self.assert_whole(engine, second, 'Small.oddSum_succ is declared in Small.Next', before, [cid])
+
+    def test_a_runner_that_ends_after_the_reconciliation_was_queued_queues_it_once(self):
+        first = self.candidate(replace={'Small.root': SKETCH}, records={'Small/root.md': ROOT_RECORD})
+        second = self.candidate(replace={'Small.root': PAIRING}, records={'Small/root.md': ROOT_RECORD})
+        cid, engine = self.publish(first)
+        before = self.canon_bytes()
+        real = runtime.Runner.close
+
+        def ended(runner, job, status):
+            if job['role'] == 'review' and job['task'].get('candidate') == str(second):
+                raise RuntimeError('simulated end of the runner')
+            return real(runner, job, status)
+
+        with patch.object(runtime.Runner, 'close', autospec=True, side_effect=ended), \
+                self.assertRaisesRegex(RuntimeError, 'simulated end of the runner'):
+            self.publish(second, engine=engine, expect=False)
+        self.assertIsNotNone(read_json(self.instance / 'runner/state.json')['publication'])
+        engine = runtime.Runner(self.instance, self.skill)
+        self.drain(engine)
+        self.assert_whole(engine, second, 'the proof of Small.root was replaced by another publication', before, [cid])
+
+
+class InterruptedPartialPublicationTests(ReconciliationCase):
+    def test_a_runner_that_ends_after_the_reconciliation_of_a_published_part_was_queued_queues_it_once(self):
+        _, engine = self.publish(self.candidate(approaches={'Small/root/induction.md': APPROACH}))
+        waiting = self.candidate(modules={'Small/Step.lean': STEP}, records={'Small/oddSum_succ.md': STEP_RECORD},
+                                 approaches={'Small/root/induction.md': FURTHER})
+        self.publish(self.candidate(approaches={'Small/root/induction.md': PAIRING_APPROACH}), engine=engine)
+        def ended(runner, event):
+            raise RuntimeError('simulated end of the runner')
+
+        with patch.object(runtime.Runner, 'notify', autospec=True, side_effect=ended), \
+                self.assertRaisesRegex(RuntimeError, 'simulated end of the runner'):
+            self.publish(waiting, engine=engine, expect=False)
+        saved = read_json(self.instance / 'runner/state.json')
+        self.assertTrue(saved['publication']['installed'])
+        self.assertEqual(len([p for p in saved['pipelines'].values()
+                              if (p.get('submission') or {}).get('role') == 'reconciliation']), 1)
+        engine = runtime.Runner(self.instance, self.skill)
+        self.drain(engine)
+        pipeline, _, _ = self.one_reconciliation(engine, waiting)
+        self.assertEqual(pipeline['id'], read_json(self.instance / 'knowledge/changes' / self.parent(engine, waiting)['record']
+                                                   / 'applied.json')['withheld']['pipeline'])
+
+
+if __name__ == '__main__':
+    unittest.main()
