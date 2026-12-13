@@ -128,6 +128,23 @@ class AreaCheckTest(unittest.TestCase):
         self.assertIn("3파일", out)
         self.assertIn("10행", out)
 
+    def test_같은_이름의_루트와_하위_파일을_각자_검산한다(self):
+        write("README.md", "루트\n")
+        write("하위/README.md", "본문\n나머지\n")
+        code, out, err = self.check(
+            "---\n영역: 2\n---\n\n## 영역 1\n\n- README.md\n"
+            "\n## 영역 2\n\n- 하위/README.md 행 1-2\n",
+            ("README.md", "하위/README.md"))
+        self.assertEqual(code, 0, err)
+        self.assertIn("3행", out)
+
+    def test_파일명만_맞는_다른_경로는_거부한다(self):
+        code, _, err = self.check(
+            "---\n영역: 2\n---\n\n## 영역 1\n\n- 산출물.md\n"
+            "\n## 영역 2\n\n- 둘째.md\n")
+        self.assertEqual(code, 1)
+        self.assertIn("둘째.md", err)
+
     def test_사본_밖_경로_지목은_exit1(self):
         code, out, err = self.check(
             "---\n영역: 2\n---\n\n## 영역 1\n\n- 산출물.md\n- 셋째.md\n"

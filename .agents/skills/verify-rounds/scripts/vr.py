@@ -85,7 +85,7 @@ def _outputs(args) -> list[str]:
     return vrlib.parse_frozen_outputs(getattr(args, "동결"))
 
 
-def _copies(args, outputs: list[str]) -> list[str]:
+def _copies(args, outputs: list[str]) -> dict[str, str]:
     """그 라운드의 사본 경로 전건을 런·라운드·산출물 목록에서 파생한다.
 
     파생 규칙은 `사본` 하위명령의 배치 규칙과 같다 — 산출물이 하나면
@@ -102,7 +102,7 @@ def _copies(args, outputs: list[str]) -> list[str]:
         raise vrlib.UsageError(
             f"사본 파일 부재({len(missing)}건, 첫째: {missing[0]}) — "
             f"`사본` 하위명령을 먼저 실행한다")
-    return [p.as_posix() for p in paths]
+    return {src.replace("\\", "/"): p.as_posix() for src, p in zip(outputs, paths, strict=True)}
 
 
 def _고정지급(런) -> list[str]:
@@ -136,20 +136,12 @@ def _write_json(path: Path, data) -> None:
     vrlib.write_text(path, json.dumps(data, ensure_ascii=False, indent=1) + "\n")
 
 
-def _resolve_copy(copies: list[str], path: str, where: str) -> str:
-    """저장소 상대 경로 path에 대응하는 사본 파일 하나를 고른다.
-
-    사본이 하나면 전 경로가 그 사본이다. 여럿이면 경로를 뒤끝으로 담는
-    사본 하나가 대응하고, 대응이 없거나 둘 이상이면 UsageError다.
-    """
-    if len(copies) == 1:
-        return copies[0]
-    norm = path.replace("\\", "/")
-    hits = [c for c in copies
-            if c.replace("\\", "/") == norm or c.replace("\\", "/").endswith("/" + norm)]
-    if len(hits) != 1:
-        raise vrlib.UsageError(f"{where} 경로 {path}에 대응하는 사본이 {len(hits)}개")
-    return hits[0]
+def _resolve_copy(copies: dict[str, str], path: str, where: str) -> str:
+    """동결문에 적힌 저장소 상대 경로로 사본을 찾는다. 하위 폴더에도 같은 파일명이 있을 수 있다."""
+    try:
+        return copies[path.replace("\\", "/")]
+    except KeyError:
+        raise vrlib.UsageError(f"{where} 경로 {path}에 대응하는 사본이 없음") from None
 
 
 def _fence_for(*texts: str) -> str:
@@ -271,7 +263,7 @@ def cmd_영역검산(args) -> int:
             file=str(spec_path), line=1, expected=str(declared),
             actual=str(len(sections))))
 
-    line_counts = {c: len(vrlib.coord_lines(vrlib.read_text(c))[0]) for c in copies}
+    line_counts = {c: len(vrlib.coord_lines(vrlib.read_text(c))[0]) for c in copies.values()}
     reanchor_path = _round_dir(args) / "_재정박.json"
     reanchored: dict[tuple[str, str, int, int], tuple[int, int]] | None = None
     if reanchor_path.is_file():
@@ -370,7 +362,7 @@ def cmd_영역검산(args) -> int:
         return out
 
     if not mismatches:  # 구간이 온전할 때만 합집합·비중첩을 잰다
-        for copy in copies:
+        for copy in copies.values():
             missing = sorted(i for i, owners in coverage[copy].items() if not owners)
             for a, b in runs(missing):
                 mismatches.append(vrlib.Mismatch(
@@ -431,7 +423,7 @@ def cmd_재정박(args) -> int:
     sections = vrlib.split_sections(text)
     mismatches: list[vrlib.Mismatch] = vrlib.check_count(spec_path, fm, "영역", len(sections))
 
-    copy_lines = {c: vrlib.coord_lines(vrlib.read_text(c))[0] for c in copies}
+    copy_lines = {c: vrlib.coord_lines(vrlib.read_text(c))[0] for c in copies.values()}
 
     def anchor(copy: str, verbatim: str) -> int | None:
         rows = [i for i, ln in enumerate(copy_lines[copy], start=1) if ln == verbatim]
@@ -537,7 +529,7 @@ _수리기_RE = re.compile(r"수리_(\d+)")
 수리_칸 = ("위치", "기준", "영향", "결합", "상신", "발견")
 
 
-def _수리절_판독(path: str, sec: vrlib.Section, copies: list[str],
+def _수리절_판독(path: str, sec: vrlib.Section, copies: dict[str, str],
              copy_lines: dict[str, list[str]], outputs: list[str],
              mismatches: list[vrlib.Mismatch]) -> dict | None:
     """수리 산출의 항목 절 하나를 판독한다. 서식은 계약/수리.md·계약/조각.md다.
