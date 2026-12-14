@@ -1,77 +1,133 @@
-# Finding and using earlier mathematics
+# Using the mathematical literature
 
-A paper can supply a theorem you need, suggest a method or explain where the problem came from. Each use calls for different evidence. Keep track of what you actually read so a colleague can check your use of the source and tell which questions are still open.
+Earlier work can supply a missing theorem, suggest a method or help you understand the objects you’re studying. What you need from a source determines how closely to read it. An abstract may point you to a useful paper. To rely on a theorem, you need its exact statement, the assumptions in force and an argument that it applies here.
 
-## Decide what the search is for
+Before developing new mathematics to fill a gap, search both the [canon](canon.md) and the available literature to see whether someone has already done the work. Use what applies, credit the source and develop what’s still missing within your assignment.
 
-When you take up a problem, need a tool, get stuck or think you have a new result, consider what the literature could tell you. How far to look depends on the question. Follow the requirements of your assignment as well. For example, a peer checks the producer's main tools and results against earlier work. Before developing new mathematics to fill a gap that existing methods have failed to close, search both the canon and the available literature.
+## What to look for
 
-* To learn about an unfamiliar object, find out what other researchers call it, which properties they study and which tools they use. A different name may lead to a theory you would otherwise miss.
-* To try a method, read its most promising applications closely. Find the step that makes it work and check what that step assumes. Even when an assumption fails here, the difference may tell you what you need to develop.
-* To judge whether a result is known, use several suitable databases, try alternative names and formulations, and follow references in both directions, including later work that cites a useful paper. Include zbMATH when available. Its classifications and reviews can help you recognize the same mathematics in another vocabulary. Bound any claim about novelty by the sources, queries and material you actually examined.
+During an exploration, you can follow a connection for what it reveals about the subject. When you draw on a paper to prove the root, identify the step its results justify. If you’re formalizing a written argument, you may need to reconstruct the proof of a cited theorem in Lean.
 
-## Start with what the instance has
+As a peer, check the producer’s main tools and results against earlier work. As a reviewer, check independently what the cited sources support. Even if you find a way to complete the proof, judge the argument as submitted.
 
-Use the [canon search and listings](canon.md) for the mathematics. Also look for authors and titles in `canon/bibliography.bib` under the instance folder. Search `canon/records/` for the bibliography key. Read the relevant records, including `## Literature` and the proof, to see what earlier sessions confirmed and which version they used. A theorem read in a preprint may have a different number or different hypotheses in the journal article.
+**To understand an unfamiliar object**, look for the names other researchers use, the properties they study and the tools they bring to the problem. A change of vocabulary can lead you to a body of work you would otherwise miss.
 
-Build on a previous check within its stated scope. If you need a part nobody checked, open it yourself. A reviewer checks the source to the depth needed for an independent judgment. If the [imported library](lean.md) already proves what you need, use its Lean declaration directly. You need no new canon element or bibliography entry just to use that declaration.
+**To adapt a method**, study how it works in the applications closest to your problem. Identify the step that makes the argument possible and check what it assumes. Even if that assumption fails here, the comparison may help you see what you need to develop.
 
-## Find and open a source
+**To judge whether a result is known**, try alternative names and formulations in several suitable databases. Follow the references in a promising paper and look for later work that cites it. Include zbMATH when available. Its classifications and reviews can help you recognize the same mathematics under a different name. Limit any claim of novelty to what your search supports.
 
-When scholarly-mcp is attached, start there. Its `search` tool queries one external source at a time. The separate `commands.search` in your pack searches the instance.
+## Finding and reading a source
 
-1. Use `list_sources` to see what this session can reach. Read `describe_source` for the database's query syntax, identifiers and available material. The default public service includes zbMATH, OpenAlex, Semantic Scholar, Crossref and arXiv. It excludes sources requiring an institutional login or a browser, including MathSciNet.
-2. Use `search` with the source's own syntax. Check how many results you received and whether more pages remain. Use `fetch` with the identifier of a particular work. Check which parts came back. A bibliographic record, a reviewer's summary and the paper itself offer different evidence.
-3. For retained material, pass its artifact reference to `extract` to read the relevant records, fields or pages. Try a reference that an earlier session left before fetching another copy. If a formula is unclear in extracted text, check the page itself where possible.
+### Start with what earlier sessions found
 
-If the service is absent or cannot supply a paper, use available web search, preprint servers or an author's public copy. Respect access and quotation limits. Identify the version you could open and give your mathematical account in your own words.
+Use the [canon search and listings](canon.md) to find related mathematics. Phrase your question in the canon’s terms wherever you can. Include the Lean statement and the full names of relevant definitions when you know them. If you’re still learning the terminology, describe the objects and how they relate. Check the definitions you find and use them to refine later questions.
 
-An empty result tells you what that source returned for that query. A restriction, `source_not_enabled` or an error leaves the search incomplete. For `rate_limited`, retry after the indicated interval or later. Record what you could not reach and what you used instead. An abstract or a secondary account can point you toward a result. Before relying on it as a premise, confirm the exact statement and hypotheses in the source itself.
+If you know the author or title of a work, look it up in `canon/bibliography.bib` under the instance folder. If it’s listed, search the files in `canon/records/` for its bibliography key to see how other researchers used it. The index that `commands.search` gives its readers omits the records’ literature sections.
 
-## Check the step you need
+Read the relevant records, including `## Literature` and the proof. Check which version earlier sessions used and what they verified. A journal article can differ from a preprint even in the hypotheses of a theorem. If an earlier session checked only the statement and you need a step in the proof, open that passage yourself. As a reviewer, open the source of a cited theorem and read far enough to judge its use independently.
 
-Read the definitions that fix the meaning of the source's theorem. Identify the domain, quantifiers, conventions and every assumption, including those imposed earlier in the paper. Compare them with the Lean definitions and statement. Show how to supply each hypothesis and how the conclusion gives the result you need. If an assumption remains open, keep it visible in the argument.
+If the [imported library](lean.md) already proves what you need, use its Lean declaration directly. You need no new canon element or bibliography entry just to use that declaration.
 
-Suppose a paper indexes a sequence `a` from 1 and your library indexes `Small.a` from 0. After checking the definitions, you might establish that the paper's $a_{k+1}$ equals `Small.a k` for each natural number $k$. A bound proved for $a_n$ with $n \ge 2$ then covers `Small.a k` for $k \ge 1$. To claim it for every $k$, you still need the case $k=0$. Check the transcription separately from any calculation based on it. Correct arithmetic cannot detect that you copied the wrong initial value.
+### Search beyond the instance
 
-Distinguish a theorem the authors prove from a remark they leave unproved or a result they credit to someone else. Follow the attribution as far as your use requires. If a check could not be completed, say exactly what remains unverified. A reviewer who cannot reach a necessary source may have to leave the proof judgment undetermined.
+Use the mathematical terms you’ve found in the canon as a starting point. The Lean name of a declaration may never appear in print, and authors may use different names for the same objects. Try the terminology you find in related papers too.
 
-## Keep the evidence with the work
+Keep a log under `work/literature/` as you go. Record the mathematical question, the sources and tools you used, the exact queries and what each returned. Include empty results, partial searches, access restrictions and failures. This lets the next researcher see which possibilities remain unchecked.
 
-Keep a log under `work/literature/` as you search. Choose a format that lets the next reader recover the following information.
+When you have access to scholarly-mcp, start there. Its `search` tool queries one external source at a time. Use `commands.search` for work within the instance.
 
-* Give the question, each source and tool, the exact query and its outcome, including empty, partial, restricted and failed searches. Identify gaps in coverage that a reader might otherwise overlook.
-* For each work you read, give the identifier, version, location and any retained artifact reference. Name the pages, sections, theorems or equations you checked. Say whether you read the proof, reproduced a calculation or saw only a statement or abstract.
-* Identify unavailable or unread material, including any passages an extraction failed to recover.
+1. **Choose a database.** Use `list_sources` to see what’s available. The default public service includes zbMATH, OpenAlex, Semantic Scholar, Crossref and arXiv. It excludes sources that require an institutional login or a browser, including MathSciNet. Use `describe_source` to find the database’s query syntax, identifiers and available material.
+2. **Identify the work.** Use `search` with that database’s syntax. Check how many results you received and whether more pages remain. If the service stored the results as an artifact, give its reference to `extract` to read the records. Match the title, authors and version before choosing an identifier.
+3. **Open the relevant passage.** If an earlier session left an artifact reference for the work, try it with `extract` first. Otherwise, or if you need more of the work, use `fetch` with the identifier. Check which parts came back. Read the relevant text or pages. If extraction obscures a formula, check the page itself where possible.
 
-As a producer, point to the log from your report and leave the exact mathematics, its Lean form, the application and the limits of the evidence. Follow the handover instructions for a task with a notebook. If you submit part of your work separately, include the evidence that part needs in the submission itself. Its peer works from that copy.
+An empty result tells you only what that database returned for that query. If the service reports `partial`, check which records or pages you received. An access restriction, `source_not_enabled` or an error leaves the search incomplete. If the service reports `rate_limited`, wait at least as long as it specifies before trying again.
 
-## A result from the literature in the canon
+If you can’t use the service or it can’t supply a paper, try a web search, a preprint server or an author’s public copy where available. Respect access and quotation limits.
 
-As a peer, carry what later researchers will need into the change you propose to the canon. Later sessions work from the canon. A paper written from this research draws on the records and bibliography. A detail left only in a working log can disappear from both the proof and its attribution. Include the scope of any search behind a claim of novelty in the record itself.
+### Record what you could verify
 
-**A borrowed result.** Give the theorem a Lean statement in the library's terms and a [record](records.md). Use `source: Key` in the header for the result the work actually states, allowing an exact translation of notation and conventions. This tells a paper writer to cite the work in place of proving that result. If your conclusion takes a further argument, keep the cited theorem and your deduction distinct. Name the theorem in the deduction's Lean proof and show the application in its written proof. A source for the general theorem alone cannot justify attributing your deduction to its authors.
+For each work you read, add its identifier, version, location and any retained artifact reference to the log. Name the pages, sections, theorems or equations you checked. Summarize what you found in your own words. Say whether you read the proof, reproduced a calculation or saw only a statement or abstract. Identify unavailable or unread passages, including anything the extraction failed to recover.
 
-In `## Literature` cite the key, locate the result, explain the correspondence and say what was checked. For example, a record for a hypothetical paper could say
+## Checking whether a result applies
+
+Before using a result as a premise, find the passage that states it and check what the authors claim. They may prove it, leave it as an unproved remark or credit it to someone else.
+
+A survey can supply an exact statement and credit the original authors. Cite the passage you actually checked. If your argument uses a construction in the original proof that the survey omits, open that proof and check the construction. Attribution in a survey alone can’t establish who proved the result first.
+
+### Compare the two statements
+
+Read the definitions and check for assumptions the authors made earlier in the work. Compare the theorem’s domain, quantifiers and conventions with the Lean definitions and statement. Show why each hypothesis holds and how the conclusion gives the result you need.
+
+Suppose a paper indexes a sequence $a$ from 1 and the library indexes `Small.a` from 0. You check the definitions and establish that $a_{k+1}$ equals `Small.a k` for every natural number $k$.
+
+The paper proves $a_n\le n^2$ for $n\ge 2$. Substituting $n=k+1$ shows that `Small.a k` is at most $(k+1)^2$ for $k\ge 1$. The theorem says nothing about $k=0$. To claim the bound for every natural number, you still need to prove that `Small.a 0` is at most 1.
+
+For data or formulas you copy, check the transcription separately from any calculation based on it. Correct arithmetic cannot detect that you copied the wrong initial value.
+
+### Identify what remains open
+
+If you can’t open a passage, say which step you couldn’t check. Look for a different source or an independent argument. Attribute to a source only what you verified.
+
+If a necessary premise remains open, you can still explain what follows from it. Use the theorem declaration for that premise or supply one if it’s missing. Name it in the [unfinished Lean proof](canon.md#representing-a-proof-in-lean) of the conclusion and show which step of the written argument depends on it.
+
+As a reviewer, distinguish a check you couldn’t finish from a gap you found. If you can’t judge the argument because a necessary passage is inaccessible, use `undetermined` and explain what you couldn’t check. If you verified the theorem’s range and the argument leaves cases outside it unjustified, identify that gap. Report any other checks you couldn’t finish separately.
+
+### What a citation can establish
+
+A citation can support a written proof. Formal settlement of the root or its negation still requires a complete Lean proof using only the allowed axioms throughout. When two theorems serve equally well, consider whether the imported library already proves one of them and how much work each would take to formalize.
+
+A published proof may rely on a large computation. Check the source, formulation, hypotheses and application. If a Lean proof claims to reproduce the computation, compare what it calculates and the cases it covers with the published argument. Record what you read or reproduced and what remains unchecked.
+
+The size of the published computation alone gives a reviewer no reason to withhold acceptance of the theorem or a faithful Lean formalization of that computation. Apply the instance’s usual criteria when judging opportunities for simplification or a computation the researchers devised themselves.
+
+## Making the evidence available to others
+
+Once you’ve taken on work as a producer, point to the relevant log entries from `output/report.md`. State the result, how you used it and the limits of your evidence. Include its Lean formulation and the details of the argument, or identify the files and passages that contain them. When [taking over a task](taking-over.md), put the full argument in your own notebook entry and keep the conclusion, qualifications and location in the report.
+
+If you [submit part of the work separately](retained-work.md), include the relevant log entries, derivation and supporting files in that copy. Its peer must be able to check the result without consulting the rest of your task.
+
+If you’re the peer for a separate submission, use the evidence in the submitted copy. For a whole investigation, follow the report’s references to the sessions that checked the sources. Look under `work/literature/` in each of those folders or in `work.tar.xz` if the runner has archived the files. Extract working copies into your own folder.
+
+As a peer, carry the mathematics, attribution and limits of the evidence into the [records](records.md) you propose for the canon. Later researchers and paper writers may never see the working log. For a claim of novelty, explain in the record itself how far the search went.
+
+## Citing a work in the canon
+
+The same paper can pose a problem, prove a theorem and supply a step in another argument. In `## Literature`, explain what the paper contributes to the declaration you’re documenting. Use the record’s `source` field only when the work establishes that very result.
+
+The `source` key affects how a later paper presents the theorem. It tells the writers to cite the work in place of giving the proof. When the program gathers material for the paper, it follows references in the theorem’s statement but skips the dependencies of its proof. If you put `source` on a result that needs a further deduction, the writers may never see the argument they need to explain.
+
+### When the paper establishes the result itself
+
+Give the borrowed theorem a Lean statement in the library’s terms and its own record. Put `source: Key` in the header, using the bibliography key for the work. You can translate notation and conventions as long as the translation preserves the exact claim.
+
+In `## Literature`, cite the key, locate the result, explain the correspondence and say what you checked. Here’s how the note could read for the sequence example.
 
 ```markdown
 ## Literature
 
-[Example2003, Theorem 4.3] proves the bound for indices $n \ge 2$.
+[Example2003, Theorem 4.3] proves $a_n \le n^2$ for $n \ge 2$.
 I read sections 2 and 4 of preprint v2, including the proof in section 4.
 I did not check the journal version. In the preprint, indexing starts
 at 1. By the definitions in section 2, $a_{k+1}$ is `Small.a k` for $k \ge 0$.
 The retained copy is <artifact reference>.
 ```
 
-In `## Proof` name the theorem you rely on and explain each step needed to translate it into the library's conventions. Give the location of its proof in the source when you can. If you checked only the statement, say so here too and identify any proof location you could not verify. If you worked through the source's proof, also explain that argument in your own words so a colleague can follow it. A source key or a literature note alone supplies no written proof.
+In `## Proof`, name the theorem you rely on and explain how it gives the claim in the library’s conventions. A source key or a literature note alone leaves that reasoning out. Locate the proof in the source when you can. If you checked only the statement, say so and identify any proof location you couldn’t verify.
 
-**The history of a problem.** A work may pose the root or another question, prove a special case or give a weaker bound. Cite it in `## Literature` of the statement it concerns, including the root's record where appropriate. Say what the work contributes and how much you read. Use a bracketed citation such as `[Example2003]` or `[Example2003, p. 12]`. Leave the header's `source` field for a work supplying the result itself. The same paper can play different roles in different records.
+If you worked through the published proof, explain it in your own words so a colleague can follow it. When you complete a proof in Lean, explain the argument Lean actually checks, even if it differs from the published one.
 
-**The bibliography.** Reuse an existing key for the same work. Check that the key denotes the intended work because adding an entry under an existing key leaves the earlier entry in place. For a new work add a BibTeX entry to the candidate's `bibliography.bib`, starting the entry with `@` at the beginning of a line. For bracketed citations to be recognized, start a new key with an ASCII letter or digit and continue with letters, digits or the characters `_.+:-`. Include authors, title, publication details, year and the available identifiers, such as a DOI in `doi`, a versioned arXiv identifier in `eprint` or an MR or Zbl number. Keep the entry suitable for printing. Even `note` can appear in the references. An edition's translator belongs there, while comments on which version you checked or how theorem numbers changed belong in the record.
+### When a deduction is still needed
 
-## What a citation can establish
+In the sequence example, the bound for $k\ge 1$ can carry the source key. The bound for all natural numbers needs a separate record and proof. Leave `source` out of that record. In the Lean proof, name the theorem you used for $k\ge 1$. In the record, explain how it applies and give the argument for $k=0$, crediting whoever supplied it. The same distinction applies whenever a result from the literature needs a further deduction.
 
-A large computation in a published proof is no reason by itself to withhold acceptance of either the theorem or a faithful Lean formalization of that computation. In both cases review checks the source, the hypotheses, the formulation and the application. For a formalization, also check that it implements the published argument. Record what you read or reproduced and what remains unchecked. The instance's usual criteria still govern simplification and the research's own use of computation.
+### When the paper provides background
 
-A citation can support a written proof. A formal solution of the root or its negation still requires a complete Lean argument from the allowed axioms throughout the chosen proof. When two results serve equally well, consider which one the imported library already proves or which you can reasonably formalize.
+A work may pose the root or another question, prove a special case or give a weaker bound. Cite it in `## Literature` of the statement it concerns, including the root’s record where appropriate. Say what the work contributes and how much you read. Use a bracketed citation such as `[Example2003]` or `[Example2003, p. 12]`. Leave the header’s `source` field for a work supplying the result itself.
+
+### The bibliography
+
+Reuse an existing key for the same work. As a peer, put new entries in `output/bibliography.bib` in your proposed change. Start each entry at the beginning of a line with its type and key, as in `@article{Example2003,`. For the program to recognize bracketed citations, start each new key with an ASCII letter or digit. Use only ASCII letters, digits and the characters `_.+:-` in the rest of the key.
+
+Include authors, title, publication details, year and available identifiers, such as a DOI in `doi`, a versioned arXiv identifier in `eprint` or an MR or Zbl number. Write the entry as it should appear in print. Even `note` can appear in the references, so use it for bibliographic details such as the translator of an edition. Comments on which version you checked or how theorem numbers changed belong in the record.
+
+Check the keys against the current `canon/bibliography.bib` before submission. If another session proposes the same key for a different work, [coordinate](tools.md) while the proposals can still change. At publication the runner keeps the first entry under each key. When following a published citation, check that the key actually leads to the work and version the argument uses.

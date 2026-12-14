@@ -1,49 +1,37 @@
-"""What a research has used, as the processes that did its work reported it: the `usage` that `status` shows.
+"""Summarize the model usage that the runner reports in `status`.
 
-Three kinds of record are read, and each process that used a model stands in exactly one of them.
+The totals combine three sets of records. Each covers work the other two omit.
 
-- A session of the runner: the totals that the runner kept in its state when it collected the session
-  (retention.usage). They come from the last report of the session's CLI, which covers the whole conversation,
-  its earlier turns and, on Claude, its native sub-agents. A sub-agent's conversation is never counted apart.
-- A CLI that a session launched as a process of its own, an adversarial examination or an official sub-review:
-  the lines of external-usage.jsonl in the folder of the session that launched it. Its use is in no report of
-  that session, so it is added once here.
-- A light session of a search or of a blind descent test: its line in runner/search/ledger.jsonl.
+* The runner saves each research session's cumulative usage when it collects the session.
+  Use the reported totals for each model, including any native subagents in a Claude
+  report. Counting those agents separately would count their work twice.
+* A session can launch a separate CLI for an advisory examination or official sub-review.
+  Read its last cumulative report from external-usage.jsonl in the launching session's
+  folder, even if that session has already ended.
+* Search readers and blind descent tests record their usage in runner/search/ledger.jsonl.
+  Calls made with --out use a separate ledger outside these totals.
 
-Each such process is one source. A source is put under one value of each of five dimensions, and each breakdown
-adds up every source once, so the figures of a breakdown add up to the total:
+The five breakdowns group the same usage by provider, model, role, purpose and work.
+For a separate call, use the role and work of the session that requested it. A peer
+repairing a contribution, its reviewer and their examinations and searches can all
+contribute to `repair`. A submission specifically for reconciliation counts under
+`reconciliation`, including one that follows an earlier repair.
 
-- `provider` and `model`: the model as its report names it. A Claude session reports the use of each model
-  it used, its sub-agents' models among them, and is counted under each. Where no report names a model, the
-  configured one stands.
-- `role`: the role of the session that used the model or launched the process, `operator` for what the
-  operator asked for, and `unattributed` where no session of the state is named.
-- `purpose`: `session` for a session's own conversation, `adversarial` and `subreview` for the processes it
-  launched, as their lines name them, `search` and `descent_test` for light sessions.
-- `work`: `repair` where the session belongs to a pipeline that carries what a review wanted repaired,
-  `reconciliation` where it belongs to one that reconciles a candidate with an intervening publication, and
-  `other` elsewhere. A source is put under the work of the session that used it or launched it, so `repair`
-  holds the repair peers and their reviews with their examinations, sub-reviews and searches.
+Keep token counts separate by provider. Claude's inputTokens excludes cache reads
+(cacheReadInputTokens). Codex's input_tokens includes cached_input_tokens. Report
+only the dollar estimates the CLIs supply. An unpriced report still contributes tokens.
 
-What is not in the figures is counted, not estimated. `gaps` counts the sources of each kind:
+The `gaps` counts identify known omissions. A session still awaiting collection
+counts as `running`. Use `unreported` when there is no usage report and `partial`
+when a session lacks a turn report or an external conversation continued after its
+last report. These three groups contribute to `unmeasured` in each breakdown.
+A partial report can also be `unpriced`.
 
-- `running`: a session that the runner has not collected yet, which has no totals.
-- `unreported`: a source that used a model and left no report of it: a session whose every turn ended without
-  one, an external process with no completed report, a light session without a report.
-- `partial`: a session with a missing turn report, or an external conversation interrupted after a report. Its totals are those of its last
-  report, and what it used after that is in none of the figures.
-- `unpriced`: a source whose report gives tokens and no cost, as every report of Codex does. Its tokens are
-  counted, and its cost is in no `cost_usd`.
-- `unreadable_lines`: a line of an external-usage.jsonl without the fields that this module reads. What the
-  process used is in none of the figures. A line cut off by the end of its writer is no line and is not counted.
-
-Each bucket of a breakdown repeats the count of the sources it holds that are `unpriced`, and under
-`unmeasured` of those that are `running`, `unreported` or `partial`.
-
-The cost is the CLI's own estimate in US dollars, as each report gives it. do-math holds no prices. The token
-counts keep the kinds and names of each provider, so they are kept apart by provider: a Claude
-`inputTokens` excludes what was read from the cache (`cacheReadInputTokens`), and a Codex `input_tokens`
-includes it (`cached_input_tokens`)."""
+Each bucket counts distinct source IDs. A session with several models can appear
+in several model buckets but only once in the overall count for a given gap.
+The `unreadable_lines` count includes only external records that reached the
+validator as JSON objects. Missing calls and malformed lines can leave no trace.
+"""
 from pathlib import Path
 
 from cli_adapter import provider_for_model
@@ -70,10 +58,12 @@ def provider_of(model):
 
 
 def session_sources(state):
-    """One source for each model that a collected session's report names, and one for a session not yet collected.
+    """Yield the usage reported for each model in a session.
 
-    A collected session's `usage` holds the totals that retention.usage wrote, among them `models`, the tokens
-    and the cost of each model. A session whose host started no turn used nothing and has no source."""
+    The rows for a session share a source ID. Before collection or in the
+    absence of a report, use the configured model to attribute the gap.
+    Skip collected sessions whose host never started a turn.
+    """
     for sid, session in state['sessions'].items():
         base = {'source': 'session:' + sid, 'session': sid, 'purpose': 'session'}
         used = session.get('usage')
@@ -93,20 +83,17 @@ def session_sources(state):
 
 
 def external_sources(instance):
-    """(sources, unreadable): one source for each process that a session launched and recorded in its folder.
+    """Return external usage by conversation and a count of malformed records.
 
-    A session's commands append to external-usage.jsonl in its folder a line for each CLI that they launch, with
-    `invocation`, the identity of that CLI's conversation, `provider`, `model`, `purpose`, `tokens`, `cost_usd`
-    and `reported`, whether the CLI gave a report. A conversation can have several lines: one written before
-    the CLI starts, without a report, and one when it ends, or one for each call that resumed the same
-    conversation. Both CLIs report the use of the whole conversation up to that point, so the last line with a
-    report states the whole use of the conversation, and a conversation is counted once, by that line. A
-    conversation that has no line with a report used what nobody reported, as when the session that launched it
-    was ended while the CLI ran, and it is a source with the gap `unreported`.
+    Group by session folder and invocation ID. A CLI can log an invocation before
+    it starts, again on completion and again on each resumption. Each report covers
+    the conversation so far. Keep the last report and mark it partial if a later
+    invocation has no report. If none reported usage, mark the source unreported.
 
-    Each folder under sessions/ is read, so a process is counted while its session still runs, and also when
-    its line was written after the runner had collected the session. A line without these fields, of these
-    types, is counted in `unreadable`."""
+    Read every session folder. A separate process can report before or after the
+    runner collects the session that launched it. Count objects with missing or
+    invalid fields separately from conversations that never reported usage.
+    """
     sources, unreadable = [], 0
     for path in sorted(Path(instance, 'sessions').glob('*/' + EXTERNAL)):
         sid, last, pending = path.parent.name, {}, set()
@@ -137,25 +124,17 @@ def external_sources(instance):
 
 
 def search_ledger(instance):
-    """(search, sources): what the searches and the blind descent tests used, from runner/search/ledger.jsonl.
+    """Return the search summary and usage sources from the instance ledger.
 
-    A search or a test has several lines in that file (search.record). Each light session it started has
-    one, written when the session ended: its `kind`, `search` or `descent-test`, the `key` of the search or
-    test it belongs to, the `session` that asked, `light_sessions` 1, the `model` it ran on, the session's
-    tokens by kind (`tokens`), its cost as the CLI reported it (`cost_usd`, null where it reported none) and
-    its time (`seconds`). Each run of the process that does the work, where it began with a part still to
-    read, has one more, which says what had been read by then (`read`) and adds no use. A search whose parts
-    were not all read is gone on with by the next identical command, in another run with lines of its own.
+    A single search or blind descent test can span several runs. Count each key
+    once per kind, but add usage over all runs. Each light session contributes
+    one source. Summary lines record progress without adding another source.
+    The `without_cost` field counts lines without a reported cost. A reader
+    with neither tokens nor a cost counts as unreported.
 
-    So `search` counts the different keys, each search (`searches`) and each test (`descent_tests`) once; the
-    other figures are sums over all lines, the tokens by provider, and `without_cost` is the number of lines
-    without a reported cost, which are light sessions. Each light session is a source. One whose line gives
-    neither tokens nor a cost left no report.
-
-    An instance in which none has run has no such file. A line that cannot be read, as one cut off when its
-    process was ended, is left out, also where the cut fell inside a character of several bytes
-    (runtime_support.appended_objects). Searches given with --out keep their ledger outside the instance and
-    are not here."""
+    The ledger may not exist yet. runtime_support.appended_objects skips malformed
+    lines, including a final record cut off in the middle of a UTF-8 character.
+    """
     search = {'searches': 0, 'descent_tests': 0, 'light_sessions': 0, 'cost_usd': 0, 'without_cost': 0,
               'seconds': 0, 'tokens': {}}
     sources = []
@@ -200,7 +179,7 @@ def add_tokens(table, provider, tokens):
 
 
 def attribution(state, sid):
-    """(role, work) of the session `sid` names, for a source it used or launched."""
+    """Identify the role and type of work of the session that used or requested this call."""
     session = state['sessions'].get(sid)
     if session is None:
         return ('operator' if sid == 'operator' else 'unattributed'), 'other'
@@ -237,7 +216,7 @@ def shown(into):
 
 
 def usage(instance, state):
-    """The `usage` of `status`: the total, its gaps, the search's own figures and the five breakdowns."""
+    """Build the usage section of status, including totals, gaps, search figures and breakdowns."""
     external, unreadable = external_sources(instance)
     search, searched = search_ledger(instance)
     sources = [*session_sources(state), *external, *searched]

@@ -1,4 +1,4 @@
-"""The session runner that the paper command and the finalize pipeline share: it launches one session in a folder, waits for a provider that refuses it, reads what the session wrote, and runs sessions side by side."""
+"""Run paper and package sessions, handle provider waits and check the files each session returns."""
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
 import json
@@ -15,40 +15,41 @@ from retention import events, model_refused, refusal
 from runtime_support import InstanceLock, popen_options, read_json, remove_tree, write_json, write_text
 from settings import load_settings
 
-SESSION_ATTEMPTS = 2   # sessions for one task before the command gives up on output it can read, unless the caller says otherwise
-PARALLEL = 4           # sessions side by side, unless the caller says otherwise; a session mostly waits on the network
-LIMIT_WAITS = 12       # times one session is started again after its provider refused it (Sessions.launch)
-NO_OUTPUT = ('Leave the session files intact and continue the run to retry the task. If it fails again, use '
-             'the session entries in log.json to locate the last session folder for this task. Compare the '
-             'reported problems with the requirements in that session’s prompt.txt. Check output/ in that '
-             'session folder for missing or incomplete files.')
-DIED = ('Use the session entries in log.json to locate the folders for this task. Check cli.stderr.log and '
-        'cli.stdout.jsonl there. Resolve any reported login, network or memory problem before continuing the run.')
+SESSION_ATTEMPTS = 2   # Default number of attempts to obtain usable output for one task.
+PARALLEL = 4           # Default limit on concurrent sessions.
+LIMIT_WAITS = 12       # Provider retries within one attempt (Sessions.launch).
+NO_OUTPUT = ('Leave the session files intact. The reported problems come from the last output check, '
+             'in {folder}. Compare prompt.txt with output/ there. '
+             'Check the CLI logs for an interruption or other failure before continuing the run.')
+DIED = ('Use the session entries in log.json under {run} to find the folders for this task. In each folder, '
+        'check cli.stderr.log and cli.stdout.jsonl. Resolve any reported login, network or memory problem '
+        'before continuing the run.')
 STOPPED = ('Inspect prompt.txt and the CLI logs in the session folders listed above. Leave the files intact. '
-           'Continuing the run retries this required task.')
-REFUSED = ('Wait until the provider can run this model again before continuing. The command did not '
-           'evaluate output from the refused attempts.')
+           'When you continue the run, the command retries this required task.')
+REFUSED = ('Wait until the provider can run this model again before continuing. Check the session entries '
+           'in log.json for the reason (refused) and the time when the command could retry (refused_until). '
+           'If the model requires usage credits, check whether the account has enough to continue. '
+           'After each provider wait, the command starts over in the same folder with the original inputs. '
+           'Only the last attempt’s files remain there. The command ignores output from refused attempts.')
 REFUSAL_REASONS = {
     'usage_limit': 'the account or model reached a usage limit',
     'model_capacity': 'the provider lacked capacity for the model',
     'model_requires_usage_credits': 'the model requires usage credits',
 }
-# The tools by which a session of the Claude CLI can arrange to be called again later. Sessions.launch
-# withholds them from every session. The command reads a session's output when its process has ended, and
-# the CLI does not exit while such a call is pending: a session that has written its output and ended its
-# turn holds the run idle until a reminder that it set itself fires. A session needs none of them, because
-# its own sub-agents and background commands call it back when they end.
+# A pending reminder can keep Claude running after the task is complete. The
+# command cannot collect the output until the CLI exits, so withhold tools that
+# schedule callbacks. Subagents and background commands can still report back.
 SELF_SCHEDULING = ('ScheduleWakeup', 'CronCreate', 'CronDelete', 'CronList', 'Monitor')
 AGAIN = '''
 
 ## Retrying this task
 
-The program could not use the previous output. Check these points when you try again.
+The program reported the following problems with an earlier attempt.
 
 {problems}
 
-{left} Complete the original assignment in this folder. Check the entire result against the instructions above, \
-including the required file names and formats.
+{left}Complete the original assignment and put all the requested files in `output/`. \
+Check their contents, names and formats against the instructions above.
 '''
 # Assessor tasks include source and draft checks that cannot be skipped. Keep independence
 # separate from the check argument, which determines whether the run can proceed without a result.
@@ -60,20 +61,18 @@ READ_AGAIN = '''
 
 ## Retrying this task
 
-The program could not use the previous response. Make your own assessment from the materials specified above. \
-Before you finish, check that every required file is in `output/`, follows the specified format and covers \
-the full assignment.
+The program could not use the previous submission. Make your own assessment of the full assignment using the \
+materials specified above. Check that `output/` contains every required file in the requested format.
 '''
-LEFT = {True: 'The `previous-output/` folder contains text copies of the files in `output/` from that attempt. '
-              'You can consult these copies to diagnose the errors. Check any claims against the original inputs.',
-        False: 'That attempt left no files in `output/`.'}
+LEFT = {True: 'The `previous-output/` folder contains text copies of the earlier submission. '
+              'Use them to investigate the reported problems. Check anything you reuse against the supplied inputs. '
+              'The text copies can have different line endings. When you need an exact copy, use the source '
+              'specified in the assignment.\n\n',
+        False: 'That attempt left no files in `output/`. '}
 
 
 class Stop(Exception):
-    """The command cannot go on; the message says why.
-
-    `todo` says what the person who reads the message does next, where that is something else than
-    putting right what the message names and starting the command again."""
+    """Stop the command and explain why. Use `todo` for any special recovery instructions."""
 
     def __init__(self, message='', todo=None):
         super().__init__(message)
@@ -81,7 +80,7 @@ class Stop(Exception):
 
 
 class Unusable(Exception):
-    """A session left output the script cannot use; the problems go to the session that is started in its place."""
+    """The submission failed validation. Only production retries receive the diagnostics."""
 
     def __init__(self, problems):
         super().__init__('; '.join(problems))
@@ -89,19 +88,19 @@ class Unusable(Exception):
 
 
 class Held(Stop):
-    """Another command is at work in the folder of the run, so this one does not begin."""
+    """Another command holds the lock for this run."""
 
 
 class Refused(Stop):
-    """A provider refused a session each time it was started, through every wait; no output of the task was read."""
+    """The provider refused every launch of this attempt, including the last retry."""
 
 
 class Unmade(Stop):
-    """No session of a task left output that the script can use, and the script read what at least one of them left.
+    """At least one attempt reached the output check, but none produced usable output.
 
-    `died` is true when nothing that a session wrote was read: the CLI of every such session had ended with
-    an error and an empty output folder. A caller that discards a piece of work for what its
-    sessions wrote does not discard it then."""
+    Set `died` when every checked attempt exited with an error and an empty output/
+    folder. Callers can then distinguish a CLI failure from a rejected submission.
+    """
 
     def __init__(self, message='', todo=None, died=False):
         super().__init__(message, todo)
@@ -110,23 +109,23 @@ class Unmade(Stop):
 
 @contextmanager
 def alone(folder):
-    """Hold the folder of a run for the command that calls this; Held when another command is at work in it.
+    """Keep two commands from updating the same run simultaneously.
 
-    A command keeps the state and the log of its run in memory and writes them whole, numbers the folders
-    of its sessions from what it found at its start, and clears what it is about to make again. Two commands
-    at work in one folder do each of these against the other. A run can stand still for hours while it waits for
-    a provider that refused a session, and its folder then looks like that of a command that has ended. So the command
-    holds a lock beside the folder, as the runner holds one in its instance (runtime_support.InstanceLock):
-    the operating system frees it when the command ends or dies, and the command takes the file away with it."""
+    Each process keeps its own state and log in memory, allocates session
+    numbers and can clear files it plans to regenerate. A log can stay quiet
+    for hours during a provider wait. Use a lock beside the run folder so even
+    a command rebuilding that folder cannot start until the first one exits.
+    The operating system releases the lock if its holder dies."""
     folder = Path(folder).resolve()
     lock = InstanceLock(folder.with_name(folder.name + '.lock'))
     lock.path.parent.mkdir(parents=True, exist_ok=True)
     try:
         lock.__enter__()
     except RuntimeError:
-        raise Held(f'another command is at work in {folder} and holds {lock.path}. It goes on by itself, also '
-                   'while it waits for a provider that refused a session; give the command again when it has '
-                   'ended') from None
+        raise Held(f'This run cannot start because another command is at work in {folder} and holds {lock.path}. '
+                   'It may be waiting for the provider, which can leave the log unchanged for hours. '
+                   'Check log.json in the run folder. Wait for the command to exit and check its result '
+                   'before deciding whether to continue the run.') from None
     try:
         yield
     finally:
@@ -138,15 +137,12 @@ def alone(folder):
 
 
 def interrupt_on_termination():
-    """Have a request to end the command, SIGTERM, interrupt it as Ctrl-C does. The command's process calls this once.
+    """Handle SIGTERM like Ctrl-C so an interrupted command stops its sessions.
 
-    A session's CLI is started apart from the command's process group (popen_options), and what ends it with the
-    command is the command itself: an interrupt ends the sessions that run (launch, interrupt), and the caller then
-    ends its compile service. The system does the same by itself on Windows alone, through the job of
-    runtime_support.contain_session_processes. Elsewhere a command that SIGTERM ends without this handler leaves
-    every session it had started at work to its end, on the account's usage and with nothing left to read what it
-    writes. SIGTERM is what `kill` sends, and it is what remains for a command that a shell started in the
-    background, where the shell can have set SIGINT to be ignored."""
+    The CLIs run in separate process groups. Without this handler, terminating
+    the parent on Linux could leave them consuming account resources with no
+    process to collect their results. A background shell may ignore SIGINT.
+    On Windows, job containment also stops children when the command exits."""
     signal.signal(signal.SIGTERM, signal.default_int_handler)
 
 
@@ -164,17 +160,12 @@ def read_file(path):
 
 
 def stopped_by_safeguard(folder, provider):
-    """Whether a safeguard of the AI system ended the session in `folder` before it had finished.
+    """Return whether a Claude model refusal ended this session.
 
-    The sign is in what the CLI wrote to its standard output, cli.stdout.jsonl: the result of a turn
-    that a refusal of the model ended (retention.model_refused, by which the research's runner knows
-    such a refusal as well), with no response of a model to the session after it (cli_adapter.claude_answer).
-    A call goes on after such a result when a command or an agent that the session left at work in the
-    background ends: the CLI starts the session again, and a session that was answered again was not
-    ended by the stop, so its output is read as any other. The sign is known for the Claude CLI only; a
-    session of another provider is never taken to be stopped in this way. The exit code does not tell
-    such a session from another that failed, and its folder `output` can hold files that the session
-    wrote before it was stopped, so nothing of it is read."""
+    A background task can wake the session after a refusal. If the model
+    answers again, check the output normally. Otherwise ignore even files
+    written before the refusal. The exit code alone cannot distinguish a
+    refusal from another failure. We check for this signal only on Claude."""
     stopped = False
     for event in events(Path(folder) / 'cli.stdout.jsonl'):
         if model_refused(event):
@@ -220,21 +211,19 @@ class Sessions:
                 write_json(self.out / 'log.json', self.log)
 
     def launch(self, kind, prompt, files, choice, section=None, servers=None):
-        """One session in its own folder: its prompt and its files are written, the CLI runs to its end.
+        """Run one session and return its folder under <out>/sessions.
 
-        `files` maps a path under the folder to its content, a text or bytes. `servers` are the MCP
-        servers of the session; without them it has none. Returns the folder.
+        Write the supplied text or bytes at each relative path in files. Give
+        the CLI only the MCP servers the caller supplied.
 
-        A session that its provider refuses is waited for and started again, in the same folder and
-        with the same model, LIMIT_WAITS times at the most. A refusal can cut off a session that has
-        written into `output` or changed the files it was given, so each new start finds the folder as
-        the first start found it. The refusals are those that retention.refusal tells, by which the research's
-        runner knows them as well: the usage limit of the account, a model for which the provider has
-        no capacity, and a model that asks for usage credits. The wait lasts until the reset that the
-        provider named for a usage limit, and for retry_max_seconds of the settings where none is
-        named. A refusal of the model itself is none of these: a safeguard stopped that session, and
-        `session` starts it again (stopped_by_safeguard). When the provider still refuses the last
-        start, Refused is raised."""
+        A usage limit, capacity shortage or credit requirement can interrupt a
+        session after it has edited its inputs. Recreate the folder from the
+        original inputs on every provider retry. Keep the same model and use
+        the deadline from retention.refusal. Release the shared gate while
+        waiting. Raise Refused after LIMIT_WAITS retries.
+
+        A model refusal follows a different path. Return the folder so session
+        can decide whether the conversation stopped and count the attempt."""
         with self.lock:
             if self.stopping.is_set():
                 raise Stop('the command was interrupted')
@@ -243,9 +232,6 @@ class Sessions:
             (folder / 'output').mkdir(parents=True)
         provider = provider_for_model(choice['model'])
         for waits in range(LIMIT_WAITS + 1):
-            # Every start finds the folder as the first start found it. A start that the provider refused may have
-            # written into `output` before it was cut off, and changed the files it was given, as a session that
-            # edits the library in place does; the session that starts now knows nothing of that work.
             if waits:
                 remove_tree(folder)
                 (folder / 'output').mkdir(parents=True)
@@ -276,9 +262,8 @@ class Sessions:
                             if self.stopping.is_set():  # the interrupt came before this process existed
                                 process.kill()
                         try:
-                            # A wait with an end, made again until the process has ended. On Windows an interrupt
-                            # does not end a wait of this thread; it is raised when the wait has ended, which for a
-                            # wait without an end is when the session has come to its end by itself.
+                            # On Windows an interrupt may reach this thread only after wait returns.
+                            # Poll so cancellation need not wait for the whole session.
                             while True:
                                 try:
                                     code = process.wait(timeout=0.5)
@@ -299,8 +284,7 @@ class Sessions:
                     self.gate.release()
             if self.stopping.is_set():
                 raise Stop('the command was interrupted')
-            # The refusals of the provider that are waited for. A refusal of the model itself is none of them: a
-            # safeguard stopped that session, and `session` starts it again and counts it.
+            # Leave model refusals to session(). Only provider limits trigger a wait here.
             refused = refusal(folder, provider, choice['model'], started, self.settings['retry_max_seconds'])
             if refused is not None and refused['reason'] == 'model_refusal':
                 refused = None
@@ -310,8 +294,7 @@ class Sessions:
                        refused=refused['reason'] if refused else None, refused_until=until)
             if refused is None:
                 return folder
-            # The same session is started again when the wait ends. After the last start nothing is waited for. The
-            # wait is made in pieces, each with an end, so that an interrupt reaches this thread, as above.
+            # Keep the wait interruptible. Skip it after the final refusal.
             while waits < LIMIT_WAITS:
                 left = refused['until'] - time.time()
                 if self.stopping.wait(max(0.0, min(left, 0.5))):
@@ -321,28 +304,25 @@ class Sessions:
         task = kind + (f' ({section})' if section else '')
         count = ('the only attempt' if not LIMIT_WAITS else 'both attempts' if LIMIT_WAITS == 1
                  else f'all {LIMIT_WAITS + 1} attempts')
-        raise Refused(f"The provider refused {count} to start {task} on {choice['model']}. "
+        raise Refused(f"The provider refused {count} at {task} on {choice['model']}. "
                       f"The last refusal was {refused['reason']} ({REFUSAL_REASONS[refused['reason']]}). "
-                      f"See the CLI logs in {folder.relative_to(self.out).as_posix()}.", todo=REFUSED)
+                      f"See the CLI logs in {folder.as_posix()}. The run log is {self.out.as_posix()}/log.json.", todo=REFUSED)
 
     def session(self, kind, prompt, files, read, choice, section=None, attempts=SESSION_ATTEMPTS, servers=None,
                 check=None):
-        """Launch sessions for one task until one leaves output that `read` accepts; returns what `read` returns.
+        """Return the first submission accepted by `read`, up to the configured attempt limit.
 
-        `read` is given the folder `output` of the session and returns what the caller wants, or raises
-        Unusable with the reasons. Production retries get those reasons and copies of rejected files.
-        An independent reader gets neither, since a diagnostic can reveal an earlier verdict.
+        Pass each session's output folder to `read`. Production retries get the reported
+        problems and text copies of the rejected files. Independent readers get neither,
+        since a diagnostic can reveal an earlier verdict.
 
-        A session that a safeguard of the AI system stopped (stopped_by_safeguard) is another case. Its
-        output is not read, and the session is started again as it was: with the same prompt and the
-        same files, and without a word about the stop. It counts among the `attempts`. When every
-        attempt was stopped, what follows depends on the task. A task that makes something the run
-        needs stops the run. A task that is a check of what the run has made is given `check`: a
-        mapping from each thing the check speaks for (None when that is the whole of what the session
-        is given, otherwise for example the label of a statement) to the words that name the check
-        in a report. Each of them is then recorded as not done (`undone`, <out>/not-done.json), and
-        None is returned in the place of what `read` returns. A check that is made later for the same
-        thing takes the record away, since it speaks for the text as it then stands."""
+        If a safeguard stops a session, ignore its output and count the attempt. The next
+        session receives the same inputs as the one that stopped.
+
+        If a safeguard stops every attempt, the run stops unless the caller supplied `check`.
+        That mapping describes each check the caller can skip. A key of None means the check
+        covers the whole assignment. Record each skipped item in <out>/not-done.json and
+        return None. A later successful check of the same item removes it from that list."""
         problems, previous, stopped, died = None, {}, [], 0
         provider = provider_for_model(choice['model'])
         for _ in range(attempts):
@@ -372,6 +352,7 @@ class Sessions:
                 if check is not None:
                     self.record_undone(kind, section, check, None)
                 return result
+            last_checked = folder.as_posix()
             self.event('check', check='output of the ' + kind + ' session', problems=problems)
             if kind in INDEPENDENT_READINGS:
                 # The operator can inspect the detailed diagnostics in the run log.
@@ -386,18 +367,20 @@ class Sessions:
             if died:
                 detail += ' For every attempt checked, the CLI exited with an error and output/ was empty.'
             raise Unmade(f'No usable output for {task} after {attempts} attempts.{detail}\n'
-                         + '; '.join(problems), todo=DIED if died else NO_OUTPUT, died=died)
+                         + '; '.join(problems), todo=DIED.format(run=self.out.as_posix()) if died else
+                         NO_OUTPUT.format(folder=last_checked), died=died)
         if check is None:
             task = kind + (f' ({section})' if section else '')
             count = 'both attempts' if attempts == 2 else f'all {attempts} attempts'
             raise Stop(f'A model safeguard stopped {count} at {task}. The CLI reported a refusal. '
-                       'The run needs this result to continue. See ' + ', '.join(stopped) + '.', todo=STOPPED)
+                       'The run needs this result to continue. See ' + ', '.join(stopped)
+                       + f' under {self.out.as_posix()}.', todo=STOPPED)
         self.record_undone(kind, section, check, attempts)
         self.event('not done', kind=kind, section=section, checks=list(check.values()), attempts=attempts, sessions=stopped)
         return None
 
     def record_undone(self, kind, section, check, attempts):
-        """Record the checks of `check` as not done after `attempts` stopped sessions, or with None as made after all."""
+        """Record skipped checks, or clear their entries when a later attempt succeeds."""
         with self.lock:
             left = [entry for entry in self.undone
                     if (entry['kind'], entry['section']) != (kind, section) or entry['about'] not in check]
@@ -417,11 +400,10 @@ class Sessions:
                 process.kill()
 
     def side_by_side(self, tasks):
-        """Run tasks that do not depend on each other, up to `parallel` at a time; their results, in the order of the tasks.
+        """Run independent tasks up to the parallel limit and return results in input order.
 
-        Each task keeps on disk what it makes, as soon as it has made it. When one fails for good, the
-        tasks that have not begun are not begun, those that are running come to their end and keep
-        what they make, and only then is the failure raised, so that a later --resume finds all of it."""
+        On failure, skip tasks that have yet to start and let running tasks
+        finish saving their results for a later resumption before raising the error."""
         if len(tasks) < 2 or self.parallel < 2:
             return [task() for task in tasks]
         failed = threading.Event()

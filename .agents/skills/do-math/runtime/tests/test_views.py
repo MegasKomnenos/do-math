@@ -78,7 +78,7 @@ class ViewTests(ScenarioCase):
         before = self.stamps()
         knowledge.render(self.instance, model, [described])
         self.assertEqual(self.rewritten(before), ['frontier.md', 'board.md'])
-        self.assertIn('  - `Small.colA` — Col — open; follows from `Small.leafH`; a simpler or more explanatory proof is sought: The two cases can be merged into one. · named by the work of 1 pipeline under way\n',
+        self.assertIn('  - `Small.colA` — Col — open; follows from `Small.leafH`; a simpler or more explanatory proof is sought: The two cases can be merged into one. · listed on the board in 1 pipeline\n',
                       self.view('frontier.md'))
 
     def test_unreadable_existing_view_is_not_treated_as_missing(self):
@@ -162,8 +162,9 @@ class ViewTests(ScenarioCase):
                                         '`Small.colA` and `Small.monoB`\n'))
         # The head says which lines are work that remains, in the words that the lines use.
         self.assertIn('The frontier stops at settled statements and settled refutations.', view)
-        self.assertIn('The remaining work includes each unresolved line whose own proof is missing, has a gap or '
-                      'error, awaits confirmation, uses a refuted premise or is held for a simpler or more explanatory '
+        self.assertIn('Use `list --remaining` to find unresolved declarations on the frontier that need work on their '
+                      'own proofs. A proof may be missing, have a gap or error, or still await confirmation. The list '
+                      'also includes proofs that rely on a refuted premise or are held for a simpler or more explanatory '
                       'argument.', view)
         self.assertEqual(view.split('\n\n')[3] + '\n', FRONTIER)
         # Nothing the frontier passes over is listed: the settled unit, the accepted step, the unused statement.
@@ -177,9 +178,9 @@ class ViewTests(ScenarioCase):
         describe(c, 'Small.monoB', objective='Prove Mono.')
         knowledge.render(self.instance, runner.model, board(self.instance))
         lines = self.view('frontier.md').splitlines()
-        self.assertIn('  - `Small.colA` — Col — open; follows from `Small.leafH`; a simpler or more explanatory proof is sought: The two cases can be merged into one. · named by the work of 2 pipelines under way', lines)
-        self.assertIn('    - `Small.colA` — Col — shown above · named by the work of 2 pipelines under way', lines)
-        self.assertIn('  - `Small.monoB` — Mono — open · 1 approach tried · named by the work of 1 pipeline under way', lines)
+        self.assertIn('  - `Small.colA` — Col — open; follows from `Small.leafH`; a simpler or more explanatory proof is sought: The two cases can be merged into one. · listed on the board in 2 pipelines', lines)
+        self.assertIn('    - `Small.colA` — Col — shown above · listed on the board in 2 pipelines', lines)
+        self.assertIn('  - `Small.monoB` — Mono — open · 1 approach tried · listed on the board in 1 pipeline', lines)
         self.assertIn('    - `Small.leafH` — The first odd number is one. — open', lines)
 
     def test_the_frontier_view_names_concerns_with_the_review_that_examines_them(self):
@@ -205,10 +206,10 @@ class ViewTests(ScenarioCase):
                                  'grounds': grounds}])
         view = self.view('frontier.md')
         # The list is read by every session at launch. It says what it shows and which commands print the rest.
-        self.assertIn('\n# Questions\n\nAn open question is listed with its statement. The canon command '
-                      '`question <question>` prints the grounds on which a question was asked and its understanding '
-                      'so far. A resolved question takes one line here, and `questions --resolved` prints the resolved '
-                      'questions with their statements.\n\n## q0\n\nThe root problem itself, taken as a whole.\n\n'
+        self.assertIn('\n# Questions\n\nAn open question is listed with its statement. Use `question <id>` to see '
+                      'why researchers asked it and what they’ve learned so far. Resolved questions get one line each. '
+                      'Use `questions --resolved` to read their statements.\n\n## q0\n\n'
+                      'The root problem itself, taken as a whole.\n\n'
                       'State: open\nSource: the root statement\n', view)
         # An open question has its statement, its state and its source, and not the grounds on which it was asked.
         self.assertIn('## op-layers\n\nWhy does each odd number complete a square?\n\n'
@@ -234,8 +235,8 @@ class ViewTests(ScenarioCase):
             '- `Small.root` · unit · open; follows from open statements — The sum of the first n odd numbers equals n times n.',
             '## Small.Way2',
             # Another proof of a statement: what that proof does, apart from the statement's other proofs.
-            '- `Small.monoBAlt` · unit · the proof has a gap or an error — Mono from the first odd number.',
-            '- `Small.rootAlt` · unit · follows from open statements; a simpler or more explanatory proof is sought — The root by way 2, from Col and Diag.',
+            '- `Small.monoBAlt` · unit · the proof has a gap or an error · another proof of `Small.monoB` — Mono from the first odd number.',
+            '- `Small.rootAlt` · unit · follows from open statements; a simpler or more explanatory proof is sought · another proof of `Small.root` — The root by way 2, from Col and Diag.',
             '## Small.Ways',
             '- `Small.colA` · unit · open; follows from open statements; a simpler or more explanatory proof is sought — The first two odd numbers sum to four.',
             '- `Small.diagD` · unit · open; the proof has a gap or an error — The first six odd numbers sum to thirty-six.',
@@ -263,9 +264,10 @@ class ViewTests(ScenarioCase):
         knowledge.render(self.instance, runner.model, board(self.instance))
         view = self.view('board.md')
         self.assertTrue(view.startswith(f"# Research work under way\n\nResearch revision: {runner.model['sequence']}\n"))
-        self.assertIn('Work descriptions help identify overlap and reserve no statement.', view)
-        self.assertIn('An exploration holds its question through publication or exclusion. If publication defers '
-                      'the account, look for the question on the submission that carries it forward.', view)
+        self.assertIn('Use the descriptions to check for overlap. They don’t reserve any statements.', view)
+        self.assertIn('An exploration keeps its question until the runner publishes its contribution to that question '
+                      'or review excludes the candidate carrying it. If a conflict delays that publication, look for the '
+                      'question on the submission sent for reconciliation.', view)
         pipelines = {sid: runner.state['jobs'][runner.state['sessions'][sid]['job']]['pipeline'] for sid in ('sa', 'sb', 'sc')}
         self.assertIn(f"- {pipelines['sa']} · producer: sa · attempt · producing · elements: Small.oddSum, Small.sumSucc\n"
                       f"  Description source: session folder sa\n  Objective: {objective}\n"
@@ -280,7 +282,8 @@ class ViewTests(ScenarioCase):
         self.assertIn('under way     sa (attempt, producing): ' + objective, succ)
         self.assertIn('under way     sb (attempt, producing): Prove the passage by a picture of nested squares.', succ)
         zero = canon_tool.view(self.instance, runner.model, 'Small.sumZero').splitlines()
-        self.assertIn(f'under way     {formalizer} (formalizer, queued): formalizing it', zero)
+        self.assertIn(f'under way     {formalizer} (formalizer, queued): '
+                      'Assigned to formalize the statement Small.sumZero.', zero)
 
     def test_board_can_show_a_producer_waiting_for_its_first_model(self):
         runner = Runner(self.instance, self.skill)
@@ -349,9 +352,9 @@ class CanonToolTests(ScenarioCase):
         lines = text.splitlines()
         self.assertEqual(lines[0], 'Root: Small.root · state: open; follows from Small.colA and Small.monoB · revision 2')
         expected = FRONTIER.splitlines()
-        expected[8] += ' · named by the work of 1 pipeline under way'
+        expected[8] += ' · listed on the board in 1 pipeline'
         self.assertEqual(lines[2:12], expected)
-        count = ('Elements of this view that are work that remains: 7. Each is a line whose own proof is missing, '
+        count = ('Declarations in list --remaining: 7. This counts each unresolved declaration whose own proof is missing, '
                  'has a gap or error, awaits confirmation, uses a refuted premise or is held for a simpler or '
                  'more explanatory argument.')
         self.assertIn(count, lines)
@@ -375,14 +378,16 @@ class CanonToolTests(ScenarioCase):
         model = knowledge.replay(self.instance)
         text = self.tool('view', 'Small.colA')
         lines = text.splitlines()
+        self.assertIn(f"revision      {model['sequence']} (research)", lines)
         self.assertEqual(lines[0], 'Small.colA · theorem · unit · open; follows from open statements; a simpler or more explanatory proof is sought — The '
                                    'first two odd numbers sum to four.')
         for line in ('Lean          Small.colA : oddSum 2 = 4',
                      'short name    Col',
+                     'proof version 1',
                      # Where the statement stands, and what this declaration's proof does, with the statements named.
                      'statement     open; follows from Small.leafH; a simpler or more explanatory proof is sought',
                      'this proof    follows from Small.leafH; a simpler or more explanatory proof is sought',
-                     'proof form    written in the record; its Lean proof ends in sorry',
+                     'proof form    written in the record; the Lean proof is incomplete',
                      'rests on      Small.leafH (open)',
                      'objects       Small.oddSum',
                      'used by       Small.root (open; follows from open statements); Small.rootAlt (follows from open '
@@ -400,7 +405,8 @@ class CanonToolTests(ScenarioCase):
         self.assertNotIn('Split into the two terms', text)
         self.assertEqual(self.tool('view', 'Small.colA', '--part', 'proof'), 'Split into the two terms and add them.\n')
         self.assertEqual(self.tool('view', 'Small.colA', '--part', 'statement'), 'The sum $1 + 3$ equals $4$.\n')
-        self.assertEqual(self.tool('view', 'Small.colA', '--part', 'explanation'), 'The record has no "Explanation" part.\n')
+        self.assertEqual(self.tool('view', 'Small.colA', '--part', 'explanation'),
+                         'The record has no text under "Explanation".\n')
         self.assertEqual(self.tool('view', 'Small.colA', '--part', 'source'),
                          theorem('colA', ': oddSum 2 = 4', uses=['leafH']) + '\n')
         full = self.tool('view', 'Small.colA', '--full')
@@ -412,8 +418,7 @@ class CanonToolTests(ScenarioCase):
         self.ways()
         formal = self.tool('view', 'Small.unitG').splitlines()
         self.assertIn('statement     proved; formally verified in Lean', formal)
-        self.assertIn('proof form    complete in Lean; formally verified, with everything it rests on, from the allowed '
-                      'axioms', formal)
+        self.assertIn('proof form    complete in Lean; formally verified using only the allowed axioms throughout', formal)
         self.assertIn('rests on      (none)', formal)
         self.assertFalse([line for line in formal if line.startswith('axioms')])
         open_statement = self.tool('view', 'Small.monoB').splitlines()
@@ -429,6 +434,7 @@ class CanonToolTests(ScenarioCase):
                                    'Small.monoB — Mono from the first odd number.')
         # The view of another proof says where the statement it proves stands, under that statement's name.
         self.assertIn('statement     Small.monoB: open', other)
+        self.assertIn('proofs        Small.monoB (no proof); Small.monoBAlt (the proof has a gap or an error)', other)
         self.assertIn('this proof    the proof has a gap or an error', other)
         self.assertIn('rests on      Small.leafH (open)', other)
         self.assertIn('              The addition is not carried out.', other)
@@ -457,7 +463,7 @@ class CanonToolTests(ScenarioCase):
         reason = ('The additions are asserted and not carried out: the record gives the value of each sum and adds no '
                   'two of its terms. Work on either proof begins with the first addition, which the record of the '
                   'first odd number already carries out.')
-        self.event('v1', 'review', comprehensive([finding(reason, invalidates=list(names))]))
+        self.event('v1', 'review', comprehensive([finding(reason, version=1, invalidates=list(names))]))
         for name in names:
             with self.subTest(name=name):
                 # The acceptance given with the confirmation is not in force, so the line says nothing of it,
@@ -473,7 +479,7 @@ class CanonToolTests(ScenarioCase):
         # A later review that restores the confirmations brings back the reasons they were given with, so the
         # held proof shows again where it can be improved, in its view and on the frontier.
         self.event('v2', 'review', comprehensive([finding('The additions are carried out after all.', status='cleared',
-                                                          validates=list(names))]))
+                                                          version=1, validates=list(names))]))
         self.assertEqual(verdict('Small.stepE'), f"verdict       for statement {statement['Small.stepE']}: "
                                                  f"review found the proof correct and accepted it (v2; the proof came "
                                                  f"with {first})")
@@ -581,7 +587,7 @@ class CanonToolTests(ScenarioCase):
         self.event('v1', 'review', comprehensive(concerns=[
             {'id': 'gap', 'targets': ['Small.colA'], 'reason': 'A boundary case needs checking.', 'evidence': 'The case n = 0.'}]))
         self.event('v2', 'review', comprehensive([finding('The merged case fails at the boundary.', concerns=['v1/gap'],
-                                                          invalidates=['Small.colA'])]))
+                                                          version=1, invalidates=['Small.colA'])]))
         lines = self.tool('view', 'Small.colA').splitlines()
         self.assertEqual(lines[0], 'Small.colA · theorem · unit · open; the proof has a gap or an error — The first two '
                                    'odd numbers sum to four.')
@@ -604,14 +610,17 @@ class CanonToolTests(ScenarioCase):
         # lists none of them: it says how many the statement carries and which view lists them.
         other = self.tool('view', 'Small.monoBAlt').splitlines()
         self.assertFalse([line for line in other if line.startswith('approach ')])
-        self.assertIn('approaches    1 approach tried on Small.monoB, the statement this declaration is another proof '
-                      'of: view Small.monoB', other)
+        self.assertIn('approaches    1 approach recorded under the statement’s own name. '
+                      'Use view Small.monoB --part approaches to read it.', other)
         self.assertEqual(self.tool('view', 'Small.monoBAlt', '--part', 'approaches'),
-                         'No approaches recorded under Small.monoBAlt; 1 approach tried on Small.monoB, the statement '
-                         'this declaration is another proof of: view Small.monoB\n')
+                         'No approaches recorded under Small.monoBAlt; 1 approach recorded under the statement’s '
+                         'own name. Use view Small.monoB --part approaches to read it.\n')
         # Another proof of a statement on which nothing was tried says nothing of approaches.
         self.assertFalse([line for line in self.tool('view', 'Small.rootAlt').splitlines() if line.startswith('approach')])
         self.assertEqual(self.tool('view', 'Small.rootAlt', '--part', 'approaches'), 'No approaches recorded.\n')
+        alternatives = next(line for line in self.tool('view', 'Small.rootAlt').splitlines() if line.startswith('proofs '))
+        self.assertIn('Small.root (', alternatives)
+        self.assertIn('Small.rootAlt (', alternatives)
         # One entry is printed by its key: the file whole, as the part prints it, and nothing of another entry. A
         # search names an approach by its statement and its key, and this is the command that shows the entry.
         folder = Canon(self.instance).approaches / 'Small/monoB'
@@ -635,7 +644,7 @@ class CanonToolTests(ScenarioCase):
         (folder / 'folding.md').write_text(body + '\n## Review\n\n' + review, encoding='utf-8', newline='\n')
         alone = self.tool('view', 'Small.monoB', '--approach', 'folding')
         self.assertEqual(alone, '### Approach folding\n\n' + body + '\n## Review\n\n' + review + '\n')
-        said = "Review's assessment is the one printed above under approach induction."
+        said = "See the same review comments above under approach induction."
         self.assertEqual(self.tool('view', 'Small.monoB', '--approach', 'induction', '--approach', 'folding'),
                          approaches[:-1] + '\n\n### Approach folding\n\n' + body + '\n## Review\n\n' + said + '\n\n')
         whole = self.tool('view', 'Small.monoB', '--part', 'approaches')  # folding, induction, pairing
@@ -671,8 +680,8 @@ class CanonToolTests(ScenarioCase):
         history = self.tool('view', 'Small.root', '--part', 'history')
         self.assertIn(f'# Small.root: record replaced at revision 1 by {first}', history)
         self.assertIn(f'# Small.root: proof replaced at revision 1 by {first}', history)
-        self.assertIn('The current text is at `lean/Small/Root.lean`.', history)
-        self.assertIn('The current text is at `records/Small/root.md`.', history)
+        self.assertIn('This revision installed the replacement at `lean/Small/Root.lean`.', history)
+        self.assertIn('This revision installed the replacement at `records/Small/root.md`.', history)
         self.assertNotIn('record replaced', self.tool('view', 'Small.root', '--full'))
         self.assertEqual(self.tool('view', 'Small.leafH', '--part', 'history'), 'No history.\n')
 
@@ -688,8 +697,9 @@ class CanonToolTests(ScenarioCase):
             {'id': 'gap', 'targets': ['Small.colA', 'Small.diagD'], 'reason': gap, 'evidence': 'The case n = 0.'},
             {'id': 'order', 'targets': ['Small.colA'], 'reason': order, 'evidence': 'The second line of the proof.'}]))
         self.event('v2', 'review', comprehensive([finding('The merged case fails at the boundary.', concerns=['v1/gap'],
-                                                          invalidates=['Small.colA'])]))
-        self.assertIn(f'\n## Concerns\n\n- v1/gap on `Small.colA`, `Small.diagD`: {gap} (confirmed)\n'
+                                                          version=1, invalidates=['Small.colA'])]))
+        self.assertIn(f'\n## Concerns\n\nA confirmed concern means review found a defect. '
+                      f'Check the current verdict on each proof.\n\n- v1/gap on `Small.colA`, `Small.diagD`: {gap} (confirmed)\n'
                       f'- v1/order on `Small.colA`: {order} (pending)\n', self.tool('frontier'))
         self.assertIn('concern       v1/gap (confirmed): ' + gap, self.tool('view', 'Small.colA').splitlines())
         self.replace_proof('Small.colA', theorem('colA', ': oddSum 2 = 4', uses=['leafH']), 'Add three to one.',
@@ -699,7 +709,9 @@ class CanonToolTests(ScenarioCase):
         # open one.
         self.assertEqual(lines[0], 'Small.colA · theorem · unit · open; follows from open statements — The first two odd '
                                    'numbers sum to four.')
+        self.assertIn('proof version 5', lines)
         self.assertIn('concern       v1/gap (confirmed, raised about an earlier proof): ' + gap, lines)
+        self.assertTrue(any('confirmed refers to a defect' in line for line in lines))
         self.assertIn('concern       v1/order (pending, raised about an earlier proof): ' + order, lines)
         self.assertIn('concern       v1/gap (confirmed): ' + gap, self.tool('view', 'Small.diagD').splitlines())
         # The finding of v2 was about the proofs the two elements had when it was published. Its line stays in both
@@ -708,7 +720,8 @@ class CanonToolTests(ScenarioCase):
         self.assertIn(f'later review  v2 (confirmed, about an earlier proof): {fails}', lines)
         self.assertIn(f'later review  v2 (confirmed): {fails}', self.tool('view', 'Small.diagD').splitlines())
         text = self.tool('frontier')
-        self.assertIn(f'\n## Concerns\n\n- v1/gap on `Small.diagD`: {gap} (confirmed)\n\nElements of this view', text)
+        self.assertIn(f'\n## Concerns\n\nA confirmed concern means review found a defect. '
+                      f'Check the current verdict on each proof.\n\n- v1/gap on `Small.diagD`: {gap} (confirmed)\n\nDeclarations in list --remaining', text)
         self.assertNotIn('v1/order', text)
         # `commands.updates` gives a session the concerns of the same model: the elements each was raised about, and
         # under `earlier` those of them whose present proof came in after it.
@@ -726,7 +739,7 @@ class CanonToolTests(ScenarioCase):
         # stands beside the root question, whose settlement could rest on `colA`.
         holds, twice = 'The boundary case holds.', 'The three is added twice.'
         self.event('v3', 'review', comprehensive([finding(holds, status='cleared', concerns=['v1/gap'])]))
-        self.event('v4', 'review', comprehensive([finding(twice, invalidates=['Small.colA'])]))
+        self.event('v4', 'review', comprehensive([finding(twice, version=5, invalidates=['Small.colA'])]))
         lines = self.tool('view', 'Small.colA').splitlines()
         self.assertIn(f'later review  v3 (cleared, about an earlier proof): {holds}', lines)
         self.assertIn(f'later review  v4 (confirmed): {twice}', lines)
@@ -776,10 +789,11 @@ class CanonToolTests(ScenarioCase):
         text = self.tool('frontier')
         self.assertIn('  - `Small.sumZero` — The empty sum is zero. — contested: both it and its negation have been '
                       'proved; both sides excluded from settlement\n', text)
-        self.assertIn('\nContested: accepted proofs support both sides. Neither side can settle another statement '
-                      'until review resolves the conflict over `Small.sumZero`.\n', text)
+        self.assertIn('\nContested: accepted arguments support both sides. Until review resolves the conflict, '
+                      'neither side can serve as a premise for settlement. Affected statements: `Small.sumZero`.\n', text)
         # Once the proof is withdrawn, the statement is refuted, and the proof above it names a refuted statement.
-        self.event('v1', 'review', comprehensive([finding('The empty sum was miscounted.', invalidates=['Small.sumZero'])]))
+        self.event('v1', 'review', comprehensive([finding('The empty sum was miscounted.',
+                                                          version=2, invalidates=['Small.sumZero'])]))
         refuted = self.tool('view', 'Small.sumZero').splitlines()
         self.assertEqual(refuted[0], 'Small.sumZero · theorem · unit · disproved — The empty sum is zero.')
         self.assertIn('statement     disproved by Small.notZero', refuted)
@@ -791,7 +805,7 @@ class CanonToolTests(ScenarioCase):
         self.assertIn('- `Small.root` — odd numbers sum to a square — open; the proof uses `Small.sumZero`, which has been '
                       'disproved\n', text)
         self.assertIn('  - `Small.sumZero` — The empty sum is zero. — disproved by `Small.notZero`\n', text)
-        self.assertIn('\nElements of this view that are work that remains: 1. Each is a line whose own proof is missing, '
+        self.assertIn('\nDeclarations in list --remaining: 1. This counts each unresolved declaration whose own proof is missing, '
                       'has a gap or error, awaits confirmation, uses a refuted premise or is held for a simpler or '
                       'more explanatory argument.\n\n# Questions\n', text)
 
@@ -869,8 +883,8 @@ class CanonToolTests(ScenarioCase):
         returned, text = self.command_line('view', 'Small.root', self.reader())
         error = json.loads(text)['error']
         self.assertEqual(returned, 1, error)
-        self.assertEqual(error, 'Small.root is not a session folder: it holds no input.json. The session folder comes '
-                                'directly after the name of the command, and the arguments of the command follow it')
+        self.assertEqual(error, 'Small.root is not a session folder. It has no input.json. Put the session folder '
+                                'immediately after the command name, before any other arguments.')
 
     def listed(self, *arguments):
         """The names a list command returned, after checking the count it printed."""
@@ -920,7 +934,8 @@ class CanonToolTests(ScenarioCase):
 
     def test_question_prints_its_state_and_the_understanding_so_far_with_reviews_assessment(self):
         text = self.tool('question', 'q0')
-        self.assertTrue(text.startswith('q0 · open\n\nThe root problem itself, taken as a whole.\n\nGrounds: An explorer holding'))
+        self.assertTrue(text.startswith('q0 · open\n\nThe root problem itself, taken as a whole.\n\n'
+                                        'Grounds: An explorer can use this question'))
         self.assertIn('No current account is available for this question.', text)
         self.questions('qops', [{'id': 'scale', 'statement': 'Why do the methods stall at the same scale?',
                                  'grounds': 'Several approaches stop there.'},
@@ -963,7 +978,7 @@ class CanonToolTests(ScenarioCase):
         current = self.tool('question', 'wide')
         self.assertIn('## Understanding so far\n\nEach step completes a square.\n', current)
         self.assertNotIn('The sum grows by one odd number at a time.', current)
-        self.assertIn('1 earlier text of this understanding can be read with --history.', current)
+        self.assertIn('Use --history to read 1 earlier text for this question.', current)
         earlier = self.tool('question', 'wide', '--history')
         self.assertIn(f'# Question wide: understanding replaced at revision 4 by {later}', earlier)
         self.assertIn('+The sum grows by one odd number at a time.', earlier)
@@ -973,7 +988,7 @@ class CanonToolTests(ScenarioCase):
         self.ways()
         first, second = self.changes()
         text = self.tool('log')
-        self.assertEqual(text.splitlines(), ['No organizer has written of these changes yet', '',
+        self.assertEqual(text.splitlines(), ['Changes not yet grouped under an organizer’s published decision', '',
                                              f'{first} · revision 1 · attempt · A contribution',
                                              f'{second} · revision 2 · attempt · A contribution'])
         self.assertEqual(self.tool('log', '--full').splitlines()[2:], [
@@ -1106,7 +1121,7 @@ class MathematicalWordsTests(unittest.TestCase):
                 instance = write_canon(temp.name, [statement('Lib.root', standing=proof),
                                                    statement('Lib.notRoot', refutes='Lib.root', standing=refutation)])
                 (instance / 'runner').mkdir()
-                write_json(instance / 'runner/state.json', {'pipelines': {}})
+                write_json(instance / 'runner/state.json', {'schema': 3, 'pipelines': {}})
                 model = knowledge.replay(instance)
                 self.assertEqual(model['root_state'], state)
                 self.assertEqual('Lib.root' in model['contested'], state == 'contested')

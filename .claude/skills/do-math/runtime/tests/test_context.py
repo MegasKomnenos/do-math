@@ -31,7 +31,7 @@ ROLES = ('attempt', 'explore', 'formalizer', 'peer', 'review', 'organizer')
 # research views, the user conditions, the settings and the commands follow the guides, in this order.
 OPENING = ['# Root statement', '# The root in Lean', '# Your assignment']
 VIEWS = ['# Frontier at launch',
-         '# Understanding so far of the root problem as a whole (question q0)',
+         '# What we know about the whole problem (question q0)',
          '# Index of the canon at launch: the folder level', '# Board at launch',
          '# User conditions supplied at launch', '# Settings at launch', '# Executable commands']
 ROOT_RECORD = record_text('The sum of the first n odd numbers equals n times n.', weight='unit',
@@ -110,17 +110,6 @@ class ContextTests(InstanceCase):
         positions = [text.index('\n' + heading + '\n') for heading in headings]
         self.assertEqual(positions, sorted(positions))
         return dict(zip(headings, (text[a:b] for a, b in zip(positions, positions[1:] + [len(text)]))))
-
-    def test_question_grounds_do_not_supply_a_missing_organizer_reason(self):
-        folder = self.session('sgoal')
-        goal = {'name': 'Small.lead', 'statement': 'Small.lead : True', 'words': None, 'question': 'op-other',
-                'grounds': 'The operator asked about a different estimate.', 'frontier': 'An open statement.'}
-        assemble(self.skill, self.instance, folder, 'attempt', {'goal': goal['name']}, None, 0,
-                 read_json(self.instance / 'settings.json'), goal)
-        lead = self.lead(folder)
-        self.assertIn('Grounds for question `op-other`\n\n' + goal['grounds'], lead)
-        self.assertNotIn('Why the organizer chose this goal', lead)
-        self.assertIn('In Lean: Small.lead : True', lead)
 
     def test_cli_json_preserves_unicode_under_ascii_output_environment(self):
         instance = self.root / '연구'
@@ -251,20 +240,16 @@ class ContextTests(InstanceCase):
                 self.assertIn((self.instance / 'root.md').read_text(encoding='utf-8'), opening[OPENING[0]])
                 # The root in Lean: where it stands, its declaration as written and as Lean prints it. The file is
                 # named from the instance folder, which is the base the view gives for its relative references.
-                self.assertIn('the declaration `Small.root` of the library `Small`, in `canon/lean/Small/Root.lean`',
+                self.assertIn('The root is `Small.root` in the `Small` library. You’ll find its declaration in '
+                              '`canon/lean/Small/Root.lean`',
                               opening[OPENING[1]])
-                self.assertIn(f'Relative references in this research view use {self.instance} as their base.',
+                self.assertIn(f'Resolve relative paths in this section from {self.instance}.',
                               opening[OPENING[1]])
                 self.assertIn('```lean\n/-- The sum of the first `n` odd numbers is the square of `n`. -/\n'
                               'theorem root (n : Nat) : oddSum n = n * n := by\n  sorry\n```', opening[OPENING[1]])
                 self.assertIn('As Lean prints it: `Small.root (n : Nat) : oddSum n = n * n`', opening[OPENING[1]])
                 self.assertIn(frontier, section[VIEWS[0]])
-                self.assertIn('No organizer has written it yet.', section[VIEWS[1]])
-                if role == 'organizer':
-                    pack = (folder / 'pack.md').read_text(encoding='utf-8')
-                    self.assertIn('Checking the ID does not reserve it.', pack)
-                    self.assertIn('keeps its wording and grounds', pack)
-                    self.assertIn('automatic resolution applies even if the question asks about something unrelated', pack)
+                self.assertIn('No published account is available yet.', section[VIEWS[1]])
                 # The launch view gives the next steps for browsing and searching.
                 self.assertIn((knowledge / 'folders.md').read_text(encoding='utf-8'), section[VIEWS[2]])
                 self.assertIn('This listing shows the top of the index.', section[VIEWS[2]])
@@ -300,7 +285,7 @@ class ContextTests(InstanceCase):
                 views = self.views(folder)
                 self.assertIn(current, views)
                 self.assertIn(written, self.parts(views, VIEWS)[VIEWS[1]])
-                self.assertNotIn('No organizer has written it yet.', views)
+                self.assertNotIn('No published account is available yet.', views)
 
     def test_launch_snapshot_keeps_references_research_views_and_assignment(self):
         # Role selection and reading order are checked for every role in
@@ -379,7 +364,8 @@ class ContextTests(InstanceCase):
         # first lines of the pack say where the session works and name pack.md and input.json.
         self.assertFalse((folder / 'prompt.txt').exists())
         opening = pack.partition('\n\n')[0]
-        self.assertTrue(opening.startswith(f'You are a do-math peer session. Your working directory is {folder}.\n'))
+        self.assertTrue(opening.startswith(
+            f'Your role in this do-math session is `peer`. Your working directory is {folder}.\n'))
         self.assertIn(str(folder / 'pack.md'), opening)
         self.assertIn(str(folder / 'input.json'), opening)
 
@@ -440,7 +426,7 @@ class ContextTests(InstanceCase):
         self.assertIn('The last 2 sessions in `continues` were cut off in succession.', text)
         self.assertNotIn('The last folder has no report', text)
         text = lead('after-none', early, again)
-        self.assertIn('No folder of the task holds a report.', text)
+        self.assertIn('None of the earlier sessions left a report.', text)
         self.assertIn('The last 2 sessions in `continues` were cut off in succession.', text)
         self.assertNotIn('Start with the latest available report', text)
         # A valid handover can lack its report. The successor still needs the latest available one.
@@ -456,6 +442,13 @@ class ContextTests(InstanceCase):
         self.assertIn('Follow the last guide in this pack, `context/reference/taking-over.md`', text)
         self.assertEqual(self.guides(self.instance / 'sessions/after-handed')[-2:],
                          ['reference/retained-work.md', 'reference/taking-over.md'])
+        both = self.session('both')
+        self.pack(both, 'peer', {'continues': [str(early)], 'previous_partial_sessions': [str(wrote)],
+                                 'previous_error': 'A later peer failed to prepare the change.'})
+        lead = self.lead(both)
+        self.assertIn('The last session in `continues` was cut off.', lead)
+        self.assertIn('None of the sessions in `continues` left a report.', lead)
+        self.assertIn('A later peer failed to prepare the change.', lead)
 
     def test_the_commands_of_input_json_run_once_their_placeholders_are_replaced(self):
         # A session has nothing but these argument arrays, so each kind is run as a session runs it.
@@ -545,7 +538,7 @@ class ContextTests(InstanceCase):
         # Each is refused to the other role, with the reason.
         code, text = run(commands['prepare'])
         self.assertEqual(code, 1, text)
-        self.assertIn('a peer or an organizer', json.loads(text)['error'])
+        self.assertIn('Only a peer or organizer can run prepare.', json.loads(text)['error'])
 
     def test_worker_commands_keep_auth_separate_from_customizations(self):
         folder = self.root / 'isolated'  # the command writes its two files into a folder; it reads no instance
@@ -664,8 +657,8 @@ class ContextTests(InstanceCase):
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(printed), {'hookSpecificOutput': {
             'hookEventName': 'PostToolBatch',
-            'additionalContext': 'Message from the runner of this research:\nThe context is filling.\n\n'
-                                 'Message from the operator of this research:\n'
+            'additionalContext': 'Message from the runner for this session:\nThe context is filling.\n\n'
+                                 'Message from the operator for this session:\n'
                                  'The user asks whether the bound is sharp.'}})
         # Each is handed over once, and what was handed over is kept.
         self.assertEqual(after_a_batch(own), (0, ''))
@@ -676,16 +669,16 @@ class ContextTests(InstanceCase):
         long = send_message(folder, 'operator', 'x' * 9_000)
         late = send_message(folder, 'runner', 'y' * 2_000)
         handed = json.loads(after_a_batch(own)[1])['hookSpecificOutput']['additionalContext']
-        self.assertEqual(handed, 'Message from the operator of this research:\n' + 'x' * 9_000)
+        self.assertEqual(handed, 'Message from the operator for this session:\n' + 'x' * 9_000)
         self.assertTrue(late.is_file() and not long.is_file())
         handed = json.loads(after_a_batch(own)[1])['hookSpecificOutput']['additionalContext']
-        self.assertEqual(handed, 'Message from the runner of this research:\n' + 'y' * 2_000)
+        self.assertEqual(handed, 'Message from the runner for this session:\n' + 'y' * 2_000)
         self.assertFalse(late.is_file())
         # A message that is longer than that by itself fits after no batch. It is handed over alone and does
         # not stay to hold back the messages sent after it.
         alone = send_message(folder, 'operator', 'z' * 10_500)
         handed = json.loads(after_a_batch(own)[1])['hookSpecificOutput']['additionalContext']
-        self.assertEqual(handed, 'Message from the operator of this research:\n' + 'z' * 10_500)
+        self.assertEqual(handed, 'Message from the operator for this session:\n' + 'z' * 10_500)
         self.assertFalse(alone.is_file())
 
     @unittest.skipUnless(os.name == 'nt', 'only Windows refuses to move a file that another process holds open')
@@ -710,8 +703,8 @@ class ContextTests(InstanceCase):
             self.assertEqual(after_a_batch(), (0, ''))
         self.assertTrue(first.is_file() and second.is_file())
         self.assertEqual(json.loads(after_a_batch()[1])['hookSpecificOutput']['additionalContext'],
-                         'Message from the operator of this research:\nTake the bound to be 7.\n\n'
-                         'Message from the operator of this research:\nCorrection: the bound is 9.')
+                         'Message from the operator for this session:\nTake the bound to be 7.\n\n'
+                         'Message from the operator for this session:\nCorrection: the bound is 9.')
 
     def test_dispatch_makes_the_messages_folder_for_a_session_of_either_cli(self):
         engine = Runner(self.instance, self.skill)
@@ -823,8 +816,8 @@ class ContextTests(InstanceCase):
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(printed), {'hookSpecificOutput': {
             'hookEventName': 'PostToolUse',
-            'additionalContext': 'Message from the runner of this research:\nThe context is filling.\n\n'
-                                 'Message from the operator of this research:\n'
+            'additionalContext': 'Message from the runner for this session:\nThe context is filling.\n\n'
+                                 'Message from the operator for this session:\n'
                                  'The user asks whether the bound is sharp.'}})
         self.assertEqual(self.codex_hook(command, own, folder), (0, ''))
         # Before a compaction of a sub-agent's conversation the hook does nothing: that conversation is the
@@ -879,7 +872,7 @@ class ContextTests(InstanceCase):
                 if printed:
                     handed += json.loads(printed)['hookSpecificOutput']['additionalContext'].split('\n\n')
         # Each message was handed over by one of them and by no other, and none is left waiting.
-        self.assertEqual(sorted(handed), sorted('Message from the operator of this research:\n' + text for text in texts))
+        self.assertEqual(sorted(handed), sorted('Message from the operator for this session:\n' + text for text in texts))
         self.assertEqual(list((folder / 'messages').glob('*.json')), [])
 
     def test_a_codex_session_is_not_launched_with_an_entry_that_the_clis_model_list_does_not_give(self):
@@ -915,22 +908,23 @@ class ContextTests(InstanceCase):
                         listed(content)
                     with self.assertRaises(ValueError) as refused:
                         worker_command('codex', 'codex/gpt-6.2-astra', 'xhigh', told)
-                    self.assertIn('the model list of the Codex CLI, ' + str(home / 'models_cache.json'),
+                    self.assertIn(str(home / 'models_cache.json'),
                                   str(refused.exception))
                     self.assertFalse((told / CODEX_MODELS).exists() or (told / CODEX_WINDOW).exists())
             # The entry of an absent model is named in the refusal, and so is the value that is no window.
             listed({'models': [{**entry, 'max_context_window': '872000'}]})
             with self.assertRaises(ValueError) as refused:
                 worker_command('codex', 'codex/gpt-6.2-astra', 'xhigh', told)
-            self.assertIn("gives the model gpt-6.2-astra no largest window as a positive whole number "
-                          "(max_context_window: '872000')", str(refused.exception))
+            self.assertIn("Invalid max_context_window for gpt-6.2-astra", str(refused.exception))
+            self.assertIn("positive integer in tokens, got '872000' (type str)", str(refused.exception))
             # A list that is old although the CLI was told to bring it up to date was not brought up to date.
             # The age that is taken is the runtime's own here, where the tests otherwise take any.
             (home / 'models_cache.json').unlink()
             codex_models(home, 'gpt-6.2-astra', age=7200)
             with patch('launch.CODEX_LIST_SECONDS', 3600), self.assertRaises(ValueError) as refused:
                 worker_command('codex', 'codex/gpt-6.2-astra', 'xhigh', told)
-            self.assertIn('120 minutes ago, although the CLI was told to bring it up to date', str(refused.exception))
+            self.assertRegex(str(refused.exception), r'72\d\d\.\d seconds ago')
+            self.assertIn('up to 3600 seconds old', str(refused.exception))
             self.assertFalse((told / CODEX_MODELS).exists())
             # A try that fails is made again, as where the CLI was rewriting its list or its provider did not
             # answer once; the launch is given up only when every try has failed.
@@ -1003,7 +997,7 @@ class ContextTests(InstanceCase):
             sid = engine.state['jobs'][key]['session']
             session = engine.state['sessions'][sid]
             self.assertEqual(session['provider'], 'codex')
-            self.assertIn('holds 0 entries for the model gpt-6.1-sol', session['launch_error'])
+            self.assertIn('has 0 entries for gpt-6.1-sol', session['launch_error'])
             self.assertTrue((engine.session_dir(sid) / 'CANCEL').exists())
 
     def test_the_operators_message_waits_for_a_running_session_that_receives_messages(self):
@@ -1044,6 +1038,10 @@ class ContextTests(InstanceCase):
             self.assertEqual(code, 0)
             self.assertEqual(read_json(Path(answer['message']))['text'], 'x' * length)
             self.assertEqual('shortened' in answer, shortened)
+            if shortened:
+                self.assertIn(f'Queued {WHOLE + 1} characters', answer['shortened'])
+                self.assertIn('If delivered', answer['shortened'])
+                self.assertIn('a path to the full text', answer['shortened'])
         # A session whose host has ended would never be handed the message.
         engine.state['sessions']['smessage']['host'] = None
         engine.save()
@@ -1130,7 +1128,7 @@ class ContextTests(InstanceCase):
         self.prove_root(INFORMAL)
         self.assertEqual(replay(self.instance)['root_state'], 'informal_proved')
         self.event('v1', 'review', comprehensive([finding('The quantified domain was narrower than the statement.',
-                                                          invalidates=['Small.root'])]))
+                                                          version=1, invalidates=['Small.root'])]))
         model = replay(self.instance)
         render(self.instance, model, [])
         self.assertEqual(model['root_state'], 'unresolved')
@@ -1170,7 +1168,7 @@ class ContextTests(InstanceCase):
             self.assertEqual(engine.state['pipelines'][pipeline]['stage'], 'done')
         self.assertEqual(engine.state['sessions']['running']['status'], 'running')
         self.assertEqual(engine.state['jobs'][engine.state['sessions']['running']['job']]['status'], 'running')
-        self.event('v1', 'review', comprehensive([finding('Support withdrawn.', invalidates=['Small.root'])]))
+        self.event('v1', 'review', comprehensive([finding('Support withdrawn.', version=1, invalidates=['Small.root'])]))
         engine.model = replay(self.instance)
         with patch.object(engine, 'collect'), patch.object(engine, 'ensure_broker'), patch.object(engine, 'archive'), \
              patch.object(engine, 'schedule') as schedule:

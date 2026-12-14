@@ -124,7 +124,7 @@ class QuestionCase(InstanceCase):
         # The runner rendered the frontier and the model when it published the settlement.
         frontier = (self.instance / 'knowledge/frontier.md').read_text(encoding='utf-8')
         self.assertEqual(self.resolved(frontier, 'q0'),
-                         "- q0 — resolved by the root's formal settlement, not by an explanation: "
+                         "- q0 — resolved by formal settlement of the root or its negation: "
                          + ', '.join('`' + name + '`' for name in proofs))
         # The other question is open and keeps its statement in the list.
         self.assertIn('State: open', self.part(frontier, 'op-scale'))
@@ -160,7 +160,7 @@ class QuestionKnowledgeTests(QuestionCase):
         model = replay(self.instance)
         self.assertEqual(model['questions']['q0']['state'], 'resolved')
         self.event('v1', 'review', comprehensive([finding('The Lean proof does not establish the root proposition.',
-                                                          invalidates=['Small.root'])]))
+                                                          version=1, invalidates=['Small.root'])]))
         model = replay(self.instance)
         self.assertEqual(model['root_state'], 'unresolved')
         self.assertEqual(model['elements']['Small.root']['standing'], 'not_confirmed')
@@ -168,7 +168,7 @@ class QuestionKnowledgeTests(QuestionCase):
         frontier = self.frontier(model)
         section = self.part(frontier, 'q0')
         self.assertIn('State: open', section)
-        self.assertNotIn("root's formal settlement", section)
+        self.assertNotIn("formal settlement of the root or its negation", section)
         # The withdrawal stays visible in the frontier, on the root whose proof it withdrew.
         self.assertIn('does not establish the root proposition', frontier)
 
@@ -188,7 +188,7 @@ class QuestionKnowledgeTests(QuestionCase):
         self.assertEqual((model['questions']['q0']['state'], model['questions']['q0']['annotations']), ('resolved', []))
 
         def withdraw(eid, reason, name):
-            self.event(eid, 'review', comprehensive([finding(reason, invalidates=[name])]))
+            self.event(eid, 'review', comprehensive([finding(reason, version=1, invalidates=[name])]))
             return replay(self.instance)
 
         # A withdrawal of what the settlement does not rest on leaves the root question as it was.
@@ -233,9 +233,9 @@ class QuestionKnowledgeTests(QuestionCase):
         self.assertNotIn('## speer-vague\n', frontier)
         # The list every session is given counts the proposals review did not admit and names the command
         # that prints them. Their statements and review's reasons are not in it.
-        self.assertTrue(frontier.endswith('\n## Question proposals review did not admit\n\n'
-                                          'Review returned 1 for revision and declined 1. `questions --proposals` '
-                                          'prints each with the reason review gave.\n\n'))
+        self.assertTrue(frontier.endswith('\n## Question proposals returned for revision or declined\n\n'
+                                          'Reviewers returned 1 for revision and declined 1. `questions --proposals` '
+                                          'shows each proposal and the reviewer’s reason.\n\n'))
         self.assertNotIn('What speer-vague asks.', frontier)
         self.assertNotIn('Name the regime', frontier)
         shown = '\n'.join(question_proposal_lines(model))
@@ -327,7 +327,8 @@ class QuestionKnowledgeTests(QuestionCase):
         for extra in ({'questions': [question('o-new')]}, {'understanding': {'op-a.md': ACCOUNT}},
                       {'understanding': {'op-a.md': ACCOUNT}, 'resolutions': [resolution('res', 'op-a')]}):
             with (self.subTest(extra=sorted(extra)),
-                  self.assertRaisesRegex(Invalid, 'records, descriptions and the account of q0 only')):
+                  self.assertRaisesRegex(Invalid, 'only Lean modules, permitted replacements, records, '
+                                                  'descriptions and the account of q0')):
                 organization_check({**PASS, 'merge_questions': [merge]}, self.candidate(**extra), model)
         oid = self.organize([merge])
         event = read_json(self.instance / 'knowledge/events' / (oid + '.json'))
@@ -414,7 +415,7 @@ class RefutedRootQuestionTests(QuestionCase):
         self.assertEqual((model['questions']['q0']['state'], model['questions']['q0']['root_settlement']), ('open', None))
         section = self.part(self.frontier(model), 'q0')
         self.assertIn('State: open', section)
-        self.assertNotIn("root's formal settlement", section)
+        self.assertNotIn("formal settlement of the root or its negation", section)
         self.assertFalse(read_json(self.instance / 'runner/state.json')['complete'])
 
 
@@ -446,7 +447,7 @@ class UnderstandingTests(QuestionCase):
         self.assertEqual((code, shown.splitlines()[0]), (0, 'op-d · open'))
         self.assertIn(LATER_ACCOUNT.strip(), shown)
         self.assertNotIn(ACCOUNT.strip(), shown)
-        self.assertIn('1 earlier text of this understanding can be read with --history.', shown)
+        self.assertIn('Use --history to read 1 earlier text for this question.', shown)
         # The organizer's reason says what a later exploration takes from the absorbed text, and the view prints it.
         self.assertIn(f'Question op-c was merged into this one by {oid}: Both ask about the same block.', shown)
         code, shown = self.command_line('question', str(reader), 'op-d', '--history')
@@ -515,7 +516,8 @@ class UnderstandingTests(QuestionCase):
         self.assertEqual(self.command_line('questions', str(reader), '--resolved'),
                          (0, '# Resolved questions\n\nNo question is resolved.\n\n'))
         self.assertEqual(self.command_line('questions', str(reader), '--proposals'),
-                         (0, '# Question proposals review did not admit\n\nReview has returned or declined no proposal.\n\n'))
+                         (0, '# Question proposals returned for revision or declined\n\n'
+                             'No proposals have been returned for revision or declined.\n\n'))
         folder = self.candidate(understanding={'op-scale.md': ACCOUNT}, resolutions=[resolution('res', 'op-scale')],
                                 questions=[question('speer-vague')])
         review = self.verdicts(folder)
@@ -527,7 +529,8 @@ class UnderstandingTests(QuestionCase):
                                 f'Source: operator publication qops\n- Resolved by {cid}/res\n\n')
         code, shown = self.command_line('questions', str(reader), '--proposals')
         self.assertEqual(code, 0)
-        self.assertTrue(shown.startswith('# Question proposals review did not admit\n\nA proposal marked revise'))
+        self.assertTrue(shown.startswith('# Question proposals returned for revision or declined\n\n'
+                                        'For a proposal marked revise, check what the reviewer asked the peer to clarify.'))
         self.assertTrue(shown.endswith(f'\n\n- revise: What speer-vague asks. — review: Name the regime. — change {cid}\n\n'))
         # The command takes exactly one of the two selections.
         for argv in (('questions', str(reader)), ('questions', str(reader), '--resolved', '--proposals')):
@@ -822,9 +825,9 @@ class QuestionCheckTests(QuestionCase):
         change_check(self.candidate(understanding={'op-scale.md': ACCOUNT}), model, 'speer')
         account = {'op-scale.md': ACCOUNT}
         cases = (
-            ('peer session prefix: speer-', {'questions': [question('other-new')]}),
-            ('peer session prefix: speer-', {'questions': [question('speer-')]}),
-            ('peer session prefix: speer-', {'questions': [question('speer')]}),
+            ('peer session prefix — speer-', {'questions': [question('other-new')]}),
+            ('peer session prefix — speer-', {'questions': [question('speer-')]}),
+            ('peer session prefix — speer-', {'questions': [question('speer')]}),
             ('already names a question or a question alias: speer-taken', {'questions': [question('speer-taken')]}),
             ('invalid identifier', {'questions': [question('speer-new id')]}),
             ('invalid identifier', {'questions': [{'statement': 'S', 'grounds': 'G'}]}),
@@ -840,11 +843,12 @@ class QuestionCheckTests(QuestionCase):
                               'resolutions': [resolution('r', 'op-scale'), resolution('r', 'op-scale')]}),
             ('invalid identifier', {'understanding': account, 'resolutions': [{'question': 'op-scale'}]}),
             # A resolution is the text that settles the question, so the candidate carries that text.
-            ('comes with the text that settles it, as questions/op-scale.md', {'resolutions': [resolution('r', 'op-scale')]}),
-            ('comes with the text that settles it', {'understanding': {'speer-taken.md': ACCOUNT},
+            (r'Include the account that answers op-scale in questions/op-scale\.md',
+             {'resolutions': [resolution('r', 'op-scale')]}),
+            ('Include the account that answers op-scale', {'understanding': {'speer-taken.md': ACCOUNT},
                                                      'resolutions': [resolution('r', 'op-scale')]}),
-            ('names no question of the frontier', {'understanding': {'speer-new.md': ACCOUNT}}),
-            ('names no question of the frontier', {'questions': [question('speer-new')],
+            ('does not match an existing question ID or alias', {'understanding': {'speer-new.md': ACCOUNT}}),
+            ('does not match an existing question ID or alias', {'questions': [question('speer-new')],
                                                    'understanding': {'speer-new.md': ACCOUNT}}),
             ('one file per question', {'understanding': {'op-scale/notes.md': ACCOUNT}}),
         )
@@ -856,7 +860,7 @@ class QuestionCheckTests(QuestionCase):
             change_check(self.candidate(questions=[question('op-old')]), model, 'op')
         change_check(self.candidate(understanding={'op-old.md': ACCOUNT}), model, 'speer')
         # The review section of an understanding text is the runner's; a session never writes it.
-        for pattern, text in (('written at publication, from review', ACCOUNT + '\n## Review\n\nIt settles the question.\n'),
+        for pattern, text in (('written at publication using the reviewer’s comments', ACCOUNT + '\n## Review\n\nIt settles the question.\n'),
                               ('is empty', ' \n')):
             folder = self.candidate(understanding={'op-scale.md': text}, prepare=False)
             with self.subTest(pattern=pattern), self.assertRaisesRegex(Invalid, pattern):
@@ -865,7 +869,7 @@ class QuestionCheckTests(QuestionCase):
 
     def test_a_peers_check_reads_the_proposal_prefix_from_its_own_session(self):
         self.questions('qops', [question('op-scale')])
-        for sid, proposal, errors in (('speer', 'speer-why', None), ('speer2', 'speer-why', 'peer session prefix: speer2-')):
+        for sid, proposal, errors in (('speer', 'speer-why', None), ('speer2', 'speer-why', 'peer session prefix — speer2-')):
             session = self.instance / 'sessions' / sid
             session.mkdir(parents=True)
             write_json(session / 'input.json', {'instance': str(self.instance), 'session': sid, 'role': 'peer',
@@ -899,9 +903,9 @@ class QuestionCheckTests(QuestionCase):
         admitted = {'proposal': 'speer-new', 'verdict': 'admitted', 'reason': 'Important and exact.'}
         settled = {'proposal': 'res', 'resolved': True, 'reason': 'The account settles it.'}
         cases = (
-            ('"questions" needs one entry for each question the candidate proposes; none judges speer-new',
+            (r'"questions" needs one entry per proposed question\. Missing judgments — speer-new',
              {'questions': []}),
-            ('"resolutions" needs one entry for each resolution the candidate proposes; none judges res',
+            (r'"resolutions" needs one entry per proposed resolution\. Missing judgments — res',
              {'resolutions': []}),
             ('question speer-new: verdict must be admitted, declined or revise',
              {'questions': [{**admitted, 'verdict': 'maybe'}]}),
@@ -913,12 +917,13 @@ class QuestionCheckTests(QuestionCase):
              {'questions': [{**admitted, 'verdict': 'declined', 'duplicate_of': 'nope'}]}),
             ('question speer-new: reason: nonempty text required', {'questions': [{**admitted, 'reason': ''}]}),
             ('"questions" judges the proposal speer-new twice', {'questions': [admitted, admitted]}),
-            ("\"questions\" judges 'speer-other', which is no question this candidate proposes; its proposals are "
-             'speer-new', {'questions': [{**admitted, 'proposal': 'speer-other'}]}),
+            ("\"questions\" judges 'speer-other', which the candidate does not propose\\. "
+             'Proposed question IDs — speer-new',
+             {'questions': [{**admitted, 'proposal': 'speer-other'}]}),
             ('resolution res: resolved must be Boolean', {'resolutions': [{**settled, 'resolved': 'yes'}]}),
             ('resolution res: reason: nonempty text required', {'resolutions': [{**settled, 'reason': ' '}]}),
             ('"resolutions" judges the proposal res twice', {'resolutions': [settled, settled]}),
-            ("\"resolutions\" judges 'other', which is no resolution this candidate proposes; its proposals are res",
+            ("\"resolutions\" judges 'other', which the candidate does not propose\\. Proposed resolution IDs — res",
              {'resolutions': [{**settled, 'proposal': 'other'}]}),
         )
         for pattern, changed in cases:
@@ -943,14 +948,14 @@ class QuestionCheckTests(QuestionCase):
         write_json(folder / 'output/outcome.json', {'disposition': 'no_research'})
         self.assertEqual(no_research_outcome(folder, 'explore'), {'disposition': 'no_research'})
         write_json(folder / 'declaration.json', {'question': {'id': 'q0', 'at': 1, 'by': 'runner'}, 'at': 1})
-        with self.assertRaisesRegex(ValueError, 'occupied question'):
+        with self.assertRaisesRegex(ValueError, 'already holds a question'):
             no_research_outcome(folder, 'explore')
         (folder / 'declaration.json').unlink()
         write_json(folder / 'output/outcome.json', {'disposition': 'no_research', 'availability': {
             'status': NO_NONDUPLICATIVE_WORK, 'snapshot': '0' * 64}})
-        with self.assertRaisesRegex(ValueError, 'only attempts report'):
+        with self.assertRaisesRegex(ValueError, 'omit availability'):
             no_research_outcome(folder, 'explore')
-        with self.assertRaisesRegex(ValueError, 'only attempts and explorers'):
+        with self.assertRaisesRegex(ValueError, 'Only attempts and explorers'):
             no_research_outcome(folder, 'formalizer')
 
 
@@ -1095,6 +1100,12 @@ class QuestionCoordinationTests(QuestionCase):
         self.assertEqual(question_lease_table(self.instance), {})
         self.assertFalse((a / 'declaration.json').exists())
         self.assertTrue(question_lease(a, 'q0')['leased'])
+        # Availability counts my own lease, but q0 still has priority for me.
+        q0 = next(q for q in updates(a)['questions'] if q['id'] == 'q0')
+        self.assertFalse(q0['free'])
+        refused = question_lease(a, 'op-scale')
+        self.assertFalse(refused['leased'])
+        self.assertIn('commands.question_take', refused['reason'])
         # Once another explorer holds q0's lease, a narrower question can be taken.
         self.assertTrue(question_lease(b, 'op-scale')['leased'])
         self.assertTrue(question_take(a, 'q0')['taken'])
@@ -1196,6 +1207,26 @@ class QuestionCoordinationTests(QuestionCase):
         self.assertEqual(taken['question'], 'op-b')
         self.assertEqual(read_json(c / 'declaration.json')['question']['id'], 'op-b')
 
+    def test_two_leases_can_survive_a_merge_but_only_one_explorer_can_take_the_question(self):
+        self.ask('op-a', 'op-b', 'op-c', 'op-d')
+        root, a, b = self.session('sroot'), self.session('sa'), self.session('sb')
+        self.assertTrue(question_lease(root, 'q0')['leased'])
+        self.assertTrue(question_take(root, 'q0')['taken'])
+        self.assertTrue(question_lease(a, 'op-a')['leased'])
+        self.assertTrue(question_lease(b, 'op-b')['leased'])
+        self.organize([{'from': 'op-a', 'into': 'op-b', 'reason': 'Same scale.'}], engine=self.engine)
+        self.assertEqual(sorted(h['session'] for h in question_lease_table(self.instance)['op-b']['holders']),
+                         ['sa', 'sb'])
+        self.assertTrue(question_take(a, 'op-a')['taken'])
+        refused = question_take(b, 'op-b')
+        self.assertEqual((refused['taken'], refused['occupied_by'], refused['holders']), (False, ['sa'], ['sb']))
+        self.assertIn('commands.question_release', refused['reason'])
+        self.assertTrue(question_release(b, 'op-a')['released'])
+        self.assertNotIn('op-b', question_lease_table(self.instance))
+        self.organize([{'from': 'op-b', 'into': 'op-c', 'reason': 'Same scale.'}], engine=self.engine)
+        self.assertTrue(question_lease(a, 'op-d')['leased'])
+        self.assertIn('already occupies question op-c', question_take(a, 'op-d')['reason'])
+
     def test_a_lease_and_a_place_in_its_queue_follow_a_question_into_the_one_it_is_merged_into(self):
         self.ask('op-a', 'op-b')
         root, a, b = self.session('sroot'), self.session('sa'), self.session('sb')
@@ -1291,12 +1322,13 @@ class QuestionCoordinationTests(QuestionCase):
         """The root formally proved, after which a comprehensive review has withdrawn the confirmation of its
         proof: q0 is open again, and its lease can be taken."""
         self.prove_root(engine=self.engine)
-        self.event('v1', 'review', comprehensive([finding('The induction step fails.', invalidates=['Small.root'])]))
+        self.event('v1', 'review', comprehensive([finding('The induction step fails.',
+                                                          version=1, invalidates=['Small.root'])]))
 
     def settle_root(self, eid):
         """A comprehensive review that restores the confirmation of the root's proof, which resolves q0."""
         self.event(eid, 'review', comprehensive([finding('The step holds after all.', status='cleared',
-                                                         validates=['Small.root'])]))
+                                                         version=1, validates=['Small.root'])]))
 
     def test_a_waiting_command_reads_the_runner_state_again_once_it_is_saved_and_the_research_only_once_it_has_changed(self):
         # A waiting command looks once a second, and in a long run the canon's index and the runner's state
@@ -1345,10 +1377,10 @@ class QuestionCoordinationTests(QuestionCase):
         # research with that review: it builds once more, under the lock, and the lease is given.
         self.prove_root(engine=self.engine)
         a = self.session('sa')
-        self.assertIn('resolved', question_lease(a, 'q0')['reason'])
+        self.assertIn('formally settled', question_lease(a, 'q0')['reason'])
         builds = []
         meanwhile = [lambda: self.event('v1', 'review', comprehensive([
-            finding('The induction step fails.', invalidates=['Small.root'])]))]
+            finding('The induction step fails.', version=1, invalidates=['Small.root'])]))]
 
         def build(instance):
             builds.append(self.lock_free())
@@ -1392,7 +1424,7 @@ class QuestionCoordinationTests(QuestionCase):
                 patch('coordination.replay', side_effect=build):
             refused = question_wait(b, 'q0', timeout=60)
         self.assertEqual((refused['leased'], len(pauses)), (False, 1))
-        self.assertIn('resolved', refused['reason'])
+        self.assertIn('formally settled', refused['reason'])
         # Two builds, the one before the first look and the one after the publication, each with the lock free.
         self.assertEqual(builds, [True, True])
         self.assertEqual({q: [h['session'] for h in e['holders']] for q, e in question_lease_table(self.instance).items()},
@@ -1415,7 +1447,8 @@ class QuestionCoordinationTests(QuestionCase):
             builds.append(self.lock_free())
             model = replay(instance)
             if len(builds) == 2:
-                self.event('v3', 'review', comprehensive([finding('The step fails at one.', invalidates=['Small.root'])]))
+                self.event('v3', 'review', comprehensive([finding('The step fails at one.',
+                                                                  version=1, invalidates=['Small.root'])]))
             return model
 
         def pause(seconds):

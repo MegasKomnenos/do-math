@@ -97,11 +97,11 @@ class PartialPublicationTests(ReconciliationCase):
             applied = read_json(folder / 'applied.json')
             self.assertEqual({key: applied['withheld'][key] for key in withheld}, withheld)
             self.assertEqual(applied['added'], ['Small.oddSum_succ'])
-            self.assertIn('approaches/Small/root/induction.md is no longer the text this candidate was written against',
+            self.assertIn('approaches/Small/root/induction.md has changed since preparation',
                           applied['withheld']['conflicts'][0]['reason'])
             self.assertEqual(replay(self.instance)['changes'][cid]['withheld'], applied['withheld'])
-            self.assertIn('Not published with this change, because other publications had changed the canon there: '
-                          'approaches/Small/root/induction.md; pipeline ' + applied['withheld']['pipeline'],
+            self.assertIn('Deferred because of conflicting publications: approaches/Small/root/induction.md. '
+                          'See pipeline ' + applied['withheld']['pipeline'],
                           log(replay(self.instance), 20, name=cid))
         pipeline, output, task = self.one_reconciliation(engine, waiting)
         parent = self.parent(engine, waiting)
@@ -127,7 +127,7 @@ class PartialPublicationTests(ReconciliationCase):
                              (cid, False, str(waiting), str(engine.session_dir(parent['review']))))
             report = (output / 'report.md').read_text(encoding='utf-8')
             for named in (cid, str(waiting), str(engine.session_dir(parent['review'])), row['proposed'], row['base'],
-                          row['current'], 'is no longer the text this candidate was written against'):
+                          row['current'], 'has changed since preparation'):
                 self.assertIn(named, report)
         with self.subTest('nothing remains of the publication'):
             self.assertIsNone(engine.state['publication'])
@@ -197,6 +197,10 @@ class PartialPublicationTests(ReconciliationCase):
         self.assertIn('the proof of Small.root was replaced by another publication', material['conflicts'][0]['reason'])
         self.assertEqual(sorted(row['candidate'] for row in material['texts']),
                          ['approaches/Small/root/induction.md', 'records/Small/root.md'])
+        report = (output / 'report.md').read_text(encoding='utf-8')
+        self.assertIn('The written argument can change', report)
+        self.assertIn('records/Small/root.md', report)
+        self.assertIn('claims that rely on the deferred work', report)
 
     def test_an_understanding_text_replaced_meanwhile_is_held_back_with_the_resolution_it_carries(self):
         self.questions('qops', [{'id': 'op-a', 'statement': 'What does op-a ask?', 'grounds': 'Unexplained.'}])
@@ -216,6 +220,9 @@ class PartialPublicationTests(ReconciliationCase):
         material = self.material(output)
         self.assertEqual([item['id'] for item in material['resolutions']], ['r1'])
         self.assertEqual([row['candidate'] for row in material['texts']], ['questions/op-a.md'])
+        report = (output / 'report.md').read_text(encoding='utf-8')
+        self.assertIn('resolution `r1` with the account of question `op-a`', report)
+        self.assertIn('only if it answers that question', report)
         # The old pipeline has ended, but a second explorer would start from an obsolete account.
         recovered = runtime.Runner(self.instance, self.skill)
         rows = board(self.instance, recovered.state, recovered.model)
@@ -225,6 +232,15 @@ class PartialPublicationTests(ReconciliationCase):
         self.assertEqual(pipeline['submission']['held_question'], 'op-a')
         pipeline['stage'] = 'done'
         self.assertIn('op-a', question_availability(self.instance, recovered.state, model)['free'])
+
+    def test_a_reviewed_q0_description_can_be_the_entire_contribution(self):
+        folder = self.candidate(title='A connection between two approaches')
+        cid, engine = self.publish(folder, role='explore', question='q0')
+        self.assertIsNotNone(cid)
+        current = runtime.Runner(self.instance, self.skill)
+        self.assertEqual(current.model['changes'][cid]['description'], read_json(folder / 'change.json')['description'])
+        self.assertIn('q0', current.question_view()['free'])
+        self.assertFalse(any(p.get('submission') for p in engine.state['pipelines'].values()))
 
     def test_q0_is_free_when_the_change_description_is_published_even_with_a_deferred_entry(self):
         path = 'Small/root/induction.md'

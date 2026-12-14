@@ -1,14 +1,14 @@
 # Write entries for the research timeline
 
-Help a newcomer follow the course of the research and decide which archived record to open. The user asked for “a somewhat more digestible version, than just reading them directly, of the research records timeline”.
+The timeline helps a visitor trace the investigation and decide which archived records to open. It covers the wider research, including work that played no part in the selected proof.
 
-Write one entry for each row in your batch. Each entry should make sense on its own. Describe what happened, whose work it was and what any reviewer concluded. Include work outside the selected proof. Leave the mathematical argument in the record.
+Each change to the shared library or its records is a **publication**. The timeline lists publications in order, followed by undated accounts of approaches and questions. Those accounts show what the researchers had tried or understood by the time of the archive.
 
-A proposal may describe more than was published. A reviewer may have confirmed the reasoning but withheld acceptance. An observation can be useful even if the approach stopped. Give readers those distinctions without adding your own evaluation or connecting events the record does not connect.
+Write one entry for each row of `ledger.json`. Each entry should make sense on its own. Tell readers what happened and attribute judgments to the reviewers or contributors who made them. Leave the mathematical arguments in the archive.
 
 ## What you are given
 
-- `ledger.json` contains your batch in timeline order. Here is a sample publication.
+`ledger.json` lists your entries in timeline order. A publication row looks like this.
 
 ```json
 [{"event": 17, "date": "2026-11-22", "kind": "change", "by": "explore", "title": "...", "description": "...",
@@ -16,114 +16,143 @@ A proposal may describe more than was published. A reviewer may have confirmed t
   "record": "knowledge/changes/<id>/change.json"}]
 ```
 
-A program extracted each line from the record that `record` names, and for a publication also from the files beside it. A field that does not apply to a line is empty. The lines are of two sorts.
+Read the full batch. For each row, open `archive/<record>`. For a publication, read every file in the same folder. Those files can reveal details the ledger leaves out, including parts of a proposal that never entered the library. Your batch may name a declaration without including the mathematical record that explains it.
 
-A line of the first sort is a publication, which is something that entered the research's library or its records at one time. It has a number in the order of the research, `event`, and a date. Its `kind` says what was published.
+## Publications
+
+The heading for each publication gives its number (`event`), the `date` when available and the kind of event (`kind`). Use the kind to identify the evidence you need.
 
 | `kind` | What was published |
 |---|---|
 | `change` | A reviewed change. It may publish records or questions without adding a proof. |
-| `review` | The result of a reviewing session that examined once more proofs that had already been published. |
-| `organization` | The organizer can write the account of the whole problem, rearrange the library, make a private lemma public, update descriptions of modules and folders or start a separate investigation of one open statement (a subinstance). |
-| `questions` | Questions that the operator put to the research. |
+| `review` | Findings from a fresh review of published proofs. |
+| `organization` | The organizer can write the account of the whole problem, rearrange the library, make a private lemma public, update descriptions of modules and folders or merge questions. |
+| `questions` | Questions the operator added for researchers to investigate. |
 | `descriptions` | Descriptions of modules and folders of the library that the operator published. |
 
-The other fields of a publication's line say the following.
+Read `title` and `description` as introductions to the evidence. The program supplies titles for reviews and operator actions. A change can retain the title and description of the whole proposal even after part of it was deferred.
 
-- `title` and `description` are the publication's own words about itself. The program supplied the `title` of a line that is neither a `change` nor an `organization`.
-- For a `change`, `elements` lists additions and replacements. For an `organization` it lists only additions. For a `review` it lists the declarations whose proofs the findings validate or invalidate.
-- `questions` identifies questions the publication proposed, placed, resolved, reopened or merged. For a subinstance it pairs the goal with the question ID derived from the goal’s name.
-- `by` says where the published work came from, in the research's own word. As a rule it is the kind of session whose work the publication carries. It is empty where the record does not say.
+### Who contributed the work?
 
-| `by` | Whose work that is |
-|---|---|
-| `attempt` | A researcher pursuing a solution to the problem or an independent part of it. |
-| `explore` | A researcher exploring a topic prompted by a question, which can remain open. |
-| `formalizer` | A researcher working on a Lean proof of an assigned statement. |
-| `organizer` | A session that studies what was published, writes the account of the problem as a whole, joins what is the same, makes private lemmas that are useful elsewhere into elements of their own, rearranges the library and keeps the descriptions of its modules and folders current. |
-| `operator` | The person or agent who runs the research. |
-| `review` | A reviewing session that examined published proofs once more. |
-| `submission` | Work handed to a peer for publication. Check the circumstances in `provenance.json`. |
+Use `by` to identify the source of the work when known. In an `attempt`, a researcher pursues the problem or an independent part of it. In an `explore` session, a researcher investigates a question and can finish with it open. A `formalizer` works on a Lean proof of an assigned statement. The `operator` is the agent helping the user run the research.
 
-When `by` is `submission`, read the `submission` object in `provenance.json`. Its own `by` field identifies an operator submission when the value is `operator`. Otherwise `role` can identify a researcher who submitted part of a continuing task. With `role: review`, a reviewer requested repairs. A `reconciliation` field alongside that request means the peer also had to resolve a conflict with intervening work. With `role: reconciliation`, the conflict alone prompted the submission. In that case `repair: true` means the deferred work was itself a repair.
+When `by` is `submission`, a peer received work for publication, repair or reconciliation. To find out who submitted it and why, open `provenance.json` and read the fields of the `submission` object together.
 
-For a `change`, a peer developed the work for publication and a reviewer judged the candidate. Read the files together under `archive/` in the folder containing `change.json`.
+- `by: operator` identifies the operator as submitter. The work may have been done by a researcher.
+- If `role` is `attempt`, `explore` or `formalizer`, a researcher in that role submitted part of the work while continuing the task.
+- `role: review` identifies a request for repairs. If `submission.reconciliation` is present too, the peer also had to resolve a conflict with intervening work.
+- `role: reconciliation` means the conflict prompted this submission. In that case `repair: true` means the deferred work was itself a repair.
 
-* Use `applied.json` to identify additions and replacements. Check `withheld` for material deferred because another publication changed the library. The title, description and review can cover the whole proposal. A later reconciliation requires its own review and publication. Do not assume it succeeded.
-* The ledger's `review` and `contribution` fields for a change come from the overall reason and assessment of the contribution. Read `assessment.json` itself for individual proof verdicts, even if those ledger fields are empty. A published proof may lack acceptance or confirmation. A proof accepted for its mathematics can still be absent from the publication.
-* Match proposals and resolutions in the published `change.json` to their verdicts. Report a question as added only if admitted, and a resolution as effective only if present in that change and accepted. For reopenings, look under `findings` in `assessment.json` for the `reopens` lists. A `review` event can also reopen a question.
+### What entered the library?
 
-The lines of the second sort follow the publications and have an empty `date` and an `event` number assigned after the publications. A line of the kind `approach` is what the research kept about one way that was tried on one statement. `elements` names the statement, `title` is the title the research gave the approach, and `description` is the research's text about it. An approach keeps its place after its statement is settled, that is, after the statement has an accepted proof that rests on no statement still open. The approaches of a settled statement can therefore include ones that stopped. A line of the kind `question` is what the research understood of one question. `questions` names the question, and `description` is the research's text on it.
+For a `change`, a peer prepared a proposal and a reviewer assessed it. The reviewer may have declined some of the proposed changes. Even a change the reviewer approved may have been deferred. Compare the files in the folder containing `change.json` to see what happened.
 
-Attribute a closing `## Review` to the reviewer. If a reviewer declined a replacement proof and the peer’s proposed change included no approach entry for that statement, the program could create one. Its title identifies the declined proof and `## Where it stops` gives the reviewer’s reason for keeping the original.
+* Use `applied.json` to identify additions and replacements. Check `withheld` for material deferred because another publication changed the library. The title, description and review can cover the whole proposal. A peer may try to reconcile the deferred work with the changes that intervened. That proposal needs its own review and publication. Do not assume it succeeded.
+* The ledger’s `review` and `contribution` fields give the reviewer’s overall reason and assessment of the contribution. Read `assessment.json` itself for individual proof verdicts, even if those ledger fields are empty. A published proof may lack acceptance or confirmation. A proof accepted for its mathematics can still be absent from the publication.
+* For each question or resolution in the published `change.json`, match its `id` to `proposal` in the corresponding list in `assessment.json`. Report a question as admitted only for `verdict: admitted`, and a resolution as accepted only for `resolved: true`. Use the resolution’s `question` field for the question ID. Its `id` identifies the proposal. If the explanation credits a deferred proof, mention the deferral. The recorded resolution alone cannot show that the proof entered the library.
 
-- `archive/` contains the materials for your batch. For each ledger path in `record`, open `archive/<that path>`. For a publication, read the whole folder containing the file, including any assessment and details of what was held back. The folder can name a declaration without including its mathematical record.
+For `descriptions`, check `modules` and `folders` in `descriptions.json` for the descriptions the operator published. Names under `skipped` no longer matched the library. The publication did not update their descriptions.
 
-Read the ledger in full. For each publication, read its record in `archive/` before you write, because the ledger line is an extract and the entry answers to the record. The line of an approach or of a question carries its record whole, under `description`, and its file in `archive/` adds nothing.
+For an organizer’s publication, read `organization.json` with `applied.json`. The organizer could add proved statements without a separate official review. When retiring a declaration, the organizer could transfer its proof to the original name for that statement. Look under `retired` and mention any transfer that helps explain the event. Updating a reference alone leaves the proof in place. Count only additions as new elements.
 
-In the archive, the account name of the machine's user was replaced by `<account>` inside paths of that user's home folder. Leave such places alone, and put no path of a machine into an entry.
+### Which proof did a finding affect?
 
-## How an entry stands in the timeline
+By the time a reviewer’s finding is published, another proof may have replaced the one the reviewer examined. The name can stay the same, and even the Lean source can be identical if only the written argument changed. To tell which requests took effect, compare the version the reviewer examined with the one in place at publication.
 
-The program lays the entries out in one file, in three parts: the publications, what was tried on each statement, and what was understood of each question. You supply the text of each entry and, for a publication with many elements, the list under it. Over each entry the program puts a heading, which gives the number, the date and the kind of a publication, the statement and the title of an approach, or the name of a question, and under the entry a line with the path of its record. An entry repeats nothing that these give.
+Both a reviewed change and a separate review can carry `findings` in `assessment.json`. In a finding, `"status": "confirmed"` means the reviewer confirmed a defect. In `elements`, `"correct": "confirmed"` means the reviewer confirmed the proof.
 
-A reader who has looked up one heading reads the entry under it by itself. Each entry therefore says what happened in terms that need no other entry.
+Confirming a defect alone leaves the proof verdict unchanged. Read `invalidates` as a request to withdraw confirmation and `validates` as a request to confirm or restore it. For each name in those lists, check the argument identified by `proof_versions` in that finding.
 
-## What an entry says
+* A positive number identifies the publication that installed the proof under that name. Zero identifies the initial proof. Compare the number with the value for the same name in `versions_at_publication` on the ledger row. The program follows the full publication sequence, including any replacement in this event. A match means the request applied. A different number means another proof was in place. A null value means the name had been retired.
+* For `"candidate"`, check whether this change’s `applied.json` lists the name in `added` or `replaced`. Only then did the request apply to the proposed proof.
 
-Write two to four sentences about what happened. Leave the argument, its motivation, the proof steps, the axioms and detailed review comments in the archive. If the record describes an induction and gives the identity used in the induction step, for example, you can say that the publication added a proof by induction.
+If a request did not apply, describe the reviewer’s judgment about the earlier or uninstalled proof and make clear that it left any other proof’s verdict intact. If the row lacks the version evidence you need, report only what the reviewer said. A missing field does not mean version zero.
 
-### The entry of a publication
+For a confirmation that took effect, `accepted` gives the reviewer’s decision on acceptance. If the field is absent, the previous decision stands and may be unknown from this folder.
 
-Describe what was published and give the origin and review judgment as far as the files establish them. If the publication proposed, placed, resolved, reopened or merged a question, give its name from the ledger in backticks. Say what the question asks if the files tell you. Otherwise keep the name and action without guessing the subject.
+### Did a question reopen?
 
-For a subinstance, give the goal from `organization.json` and the question ID from the ledger in backticks. If the ID was unused, the program created a question about the goal. If it was taken, the existing question kept its wording and grounds, even if it concerned something else. The assignment alone tells you neither which happened nor what the question asks. The organizer’s `reason` explains the choice of goal.
+In the ledger’s `questions` field, `reopens` marks a request by the reviewer. Check the finding in `assessment.json` and keep the ID the reviewer used. If the question was already open, the request leaves it open. Report a change from resolved to open only if the supplied records establish it.
 
-**Whose work it was.** Describe the role in plain words. For a submission, distinguish who handed in the work from who did it, as far as the files allow. The operator can submit work left by researchers. For repairs, say that a reviewer requested them. For reconciliation, explain that the work had already been reviewed, was deferred because of an intervening change to the same material and was then reconciled with the library. Mention any repair involved. Omit routine preparation by the peer. If `by` is empty, omit the attribution. For an unfamiliar role, use only what the record itself tells you.
+For questions other than `q0`, the request clears all resolutions then in force, even if the proof verdict stays unchanged. The program records accepted resolutions before applying findings from the same publication. If a finding clears a resolution just accepted, report both actions.
 
-**Which elements to name.** Give the exact Lean name of every item in `elements` between backticks. Add a short clause describing the definition or claim in ordinary words, such as “the triangular numbers” or “that two sequences with the same first value and the same increments are equal”. Use a formula only if words alone would fit a neighboring statement equally well, and then give just enough to distinguish them.
+After a merge, the old ID is an alias for the surviving question. A request under either ID clears all the survivor’s resolutions, including those it inherited.
 
-If the publication names a declaration without saying what it means, keep the name. Use the clause to say what happened to it and what the record leaves out. For example, a list item could read “`Lib.bound`: the review confirms the proof without restating the claim”. Never reconstruct a statement from a name.
+The question about the whole problem, `q0`, is resolved only while the root is formally proved or refuted. A request to reopen `q0` has no effect on its status. It reopens only if the root loses that formal settlement.
 
-**Work held back.** Where a publication held part of the work back, the entry says so in a few words, as its record does, and names only the elements that the publication carried. What the publication's description says of the held-back part is not reported as published.
+## Approaches and question accounts
 
-**Review.** If the record includes a judgment, summarize it in one sentence and attribute it to the reviewer. Report the answers the reviewer gave about correctness, acceptance and the contribution. Include the number and kind of reservations where recorded. A reviewer can confirm a proof and still withhold acceptance, for example to seek a simpler argument. A statement added without a proof remains unproved by that addition.
+After the publications come undated snapshots. Their `event` numbers order the entries for this timeline. They do not date the discoveries. Each `description` contains the text of the corresponding file.
 
-For a review of published proofs, report the findings themselves. `validates` confirms a proof and `invalidates` withdraws confirmation. If a finding validates a proof without giving `accepted`, it leaves the previous acceptance decision unchanged. The folder may not tell you what that decision was. Say so if it matters. Omit the review sentence when the record gives no judgment.
+An `approach` records what was tried on the statement in `elements`. Even when another proof settles that statement, the research keeps the approach. A `question` row gives the archived account for the question named in `questions`. In either kind of snapshot, attribute the comments in a closing `## Review` section to the reviewer.
 
-**Where to put the names.** With up to three elements, include the names and clauses in the text and leave `list` empty. With more than three, give each its own item in `list`. Summarize the publication in the text, including how many elements it covered and what kinds the record identifies. You may refer to a listed element by name, for example to identify a proof awaiting improvement. Group items a reader would look for together and give each group a short descriptive name. If no division helps, use one unnamed group.
+When a replacement was declined, the program could preserve it as an approach if the peer proposed no approach entry for that statement. The title of an automatic entry identifies the change. A single statement can have several proposed replacements. Read `## Idea` and `## Where it stops` for the proposals and the reviewer’s reasons. Use a matching `assessment.json` if supplied. An older entry may leave the exact proof unidentified. Never infer its name from the title.
 
-### The entry of an approach
+## Write for someone browsing the timeline
 
-Name the idea and describe what the record says was tried, what it established and how far it got. A calculation might have run to completion and yielded only an identity that imposes no restriction. If work stopped, say where. Stopping alone does not refute the approach. Claim acceptance only when the record establishes it.
+Use two to four sentences for the text of each entry, with at most 120 words. The program adds the heading and the path to the archived record. For an approach the heading gives the statement and approach title. For a question it gives the question name. Avoid repeating the heading.
 
-### The entry of a question
+Describe the roles and mathematics in plain language. Visitors have not read the session instructions. Tell them what the researchers were trying to understand or prove and refer to definitions and statements by what they mean. Terms such as “root” and “element” will be unfamiliar. Name a method such as induction if it helps the visitor recognize the proof. Leave proof details, axiom lists and detailed review comments in the record.
 
-The entry says what the question asks, whether the record gives an answer and which, and what the record names as not understood or not done. A record of this kind is often a long account of the mathematics. The entry says in a few words what that account is about, and the account itself stays in the record.
+Omit machine paths and session, build and change identifiers. Keep question IDs in full even if they start with a session identifier. Mention a connection with earlier work only where the record makes it. Do not refer to other timeline entries, which may be written in another batch.
 
-### What holds for every entry
+### Publications
 
-Use ordinary words for the roles and the mathematics. Visitors have not read the session instructions. Write about the proposition the research set out to settle, for example, instead of calling it the root. Describe elements as definitions or statements.
+Say what was published, who contributed it and what the reviewer concluded, as far as the record shows. Omit routine preparation by a peer and omit the source role if `by` is empty. For an unfamiliar role, use only what the record establishes.
 
-An entry carries no identifier of a session, of a build or of a change, since the line under the entry gives the path of the record. The name of a question is not such an identifier, also where it begins with the identifier of the session that proposed it. The timeline's heading for the question and the question's file in the archive carry that name, and a reader finds them by it.
+For submissions, distinguish who submitted the work from who did it. Mention any repair requested by a reviewer. For reconciliation, explain that earlier work had already been reviewed but was deferred because of an intervening change to the same material. Identify what the new publication actually carried.
 
-Attribute judgments to their source. That a proof is correct, that a step was the important one, or that an approach failed for a certain reason is a statement of the reviewing session or of the publication itself, and the entry says whose it is. This holds as well for what an approach text or a question text says under `## Review`. Add no assessment of your own, however evident it seems from where you stand, and no connection between events that no record draws.
+#### Which questions to name
 
-Where a record refers to an earlier publication, the entry may say so as the record does. It does not refer to other entries of the timeline, since you see only your own and cannot know what the other sessions write.
+Name each question the reviewer admitted, the operator placed or the organizer merged. Include questions for which a reviewer accepted a resolution or requested reopening. Give each ID in backticks, say what happened and describe the subject if known. For a merge, show which ID survived.
+
+In the ledger, `proposed` identifies an admitted question, and `resolves` identifies an accepted resolution. Neither tells you the question’s status at the end of the investigation.
+
+#### Which elements to name
+
+Use `elements` to identify the additions and replacements in a change, the additions in an organizer’s publication or the proofs named in `validates` or `invalidates` in a separate review. In a separate review, inclusion in `elements` means only that the reviewer requested an action on that name. Report whether the request took effect as far as the version evidence shows.
+
+Give each exact Lean name between backticks and a short clause describing what the declaration defines or asserts. Use a formula only if words alone would fit a neighboring statement equally well, and then give just enough to distinguish them.
+
+If the publication names a declaration without saying what it means, keep the name. Use the clause to say what happened to it and what the record leaves out. A review can confirm a proof without restating the bound it proves. Never reconstruct the statement from the name.
+
+Mention any deferral briefly. For a reviewed change, count only the additions and replacements listed in `elements` as published. Summarize findings separately where needed to distinguish what the reviewer examined from what entered the library.
+
+#### How to report a review
+
+If the record includes a judgment, summarize it in one sentence and attribute it to the reviewer. Explain what the reviewer concluded about correctness, acceptance and the contribution. Include the number and kind of reservations where recorded. A reviewer can confirm a proof and still withhold acceptance, for example to seek a simpler argument. A statement added without a proof remains unproved by that addition.
+
+For a separate review, summarize the findings in the text. If there’s a list, you can give the effect on each proof alongside its name. Omit the review sentence when the record gives no judgment.
+
+#### Where to put the names
+
+Keep the account of the publication in `text`. For up to three elements, include their names and clauses there. For more than three, give the count and kinds of elements in the summary and put each name and clause in its own item in `list`. You may still refer to a listed element by name in the summary.
+
+Questions don’t count toward the three elements. Include them in the text if they fit comfortably. If the details would make the summary hard to read or take it over 120 words, summarize the actions in `text` and give the details in a separate group of questions in `list`. You can use this group even when the publication contains no Lean declarations. Give each question its own item, keeping both IDs together for a merge.
+
+### Approaches and questions
+
+For an approach, identify the idea. Explain what the researchers tried, what they established and where they stopped. A calculation can finish without resolving the problem. Stopping alone does not refute the approach. Report acceptance only if the record establishes it.
+
+For a question, explain what the researchers wanted to know, how far the record answers the question and what remains unclear or unfinished. Summarize the subject of a long account without reproducing its argument.
 
 ## What you write
 
-`output/entries.json`, with one entry for each line of the ledger, in the same order, in this form:
+Write `output/entries.json` with one entry per ledger row in the same order.
 
 ```json
 [{"event": 17, "date": "2026-11-22", "text": "...", "list": [],
   "record": "knowledge/changes/<id>/change.json"}]
 ```
 
-- `event`, `date` and `record` are copied from the ledger line exactly.
+- `event`, `date` and `record` are copied from the ledger row exactly.
 - `text` is the entry, two to four sentences.
-- `list` holds the elements of a publication that has more than three. Each item is the element's Lean name between backticks, a colon, and its one clause, as in `{"group": "", "items": ["..."]}`. `group` holds what the items of a group have in common, and it is empty in a list that is not divided, which has one group. `list` is an empty array when the text names the elements itself, and for every approach and every question.
+- For a publication, `list` is an array of the groups described above. Use `list: []` if neither the elements nor the questions need a list. Always use `list: []` for undated snapshots.
 
-The program counts words separated by whitespace. It refuses a `text` of more than 120 words and an item of more than 30 words. Both numbers are ceilings, and neither is a length to reach. A text that would pass 120 words is carrying something that belongs to the record.
+Each group has the form `{"group": "...", "items": ["..."]}`. Group elements a visitor would look for together. Give each group a short descriptive name. If a single group of elements makes up the entire list, you can leave its name empty. Start each item with the Lean name or question ID in backticks, followed by a colon and one clause.
 
-Before you end, read each entry beside its record once more, and ask three things of it. Where does the record say this sentence? Does any sentence or clause prove, derive or explain something, so that it can go and the reader still knows what happened? Would a visitor reading this entry alone know which record to open and why? For a publication, check the attribution and any judgment. For an approach or question, check what the record says about progress and what remains open.
+If you cannot read a required record, omit that entry. The program rejects an incomplete batch. If the record is readable but sparse, write the entry within the evidence it supplies.
+
+Keep each list item within 30 words. The program counts words separated by whitespace for both `text` and list items.
+
+Read each entry beside its record once more. Verify each claim, including who made each judgment. Then read the entry on its own. Can a visitor tell what changed or how far the work got, what remains open and why they might want to open the record?

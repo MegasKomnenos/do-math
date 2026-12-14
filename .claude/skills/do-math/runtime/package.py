@@ -1,11 +1,7 @@
-"""What the finalize pipeline does without a session: the scripts of its stages.
+"""Prepare, describe and check the files of a do-math publication package.
 
-Every function here reads files and writes files, and none launches a session or decides the order
-of the work; `finalize.py` calls them, and a test can call each alone. They are grouped as the
-stages use them: the research as Git has it, the modules of a library, the take of step 1, the
-checks of a library, the views, the lists of records, the parts of a library, the texts a session is
-given, the build files and the registry's files of the freeze, the knowledge archive and the ledger
-of the history, the documents, and the stand-alone check of the package.
+`finalize.py` schedules the stages and launches the sessions. The helpers here
+prepare their inputs, check their submissions and assemble the package.
 """
 import bz2
 import gzip
@@ -376,8 +372,7 @@ def restored_files(spans, held, before, returned):
     back, files, deleted, problems = [], {}, {}, []
     for relative, text in returned.items():
         if relative not in before:
-            problems.append(f'lean/{relative} is no file of the taken library; a removed element is put back in the '
-                            'file it stood in')
+            problems.append(f'lean/{relative} is missing from the reduced library. Restore each declaration in its original file.')
             continue
         text = text.replace('\r\n', '\n')
         source = lambda item: declaration_text(before[relative], item['span']).strip()
@@ -385,10 +380,9 @@ def restored_files(spans, held, before, returned):
         again = [item for item in here if source(item) in text]
         unproved = [item['declaration'] for item in again if not item['proved']]
         if unproved:
-            problems.append(f'lean/{relative} puts back ' + ', '.join(unproved) + ', for which removed.json has '
-                            '"proved" as false: a theorem that the research left without a proof from the allowed '
-                            'axioms, or a definition that uses one. No theorem of the package is left open, so such an '
-                            'element stays removed: delete each declaration that is no element and names it')
+            problems.append(f'lean/{relative} puts back ' + ', '.join(unproved) + '. These entries have '
+                            '"proved" set to false in removed.json. Leave them out. Remove only the nonpublic '
+                            'declarations or commands that cannot stand without them. Preserve public declarations.')
             continue
         expected = without_elements(before[relative], [item['span'] for item in here if item not in again])
         got, at, gone = squeezed(text), 0, []
@@ -398,16 +392,15 @@ def restored_files(spans, held, before, returned):
             else:
                 gone.append(line)
         if at < len(got):
-            problems.append(f'lean/{relative} differs from the file before the take by more than removed elements put '
-                            'back whole and lines deleted; put a removed element back exactly as it stood, delete a '
-                            'declaration that is no element by whole lines, and change nothing else')
+            problems.append(f'lean/{relative} contains edits beyond the permitted restorations and deletions. '
+                            'Copy each restored block exactly from before/ at its original '
+                            'position. Delete only permitted remnants, by whole lines.')
             continue
         altered = [item['declaration'] for item in held if item['file'] == relative and source(item) not in text] \
             if gone else []
         if altered:
-            problems.append(f'lean/{relative} no longer holds these elements as they stood: ' + ', '.join(altered)
-                            + '. An element that stays keeps every line; what is deleted is a declaration that is no '
-                            'element and rests on a theorem without a proof or has an open proof of its own')
+            problems.append(f'lean/{relative} must preserve these public declarations exactly: ' + ', '.join(altered)
+                            + '. Restore their entire text and check the limits on deleting private helpers.')
             continue
         back += [item['declaration'] for item in again]
         files[relative] = text if gone else expected
@@ -443,14 +436,14 @@ def lean_form_problems(lean_root, lean_only=True):
     for relative, path in files_under(lean_root).items():
         if not relative.endswith('.lean'):
             if lean_only:
-                problems.append(f'{relative} is no Lean file; a module root holds .lean files only')
+                problems.append(f'{relative} is not a Lean file. Include only .lean files in the module root.')
             continue
         lines = read_text(path).split('\n')
         if not header_scan(lines)[1]:
             problems.append(f'{relative} does not begin with `module`')
         count = len(lines) - (1 if lines and lines[-1] == '' else 0)
         if count > MAX_LINES:
-            problems.append(f'{relative} has {count} lines; a Lean file has at most {MAX_LINES}')
+            problems.append(f'{relative} has {count} lines. The limit is {MAX_LINES} lines per Lean file.')
     return problems
 
 
@@ -495,7 +488,7 @@ def proof_problems(index, allowed, modules=None):
     # A declaration that is no element, such as a private lemma, stays in its file through every step. Where no
     # element uses it, no element's list of axioms shows that its proof is open, so the index is asked for it.
     opened = {item['user'] for item in index['hidden'].values() if item['sorry'] and within(item)}
-    return problems + [f'{name}, a declaration that is no element, has an open proof (`sorry`)'
+    return problems + [f'{name} has an unfinished proof (`sorry`). It has no separate record.'
                        for name in sorted(opened)]
 
 
@@ -808,16 +801,16 @@ def part_output(output, report, base_lean, owns, definitions, may_add=lambda mod
     for relative in list(files) + deleted:
         module = '.'.join(PurePosixPath(relative).with_suffix('').parts)
         if not relative.endswith('.lean'):
-            problems.append(f'lean/{relative} is no Lean file')
+            problems.append(f'lean/{relative} must have a .lean extension.')
         elif module in definitions:
-            problems.append(f'{module} is a definition module, which no part changes')
+            problems.append(f'{module} is a fixed definition module. Leave it unchanged.')
         elif (base_lean / relative).is_file() or relative in deleted:
             if not owns(module):
                 problems.append(f'{module} is not a module of this part')
             elif relative in deleted and not (base_lean / relative).is_file():
-                problems.append(f'lean/{relative} is listed as deleted and the library has no such file')
+                problems.append(f'report.json lists lean/{relative} as deleted, but the original library has no such file.')
         elif not may_add(module):
-            problems.append(f'the new module {module} does not lie in this part')
+            problems.append(f'Add new modules only in your assigned folder. {module} is outside it.')
     return files, deleted, problems
 
 
@@ -843,12 +836,20 @@ def lines_of(entry):
 
 
 def selection_digest(model, index):
-    """`digest.md` of the selection: the proofs that settle the root, and the settled units they do not rest on."""
+    """List the formal proofs that settle the root and the eligible candidates for main theorem."""
     import knowledge
     elements, entries = model['elements'], index['entries']
     root = model['root']
-    lines = ['# Digest of the canon for the selection', '',
+    lines = ['# Proofs of the root and candidates for the main theorem', '',
              f'The root is `{root}`: `{entries[root]["statement"]}`.', '',
+             'The first list shows the proofs that formally settle the root. You can choose any of these '
+             'declarations as the main theorem, or choose an eligible theorem marked `unit` in either list. '
+             'The last section lists candidates outside the existing proofs and their dependencies.', '',
+             'For each proof of the root, the totals include the declaration itself and all dependencies reached '
+             'through statements, definitions and proofs.', '',
+             'Each candidate has its own accepted proof with settled premises. That proof is complete in Lean '
+             'and uses only the allowed axioms. A conflict with a proof of the negation can still prevent the '
+             'statement from settling other claims. This digest does not show those conflicts.', '',
              '## Declarations whose proof formally settles the root', '']
     under = set()
     for proof in knowledge.root_settlement(model)['proofs']:
@@ -856,19 +857,19 @@ def selection_digest(model, index):
         under |= reached
         modules = sorted({entries[name]['module'] for name in reached})
         lines += [f'### `{proof}`', '',
-                  f"Counted with what it rests on, it is {counted(len(reached), 'element')} in "
-                  f"{counted(len(modules), 'module')}, "
+                  f"This proof and its dependencies span {counted(len(reached), 'element')} in "
+                  f"{counted(len(modules), 'module')}, with "
                   f"{counted(sum(lines_of(entries[name]) for name in reached), 'line')} of declarations.", '',
                   'Modules: ' + ', '.join(f'`{module}`' for module in modules) + '.', '',
-                  'The main results among them, which are the elements whose record has the weight `unit`:', '']
+                  'Elements whose records mark them as `unit`:', '']
         lines += [f"- `{name}`: {elements[name]['description']}" for name in sorted(reached)
                   if elements[name]['weight'] == 'unit']
         # The index has Lean's evidence but not the research verdict on each individual proof.
         candidates = [name for name in sorted(reached) if elements[name]['weight'] == 'unit'
                       and elements[name]['kind'] == 'theorem' and elements[name]['settled'] and elements[name]['formal']]
-        lines += ['', 'Settled formal theorems among those units: '
+        lines += ['', 'Candidates for the main theorem among these units: '
                   + (', '.join(f'`{name}`' for name in candidates) or 'none') + '.', '']
-    lines += ['## Settled formal theorems of weight unit that these proofs do not rest on', '']
+    lines += ['## Other eligible theorems marked `unit`', '']
     others = [name for name, element in sorted(elements.items())
               if element['kind'] == 'theorem' and element['weight'] == 'unit' and element['settled']
               and element['formal'] and name not in under]
@@ -884,19 +885,21 @@ def rests_on_text(index, kept):
 
     The index can list under an element one that the take did not keep (take). The library has no declaration
     of that name, so it is not named here."""
-    lines = ['# What rests on what', '']
+    lines = ['# Dependencies in the reduced library', '',
+             'For each declaration, the first list shows which other declarations its statement or type refers to. '
+             'The second shows which ones its proof or definition uses. Both lists cover only the reduced library.', '']
     named = lambda names: ', '.join(f'`{used}`' for used in names if used in kept) or 'nothing'
     for name, entry in sorted(index['entries'].items()):
         if name not in kept:
             continue
-        lines.append(f"- `{name}` ({entry['kind']}, `{entry['module']}`): statement names "
-                     + named(entry['statement_uses']) + '; proof names ' + named(entry['uses']))
+        lines.append(f"- `{name}` ({entry['kind']}, `{entry['module']}`) — statement or type: "
+                     + named(entry['statement_uses']) + ' · proof or definition: ' + named(entry['uses']))
     return '\n'.join(lines) + '\n'
 
 
 def declarations_text(index):
     """`declarations.md`: every element of a library by module, with its statement."""
-    lines, module = ['# The declarations of the library'], None
+    lines, module = ['# Public declarations by module'], None
     for name, entry in sorted(index['entries'].items(), key=lambda item: (item[1]['module'], item[1]['span'])):
         if entry['module'] != module:
             module = entry['module']
@@ -926,7 +929,7 @@ def toolchain_of(version):
     """The toolchain name for the version string Lean reports."""
     found = re.search(r'version (\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?)', version or '')
     if not found:
-        raise CanonError(f'the Lean version cannot be read from what Lean reports: {version!r}')
+        raise CanonError(f'Could not identify the Lean version in this output: {version!r}')
     return 'leanprover/lean4:v' + found[1]
 
 
@@ -949,8 +952,7 @@ def build_files(library, name, project, version, top_module):
         toolchain = read_text(project / 'lean-toolchain').strip()
         lakefile = project / 'lakefile.toml'
         if not lakefile.is_file():
-            raise CanonError(f'{project} declares its dependencies in lakefile.lean; the build files of the package are '
-                             'taken from a lakefile.toml')
+            raise CanonError(f'Cannot prepare build files. The package requires lakefile.toml in {project}.')
         requires = re.findall(r'^\[\[require\]\]\n(?:(?!\[).*\n?)*', read_text(lakefile), re.M)
         environment = read_json(project / 'lake-manifest.json')
         packages, form = environment['packages'], environment['version']
@@ -1126,10 +1128,9 @@ def formalization(title, decision, bibliography, config, licence, models, librar
     the main theorem is compared. The format lists under `status.axioms` every axiom used, the
     standard ones among them.
 
-    The classification, the description, the sources with their notes, the earlier formalisations and
-    the account of fidelity (where the Lean statement departs from the proposition in words) are the
-    selection's; the account of the compared theorem is the statement of the root's record, verbatim;
-    authors and responsible maintainers are the configuration's and stay empty when it names none.
+    The selector supplies the classification, description, source relationships, earlier formalizations
+    and comparison of the Lean statement with the proposition in words. The root record supplies
+    status.scope. The alignment statements come from `stated`, as described below. The authors and responsible maintainers are the configuration's and stay empty when it names none.
     An author for whom the configuration gives a GitHub login or an ORCID iD is entered as a mapping
     with the name and what is given of the two, the form in which the registry reads them; every other
     author, and every responsible maintainer, is entered by name.
@@ -1201,7 +1202,7 @@ def registry_problems(lean_folder, licence):
         if not (lean_folder / name).is_file():
             problems.append(f'lean/{name} is missing')
     if (lean_folder / 'lakefile.lean').exists():
-        problems.append('lean/ holds lakefile.lean beside lakefile.toml; the registry wants exactly one')
+        problems.append('lean/ contains both lakefile.lean and lakefile.toml. The registry requires exactly one.')
     problems += lean_form_problems(lean_folder, lean_only=False)
     if (lean_folder / 'comparator.json').is_file():
         data = read_json(lean_folder / 'comparator.json')
@@ -1240,15 +1241,15 @@ def registry_problems(lean_folder, licence):
         sources = data.get('sources') or []
         if not all(isinstance(s, dict) and text(s.get('title')) and s.get('relationship') in RELATIONSHIPS
                    for s in sources):
-            problems.append('formalization.yaml: each entry of sources has a title and a relationship of '
+            problems.append('formalization.yaml: each source needs a title and one of these relationships: '
                             + ', '.join(RELATIONSHIPS))
         if not all(isinstance(r, dict) and text(r.get('id')) for r in data.get('related_formalizations') or []):
-            problems.append('formalization.yaml: each entry of related_formalizations has an id')
+            problems.append('formalization.yaml: each entry in related_formalizations needs an id')
         methods = data.get('automation', {}).get('methods') or []
         if not methods or not all(isinstance(m, dict) and text(m.get('method')) for m in methods):
-            problems.append('formalization.yaml: automation.methods is a nonempty list, each with a method')
+            problems.append('formalization.yaml: supply a nonempty automation.methods list with a method in every entry')
         if not text(data.get('review', {}).get('status')):
-            problems.append('formalization.yaml: review.status is a nonempty text')
+            problems.append('formalization.yaml: provide a nonempty string for review.status')
     return problems
 
 
@@ -1485,7 +1486,7 @@ def account_place(data, named):
         return stored
     content = unpacked(data)[0]
     inside = None if content is None else place(content)
-    return inside and inside + ' of the content that it unpacks to'
+    return inside and inside + ' in the decompressed file'
 
 
 def knowledge_archive(repository, commit, folder, name, names):
@@ -1524,7 +1525,7 @@ def knowledge_archive(repository, commit, folder, name, names):
     # files, that no such path was found or that these were changed, holds as far as the files were read.
     reading = ('The scan covered each file’s bytes. For a file consisting of a single gzip, bz2 or xz stream, '
                'it also covered the decompressed contents. It did not unpack other formats, concatenated streams '
-               'or further layers of compression. Names in those contents may remain.')
+               'or further layers of compression. Account names may remain in content the scan could not read.')
     write_text(folder / 'MANIFEST.md', '\n'.join([
         '# The knowledge archive', '',
         f'`{archive.name}` contains `canon/` and `knowledge/` from the commit below. These folders preserve the '
@@ -1534,30 +1535,28 @@ def knowledge_archive(repository, commit, folder, name, names):
         f'- Commit: `{commit}`', f'- Date of the commit: {date}', f'- Files: {count}',
         f'- Size unpacked: {size} bytes', f'- Size of the archive: {archive.stat().st_size} bytes',
         f'- SHA-256 of the archive: `{digest}`', '',
-        (f'One change was made to the files. Where a file gave a path of a home folder with the name of the account '
-         f"under which this package was made, or of that account's home folder, that name is replaced by `{ACCOUNT}`. "
-         + ('In a file that is not a text in UTF-8 or UTF-16, an asterisk stands for each byte of the name instead, so '
-            'that the file keeps its length. ' if not all(as_text for _, as_text, _ in touched) else '')
-         + ('A file that is one gzip, bz2 or xz stream was changed in the content that it unpacks to, and that content '
-            'was compressed again in the same form. ' if any(again for _, _, again in touched) else '')
-         + f"This changed {counted(len(touched), 'file')}, which the last section of this document "
-         f"{'names' if len(touched) == 1 else 'lists'}. Other paths of the machine on which the research ran stand in "
-         'its own records as they were written. ' + reading
+        ('The program masked the local account name or home folder name where it appeared in a matching '
+         f'home-directory path. In UTF-8 and recognized UTF-16 text it replaced the name with `{ACCOUNT}`. '
+         + ('In other files it replaced each byte of the name with an asterisk to preserve the length of the data. '
+            if not all(as_text for _, as_text, _ in touched) else '')
+         + ('For a single gzip, bz2 or xz stream, the program masked names in the decompressed data '
+            'and compressed the result again in the same format. ' if any(again for _, _, again in touched) else '')
+         + f"The last section lists the {counted(len(touched), 'file')} affected. Other paths may still refer "
+         'to the original machine. ' + reading
          if touched
          else 'The archive preserves the files as committed. The scan found no home-directory path matching '
               'the local account name or the name of its home folder. ' + reading + ' Other local paths may '
-              'remain in the research records. They do not refer to files in the package.'), '',
+              'refer to the machine where the research ran.'), '',
         '## Verifying and unpacking', '',
         'Run these commands in an empty folder containing a copy of the archive. Compare the first result with '
-        'the SHA-256 above before extracting. The second command creates `canon/` and `knowledge/` there.', '',
+        'the SHA-256 above before extracting. The second command extracts `canon/` and `knowledge/` into that folder.', '',
         '```text', f'sha256sum {archive.name}', f'tar -xJf {archive.name}', '```',
         *(['', '## The changed files', '',
-           'A file of the archive can state a hash of another: `canon/index.json` states the SHA-256 of each Lean file '
-           'and of the text of each declaration. Such a hash is of the file as the commit has it, so it does not hold '
-           'for a file that was changed:', '',
-           *(f'- `{path}`' + (' (compressed; ' + ('the name was replaced' if as_text else 'asterisks stand for the name')
-                              + ' in its content, which was compressed again)' if again
-                              else '' if as_text else ' (not a text; asterisks stand for the name)')
+           'Checksums inside the archive describe the files as committed. For example, `canon/index.json` '
+           'records SHA-256 hashes for Lean files and individual declarations. Masking a name changes the '
+           'hash of the affected file. Check the files listed below before relying on a recorded hash.', '',
+           *(f'- `{path}`' + (' (recompressed after masking ' + ('the name' if as_text else 'each byte of the name with an asterisk')
+                              + ')' if again else '' if as_text else ' (each byte of the name replaced with an asterisk)')
              for path, as_text, again in touched)] if touched else []),
         '']))
     return {'archive': archive.name, 'commit': commit, 'date': date, 'files': count, 'bytes': size,
@@ -1587,28 +1586,32 @@ def ledger(members):
     """`ledger.json`: the research's reviewed record in time order, each line with the member it comes from.
 
     `members` are the archive's files under `knowledge/`, `canon/approaches/` and `canon/questions/`.
-    First the published events by their sequence numbers, each with the title and the description of
-    the change or the organization, the elements it added or replaced, review's reason and its
-    judgment of what the change contributed, the questions it proposed that review admitted, the
-    questions that review accepted as resolved by it, the questions that a finding of that review
-    reopened, the questions an organization merged, the question IDs assigned to subinstances, and under
-    `by` the kind of session whose work it carries, or `submission` for work that was handed in to a
-    peer (Runner.take_submission). Then what was tried on each statement and what was understood of
-    each question, numbered after the events."""
+    Publications come first, in sequence. Each row identifies the source, the work published and
+    the review and question decisions. For findings that name numbered proofs, the row also gives
+    the versions in place when those findings were applied. Undated snapshots of approaches and
+    question accounts follow the publications."""
     import knowledge
     load = lambda name: json.loads(members[name].decode('utf-8-sig')) if name in members else {}
     events = sorted((json.loads(data.decode('utf-8-sig')) for name, data in members.items()
                      if re.fullmatch(r'knowledge/events/[^/]+\.json', name)), key=lambda event: event['sequence'])
-    rows = []
+    rows, versions = [], {'proof_versions': {}}
     for event in events:
         folder = 'knowledge/' + event['folder']
+        # A batch may omit the publication that installed the proof under review. Track the same
+        # versions as replay, including replacements within this event, before reading its findings.
+        if event['kind'] in ('change', 'organization'):
+            applied = load(folder + '/applied.json')
+            if not applied:
+                versions = None  # A missing manifest cannot establish that an initial proof survived.
+            elif versions is not None:
+                knowledge.record_versions(versions, event['kind'], applied, event['sequence'])
         row = {'event': event['sequence'],
                'date': time.strftime('%Y-%m-%d', time.gmtime(event['at'])) if event.get('at') else '',
                'kind': event['kind'], 'by': event.get('producer_role') or SESSION_OF.get(event['kind'], ''),
                'title': '', 'description': '', 'elements': [], 'review': '', 'contribution': '',
                'questions': [], 'record': folder}
         if event['kind'] == 'change':
-            change, applied, assessment = (load(f'{folder}/{name}.json') for name in ('change', 'applied', 'assessment'))
+            change, assessment = (load(f'{folder}/{name}.json') for name in ('change', 'assessment'))
             # A change is published with review's judgments. A question that review did not admit was not placed
             # (knowledge.change_event), and a resolution that review did not accept resolved nothing.
             # The same review can report findings on what was published before, and such a finding can reopen a
@@ -1639,18 +1642,21 @@ def ledger(members):
             row.update(kind='descriptions', by='operator', title='Descriptions of modules and folders published '
                        'by the operator', description=data.get('reason', ''), record=folder + '/descriptions.json')
         elif event['kind'] == 'organization':
-            data, applied = load(folder + '/organization.json'), load(folder + '/applied.json')
-            # organization_event keeps any question already at this ID, including its original wording.
+            data = load(folder + '/organization.json')
             row.update(title=data['title'], description=data['description'], elements=applied.get('added', []),
-                       questions=[f"merges {m['from']} into {m['into']}" for m in data.get('merge_questions', [])]
-                       + [f"goal `{item['goal']}`, question ID `{knowledge.subinstance_question(item['goal'])[0]}`"
-                          for item in data.get('subinstances', [])],
+                       questions=[f"merges {m['from']} into {m['into']}" for m in data.get('merge_questions', [])],
                        record=folder + '/organization.json')
         elif event['kind'] == 'questions':
             data = load(folder + '/questions.json')
             row.update(title='Questions placed by the operator', description=data.get('reason', ''),
                        questions=[f"{q['id']}: {q.get('statement', '')}" for q in data.get('questions', [])],
                        record=folder + '/questions.json')
+        if versions is not None and event['kind'] in ('change', 'review'):
+            # A candidate's installation can be checked directly in this change's applied.json.
+            numbered = {name: knowledge.proof_version(versions, name) for finding in assessment.get('findings', [])
+                        for name, version in finding.get('proof_versions', {}).items() if type(version) is int}
+            if numbered:
+                row['versions_at_publication'] = numbered
         rows.append(row)
     number = max(row['event'] for row in rows)
     # The lines after the events, in their order: what stands under the canon's approaches, whether or not its
@@ -1693,20 +1699,20 @@ PUBLICATION = {'change': 'change', 'review': 'review of published proofs', 'orga
 def entry_problems(event, text, groups):
     """Where an entry of the history has not the form the timeline carries: its length and the shape of its list."""
     problems = []
-    if len(text.split()) > HISTORY_TEXT_WORDS:
-        problems.append(f'the entry of the event {event} has {len(text.split())} words; an entry is two to four '
-                        f'sentences, at most {HISTORY_TEXT_WORDS} words, and a publication with more than three '
-                        'elements names them in its list and not in these sentences')
+    words = len(text.split())
+    if words > HISTORY_TEXT_WORDS:
+        problems.append(f'The `text` for event {event} has {words} words. Shorten it to at most {HISTORY_TEXT_WORDS} words.')
     if not isinstance(groups, list) or not all(
             isinstance(group, dict) and isinstance(group.get('group', ''), str) and isinstance(group.get('items'), list)
             and group['items'] and all(isinstance(item, str) and item.strip() for item in group['items'])
             for group in groups):
-        return problems + [f'the list of the event {event} is an array of groups, each with "group" (a text, empty for '
-                           'a list that is not divided) and "items" (a nonempty array of texts)']
+        return problems + [f'Event {event}: use an array of groups for "list". Give each group a name in "group" '
+                           'and a nonempty array of strings in "items". You can leave the name empty for a single '
+                           'group of elements with no question list.']
     long = [item for group in groups for item in group['items'] if len(item.split()) > HISTORY_ITEM_WORDS]
     if long:
-        problems.append(f"the list of the event {event} has {counted(len(long), 'item')} of more than "
-                        f'{HISTORY_ITEM_WORDS} words; an item is the name of an element, a colon and one clause')
+        problems.append(f"Event {event} has {counted(len(long), 'item')} of more than {HISTORY_ITEM_WORDS} words. "
+                        'Keep the Lean name or question ID in backticks, followed by a colon and one short clause.')
     return problems
 
 
@@ -1714,18 +1720,37 @@ def timeline(entries, title):
     """`timeline.md` from the entries: one heading for each, so that a date or a publication is found at a glance.
 
     A publication's heading carries its number in the order of the research, its date and its kind. Under
-    the heading stand the entry, the list of its elements where it has one, and the record it condenses."""
-    lines = [f'# The history of the research on `{title}`', '',
-             'Publications appear in sequence. Where available, separate sections collect the approaches and question accounts '
-             'that survived at the archived revision. Their order does not date the work.', '',
-             'Each entry points to a file inside the `.tar.xz` archive in `knowledge/`. See '
-             '[the archive instructions](../knowledge/MANIFEST.md) to unpack it. For a publication, consult the '
-             'other files in the same folder for the changes applied and any assessment.', '',
-             'The history can include work outside the proof presented in `lean/`. A historical name may have '
-             'changed or disappeared even before the archive was made. Judgments here describe what the records '
-             'report at the time.', '']
-    parts = ((tuple(PUBLICATION), 'Publications'), (('approach',), 'What was tried on each statement'),
-             (('question',), 'What was understood of each question'))
+    the heading come the summary, any lists of elements or questions, and the path to the record."""
+    lines = [f'# Research timeline for `{title}`', '',
+             'This timeline follows the investigation, including work outside the proof presented in `lean/`. '
+             'Each entry points to a record in the research archive. A declaration '
+             'mentioned in an early entry may have changed names or disappeared by the time of the archive.', '',
+             '## How to read the timeline', '',
+             'A **publication** is a change to the shared library or its records. Publications appear in '
+             'order, with dates where available. The sections on approaches and questions describe what '
+             'the researchers had tried and understood by the time of the archive. Their order does not '
+             'tell you when the discoveries were made.', '',
+             'To open a record, follow [the archive instructions](../knowledge/MANIFEST.md) to unpack '
+             'the `.tar.xz` file in `knowledge/`. For a publication, read the other files alongside the '
+             'record to see what the researchers proposed, reviewed or changed.', '',
+             '### Checking the effect of a review', '',
+             'Only part of a proposal may have entered the library. For a reviewed change, compare '
+             '`assessment.json` with `applied.json` to see what the reviewer approved and what the '
+             'program installed or deferred. A request to reopen a question may concern one that was '
+             'already open.', '',
+             'A reviewer can report a defect without withdrawing confirmation of a proof. A change of verdict '
+             'applies only to the proof examined. A later proof under the same name keeps its own verdict.', '',
+             'To check a request to change a verdict, look up the declaration in the finding’s '
+             '`proof_versions` field in `assessment.json`. Follow the `applied.json` files in publication order up to and '
+             'including the event that reported the finding. Include transfers under `retired` when an '
+             'organizer moved a proof to another name. Updating a reference alone leaves the proof version unchanged.', '',
+             '* A positive number identifies the publication that installed the proof under that name. Zero means '
+             'the initial proof. The request applied only if that version remained in place after any '
+             'replacements in the same publication.',
+             '* For `candidate`, the request applied only if this change installed the proposed proof. '
+             'Look for the name under `added` or `replaced` in `applied.json`.', '']
+    parts = ((tuple(PUBLICATION), 'Publications'), (('approach',), 'Approaches to individual statements'),
+             (('question',), 'What the researchers learned about each question'))
     for kinds, heading in parts:
         chosen = [entry for entry in sorted(entries, key=lambda entry: entry['event']) if entry['kind'] in kinds]
         if not chosen:
@@ -1814,21 +1839,27 @@ def provenance(registry, path):
 
 def provenance_lines(given):
     """The part of the README that says whose question the result settles, what was known, and from which works."""
-    recorded = {'original': 'The AI session that chose the proof classified this result as original. The records did not '
-                            'establish prior publication. This alone cannot establish priority.',
-                'source-based': 'The AI session that chose the proof classified this result as source-based because the research '
-                                'identified a previously published result.'}
-    relation = {'formalizes': 'The library formalises the proof that this work gives.',
-                'adapts': 'The library changes or extends the result of this work.',
-                'independently-proves': 'This work has the result, and the proof in the library does not come from it.',
-                'background': 'This work gives context and not the result.'}
+    recorded = {'original': 'The AI session that chose the proof used the label `original` because the research '
+                            'records did not establish prior publication. In `lean/formalization.yaml`, the entry '
+                            'of type `original-proof` under `sources` includes the session’s account of earlier work. '
+                            'Neither label establishes priority.',
+                'source-based': 'The AI session that chose the proof used the label `source-based` because the '
+                                'research records established prior publication. The label can apply even if the '
+                                'proof is new.'}
+    relation = {'formalizes': 'The library formalizes the proof in this work.',
+                'adapts': 'The library adapts the proof in this work to change or extend its result.',
+                'independently-proves': 'This work proves the same result. The library gives an independent proof.',
+                'background': 'The AI session cited this work for the problem statement or for context.'}
     lines = ['### Where the result comes from', '', given['settles'].strip(), '',
              recorded[given['origin']] + ' ' + given['novelty'].strip(), '']
     works = [source for source in given['sources'] if source.get('type') != 'original-proof']
     if works:
-        lines += ['The works that `lean/formalization.yaml` lists as sources follow. The parentheses after a work hold '
-                  'its DOI, its arXiv number or its web address, or, where `records/bibliography.bib` gives none of '
-                  'these for it, its key in that file.', '']
+        lines += ['The list below comes from `lean/formalization.yaml`, the file prepared for the formal-proof '
+                  'registry. The AI session described how the proof it chose relates to earlier work. Later edits '
+                  'may have changed that argument, so check the descriptions against the final proof. The list '
+                  'can also include a work cited in the final record of the original proposition.', '',
+                  'The identifier in parentheses is a DOI, arXiv number or web address when available. '
+                  'Otherwise it is the key in `records/bibliography.bib`.', '']
         for source in works:
             # A name can hold a comma itself, as `Gauss, Carl Friedrich` does. Such names are parted by semicolons.
             names = source.get('authors') or []
@@ -1839,14 +1870,15 @@ def provenance_lines(given):
             lines.append('- ' + ' '.join(part for part in parts if part))
         lines.append('')
     else:
-        lines += ['`lean/formalization.yaml` lists no work as a source of the result.', '']
+        lines += ['`lean/formalization.yaml` lists no external work as a source of the result.', '']
     if given['related']:
-        lines += ['Earlier formal proofs that the records of the research name:', '']
+        lines += ['The research records identify these earlier formal proofs of all or part of the result.', '']
         lines += ['- ' + ' '.join(part for part in (item['id'] + '.', (item.get('note') or '').strip()) if part)
                   for item in given['related']]
         lines.append('')
     else:
-        lines += ['The registry file lists no earlier formal proof. The packaging run did not search for one.', '']
+        lines += ['The registry file lists no earlier formal proof. The packaging run conducted no separate '
+                  'search for earlier formal proofs.', '']
     return lines
 
 
@@ -1865,65 +1897,104 @@ def readme_text(facts, root_words, root_statement, main_statement, outline, obta
     `root_words` is the result in words: the selection's sentence and, where the record of the root has a
     statement, the proposition as that record states it (finalize.Run.documents). `origin` is what `provenance`
     returns; its texts are the selection's and stand under the result.
-    `instances` are the statements that the paper proves from a cited general theorem, as the
-    correspondence file lists them. `not_done` are the checks of the run that were not made, each
+    `instances` are proposed specializations carried into the correspondence file from the draft. `not_done` are the checks of the run that were not made, each
     in a sentence."""
     review = config['human_review']
     human = ('The configuration records no human review of the proof or human comparison of the Lean '
              'statement with the original question.'
              if review['status'] == 'none' else
-             f"Review by a person: {review['status']}"
+             f"Human review recorded in the configuration: {review['status']}"
              + (', by ' + ', '.join(review['reviewers']) if review['reviewers'] else '') + '.'
              + (' ' + review['notes'].strip() if review['notes'].strip() else ''))
     same = facts['main'] == facts['root']
     lines = [f"# {facts['title']}", '']
     if config['authors']:
         lines += [', '.join(author['name'] for author in config['authors']), '']
+    role = 'the main theorem' if same else 'theorem'
     lines += ['## The result', '', root_words.strip(), '',
-              f"In Lean, the proposition is the theorem `{facts['root']}` of the library `{facts['library']}`:", '',
+              f"In the `{facts['library']}` library, {role} `{facts['root']}` states the proposition originally posed in Lean.", '',
               '```lean', root_statement, '```', '']
     if not same:
-        lines += [f"The library proves it from its main theorem, `{facts['main']}`:", '', '```lean', main_statement, '```', '']
+        lines += [f"The main theorem of the paper is `{facts['main']}`.", '',
+                  '```lean', main_statement, '```', '']
     lines += provenance_lines(origin)
     lines += ['## Outline of the proof', '', outline.strip(), '',
               '## How the result was obtained', '', obtained.strip(), '',
+              '## What is in this folder', '',
+              f"- `lean/` contains the library `{facts['library']}`, its build files, `Check.lean`, "
+              '`Challenge.lean` and `Solution.lean`. The same folder holds the comparator configuration '
+              'in `comparator.json` and the registry metadata in `formalization.yaml`.',
+              '- `records/`: one record for each public declaration, and `bibliography.bib`. For research files named '
+              'under `evidence/`, look in `canon/evidence/` in the knowledge archive. Check the archived version '
+              'before applying it to a proof edited for this package.',
+              '- `dependency-map/` contains the [dependency map](dependency-map/dependency_map.html). Open the '
+              f"downloaded HTML file in a browser. The map follows the dependencies of `{facts['root']}` in "
+              'the library shipped in `lean/`. It can include alternative proofs and does not show the research review history.',
+              '- `paper/`: [the paper](paper/paper.pdf), its source, and `correspondence.json`, which names the '
+              'declaration behind each numbered statement.',
+              '- `history/`: [the timeline of the research](history/timeline.md), '
+              f"{counted(facts['timeline_entries'], 'entry', 'entries')}.",
+              f"- `knowledge/` contains the research archive `{facts['archive']}` "
+              f"({counted(facts['archive_files'], 'file')}), with [its manifest](knowledge/MANIFEST.md).",
+              '- `MANIFEST.sha256`: the SHA-256 of every other file of this folder.', '',
               '## What was checked, and what was not', '',
+              'The build and statement checks below apply to the library in this package. The research '
+              'reviews concern the arguments the reviewers saw at the time. The proofs may have changed '
+              'since then.', '',
+              '### The Lean library', '',
               f"- Lean compiled the library with `lake build` on {release_of(facts['toolchain'])}"
               + (f" with {facts['requires']}" if facts['requires'] else '') + ': '
               f"{counted(facts['modules'], 'module')}, {counted(facts['lines'], 'line')}, "
               f"{counted(facts['declarations'], 'public declaration')}.",
-              f"- Lean reports for `{facts['root']}` the axioms: {facts['axioms_root']}."
+              f"- Lean reports the following axioms for `{facts['root']}`: {facts['axioms_root']}."
               + ('' if same else f" For `{facts['main']}`: {facts['axioms_main']}."),
-              '- ' + import_check(facts['root'], facts['library']),
-              '- The proposition has the same elaborated Lean statement as when the research began. This check does '
+              '- ' + import_check(facts['root'], facts['library'])
+              + ' This file comparison covers the local imports only. The module that stated the original '
+              'proposition could itself change as the proof developed.',
+              f"- For {facts['compared']}, the program compared the statements in `Challenge.lean` with those in the "
+              'library after Lean interpreted them. `Check.lean` can print a theorem and '
+              'its axioms even if the theorem was outside this comparison.',
+              f"- `{facts['root']}` has the same elaborated Lean statement as when the research began. This check does "
               'not establish that the Lean formulation expresses the intended question in words. The AI '
               'session that chose the proof assessed that separately in `lean/formalization.yaml` under `fidelity`.',
+              *([] if same else [f"- To check whether the proof of `{facts['root']}` uses the library’s main theorem, "
+                                f"`{facts['main']}`, follow the argument in the Lean files. The dependency map also "
+                                'shows references in statements, so a path alone cannot establish that one proof uses another.']),
+              '', '### Records and paper', '',
               f"- Each public declaration has a written record ({counted(facts['records'], 'record')}). "
-              'When an AI writer rewrote a record for this package, a separate reader was assigned to compare '
-              'it with the Lean argument. Records carried over from the research and later citation edits can '
-              'fall outside that comparison.',
+              'The program assigned each rewritten record to an independent AI reader for comparison with '
+              'the Lean argument. A record carried over unchanged may have had no such comparison. A later '
+              'edit to a citation can also fall outside the comparison.',
               f"- The paper contains {counted(facts['statements'], 'numbered statement')}. "
-              '`paper/correspondence.json` identifies each declaration and marks the comparison as `same`, `differs` or `not compared`.'
+              'For each one, `paper/correspondence.json` identifies the corresponding Lean declaration and '
+              'marks the comparison as `same`, `differs` or `not compared`.'
               + (f" The comparison found differences in {counted(facts['statements_differing'], 'statement')}."
                  if facts['statements_differing'] else '')
               + (f" The file marks {counted(facts['statements_uncompared'], 'statement')} as `not compared`."
                  if facts.get('statements_uncompared') else ''),
+              '', '### Review and verification', '',
               '- The research used do-math to coordinate AI researchers and reviewers. Reviewers could confirm '
-              'a published argument under its stated premises while withholding acceptance, for example to '
-              'request a simpler proof. Such an argument could not settle the statement. Organizers could add '
-              'complete Lean proofs without that review. The '
-              'research reviews do not cover subsequent changes such as simplifying a proof, deriving the original '
-              'proposition or adding lemmas for the paper. Lean compiled the resulting library.',
-              f"- Models recorded for package work before the README and visitor review: {facts['models']}. {human}",
-              '- The run checked the form of the classification codes. It did not check them against the '
-              'registry’s lists or run the registry verifier or Lean comparator.',
+              'that a proof was correct under its stated premises and still withhold acceptance while seeking '
+              'a simpler argument. A proof could settle a statement only if the proof was accepted and '
+              'all its premises from the research library were settled. Organizers could add '
+              'complete Lean proofs without that review.',
+              '- The research reviews do not cover subsequent changes such as simplifying a proof, deriving the original '
+              'proposition from another theorem or adding lemmas for the paper.',
+              f"- Models recorded for package work before the README and visitor review: {facts['models']}.",
+              f"- {human}",
+              '- The packaging program did not independently replay the proofs. Compilation and the reported '
+              'axioms alone cannot rule out code or settings that bypass kernel checking.',
+              '- The program checked the format of the classification codes in `lean/formalization.yaml`. '
+              'It did not check them against the registry’s lists or run the registry verifier or Lean comparator.',
               *(['- The following checks were skipped because a safeguard stopped every attempt.',
                  *['  - ' + what for what in not_done]] if not_done else []), '',
               '## Building', '',
               f"The library is built with {release_of(facts['toolchain'])}"
-              + (f" and {facts['requires']}" if facts['requires'] else '') + '. Lean is installed through elan, its '
-              "toolchain manager, as Lean's own installation instructions describe. elan reads "
-              '`lean/lean-toolchain`, fetches that release and provides the command `lake`. In the folder `lean/`:', '',
+              + (f" and {facts['requires']}" if facts['requires'] else '') + '. Install elan, Lean’s '
+              'toolchain manager, following Lean’s installation instructions. It reads '
+              '`lean/lean-toolchain`, fetches that release and provides the command `lake`. Open a terminal '
+              'in the unpacked `lean/` folder and run these commands. The build may need network access '
+              'to obtain dependencies.', '',
               '```text', 'lake build', 'lake env lean Check.lean', '```', '',
               'The first command builds the library, `Challenge.lean` and `Solution.lean`. Expect `sorry` warnings in '
               '`Challenge.lean`, which deliberately leaves proofs open for comparison. The library itself must '
@@ -1932,38 +2003,35 @@ def readme_text(facts, root_words, root_statement, main_statement, outline, obta
               + ('' if same else f" It does the same for `{facts['main']}`.")
               + ' Here is the output recorded when the package was built.', '',
               '```text', check_output.strip(), '```', '',
-              '## What is in this folder', '',
-              f"- `lean/` contains the library `{facts['library']}`, its build files, `Check.lean`, "
-              '`Challenge.lean` and `Solution.lean`. The package also supplies the comparator configuration '
-              'in `comparator.json` and the registry metadata in `formalization.yaml`.',
-              '- `records/`: one record for each public declaration, and `bibliography.bib`. Where a record names a '
-              'file under `evidence/`, that file is in the knowledge archive, under `canon/evidence/`.',
-              '- `dependency-map/` contains the [dependency map](dependency-map/dependency_map.html). Open the '
-              f"downloaded HTML file in a browser. The map follows the dependencies of `{facts['root']}` in "
-              'the library shipped in `lean/`. It can include alternative proofs and does not show the research review history.',
-              '- `paper/`: [the paper](paper/paper.pdf), its source, and `correspondence.json`, which names the '
-              'declaration behind each numbered statement.',
-              '- `history/`: [the timeline of the research](history/timeline.md), '
-              f"{counted(facts['timeline_entries'], 'entry', 'entries')}.",
-              f"- `knowledge/`: `{facts['archive']}`, the research's own record "
-              f"({counted(facts['archive_files'], 'file')}), with [its manifest](knowledge/MANIFEST.md).",
-              '- `MANIFEST.sha256`: the SHA-256 of every other file of this folder.', '',
-              '## The paper', '',
-              'For the connection between the paper and Lean, see '
-              '`paper/correspondence.json`.'
-              + (' It lists these numbered results as cited in place of a proof: '
+              '## Checking the paper against the library', '',
+              'Look up a numbered statement in `paper/correspondence.json`. Compare the paper’s wording with '
+              'the Lean declaration and any statement in words from the records. A `same` verdict means the '
+              'reader judged that the statement matches the declaration and includes any required direct citation. '
+              'For `differs`, read the reported difference. A `not compared` entry means there is no verdict '
+              'on the current wording, even if a reader checked an earlier version.', '',
+              'Check the proof separately. A `record_disagreement` concerns the written record and can appear '
+              'even when the paper states the theorem correctly.', '',
+              'For a numbered statement, `cited` identifies any source the plan calls for in place of a proof. '
+              'The `instances` list records proposed applications of general theorems.'
+              + (' The following declarations are marked for citation: '
                  + ', '.join(f'`{name}`' for name in cited_rows) + '.' if cited_rows else '')
-              + (' It also lists specializations of cited general theorems for '
+              + (' The draft proposed specializations for '
                  + ', '.join(f"`{entry['element']}`" for entry in instances) + '.' if instances else '')
               + (' The library proves the corresponding statements in Lean.' if cited_rows or instances else ''), '',
+              'For a numbered result the writer was asked to prove by specialization, look under `instance_of` '
+              'for the source and passage. The separate `instances` list can also include unnumbered results. '
+              'Check which results the paper actually cites and how it verifies the hypotheses of any general '
+              'theorem it applies. Consult the records for the passages the source readers could verify.', '',
               '## The licence', '',
-              f'Everything in this folder is under {licence}; the text is in [LICENSE](LICENSE).', '',
+              f'Everything in this folder is under {licence}. See [LICENSE](LICENSE) for the full text.', '',
               '## The registry', '',
-              f"The files under `lean/` are prepared for a formal-proof registry that runs Lean's comparator. The "
-              f"comparison list in `comparator.json` is {facts['compared']}. A submission is this folder published as a repository of its own, with "
-              '`lean` named as the project directory.']
+              'The do-math packaging command prepared these files locally. It did not submit them.', '',
+              f"The files in `lean/` are intended for a formal-proof registry that runs Lean’s comparator. "
+              f"The comparison list in `comparator.json` is {facts['compared']}. "
+              'A submission requires a separate repository with the package contents at its root '
+              'and `lean` as the project directory.']
     if not config['authors']:
-        lines += ['`lean/formalization.yaml` names no author and no responsible maintainer; the registry requires both.']
+        lines += ['`lean/formalization.yaml` names no author and no responsible maintainer, though the registry requires both.']
     lines += [rule + '.' for rule in fails]
     return '\n'.join(lines) + '\n'
 
@@ -2018,16 +2086,16 @@ def closed_lines(closed):
             details.append(said(entry.get('difference', '')))
             lines.append('- ' + ' '.join(details).rstrip())
         elif entry['kind'] == 'restated':
-            after = 'found the two the same.' if entry['verdict'] == 'same' else \
+            after = 'found that the revised statement matches the declaration.' if entry['verdict'] == 'same' else \
                 'still found a difference: ' + said(entry.get('difference_after', '')) if entry['verdict'] == 'differs' \
                 else 'was not made.'
             lines.append(f"- {entry['number']} (`{entry['label']}`) was restated to match `{entry['element']}`. "
-                         f"Before: \"{said(entry['before'])}\" The comparison had found: "
-                         f"{sentence(entry['difference'])} After: \"{said(entry['after'])}\" The comparison after the "
+                         f"Original wording: \"{said(entry['before'])}\" Reported difference: "
+                         f"{sentence(entry['difference'])} Revised wording: \"{said(entry['after'])}\" The comparison after the "
                          f'restatement {after}')
         elif entry['kind'] == 'differs':
-            lines.append(f"- {entry['number']} (`{entry['label']}`) differs from its declaration `{entry['element']}` after "
-                         f"a repair of the typesetting changed its text, and stays as it is: {said(entry['difference'])}")
+            lines.append(f"- A typesetting repair changed {entry['number']} (`{entry['label']}`). The final text differs "
+                         f"from `{entry['element']}`. {said(entry['difference'])}")
         else:
             lines.append(f"- A line of the typeset paper is wider than the text block: {said(entry.get('problem', ''))}")
     return lines
@@ -2086,7 +2154,7 @@ def standalone_problems(package, work, names, freeze):
                          for target in unresolved_links(text, path.parent, package)]
     if names:
         named = account_pattern(names)
-        held = 'the name of the account or of its home folder inside a path of a home folder'
+        held = 'the local account name or home folder name in a home-directory path'
         for relative, path in files.items():
             # The archive is read by its members. In its packed bytes a name can stand only by chance.
             if relative.endswith('-knowledge.tar.xz'):
@@ -2121,7 +2189,7 @@ def standalone_problems(package, work, names, freeze):
         if now['folders'][name] != freeze['folders'][name]:
             changed = sorted(key for key in set(now['files']) | set(freeze['files']) if key.startswith(name + '/')
                              and now['files'].get(key) != freeze['files'].get(key))
-            problems.append(f'{name}/ is not what the freeze hashed: ' + ', '.join(changed))
+            problems.append(f'{name}/ differs from the frozen version: ' + ', '.join(changed))
     listed = {}
     manifest = package / 'MANIFEST.sha256'
     for line in read_text(manifest).splitlines() if manifest.is_file() else []:
@@ -2133,7 +2201,7 @@ def standalone_problems(package, work, names, freeze):
         if relative not in files:
             problems.append(f'MANIFEST.sha256 lists {relative}, which the package does not have')
         elif sha256_file(files[relative]) != digest:
-            problems.append(f'MANIFEST.sha256 does not hold for {relative}')
+            problems.append(f'The checksum for {relative} differs from the one in MANIFEST.sha256')
     problems += [f'MANIFEST.sha256 has no line for {relative}' for relative in files
                  if relative not in listed and relative != 'MANIFEST.sha256']
     return problems

@@ -74,8 +74,7 @@ class LimitTests(SubmissionCase):
         candidate = self.candidate(approaches={'Small/root/induction.md': ENTRY})
         for sid in ('sproducer', 'speer'):
             (engine.session_dir(sid) / 'output').mkdir(parents=True)
-        common = {'peer': 'speer', 'review': 'sreview', 'record': None, 'element': None, 'previous_peers': [],
-                  'subinstance': None}
+        common = {'peer': 'speer', 'review': 'sreview', 'record': None, 'element': None, 'previous_peers': []}
         engine.state['pipelines'][ORIGINAL] = {**common, 'id': ORIGINAL, 'role': 'attempt', 'producer': 'sproducer',
                                                'stage': 'done' if repaired else 'review'}
         pid = REPAIR if repaired else ORIGINAL
@@ -149,7 +148,7 @@ class LimitTests(SubmissionCase):
         # The review of a repair that explains a defect and lists nothing for a peer.
         _, _, review = self.review(repaired=True, repairs=None, exception=DEFECT)
         fault, = check_session(review)
-        self.assertIn('holds no folder repairs/', fault)
+        self.assertIn('output/repairs/ is missing', fault)
         # An explanation without text.
         _, _, review = self.review(repaired=True, exception='  ')
         fault, = check_session(review)
@@ -187,9 +186,9 @@ class LimitTests(SubmissionCase):
             text = (folder / 'pack.md').read_text(encoding='utf-8')
             return text[:text.index('<!-- begin ')]
 
-        self.assertNotIn('The candidate you review is a repair', lead('soriginal', 0))
+        self.assertNotIn('The candidate you’re reviewing is a repair', lead('soriginal', 0))
         first = lead('sfirst', 1)
-        self.assertIn('The candidate you review is a repair', first)
+        self.assertIn('The candidate you’re reviewing is a repair', first)
         self.assertIn('`repair_exception`', first)
         self.assertIn('a repair (round 1)', first)
         self.assertIn('only for a serious outstanding defect', first)

@@ -80,9 +80,9 @@ class IntakeCase(ScenarioCase):
         with patch('runner.subprocess.Popen', side_effect=started):
             getattr(engine, step)()
 
-    def launched(self, engine, pool=None):
-        """The roles of the sessions that hold a slot of the research, or of the subinstance `pool`."""
-        return sorted(s['role'] for _, s in engine.active() if s['pool'] == pool)
+    def launched(self, engine):
+        """The roles of all active sessions."""
+        return sorted(s['role'] for _, s in engine.active())
 
     def peer_ends(self, engine, pid, candidate):
         """The peer of the pipeline `pid`, which the runner launched, ends with a copy of the prepared `candidate` as
@@ -180,11 +180,12 @@ class CommandTests(IntakeCase):
             (['--reason', 'R.'], 'intake needs --folder, once for each part, and --reason'),
             (['--folder', good], 'intake needs --folder, once for each part, and --reason'),
             (['--folder', good, '--reason', '  '], 'intake needs a nonempty --reason'),
-            (['--folder', empty, '--folder', good, '--reason', 'R.'], 'holds no report.md at its top with text in it'),
+            (['--folder', empty, '--folder', good, '--reason', 'R.'], 'needs a nonempty report.md at the top level'),
             (['--folder', good, '--folder', self.root / 'missing', '--reason', 'R.'], 'missing is not a folder'),
-            (['--withdraw', 'request0.json'], 'no intake request of this instance is named request0.json'),
+            (['--withdraw', 'request0.json'], 'This instance has no intake request named request0.json'),
             (['--withdraw', 'request0.json', '--reason', 'R.'],
-             'intake --withdraw is given without --folder and --reason'),
+             'To withdraw unassigned parts, use --withdraw with the original request filename. '
+             'Omit --folder and --reason.'),
         ]
         for arguments, expected in cases:
             with self.subTest(arguments=[str(argument) for argument in arguments]):
@@ -214,7 +215,7 @@ class CommandTests(IntakeCase):
         engine.ingest_inputs()
         error = engine.state['last_error']['error']
         self.assertTrue(error.startswith(f'intake request {path.name} refused: '), error)
-        self.assertIn('holds no report.md', error)
+        self.assertIn('needs a nonempty report.md', error)
         self.assertEqual(engine.state.get('intakes', []), [])
         self.assertIn(path.name, Runner(self.instance, self.skill).state['seen_requests'])
         self.assertFalse(intake_hold(engine.state))
@@ -234,7 +235,7 @@ class OrderTests(IntakeCase):
         source = engine.session_dir(pipeline['producer'])
         self.assertEqual(pipeline, {'id': first, 'role': 'submission', 'stage': 'peer', 'producer': source.name,
                                     'peer': None, 'review': None, 'record': None, 'element': None,
-                                    'previous_peers': [], 'subinstance': None, 'submission': submission})
+                                    'previous_peers': [], 'submission': submission})
         self.assertEqual(engine.state['jobs'][first + ':peer']['task'],
                          {'source': str(source), 'source_role': 'submission', 'element': None, 'work': None,
                           'question': None, 'submission': submission})
@@ -537,28 +538,6 @@ class HoldTests(IntakeCase):
         self.assertTrue({'attempt', 'explore', 'formalizer'} <= set(self.launched(engine)), self.launched(engine))
         formalizer, = [s for _, s in engine.active() if s['role'] == 'formalizer']
         self.assertEqual(engine.state['jobs'][formalizer['job']]['task']['element'], ZERO)
-
-    def test_a_subinstance_launches_nothing_of_its_own_until_the_last_part_is_done(self):
-        def build():
-            self.split()
-            self.organize(subinstances=[{'goal': ZERO, 'reason': f'Every line of work stops at {ZERO}.'}])
-
-        self.scenario('launched for the intake', build)
-        engine = Runner(self.instance, self.skill)
-        engine.oversee()
-        waiting = engine.producer('attempt', subinstance=ZERO)
-        self.give(self.part('one'))
-        self.hosted(engine, 'tick')
-        self.assertEqual(engine.state['subinstances'][ZERO]['status'], 'running')
-        self.assertEqual((self.launched(engine, ZERO), self.launched(engine)), ([], ['peer']))
-        self.assertEqual(engine.state['jobs'][waiting]['status'], 'pending')
-        self.hosted(engine, 'tick')
-        self.assertEqual(self.launched(engine, ZERO), [])
-        [first] = self.submissions(engine)
-        self.carry(engine, first, self.candidate(approaches={'Small/root/induction.md': entry('Induction')}))
-        self.hosted(engine, 'tick')
-        self.assertEqual(engine.state['jobs'][waiting]['status'], 'running')
-        self.assertEqual(self.launched(engine, ZERO), ['attempt'])
 
     def test_a_job_that_the_hold_keeps_back_keeps_no_slot_through_its_delay(self):
         self.half()

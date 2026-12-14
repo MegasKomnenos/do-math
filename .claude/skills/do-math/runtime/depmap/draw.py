@@ -1,36 +1,25 @@
 """Draw a dependency map as SVG and as an HTML page. The input is the JSON that depmap.py derives.
 
-This module reads the map's data and nothing of the runtime, so a map can be drawn again from its
-JSON alone. `render(data)` returns the SVG and the page.
+A saved map can be redrawn without the instance. `render(data)` returns the SVG and the page.
+The SVG legend explains the lines, cards and statuses in that drawing. `guide_of` supplies the
+corresponding HTML guide and the glossary that the viewer uses for tooltips. The page embeds
+the SVG, the guide and the data in viewer.html.
 
-The drawing explains itself to a reader who was not told how it is made: its legend shows the lines,
-the cards and the standings that occur on it, and the page receives the same legend, a sentence on
-what the map shows and the meaning of the words on its cards (`guide_of`). The page is viewer.html
-with the drawing, that guide and the data put in; what it does with them is described at its head.
+The layout places cards in layers from left to right and gives each group a horizontal band.
+An edge that closes a cycle can point back to an earlier layer. Barycentre sweeps order the
+cards in each layer, then the layout moves them vertically towards their neighbours.
 
-The layout is written here and needs nothing beyond Python. It gives each card and each group a
-rectangle and each edge one path. Units are placed in layers from left to right so that every
-edge runs to a later layer (an edge that closes a cycle runs to an earlier one), and each group
-is a horizontal band. The order inside a layer is
-chosen by barycentre sweeps over the edges to the next layer, and the vertical positions are
-relaxed towards those neighbours. The lines run at right angles with rounded corners. The edges
-that leave one card with one meaning are one net, drawn as one line that branches, with a dot at
-each branch. In the space after its card a net has a trunk, an upright line on a track; an edge
-to the next layer leaves the trunk level. An edge to a later layer runs on a lane, a level line
-under the cards of the band it enters and outside the frame of the group, which the edges of the
-net into that band share; it leaves the lane upright before the layer of its target. So no line
-passes through a card or runs along the cards inside a group, lines on neighbouring tracks and
-lanes keep one distance, and every edge arrives at a card at a point of its own, for which a card
-grows where many arrive. A line is written as a few pieces with narrow boxes, so that a browser
-draws only those in its window. The words on a line name its folded steps where they cover no
-card, and count them where the names would.
+Edges of the same kind leaving one card normally share a line, with a dot at each branch.
+We call this set of edges a net. Its vertical trunk occupies a track in the gap after the
+source card. An edge to the next layer leaves the trunk horizontally. For more distant targets,
+edges of a net share a horizontal lane below each destination band, then turn upwards before
+the target layer. Cards grow to accommodate incoming edges. Splitting lines into short paths
+lets the browser skip parts outside the viewport. Where space is tight, a label gives the
+number of intermediate steps instead of their names.
 
-No font is read or embedded: text widths are estimated from character classes, which is why cards
-keep a margin, and the drawing typesets no formula. The thin lines that leave one card have one
-colour: a colour of the palette, made lighter where the card is a definition. The palette is given
-out to those cards in the order they stand in, so two cards that follow each other in that order
-take different colours of it. The checks of the lines on the finished geometry are tests, in
-tests/test_depmap.py.
+Text widths are estimates because the viewer uses local fonts. The static drawing leaves
+a margin on each card and does not typeset formulas. Thin lines from the same card share a
+colour. Lines from definitions are lighter to keep the proof dependencies visible.
 """
 from bisect import bisect_right, insort
 import html
@@ -40,8 +29,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 HERE = Path(__file__).resolve().parent
-# The page a drawing is put into (page_of). It is read here, when this module is loaded, and not at each drawing:
-# a process that draws long after it began then puts the drawing into the page that this code was written for.
+# Load the matching viewer now. A long packaging run can outlast an update to the installed template.
 TEMPLATE = (HERE / 'viewer.html').read_text(encoding='utf-8')
 
 # ----------------------------------------------------------------------------- the visual grammar
@@ -55,15 +43,15 @@ MONO = "'Cascadia Mono', 'SF Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospa
 INK, SUBTLE, FAINT = '#16283A', '#56697B', '#8497A8'
 LINES = {'direct': ('', 1.7), 'contracted': ('10 6', 1.7), 'mention': ('1.7 6', 1.7), 'alternative': ('', 3.6),
          'refutation': ('14 6', 3.6)}
-LEGEND = {'direct': 'named in the proof or definition body',
-          'contracted': 'used through intermediate steps named or counted on the line',
-          'mention': 'mentioned in the statement or type, possibly through steps',
-          'alternative': 'a separate proof declaration points to its statement',
+LEGEND = {'direct': 'used directly in a proof or definition',
+          'contracted': 'used through steps named or counted on the line',
+          'mention': 'mentioned in a statement or type, directly or through intermediate steps',
+          'alternative': 'a separate proof points to its statement',
           'refutation': 'negation of the root (check its proof separately)'}
 PAGE_LEGEND = {'contracted': 'used through intermediate steps listed in the panel'}
-LIGHT_WORDS = 'a lighter line leaves a definition'
-COLOUR_WORDS = 'lines that leave one card have one colour'
-BRANCH_WORDS = 'a dot marks a branch. Lines crossing without a dot are separate'
+LIGHT_WORDS = 'lighter lines start at definitions'
+COLOUR_WORDS = 'lines from the same card share a colour'
+BRANCH_WORDS = 'a dot marks a branch. Lines that cross without a dot are separate'
 ARROWS = {'alternative': (11, 4), 'refutation': (11, 4)}
 ARROW = (8, 2.9)
 CASING = 4.6
@@ -98,7 +86,7 @@ BAR_LEFT, BAR_WIDTH, BAR_INSET = 8, 4, 11  # the mark of a standing: a rounded b
 STATUSES = {'proved': ('proved', '#3C9068'),
             'improvable': ('proved, with an improvement still sought', '#BFA02A'),
             'follows': ('follows from open statements', '#5B8DB8'),
-            'open': ('open, no proof in this declaration', '#B8475A'),
+            'open': ('open, no proof in the original declaration', '#B8475A'),
             'uses_disproved': ('the proof uses a disproved statement', '#9C4F2E'),
             'gap': ('the proof has a gap or an error', '#C57A35'),
             'unconfirmed': ('the proof is not yet confirmed', '#D9A55B'),
@@ -109,51 +97,57 @@ CARD_WORDS = {'statement': 'a statement', 'definition': 'a definition', 'proof':
 # How the root stands (`root_state`), in the words of the views (knowledge.root_words). An open root that is proved
 # all the same, by a proof for which a simpler or more explanatory one is sought, is said in the words of its card.
 ROOT_STATES = {'formal_proved': 'the root is proved, and its proof is formally verified in Lean',
-               'informal_proved': 'the root is proved; its proof is not yet formally verified in Lean',
+               'informal_proved': 'the root is settled. No proof that settles it meets all the Lean and axiom requirements',
                'formal_refuted': 'the root is disproved, and the disproof is formally verified in Lean',
-               'informal_refuted': 'the root is disproved; the disproof is not yet formally verified in Lean',
-               'contested': 'the root is contested because accepted arguments with settled premises support both sides',
+               'informal_refuted': 'the negation of the root is settled. No proof that settles it meets all the Lean and axiom requirements',
+               'contested': 'the root is contested. Neither side can support further settlements',
                'unresolved': 'the root is open'}
 # What the words on a card mean, for a reader who does not know the research method. The page shows the
 # entries whose words occur on the map, and each word of the selected card carries its entry.
 GLOSSARY = {
-    'unit': 'A main result or definition. The map also counts separate proof cards, the root and settled '
-            'refutations as units even if their records classify them as steps.',
-    'step': 'An intermediate result or definition. A step between cards can appear on a line instead of its own card.',
-    'root': 'The proposition the researchers set out to prove or refute. The recorded state tracks settlement. A formal outcome requires a settling proof in Lean from allowed axioms.',
-    'statement': 'A proposition in Lean. Its status can come from any of its proofs.',
-    'definition': 'A definition in the Lean library.',
+    'unit': 'Each card counts as one unit. A separate proof can have a card even if its record calls it a step.',
+    'step': 'An intermediate result or definition. The map lists only steps on links between cards. '
+            'It groups alternative proofs of a step under the same statement.',
+    'root': 'The proposition the researchers set out to prove or refute. Check the recorded root state '
+            'to see which side, if either, is settled.',
+    'statement': 'A proposition in Lean. If its card has an overall status label, the label reflects all '
+                 'proofs of the proposition.',
+    'definition': 'A declaration that tells Lean how to interpret a name in the library.',
     'opaque definition': 'A constant whose value Lean does not unfold.',
     'inductive type': 'A type defined by its constructors.',
-    'proof': 'A separate declaration of the same proposition. Its status applies only to this route.',
-    'another proof': 'An alternative route to the same statement. Read its status independently.',
+    'proof': 'A proof in a separate declaration. Any status on this card applies only to that proof.',
+    'another proof': 'A different proof of the same statement. It has its own premises and verdict.',
     'proof on a separate card': 'The original declaration has no proof of its own. Follow the heavy purple '
                                 'arrows back to the separate declarations.',
-    'proved': 'At least one argument is correct all the way down to its premises, including their proofs. '
-              'A reviewer may still want an improvement. On a separate proof card this judgment concerns that route alone.',
-    'formally verified in Lean': 'A proof that settles this statement is complete in Lean and depends only on '
-                                 'allowed axioms. On a separate proof card that proof must be the one shown.',
-    'not yet formally verified in Lean': 'The statement is settled, but none of its settling proofs meets the Lean and axiom requirements. '
-                                         'On a separate proof card this applies just to that route.',
+    'proved': 'The library treats each step in the argument as correct. A reviewer may still have withheld '
+              'acceptance for a step along the way. On a separate proof card this status concerns only that proof.',
+    'formally verified in Lean': 'An accepted proof on settled premises is complete in Lean and uses only '
+                                 'allowed axioms. On a separate proof card this applies to that proof alone. '
+                                 'Check the statement card for conflicts.',
+    'not yet formally verified in Lean': 'On a statement card, no single proof both settles the statement '
+                                         'and meets the Lean and axiom requirements. On a separate proof card, '
+                                         'this proof is incomplete in Lean or uses an axiom the run disallows.',
     'a simpler or more explanatory proof is sought': 'The reviewer found the argument correct under its premises '
                                                      'but withheld acceptance pending improvement.',
     'a simpler or more explanatory proof is sought for part of the argument': 'At least one proof along the route '
                                                                               'still needs improvement for acceptance.',
-    'proved by another proof': 'Follow the heavy purple arrows to find the successful argument.',
-    'open': 'No argument establishes this statement all the way down in the library. The red bar marks the specific case where the declaration itself has no proof.',
+    'proved by another proof': 'Follow the purple arrows back to find the proof that establishes the statement.',
+    'open': 'No proof here establishes the statement. If a reason follows this label, it describes '
+            'the original declaration. Check any separate proofs too.',
     'no proof': 'This declaration has neither a complete Lean proof nor a written proof.',
-    'follows from open statements': 'The deduction is correct if its premises hold. Some still need proof.',
+    'follows from open statements': 'The deduction is correct if its premises hold. Check which premises remain open or contested.',
     'the proof uses a disproved statement': 'A premise has a settled refutation. This route cannot settle the conclusion.',
-    'the proof has a gap or an error': 'Review identified a defect in this argument.',
-    'the proof is not yet confirmed': 'The argument awaits confirmation. A check may be incomplete.',
-    'disproved': 'An argument for the negation is correct all the way down. Acceptance may still be pending.',
+    'the proof has a gap or an error': 'The reviewer found a defect in this argument. Check the verdict for details.',
+    'the proof is not yet confirmed': 'The proof may still be awaiting review, or a reviewer may have been unable to finish the check.',
+    'disproved': 'The argument for the negation and the proofs of its premises have been judged correct. '
+                 'Acceptance may still be pending.',
     'a simpler or more explanatory proof of its negation is sought': 'The disproof still needs improvement for acceptance.',
     'contested: both it and its negation have been proved': (
-        'Arguments for this statement and its negation conflict. Check both verdicts. If accepted proofs with '
-        'settled premises support both sides, the system records a conflict and, for the root, sets the recorded '
-        'state to contested. It then excludes both statements as premises and recomputes what still follows.'),
-    'negation of the root': 'Lean confirmed the relation between the statements. Check the status of the disproof.',
-    'from the literature': 'The record names a source. Check the record for what was verified.'}
+        'This label can appear even when one side is settled. Check the verdicts and premises on both '
+        'sides. If accepted arguments would settle both sides, neither can support further settlements. '
+        'When this happens at the root, the map also reports “contested” as the root state.'),
+    'negation of the root': 'Lean checked that this statement negates the root. Check the proof separately.',
+    'from the literature': 'The record cites a source. Read the record to see what the researchers checked.'}
 
 CARD_WIDTH = 300
 TEXT_LEFT, TEXT_RIGHT, TEXT_TOP, TEXT_BOTTOM = 22, 12, 12, 12
@@ -223,20 +217,18 @@ def wrap(text, size, width, mono=False, after=' '):
 
 
 def proved_apart(data):
-    """The statements that carry no proof themselves and have a proof drawn as a card of its own.
+    """Find statements with proofs only in separate declarations.
 
-    The card of such a statement says that its proof is on a separate card and carries no mark, which is the
-    proof's, and the card of its proof says `proof` and not `another proof`, although the declaration is another
-    proof of the statement."""
+    For these statements the status bars appear on the proof cards alone. Those cards
+    say `proof` because there is no proof in the original declaration."""
     apart = {unit.get('proves') for unit in data['units'] if unit['role'] == 'proof'}
     return {unit['id'] for unit in data['units'] if unit['id'] in apart and unit.get('standing') == 'no_proof'}
 
 
 def status_of(unit, bare=()):
-    """What a card says under the name: the kind, and for a statement or a proof where it stands, in the words of
-    the views that the data carries.
+    """Return the labels below the Lean name, including any status phrases saved with the card.
 
-    `bare` is the set of proved_apart: the statements whose proofs are all cards of their own."""
+    `bare` contains the statement names returned by proved_apart."""
     words = ['root'] if unit.get('root') else []
     if unit.get('refutes'):
         words.append('negation of the root')
@@ -893,6 +885,13 @@ def legend(limit, y, data, bare=()):
         parts.append(f'<path d="M {fmt(at)} {y - 5} h 30 M {fmt(at + 15)} {y - 5} v -9" fill="none" stroke="{SAMPLE_COLOUR}" stroke-width="1.7"/>'
                      f'<circle cx="{fmt(at + 15)}" cy="{y - 5}" r="{DOT}" fill="{SAMPLE_COLOUR}"/>')
         parts.append(text(at + 40, y, BRANCH_WORDS, 14, SUBTLE))
+    if kinds:
+        notes = ['Follow thin arrows back to the results and definitions used or mentioned. Check the Lean source for the exact names.']
+        if data.get('folded'):
+            notes.append('Steps on one line can belong to different routes. Select a card in the HTML viewer to see steps even on direct links.')
+        for note in notes:
+            y += 26
+            parts.append(text(MARGIN, y, note, 14, SUBTLE))
     return parts, y
 
 
@@ -905,10 +904,10 @@ def scope_words(data):
     """Which units the map shows, in words."""
     if data.get('scope') == 'all':
         return 'every unit of the library'
-    state = str(data.get('root_state') or '')
-    # The map starts from the root, and from a settled refutation of it as well. What it goes on to from each item
-    # it reaches is said in depmap.py, under Units.
-    if state == 'contested' or state.endswith('refuted'):
+    # A contested outcome need not have a separate refutation card. The state alone
+    # cannot tell the reader whether this drawing includes one.
+    if (data.get('root_state') in ('contested', 'formal_refuted', 'informal_refuted')
+            and any(edge['kind'] == 'refutation' for edge in data['edges'])):
         return 'the units reached from the root and from its refutation'
     return 'the units reached from the root'
 
@@ -918,7 +917,17 @@ def state_words(data):
     root = next((unit for unit in data['units'] if unit['id'] == data['root']), {})
     words = root.get('words') or []
     if root.get('status') == 'contested' and data.get('root_state') != 'contested':
-        return 'the arguments conflict. Check the verdicts on both sides'
+        state = data.get('root_state')
+        warning = 'both the root and its negation count as proved. Check the verdicts on both sides in the library.'
+        if state == 'unresolved':
+            return warning + ' Neither side is settled'
+        if state in ('formal_proved', 'informal_proved', 'formal_refuted', 'informal_refuted'):
+            side = 'root' if state.endswith('_proved') else 'negation of the root'
+            result = f' Only the {side} is settled. '
+            if state.startswith('formal_'):
+                return warning + result + 'A proof that settles it is complete in Lean and uses only allowed axioms'
+            return warning + result + 'No proof that settles it meets all the Lean and axiom requirements'
+        return warning
     if data.get('root_state') == 'unresolved' and words and words[0].startswith(('proved', 'disproved')):
         return 'the root is ' + '; '.join(words)
     return ROOT_STATES.get(data.get('root_state')) or f"root state: {data.get('root_state')}"
@@ -927,10 +936,8 @@ def state_words(data):
 def svg_of(data, cards, geometry, bare=()):
     units = {unit['id']: unit for unit in data['units']}
     counts = data['counts']
-    # The number is that of the latest publication (`sequence`), which the frontier, `index` and `log` print as the
-    # revision. The `revision` of the data is that of the structural index, which a publication that changes no Lean
-    # source leaves as it was, as a comprehensive review does, although such a publication can change the standings
-    # on the cards.
+    # Match the revision shown by frontier, index and log. The JSON revision tracks the structural
+    # index, which can stay the same when a publication changes a verdict.
     library = f" · library {data['library']}, revision {data.get('sequence')}" if data.get('library') else ''
     subtitle = (f"{data.get('root_label') or ''} · {state_words(data)} · {number(counts['units'], 'unit')} in "
                 f"{number(counts['groups'], 'group')}, {number(counts['edges'], 'line')}, "
@@ -1079,12 +1086,10 @@ def svg_of(data, cards, geometry, bare=()):
 
 
 def guide_of(data, bare=()):
-    """What the page's panel says about this map before a unit is chosen, as HTML: what it shows and how to read it.
+    """Build the HTML guide for this map.
 
-    It is written here, beside the visual grammar, so that the page explains the lines, the cards and the
-    standings in the colours and dashes they are drawn with, and only those that occur on this map. The
-    glossary holds the words of the cards of this map and the kinds of its folded steps; the page also shows
-    an entry with each word of a chosen card or step."""
+    The legend uses the same styles as the drawing and includes only those that occur here.
+    The viewer also uses the glossary for tooltips on selected cards and steps."""
     counts, units = data['counts'], {unit['id']: unit for unit in data['units']}
     name = esc(data.get('root_label') or data['root'])
     if data['root'] in units:
@@ -1093,28 +1098,32 @@ def guide_of(data, bare=()):
     scope = esc(scope_words(data))
     state = esc(data.get('root_state') or 'unknown')
     summary = esc(state_words(data))
-    parts = [f'<div class="about" data-scope="{scope}"><p>Start with {name}. '
-             f'{summary[0].upper() + summary[1:]}. The recorded root state is <code>{state}</code>.</p>',
-             f'<p>The map shows {scope}. It has {number(counts["units"], "card")} in '
-             f'{number(counts["groups"], "group")} and {number(counts["edges"], "line")}. '
-             f'The lines include {number(steps, "folded step")}.</p>']
     kinds, roles, standings = occurring(data, bare)
-    parts.append('<p>A statement card shows the result across all its proofs. A separate proof card describes one route. '
-                 'The map can include unfinished and unaccepted routes. A statement is settled when one proof is '
-                 'accepted and each premise it uses is settled. Complete Lean proofs in the initial library or '
-                 'added by the organizer can count as accepted without an official review.</p>')
-    if data.get('root_state') == 'unresolved':
-        parts.append('<p>Neither side has settled the root. A correct argument can still await acceptance. '
-                     'Only settled refutations automatically bring their dependencies into the default map.</p>')
-    elif data.get('root_state') in ('informal_proved', 'informal_refuted'):
-        parts.append('<p>The result is settled. Select a card to check which proof meets the acceptance and '
-                     'premise requirements. No such proof is complete in Lean from the allowed axioms.</p>')
+    parts = [f'<div class="about" data-scope="{scope}">',
+             '<p>Use this map to trace a proof back to the results and definitions it relies on. '
+             'The root is the proposition the researchers set out to prove or refute.</p>',
+             f'<p>Start with {name}. {summary[0].upper() + summary[1:]}. '
+             f'(<code>root_state = {state}</code>)</p>']
+    if kinds:
+        parts.append('<p>Each card shows a statement, a definition or a separate proof. '
+                     'Select a card to see what each incoming arrow means. '
+                     'The map can include unfinished arguments and proofs still awaiting acceptance.</p>')
+    if data.get('sequence') == 0:
+        parts.append('<p>This copy starts at publication sequence 0 and has no publication history. '
+                     'Complete Lean proofs count as accepted here without a recorded review. '
+                     'If this map came with a package, consult the research history to see which '
+                     'proofs the reviewers examined.</p>')
+    elif data.get('sequence') is not None:
+        parts.append(f'<p>The map records publication sequence {esc(data["sequence"])}. '
+                     'A later proof can have the same name. Check the argument and verdict at the '
+                     'revision you need. If the library changed while you drew the map, draw it again.</p>')
     parts.append('</div>')
     parts.append('<div class="legend"><h3>How to read the map</h3>'
-                 + ('<p>An arrow runs from one card to another. Thin arrows point to the card that uses or mentions the first. Follow incoming arrows backwards '
-                    'to trace a result. Heavy arrows mark separate proof declarations or negations. '
-                    f'{esc(colour_words(kinds).capitalize())}. A dot marks a branch. Lines crossing without a dot '
-                    'are separate.</p>' if kinds else '') + '<ul>')
+                 + ('<p>Thin arrows show references. An arrow runs from the result or definition to the '
+                    'card that uses or mentions it. For heavy arrows, check the key below. '
+                    'Select either end of a link to inspect it.</p>'
+                    f'<p>{esc(colour_words(kinds).capitalize())}. A dot marks a branch. Lines that cross without '
+                    'a dot are separate.</p>' if kinds else '') + '<ul>')
 
     def line(colour, words, dash='', width=LINES['direct'][1]):
         parts.append(f'<li><svg class="sample" width="56" height="12" viewBox="0 0 56 12" aria-hidden="true">'
@@ -1134,13 +1143,74 @@ def guide_of(data, bare=()):
         parts.append(f'<li><span class="sample bar" style="background:{colour}"></span>'
                      f'{esc(words)}</li>')
     parts.append('</ul>')
+    if kinds:
+        parts.append('<p>A thin arrow from a lemma starts at its statement card even if the proof uses '
+                     'a different declaration of that lemma. Check the Lean source to see which '
+                     'declaration the proof uses.</p>')
+    if steps:
+        parts.append('<p>A direct link can also represent routes through intermediate steps. '
+                     'Select either end to see those steps. The list can combine steps from different '
+                     'routes, so it may not follow the order of any one proof.</p>')
     if any(e.get('statement') and e.get('proof') for e in data['edges']):
-        parts.append('<p>When a proof uses something its statement also mentions, one line represents both '
-                     'relations. Its pattern shows the mention if the source is a definition and the use if it is '
-                     'a statement. Select either end for both details.</p>')
+        parts.append('<p>One line can show that a statement mentions a definition or theorem and that '
+                     'the proof uses it too. Even if the proof is unfinished, the Lean code where the proof '
+                     'goes can already refer to it. The panel calls that part of the declaration the '
+                     '“declaration body” when the statement has no proof of its own.</p>'
+                     '<p>If the arrow starts at a definition, its style shows the mention. If it starts at a theorem, it shows the use. '
+                     'Select either end to see both relations.</p>')
     if standings:
-        parts.append('<p>The bar at the left of a card summarizes its status. Read the words on the card for details.</p>')
-    parts.append('</div>')
+        parts.append('<p>The coloured bar shows the card’s status. When all the proofs have separate cards, '
+                     'only the proof cards have bars. The statement card can still show its status in words.</p>')
+    parts.append('<h3>How to read the verdicts</h3>'
+                 '<p>A statement can have several proofs. If the statement card shows an overall status '
+                 'such as “proved” or “open”, that label takes all the proofs into account. If an older '
+                 'map omits the label, check the statement and all its proofs in the version of the '
+                 'library used to draw the map.</p>'
+                 '<p>When you select a statement card, the proof details in the panel refer only to the '
+                 'original declaration. Follow any heavy purple arrows back to inspect the separate proofs.</p>'
+                 '<p>A reviewer can confirm that a conclusion follows from its premises and still withhold '
+                 'acceptance while seeking a simpler proof or an explanation for a large computation. '
+                 'Complete Lean proofs supplied at the start or added by an organizer can count '
+                 'as accepted without official review.</p>'
+                 '<p>One accepted proof settles a statement once its premises from this library are '
+                 'settled. A written argument can do this before the Lean proof is complete. A circle of '
+                 'deductions cannot provide its own starting point.</p>'
+                 '<p>If accepted arguments would settle both a statement and its negation, the system '
+                 'excludes both from settlement. Neither side can support further settlements until '
+                 'the conflict is resolved.</p>'
+                 '<p>Formal settlement requires a single proof that settles the statement and is complete '
+                 'in Lean using only allowed axioms. A written proof can settle a claim while a separate '
+                 'Lean proof awaits improvement. Neither proof then gives formal settlement.</p>')
+    if data.get('root_state') == 'contested':
+        parts.append('<p>In this library, accepted arguments would settle both the root and its negation. '
+                     'Neither side is settled, even if an individual proof meets all the Lean requirements.</p>')
+    elif data.get('root_state') == 'unresolved':
+        parts.append('<p>Neither side is settled. A proof of the negation still awaiting acceptance '
+                     'may be absent from the map. Check the verdicts in the library.</p>')
+    elif data.get('root_state') in ('informal_proved', 'informal_refuted'):
+        side = 'root' if data['root_state'] == 'informal_proved' else 'negation of the root'
+        parts.append(f'<p>In this library, the {side} is settled. No proof that settles it meets all the Lean '
+                     'and axiom requirements. '
+                     'A different proof may meet those requirements but still await acceptance.</p>')
+    if any(u['role'] != 'definition' and 'proof_settled' not in u for u in units.values()):
+        parts.append('<p>This saved map lacks some individual proof details. Consult the original '
+                     'declarations and verdicts before attributing the result to a particular proof.</p>')
+    parts.append('<h3>What the map includes</h3>'
+                 '<p>Each card counts as one unit. The <code>weight</code> in the written record normally '
+                 'determines whether a result or definition gets a card (<code>unit</code>) or appears '
+                 'as an intermediate step on a link (<code>step</code>).</p>'
+                 '<p>The root always has a card. If an accepted proof establishes its negation from settled '
+                 'premises, the map gives that negation a card too. Each alternative proof of a displayed '
+                 'statement gets a separate card. Alternative proofs of a step stay with the step, '
+                 'regardless of their own weight.</p>'
+                 f'<p>The map shows {scope}. It has {number(counts["units"], "card")} in '
+                 f'{number(counts["groups"], "group")} and {number(counts["edges"], "line")}. '
+                 f'The lines include {number(steps, "folded step")}.</p>')
+    if steps:
+        parts.append('<p>A step counts once even if it appears on several lines.</p>')
+    parts.append('<p>Even a map of every unit can omit steps that lie outside the links. '
+                 'For a complete list of indexed declarations in a run, use <code>list</code> in the '
+                 'canon tool. In a package, check the Lean files and records.</p></div>')
     said = {word for unit in data['units'] for word in status_of(unit, bare)}
     # The panel of a folded step names the kind of the step, a word that no card of the map may say.
     said |= {KINDS.get(step['kind'], step['kind']) for step in (data.get('folded') or {}).values()}

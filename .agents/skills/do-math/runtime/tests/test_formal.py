@@ -49,8 +49,8 @@ ZERO_RECORD = record_text('The empty sum is zero.', weight='unit')
 PROVED_ZERO_RECORD = record_text('The empty sum is zero.', weight='unit', proof='By the definition.')
 ABOVE = theorem('fromZero', SUM_ZERO, uses=['sumZero'], proof='exact h1')
 ABOVE_RECORD = record_text('The same value, from the lemma.')
-DEFINITION_CHANGED = 'the text of the definition Small.oddSum is not the text the first commit has'
-FILE_CHANGED = 'the file of the definition module Small.Defs is not the file the first commit has'
+DEFINITION_CHANGED = 'the text defining Small.oddSum differs from the version in the first commit'
+FILE_CHANGED = 'the file for definition module Small.Defs differs from the first commit'
 
 
 def reindex(case):
@@ -151,8 +151,8 @@ class FormalStatusTests(BothCompilers, InstanceCase):
         self.assertEqual((entry['axioms'], entry['lean_proof']), ([], 'complete'))
         self.assertTrue(self.element('Small.sumZero')['formal'])
         shown = view(self.instance, replay(self.instance), 'Small.sumZero')
-        self.assertIn('proof form    complete in Lean; formally verified, with everything it rests on, '
-                      'from the allowed axioms', shown)
+        self.assertIn('proof form    complete in Lean; formally verified using only '
+                      'the allowed axioms throughout', shown)
         self.assertIn('review did not decide whether the proof is correct', shown)
         self.assertFalse(self.element('Small.sumZero')['settled'])
         # The root has no proof: Lean reports `sorryAx` for it.
@@ -281,12 +281,13 @@ class RootCheckTests(ScenarioCase):
         record = engine.state['root_check']
         # The stand-in compiler takes the whole text of this definition for its statement, since the text
         # has no `:=`. Lean keeps the type and the body apart; LeanItselfTests shows what it reports.
-        difference = 'the statement of Small.oddSum is not the statement the first commit has'
+        difference = 'the statement of Small.oddSum differs from the one in the first commit'
         # The edit also left the file of the definition's module other than the first commit has it.
         self.assertEqual((record['status'], record['differences']), ('changed', [difference, FILE_CHANGED]))
         requests = self.requests()
         self.assertEqual([(r['kind'], r['elements']) for r in requests], [('review', ['Small.root'])])
-        self.assertIn('is not what the first commit of the instance fixed: ' + difference, requests[0]['reason'])
+        self.assertIn(difference, requests[0]['reason'])
+        self.assertIn(FILE_CHANGED, requests[0]['reason'])
         self.assertEqual(record['review_request'], str(sorted((self.instance / 'control/requests').glob('*.json'))[0]))
         # The library changes again and the difference is the same: it is recorded and not asked about twice.
         index = Canon(self.instance).load_index()
@@ -309,6 +310,11 @@ class RootCheckTests(ScenarioCase):
         record = runtime.status(self.instance)['root_check']
         self.assertEqual((record['status'], record['differences']), ('changed', [FILE_CHANGED]))
         self.assertEqual([(r['kind'], r['elements']) for r in self.requests()], [('review', ['Small.root'])])
+        reason = self.requests()[0]['reason']
+        self.assertIn(record['compared_with_commit'], reason)
+        self.assertIn(f"library revision {record['revision']}", reason)
+        self.assertIn('A file can change without changing the mathematics', reason)
+        self.assertIn(FILE_CHANGED, reason)
 
     def test_a_definition_whose_text_the_index_gives_otherwise_than_the_first_commit_is_found(self):
         self.formal()
@@ -324,7 +330,7 @@ class DefinitionModuleTests(InstanceCase):
     """The files of the modules that the root's module imported when the instance was created do not change
     (canon.check_definition_modules). The canon of these tests is the variant 'layered' of tests/support.py."""
     root_variant = 'layered'
-    LOCKED = "the candidate changes the file of Small.Facts. The modules that the root's module imported when"
+    LOCKED = "The candidate changes protected modules — Small.Facts. The modules that the root's module imported when"
 
     def test_a_proof_that_would_change_a_definition_module_is_refused_when_prepared_and_again_at_publication(self):
         facts = self.instance / 'canon/lean/Small/Facts.lean'
@@ -527,7 +533,7 @@ class LeanItselfTests(BothCompilers, ScenarioCase):
         rewrite(self.instance / 'canon/lean/Small/Root.lean', 'oddSum n = n * n', 'oddSum n = n * n + 0')
         index = reindex(self)
         self.assertEqual(statement_differences(posed, index, 'Small.root'),
-                         ['the statement of Small.root is not the statement the first commit has'])
+                         ['the statement of Small.root differs from the one in the first commit'])
         # A runner does not start on such a canon at all.
         with self.assertRaisesRegex(ValueError, 'root statement changed'):
             runtime.Runner(self.instance, self.skill)

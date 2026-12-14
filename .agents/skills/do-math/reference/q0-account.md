@@ -1,45 +1,99 @@
 # Writing the account of the whole problem
 
-Once you publish an account of `q0`, every new research session receives it until an organizer replaces it. A researcher who has never seen the problem should be able to explain where the argument stands, what still makes the problem hard and why a particular discovery might matter. An attempt will use that understanding to choose a route. An explorer may see a connection worth following without knowing where it leads. Peers, reviewers and formalizers need to see what depends on the work in front of them.
+Write for a researcher who knows the statement of the problem and is new to the investigation. By the end of the account, they should understand what the research has established about the root, how the main arguments fit together and what a solution still requires.
 
-You write this account as organizer. An exploration of `q0` can finish with the question still open. Its peer puts the discoveries in the change description, and another explorer can take up the open question after publication or exclusion without waiting for you. If the entire candidate goes to reconciliation, the question stays occupied until a contribution appears or review excludes the candidate. Publication of the description with even part of the change suffices. Several explorations can therefore have contributed since the last account. Read the publications and review feedback as your role guide describes. For a narrower question the peer writes the account, which you can read with `question <id>`. Check its claims against what was actually published, especially if the account cites a replacement proof that the log says was deferred.
+Once the runner publishes the first account of `q0`, every new session receives the latest published version just after the frontier. The frontier can show that several proposed proofs need the same lemma. Use the account to explain why the arguments converge on that lemma, what makes it hard to prove and how far the research has progressed toward a proof.
 
-## Decide what the reader needs to understand now
+## Decide what deserves space
 
-After studying the research, plan the account from your own understanding of the root. What do the major arguments establish? Which steps would suffice to finish them, and what makes those steps difficult? Where do approaches that look quite different run into the same problem? Decide how the pieces fit together before comparing that plan with the previous text.
+Start from the root and work out how you would explain the problem in light of the mathematics available today. Use that understanding to judge what to keep from the previous account. Even an accurate summary of every result can leave readers with a mistaken impression of where the main difficulty lies.
 
-Give each line of work space in proportion to what it changes for the problem. In an investigation of the Erdős–Szekeres conjecture, more than a quarter of an account retold three recent results on a side conjecture. Proving that side conjecture would have removed a hypothesis from two theorems nobody else used.
+Show the full extent of the work that remains. If an argument reduces the root to a family of cases, explain which cases it needs, how they depend on one another and what’s known across that range. A reader who sees only the first open case can’t tell what solving it would leave to do.
 
-What a reader could easily miss was how close the remaining induction problem was to the root itself. The argument needed a convex polygon with $n+3$ vertices among $2^{n+1}+1$ points in general position, assuming the earlier cases. The cases through $n=3$ were known. Proving the step for every $n$ from four onward would have settled the root. A convex heptagon among 33 points was only the first of those obligations.
+Give the most space to what changes a reader’s understanding of the problem. When a side question has attracted a lot of work, consider what the results tell us together. An answer might supply a missing step in a proof of the root. Even without an answer, the investigation might have revealed a connection worth pursuing in its own right.
 
-Explain the links in the argument. Name the elements you rely on in backticks and say what each supplies where you use it. Make clear which premises a proof needs together and which proofs give independent routes. An accepted reduction from an open premise still leaves that premise to prove. Check the current evidence for each route, including whether a later finding withdrew support from one proof while another still settles the statement. If the root has been settled, distinguish what the argument establishes from any formalization or explanatory work still to do.
+A researcher starting an attempt needs to weigh possible routes to a solution. An explorer may be interested in a connection long before its uses are clear. Explain why you think an idea matters and give readers the evidence to judge for themselves.
 
-Where many approaches have been tried on one statement, group them by the ideas they use and explain where each group stopped. Give one or two entries to start from for each group, with the statement and approach key so a reader can run `view <statement> --approach <key>`. Explain what a counterexample or a failed estimate actually rules out. When the work simply ended, identify the untried step. An apparent common obstruction may still be a guess. Say why you suspect it and what remains unproved.
+Every new session reads the account in full, so keep it within **40,000 characters**. Choose which arguments to develop here and which details readers can follow up in the canon. For each argument you keep, explain the reasoning and the conditions it requires.
 
-Sessions assigned a subinstance goal receive the same account alongside the text about that goal. Introduce the goal where it enters the argument, explain why it matters to the whole problem and say what sustained effort it has attracted. Distinguish a proposed launch from work already under way. Give your grounds for any judgment about promising directions so readers can form a different view.
+## Bring the evidence up to date
+
+Use `question q0` to read the current account, if there is one. Follow the results and approaches it names. Look for older work whose significance has become clearer as well as discoveries that have yet to reach the account.
+
+### What have the explorations taught us?
+
+Several explorations of `q0` can contribute between revisions. The peer who takes up a finished exploration puts the discoveries in the **change description**. Even when the runner publishes only part of the proposal, it includes the full description in the log and releases the hold on `q0`. Another explorer can take up an open, free `q0` without waiting for you to revise the account.
+
+Read the change descriptions with `log --full --last <number>`, including those for submissions. Compare the discoveries with the account itself. The organizer may have finished writing before a change appeared, even if the runner published the account later.
+
+Go back far enough to cover everything the last account may have missed. If there’s no account or you can’t tell which changes it covers, read from the beginning of the log. Read the published feedback on explorations that bear on the account. Canon search omits both the log and the account of `q0`.
+
+For a narrower question, use `question <id>` to read the account, any review comments and the reasons for judgments on proposed resolutions. After a merge, the visible account may omit the argument behind an accepted answer. Read the merge reason and check `question <id> --history` for earlier texts.
+
+If one publication supplied several accounts for the same surviving question, even the history can omit a version. [Trace the publication](canon.md#what-actually-entered-the-canon) to the frozen candidate. In the published `assessment.json`, look under `entry_reviews` for comments on each submitted path. Compare those comments with the original accounts. Check which answer, if any, the reviewer accepted. If you can’t recover a version, explain what the surviving evidence supports and what you couldn’t verify.
+
+### Which argument supports the answer?
+
+Check the sources even for a question marked resolved. The runner can publish an account and its resolution while deferring the very proof the account credits with supplying the answer. Use `log <change>` to see what entered with that publication. Check whether a later change supplied the missing proof. If the earlier proof is still in place, work out what it establishes.
+
+Explain any remaining gap where it affects the larger argument. If a peer is reconciling the deferred work and could use the correction, send that peer the passage and the evidence.
+
+## Explain how the arguments fit together
+
+Open with the state of the problem and the ideas that best explain it. Give the aim of each main approach before working through its steps. Introduce unfamiliar objects and notation where readers first need them. Show how one step leads to the next, up to the conclusion or the point where the argument stops.
+
+When an argument relies on an element, give its full name in backticks and explain what it supplies. Show which premises the argument needs together and where another proof offers an independent route.
+
+Check the current verdict for each proof and follow its premises. A reviewer may have accepted a deduction from a premise that’s still open. Show which conclusions depend on proving it. If a reviewer withdrew confirmation of one proof, check whether another proof still settles the statement.
+
+If the root or its negation is settled, explain how the proof works. A written proof can settle the proposition while its Lean proof is unfinished. Before describing what remains to do in Lean, check whether another argument already settles the proposition formally. Say which parts of the mathematics still need explanation.
+
+If accepted arguments would settle both sides, explain the conflict and why neither counts as a solution. Point readers to the evidence on each side and identify any steps still in doubt.
+
+If the proposition in Lean differs from the problem in words, give a case that distinguishes them. Explain what the result leaves open about the intended problem.
+
+### Show exactly where progress stopped
+
+When several approaches to a statement use the same idea, explain how far each got and where they differ. Point readers to the entries that best explain the work. Give the statement name and entry key for `view <statement> --approach <key>`.
+
+If a counterexample ruled out a step, state the precise claim it refutes. If the researchers stopped before trying the next step, say what they left untried.
+
+To explain a gap, compare what the argument gives with what the next step needs. Suppose we want to show that a sum of $n$ terms is at most $n^2/2$, where $n$ is a positive integer. We’ve proved that each term is at most $n$. Those bounds allow all $n$ terms to equal $n$ at once, so they give an upper bound of $n^2$, twice what we need.
+
+The sum might still satisfy the sharper bound. To see what’s missing, write the $i$th term as $n-d_i$, where $d_i$ measures how far it falls short of $n$. The sum is $n^2-\sum_i d_i$, so the desired bound is equivalent to $\sum_i d_i\ge n^2/2$. Knowing that some terms are smaller than $n$ tells us that some differences are positive. It tells us too little about their size or number to establish the lower bound on their sum.
+
+### What might still work?
+
+If several methods seem to encounter the same obstacle, show where it arises in each and explain what remains uncertain about the connection. Give the source and range of any observations you rely on. A table of individual values can stay with the evidence.
+
+When suggesting a direction, explain why it looks promising, what success would accomplish and which connections remain conjectural.
 
 ## Revise without losing the mathematics
 
-Read the current account against your plan. Keep passages that still belong and say exactly what they should, word for word. Change the structure and emphasis where the mathematics calls for it. If the account already serves its readers, leave `output/questions/q0.md` out of the change. Otherwise supply the entire new text in `output/questions/q0.md`, as Markdown without a record header or a `## Review` section.
+Keep passages that still belong and explain the mathematics well. When a later result changes the picture, reconsider what the earlier work tells us. A failed argument may still reveal why the successful one needs a particular hypothesis.
 
-Every incoming session reads the full text, so keep it within **40,000 characters**. Count the characters of the finished file yourself. The program does not enforce this limit. Make room by choosing what belongs in the account. For example, suppose an estimate blocks an induction.
+If you can’t explain a passage, work through the statements, definitions, proofs and approach entries yourself before deciding what to do with it. When the evidence establishes two results but leaves their connection unexplained, make that gap clear.
 
-> The induction on $n$ needs a bound for the sum over the short intervals. The estimate in `Sum.short_le` loses a factor of $\log n$ because it bounds every term by the largest one. Near the endpoints the terms are smaller than that maximum by a factor of $\sqrt n$. No argument in the canon uses this difference yet.
+Before cutting useful detail, find out where a researcher could recover it. `question q0 --history` shows differences from earlier versions, but a new reader may have no reason to look there.
 
-A reader can see which information the estimate discards and where to look for an improvement. “The induction runs into difficulties with certain sums” loses both. An abbreviation like “SIL” for the short-interval loss also leaves a first-time reader guessing what went wrong. Keep the explanation. A table of ranges already verified can stay in the record that gives the verification.
+* If a record, approach entry or narrower account already gives the explanation, verify it and point readers to it where needed. Check references in the other direction too. A record that sends readers straight back to the passage you’re cutting would leave them without an explanation.
+* If you’re cutting the only explanation of a feature of an element, move it to `## Explanation` in that element’s record in the same change. Preserve the proof and its qualifications.
+* If the detail belongs in an approach entry or a narrower account, keep it here and identify the statement or question until a peer has put the explanation there.
 
-Before removing a passage, ask where someone who needs it will find it.
+## Prepare the account for examination
 
-* If a record, approach entry or narrower account already gives the detail, check that source where the detail matters. Keep a pointer when the reader needs help finding it. Other texts must explain their own subjects without depending on a passage in this changing account.
-* If only this account explains a feature of an element, move that explanation into the element's record in the same change. Preserve its proof and qualifications. If a point belongs in an approach entry or another question's account and is missing there, keep it here with the statement or question identified until a peer has placed it there.
-* Discard obsolete material. `question q0 --history` shows differences from earlier texts. History alone is a poor place for a fact that the next researcher needs to notice.
+If the published account still serves its readers, omit `output/questions/q0.md`. If there’s no account yet or the account needs revision, put the **entire new account** there as Markdown without a record header. Preparation rejects a line containing `## Review` on its own, even inside a code block. Follow [Organizer output](organizer-output.md) for the accompanying files and preparation.
 
-If you cannot explain a passage, work through its sources before deciding what to keep. Open the statements, definitions, proofs and approach entries. Follow the inference yourself. If the evidence establishes two results but leaves their connection unexplained, say precisely that where the connection matters. Do not let a plausible transition turn it into a deduction.
+Read the account with only the background a new session has. Can the reader explain what is known, why the remaining steps are difficult and what is still possible? Your decision in the log can explain what moved, but the account should make sense without it.
 
-## Check the whole account
+### Check the account against an independent reading
 
-Finish the proposed text before commissioning the examination of your output. The examiner first studies the research independently. Then it reads the account on its own terms, checks each claim against its sources and compares your selection and emphasis with its own understanding. This is your opportunity for an independent reading before publication. No official review follows.
+The [advisory examination](examinations.md) begins with an independent study of the research. In the next turn of the same conversation, the examiner reads your proposed account before opening your decision. This lets the examiner compare your emphasis with what stood out in the independent study. If you kept the published account, the examiner considers whether it still serves readers. In either case, the examiner checks the claims against their sources. No official review follows.
 
-Investigate each finding. If the examiner sees the main difficulty elsewhere, go back to the arguments that bear on the difference. Check each corrected claim against its sources once more. Even a small correction can drop a hypothesis, reverse an implication or attribute a result to the wrong element.
+Investigate each finding at its source. If the examiner places the main difficulty elsewhere, return to the arguments that bear on the difference. Verify each corrected claim again. Even a small edit can drop a hypothesis, reverse an implication or credit the wrong element.
 
-Finally compare the finished text with the account it replaces. Look for qualifications lost from claims that remain and useful material that readers would now find only in history. Read the result as a newcomer would. Can you tell which step fails, why it fails and what is still possible without first reconstructing the argument from a list of names?
+Check `commands.updates` after the examination and revisions. Follow changes to the proofs and questions behind the account, including discoveries published since the task began. Revise the affected passages while you can still act. Another publication can follow your last check. Make clear which argument supports each conclusion so a later reader can tell what to reconsider if it changes.
+
+If you revised an existing account, compare the finished text with the version it replaces. Check for lost qualifications and useful material now accessible only in history.
+
+Read the account once more from the new researcher’s point of view and count the characters after the final edits. The program doesn’t enforce the limit.

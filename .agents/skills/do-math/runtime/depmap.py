@@ -1,70 +1,66 @@
-"""The dependency map of a research instance, drawn from its canon by script.
+"""Draw a map of the statements, definitions and proofs in a do-math library.
 
     python depmap.py <instance> --out <folder> [--all]
-    python depmap.py <folder>/dependency_map.json --out <folder>     draw again, without the instance
+    python depmap.py <folder>/dependency_map.json --out <folder>
 
-The map is a view. It is computed from the model that knowledge.replay derives from the structural
-index, the records and the published verdicts; nothing is extracted by hand and nothing is stored
-in the instance. The command writes three files into the output folder:
+Open dependency_map.html locally to trace an argument or search for a declaration.
+The output folder also contains the static drawing (dependency_map.svg) and the data
+needed to redraw the map without the instance (dependency_map.json).
 
-    dependency_map.json   the semantic data: units, edges, groups, and the folded elements edges pass through
-    dependency_map.svg    the drawing
-    dependency_map.html   the same drawing in a page that zooms, finds a unit or a folded step by name, follows a
-                          unit up and down, and shows its details
+For an instance, knowledge.replay reconstructs the research from the structural index,
+records and published verdicts. This command writes only to the output folder. The
+renderer in depmap/draw.py needs only Python and the saved map data.
 
-The drawing is laid out by code that ships with the skill and needs nothing beyond Python.
-depmap/draw.py describes the layout.
+How the map represents the library
 
-How the map is derived.
+An item is a statement or a definition, including inductive types and opaque constants.
+A theorem’s `proves:` field can identify it as another proof of a statement. Lean
+checks that the statements match. The verdict on the proof is a separate judgment.
+The map treats a reference to any proof as a reference to the statement. Check the
+Lean source to see which declaration the proof actually uses.
 
-Items. The map works per statement, as the standing does. A declaration whose record says it is
-another proof of a statement (`proves:`, confirmed by Lean) is read as that statement wherever a
-proof names it. An item is therefore a statement (a theorem that is not another proof of something)
-or a declaration that is not a theorem (a definition, an inductive type, an opaque constant).
+The default map starts at the root. It also starts at each confirmed negation of the
+root with an accepted proof on settled premises. These starting items always get cards,
+even when a conflict excludes both sides from settlement. A negation still awaiting
+acceptance may be absent.
 
-Units. An item is a unit when its record gives `weight: unit`; the root is always one. By default
-the map shows the units reached from the root: starting at the root, everything that any proof of a
-reached statement names, whatever the standing of that proof, everything the body of a reached
-definition names, everything a reached statement or definition mentions, and so on. With `--all` it
-shows every unit of the canon. Every other item is folded.
+From each item the map follows references in statements and types, in the bodies of
+definitions and in every proof, regardless of its verdict. Other than the starting
+items, only items whose records specify `weight: unit` get cards. With `--all` the
+map includes every unit in the library. Other items are intermediate steps.
 
-A refuted root. A research can end with the root refuted: a statement that Lean confirmed as the
-negation of the root is settled. The result of that research is the refutation, so the map shows
-it. The root's card says that the root is disproved, each settled refutation is a unit whatever its
-weight, the default scope starts from the refutations as well as from the root, and so the map
-shows what is reached from the refutation as well.
+Each displayed statement has a card for the original declaration and a separate
+card for each alternative proof, regardless of that proof’s weight. Each proof’s
+dependencies lead to its own card. A step and its alternative proofs are folded
+together into the links between cards. Steps outside these links are omitted.
 
-Edges. A dependency runs from what is used to what uses it. Alternatives and negations have separate links.
-    direct       the proof of the target names the source (for a definition: its body does)
-    contracted   the proof reaches the source only through folded items; `via` lists every folded
-                 item on some such path, and the drawing names or counts them on the line
-    mention      the statement of the target mentions the source (for a definition: its type does), itself or
-                 through folded definitions
-    alternative  the source declares the same statement as the target, with its own proof status
-    refutation   the source is a statement whose record says that it refutes the root and that Lean
-                 confirmed as the root's negation; the root is refuted once that statement is settled
-A folded item passes on everything it rests on: what each of its proofs names and what its
-statement mentions. A pair related in both ways gets the relation that says more about it: a
-definition that the statement mentions is a `mention` whatever the proof does with it, and a
-statement that the proof uses is a proof edge. The edge keeps both relations in full under `proof`
-and `statement`, each with whether it is direct and every folded item it passes through, so a
-folded element stays traceable by name even where the line does not carry it. A declaration's
-reference to its own statement is not an edge.
+Thin arrows show references. Heavy arrows connect separate proofs to their
+statements and negations of the root to the root itself. The map records five kinds of edges.
 
-Alternatives. Another proof of a unit statement is drawn as a card of its own, joined to the
-statement by an `alternative` edge, and what that proof names enters the proof's card and not the
-statement's, so that two complete proofs of one goal are not read as joint inputs. Another proof of
-a folded statement is folded with it. Alternatives can close a cycle (a later proof of S may rest on
-a result that uses S), so the map is not assumed to be acyclic.
+    direct       A proof or definition body names the source directly.
+    contracted   The body reaches the source only through intermediate steps.
+    mention      A statement or type refers to the source, directly or through steps.
+    alternative  A separate proof points to the statement it proves.
+    refutation   A confirmed negation points to the root. The record identifies the
+                 relation with `refutes:` and Lean checks that the source states
+                 the negation of the root. The link alone says nothing about the verdict.
 
-Each unit carries its Lean name as the stable identifier, a label (its short name, or the last
-component of the Lean name), its kind, and for a statement the standing of its own proof, whether
-the statement is settled through any of its proofs, and whether one of its proofs is complete in
-Lean from the allowed axioms. A proof card carries the same three for that proof. Each also carries
-where it stands in the words the views of the canon use (knowledge.status_parts), which its card
-shows, under `words`, and the kind of that standing under `status` (knowledge.STATUSES), which
-gives the mark of the card its colour. Units are grouped by the folder of their module, that is,
-the module name without its last component.
+A folded item contributes references from its statement and all its proofs. For each
+pair of distinct endpoints, `proof` and `statement` record the two kinds of dependency
+separately. Each records whether the reference is direct. Its `via` list includes
+all intermediate items on any path between the endpoints through folded steps alone.
+If both relations exist, the line shows a mention for a definition and a use for a
+statement. A direct line omits the step labels even when there are indirect paths too.
+An alternative proof can rely on a result that uses the original statement. The
+layout therefore allows cycles.
+
+Cards use Lean names as identifiers and module folders as groups. On a statement card
+`standing`, `proof_settled` and `proof_formal` describe the original declaration. The
+`settled` flag describes the statement and `formal` says whether any proof is complete
+in Lean using only allowed axioms. Different proofs can supply those two flags. On a
+separate proof card the flags all describe that declaration. Use `root_state` for the
+overall result. The labels come from knowledge.status_parts and knowledge.status.
+Redrawing an older map preserves only the evidence saved in that file.
 """
 import argparse
 import importlib.util
@@ -80,7 +76,7 @@ FILES = {'data': 'dependency_map.json', 'svg': 'dependency_map.svg', 'html': 'de
 
 
 def drawing():
-    """The drawing code beside this file. It reads the map's JSON and nothing of the runtime."""
+    """Load the renderer, which can redraw a map from its JSON alone."""
     name = 'depmap_draw'
     if name not in sys.modules:
         spec = importlib.util.spec_from_file_location(name, HERE / 'depmap' / 'draw.py')
@@ -90,8 +86,8 @@ def drawing():
     return sys.modules[name]
 
 
-# Loaded with this module and not at the first drawing. A command that draws the map hours after it began, as the
-# finalize pipeline does, then draws with the code it has held from its start, like its other modules (finalize.py).
+# Load the renderer and its HTML template together at startup. Packaging can run for hours
+# before drawing the map, and the installation on disk may change during that time.
 drawing()
 
 
@@ -101,10 +97,9 @@ def folder_of(module):
 
 
 def derive(model, everything=False):
-    """The semantic map of a replayed model: units, edges, groups and the folded elements edges pass through.
+    """Build the graph of cards, groups, links and intermediate steps from the replayed library.
 
-    The result holds no coordinates. With the statement in natural language that from_instance adds to
-    each unit from its record, it is the whole input of the drawing."""
+    from_instance adds the statements in words from the records. The renderer computes the layout."""
     elements = model['elements']
 
     def theorem(name):
@@ -140,8 +135,9 @@ def derive(model, everything=False):
         return sorted(names, key=lambda n: (elements[n]['module'], n))
 
     root = item(model['root'])
-    # The statements that refute the root, and among them those that are settled. A settled one is the
-    # result of the research, so it is drawn whatever weight its record gives it.
+    # A proof can be accepted on settled premises even when a conflict excludes its statement.
+    # Include such a negation regardless of its weight. The root state records the outcome.
+
     refuting = order({item(name) for name, element in elements.items()
                       if theorem(name) and element.get('refutes') and item(element['refutes']) == root})
     settled_refuting = [name for name in refuting if any(elements[p]['settled'] for p in elements[name]['proofs'])]
@@ -235,8 +231,13 @@ def derive(model, everything=False):
                         # A statement can be settled by one proof and have a different, unaccepted formal proof.
                         # Preserve the individual facts for the selected declaration as well as the aggregate pair.
                         proof_settled=element['settled'], proof_formal=element['formal'],
-                        # Where it stands, in the words the views use, which the card shows (knowledge.status_parts).
+                        # Use the same status labels as the canon views.
                         status=status(element, role == 'statement'), words=status_parts(element, role == 'statement'))
+        if role == 'statement' and unit['status'] == 'contested':
+            # The same short label covers conflicts with and without opposing settlements.
+            unit['conflict'] = ('excluded' if element['contested'] else
+                                'statement' if element['statement_settled'] else
+                                'negation' if element['refuted_by'] else 'neither')
         if element.get('source'):
             unit['source'] = element['source']
         units.append(unit)
@@ -271,9 +272,10 @@ def derive(model, everything=False):
 
 
 def from_instance(instance, everything=False):
-    """The map of an instance as it stands now. Reads the canon and the published events; writes nothing.
+    """Read the library and its published events, then add each record’s Statement section if present.
 
-    Every unit of the map carries the statement in natural language that its record gives, where it gives one."""
+    Publication can intervene between these reads. Packaging supplies a frozen library without
+    the original events, so the acceptance labels there come from the initial proof rules."""
     from canon import Canon, read_record
     from knowledge import replay
     data = derive(replay(instance), everything)
@@ -308,12 +310,24 @@ def say(text, stream=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=(
-        'Draw the dependencies of the root and any settled refutations. Follow all proof routes, including '
-        'unaccepted ones, and references in statements and definitions. Smaller steps can be folded into lines.'))
-    parser.add_argument('source', help='a research directory containing instance.json, or a saved dependency_map.json to redraw')
-    parser.add_argument('--out', required=True, help='write or replace dependency_map.html, .svg and .json in this folder')
+        'Draw a map of the proofs and definitions in a do-math library, or redraw a saved map. '
+        'Open dependency_map.html locally to explore it. By default, a new map follows all '
+        'proposed proofs of the original proposition (the root), including unfinished arguments. '
+        'It also follows any recorded negation of the root with an accepted proof on settled '
+        'premises, even when the two sides conflict.'),
+        epilog=('Select a card and follow thin arrows back to the results and definitions it uses '
+                'or mentions. Check the Lean source for the exact declaration used. The command '
+                'counts cards as units and links as edges. It counts each intermediate step on '
+                'those links once, even if the step appears on several links.'))
+
+    parser.add_argument('source', help='an instance created with this version of do-math, or a saved '
+                         'dependency_map.json to redraw without opening the instance')
+    parser.add_argument('--out', required=True, help='output folder outside the instance. The command writes or replaces dependency_map.html, '
+                        'dependency_map.svg and dependency_map.json')
     parser.add_argument('--all', action='store_true',
-                        help='include every unit of the library (research directory only). Steps still fold into lines.')
+                        help='include statements and definitions marked as units throughout the library, '
+                             'with their alternative proofs. Steps outside the links are still omitted. '
+                             'This option requires an instance.')
     args = parser.parse_args(argv)
     source = Path(args.source)
     try:
@@ -321,19 +335,21 @@ def main(argv=None):
             from runtime_support import read_json
             data = read_json(source)
             if not isinstance(data, dict) or data.get('schema') != SCHEMA or not isinstance(data.get('units'), list):
-                raise ValueError(f'{source} is not a dependency map written by this command')
-            # A file that was changed after the command wrote it can keep a line whose unit it no longer holds.
-            # The drawing needs both ends of every line, so the file is refused here, with the name that is missing.
+                raise ValueError(f'{source} is not a dependency map written by this command. '
+                                 'Use the saved dependency_map.json or the instance folder.')
+            # Identify the missing endpoint before the renderer tries to place a link to it.
             units = {unit['id'] for unit in data['units']}
             stray = sorted({edge[end] for edge in data['edges'] for end in ('source', 'target')} - units)
             if stray:
-                raise ValueError(f'{source} has a line to or from {stray[0]}, which is not among its units')
+                raise ValueError(f'{source} contains a link to or from {stray[0]}, which is not among its units. '
+                                 'Use an intact copy of the map or draw it again from the instance.')
             if args.all:
-                raise ValueError('--all needs the instance; a map drawn again keeps the scope it was derived with')
+                raise ValueError('--all needs the instance. Redrawing a saved map keeps its original scope.')
         elif (source / 'instance.json').is_file():
             data = from_instance(source, args.all)
         else:
-            raise ValueError(f'{source} is neither an instance folder nor a dependency_map.json')
+            raise ValueError(f'{source} is neither an instance folder nor a dependency_map.json file. '
+                             'Check the path and pass the saved JSON file to redraw a map.')
         result = write(data, args.out)
     except (ValueError, OSError) as error:
         say('depmap: ' + str(error), sys.stderr)
@@ -342,6 +358,8 @@ def main(argv=None):
     say(f"{draw.number(counts['units'], 'unit')}, {draw.number(counts['edges'], 'edge')}, "
         f"{draw.number(counts['groups'], 'group')}; {draw.number(len(data['folded']), 'folded element')} on edges; "
         f"scope: {draw.scope_words(data)}")
+    if data.get('sequence') is not None:
+        say(f"Map drawn from publication sequence {data['sequence']}. Recorded root state: {data.get('root_state')}.")
     for path in result['files'].values():
         say(path)
     return 0

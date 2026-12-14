@@ -1,190 +1,314 @@
 # Organizer output
 
-Every organization leaves a decision in `output/organization.json`. If all you do is explain what you found, merge questions or request subinstances, that file is enough. Have it examined and run `commands.check` before you finish.
+Explain in your **decision** what you learned from the investigation and why you chose to change the canon or leave it as it stands. The runner publishes your decision in the log. If you also propose edits to files in the canon, submit them as a **change**. The runner installs the change when it publishes the decision.
 
-If you change the canon's files, also write `output/change.json` and prepare the change, even for a single paragraph of text. Write only in your session folder. The runner publishes the decision and any change together.
+## What to submit
 
-If you inherit a proposal, keep it under `work/` while you compare versions, check current evidence and address outstanding findings. A completed examination from an earlier session of this task can let the decision alone pass the host's check.
+Write the decision in `output/organization.json`. You can merge equivalent questions in the decision alone. To add or edit a file in the canon, submit a change too. Even a one-paragraph revision to the account of `q0` needs a change.
 
-Once the proposal is substantially complete, put only the intended files in `output/`. For a change, put `change.json` and its accompanying files there before writing `organization.json`. Leave earlier receipts in the working copy. Run `descent-test` for any module lines or folder descriptions you supply, then prepare the change in this session. Both `commands.prepare` and `commands.examine` need `organization.json` in place.
+Work in your session folder. Keep notes, drafts and previous receipts under `work/`. Once your proposal is substantially complete, put the files in `output/`.
+
+| Proposal | Files to put in `output/`, in order | Before the advisory examination |
+|---|---|---|
+| Decision alone, with or without question merges | `organization.json` | Skip preparation. |
+| Decision with a change | `change.json` and its accompanying files, **then** `organization.json` | Test any module lines and folder descriptions you supply, then run `commands.prepare` in this session. |
+
+The order matters because a decision can stand on its own. If an earlier session completed the examination, the host can accept `organization.json` at the end of a turn and end your session before you add the change.
+
+Both `commands.prepare` and `commands.examine` need the decision in place. Every organizer task needs an advisory examination. If an earlier session completed one, [check what it covered](examinations.md#when-you-continue-a-task) and decide whether the proposal needs another reading. Run `commands.check` on the final files. See [how to prepare and check the proposal](#prepare-and-check-against-the-current-canon) for what to repeat after an edit.
 
 ## The decision in `organization.json`
 
-Write a JSON object with a nonempty `title` and `description`. The log shows these above the changes in `task.batch`, or on their own if the batch is empty. The runner records the batch. Publications since the first launch remain for the next organizer.
+Give `title` and `description` as nonempty strings in a JSON object. The runner groups the changes in `task.batch` under your decision in the log. With an empty batch, your title and description appear on their own. Discuss later publications wherever they affect your conclusions, even though they fall outside that group.
 
-Give a later researcher the reasons for your decisions and what you learned that the individual changes do not say. If you revised the account, say what it now centers on, what important material moved and where to find it. Include unresolved findings and any paragraphs for the operator.
+Use `description` to explain how the work fits together. Give your reasons for making changes or leaving the canon as it stands. Say what remains unresolved and what readers should check next. Put any `For the operator:` paragraphs here.
 
-The following arrays are optional. Omit each that has no entries.
+If you revised the [account of the whole problem](q0-account.md), say what now deserves attention and where readers can find any important material you moved. Keep essential qualifications in the account or record itself. A reader who goes straight to the text or opens a single change with `log <change>` won’t see your decision there.
+
+You can include either or both of the following arrays. Omit an array when you have no entries for it.
 
 | Field | One entry |
 |---|---|
 | `merge_questions` | `{"from": "qB", "into": "qA", "reason": "…"}` |
-| `subinstances` | `{"goal": "Small.bound", "reason": "…"}` |
 | `delete` | A module name such as `"Small.Bounds.Old"`. Use only with a prepared rearrangement. |
 
 ### What a merge preserves
 
-Give two existing question IDs other than `q0` and explain why they ask the same thing. Use their current IDs. For several duplicates, choose one survivor and merge each of the others directly into it. That way the runner moves each account to its final destination.
+Use `question <id>` to follow aliases and compare the wording, grounds, accounts and resolutions. Give two distinct current IDs other than `q0`. Put the question you’re keeping in `into` and the one it absorbs in `from`. Explain in `reason` why an answer to either would answer both.
 
-After publication, `from` becomes an alias of `into`. The survivor keeps its statement and grounds. If only one question had an account, that account becomes the current text. If both did, the survivor keeps its own and the other current text goes to the survivor's history. Readers can use `question <id> --history` to see it. They also see your merge reason in the ordinary view. Include any distinction or lead they will need from the absorbed question. If there is no current account, check the history for an earlier text under a former ID.
+When merging several equivalent questions, name the final survivor in every `into` field. A chain of merges in one decision can leave the only account under an intermediate ID, accessible only through history.
 
-A resolution accepted by review for either question applies to the survivor while that judgment stands. The runner recalculates automatic resolution using all the goals now linked to the survivor. For example, a question resolved only by settlement of its goal can reopen if a merge links it to another goal that is still open.
+At publication, `from` becomes an alias of `into`. The runner processes the merges in the order you list them. The survivor keeps its own account if it has one. Otherwise it takes the first available account among the questions it absorbs. Other accounts go into history.
 
-A merge does not cancel existing explorations. A new explorer must wait until the question is open and free. Each existing holder keeps it through publication or exclusion by review. If publication defers a holder's account, the reconciliation carries that question until the account is published or review excludes the candidate carrying it. A conflict elsewhere in a change need not hold up a question whose account was published.
+An accepted resolution of either question counts for the survivor, even if the account explaining the answer is now in history. Check that the published work supports the answer. Readers see your merge reason in `question <id>`. Mention any leads or qualifications they would otherwise miss and direct them to `question <id> --history`. Leave combining the accounts to a peer.
 
-### What a launch commits
+A merge or an edit to an account leaves existing resolutions in force. A reviewer can reopen the question through a finding.
 
-Give the full name of the goal's own theorem declaration. The check rejects the root, a goal already used for a subinstance, a statement with a settlement, a settled negation or conflicting settlements, and a declaration that merely supplies another proof. Read the proof and its premises before deciding what work remains. A view can say a statement is proved even when review has confirmed the argument but held it back for improvement. That proof cannot settle the statement. Likewise, opposing arguments can both be confirmed while one or both lack acceptance. Look for competing settlements in the frontier's conflict list. Judge the statement's actual relation to the root and to existing goals yourself. Use the launch decisions in `knowledge/organizations/<id>/organization.json` to check earlier goals, including those whose questions have since merged.
+#### Accounts awaiting publication
 
-Researchers assigned the goal receive your `reason` for choosing it. Explain which route to the root the goal would help, where the work stopped and what further understanding might help. A researcher starting there needs to see why the goal matters and have room to choose how to investigate it.
+Check whether one candidate covers both questions. If it proposes the first account for each and you merge the questions before publication, both texts can go to the same file. The runner can install them in succession without sending them back for reconciliation. Only the last account and its commentary remain visible in the ordinary view. A resolution accepted on the strength of the other account can still count.
 
-Before requesting the launch, check the question ID. The runner prefixes `goal-` to the part of the record path between `records/` and `.md`, replacing slashes with hyphens. For `Small.bound` the ID is `goal-Small-bound`. Look it up with `question <id>`, which follows aliases.
+If the peer is still working on the candidate, explain which question you propose to keep. If the merge takes effect before submission, the peer can combine the accounts under the surviving ID. Once the candidate is frozen, a reviewer can withhold a resolution, but doing so won’t combine the texts or preserve both in the ordinary view. Take that risk into account when deciding whether to merge now.
 
-Checking the ID does not reserve it. If the ID is unused at publication, the runner creates a question about what prevents a proof or refutation of the goal, with your `reason` as its grounds. If another question already has that ID, the runner links the goal to it and keeps its wording and grounds. An alias leads to the surviving question.
+#### Explorations already under way
 
-Check what the explorers would actually receive. Even a related question may ask for something else or already be resolved. If the question or grounds would misdirect them, defer the launch and explain the collision in a `For the operator:` paragraph. You cannot choose a different ID in the launch request.
+Existing explorations continue after a merge, so several pipelines may hold the same question. In `commands.updates`, look up the surviving ID under `questions` and check `occupied_by`. A `null` entry can represent a queued assignment. Check the live board for every pipeline holding the question.
 
-Publication establishes the subinstance. It can wait for capacity before running. Running subinstances take priority, and the runner fills remaining places in launch order under the configured limit. A subinstance ends when its goal is settled or refuted, even by a written proof. If later findings remove that support, it can run again unless the operator has stopped it.
-
-Review can approve a resolution based on an account that answers the question while attempts continue on the goal. Independently, the runner counts the linked question as resolved while every goal linked to it is settled or refuted. This automatic resolution applies even if the question asks about something unrelated to the goal.
+The peer handling each exploration as a whole supplies an account. That exploration’s hold ends when the runner publishes the account or the reviewer excludes the candidate carrying it. If a conflict defers the account, the hold follows it through reconciliation. A conflict elsewhere needn’t prolong the hold if the account entered the canon. All the holds must end before another explorer can take the merged question.
 
 ## What goes in a change
 
-Use the [candidate format](change-format.md) for the files shared with a peer. The organizer's permissions and publication procedure below apply in place of the peer's. The only manifest entries you need in `change.json` are `replace` and `retire` when applicable. Write `{}` if you use neither.
+Follow [The candidate change](change-format.md) for the shared file formats and commands. An organizer’s proposal goes to publication without official review, so you have less latitude than a peer to change the mathematics.
 
-| Path under `output/` | What to put there |
+Put the title and description in `organization.json`. In `change.json`, use `retire` to identify each separate proof you move under the statement’s own name. Use `replace` only to redirect permitted references in individual declarations supplied in `replace/`. Omit unused arrays. The files you supply and the `delete` list in `organization.json` identify the other edits.
+
+To revise only the account of `q0`, put the entire text in `output/questions/q0.md` and write `{}` in `output/change.json`. Then write `output/organization.json`. Prepare the change even though the manifest is empty.
+
+| Path under `output/` | Contents |
 |---|---|
-| `lean/<Library>/…` | New modules for new elements. |
-| `rewrite/lean/<Library>/…` | Complete modules in their final locations for a rearrangement or a promotion in place. |
-| `replace/<file>.lean` | A whole theorem declaration in which you redirect a reference. Name it in `replace`. |
-| `records/<Name>.md` | A complete [record](records.md) for every new element and each record you revise. Follow the declaration name, as in `records/Small/bound.md`. |
-| `questions/q0.md` | The [whole account](q0-account.md), only when you write or revise it. |
-| `descriptions/modules/<Module>.md`, `descriptions/folders/<Folder>.md` | Complete module lines and folder descriptions. |
-| `descriptions/purposes.json` | The purposes for the blind descent test. |
+| `questions/q0.md` | The complete account, only when you write or revise it |
+| `records/<Name>.md` | A complete [record](records.md) for each new element and each record you revise. Follow the declaration name, as in `records/Small/bound.md`. |
+| `descriptions/modules/<Module>.md`, `descriptions/folders/<Folder>.md` | Complete module lines and folder descriptions |
+| `descriptions/purposes.json` | What readers will look for in the blind descent test |
+| `lean/<Library>/…` | New modules for new elements |
+| `rewrite/lean/<Library>/…` | Complete modules in their final locations after a rearrangement or promotion in place |
+| `replace/<file>.lean` | A whole theorem declaration with a redirected reference. List it in `replace`. |
 
-Leave `descriptions/tests.json` to `descent-test` and `prepared.json` to `commands.prepare`. Keep notes in `work/`. Leave approach entries, other questions' accounts, question proposals and resolutions to peers. The runner links a subinstance to a question at publication using the goal in `organization.json`. Repair index problems yourself instead of submitting `descriptions/reports.json`. Keep existing sources and evidence intact. Leave new evidence files and bibliography entries to peers.
+Let `descent-test` write `descriptions/tests.json` and `commands.prepare` write `prepared.json`. Address index problems yourself. Peers use `descriptions/reports.json` to bring problems to your attention.
 
-In an existing record you can correct the self-description, statement in words and explanation, and adjust the short name or weight to reflect the element's role. Keep the written proof, `proves` and `refutes` intact even when you redirect a Lean reference. A retirement transfers the written proof as described below.
+Leave approach entries, narrower question accounts, question proposals and resolutions to peers, along with new evidence files and bibliography entries.
+
+### Editing an existing record
+
+You may correct the description, statement in words and explanation. You may also adjust the short name or weight to reflect the element’s role in the mathematics. Preserve the sources and evidence.
+
+Keep the written proof and the `proves` and `refutes` fields intact, even when you redirect a reference in Lean. If the written proof names a retired declaration, use `## Explanation` to identify the surviving name.
+
+When you [retire a separate proof](#retiring-a-separate-proof), the statement’s own record must describe the proof it gains. Transfer the alternative’s written argument intact in place of the one it displaces.
 
 ## Changes to the Lean library
 
-Use a current checkout and follow [Lean](lean.md) for compiling through the broker. Compare every module you plan to rewrite or delete with the current source before preparing. If it has changed, rebuild your edit from that version. A copy can compile and still restore a proof that someone has replaced. Keep the set of files you carry as small as the change allows.
+You can rearrange modules, make a private theorem public, prove an agreement between existing formulations or move a separate proof under its statement’s own name. In each case preserve the mathematics behind the existing judgments. If you need to change an argument or introduce a research claim beyond these permissions, the work requires a peer and official review.
 
-### Add an agreement or make a lemma public
+Start with a current checkout and follow [Lean](lean.md) for compiling through the broker. In the instance’s first commit, trace the imports of the module that states the root. Keep every canon module it imported, directly or indirectly, byte for byte unchanged. This protection excludes the root module itself.
 
-Every new theorem needs a complete Lean proof from the allowed axioms, including through everything it uses. The runner records the proof as accepted without official review. You must still check that the statement means what you intended and that the record gives its exact scope. A definition has no proof verdict and must be complete.
+Keep the sources you worked from. Before preparing a change, compare every module you plan to rewrite or delete with the current file, including private helpers and imports. If the file has changed, start again from the current version. An old copy can compile and still put an earlier argument back under a later verdict.
 
-* **Agreement.** Put the theorem in a new module. Explain in the record which formulations agree, under what conditions and how to pass between them. If you also transfer a formal proof directly across the agreement, give that derivation its own declaration with the exact target statement and a record with `proves` naming the target. Leave the existing proof in place.
-* **Promotion in place.** In `rewrite/lean/`, copy the module, remove `private` from the theorem and add its doc comment. Keep its name, statement and proof. This is the exception to putting new elements in new modules.
-* **Promotion in a new module.** Copy the theorem with its statement and proof into a new module under `lean/`. You may choose a public name that tells other users what it provides. If the original module is protected, use this option only if you can preserve the proof in its new setting.
+### Adding a theorem
 
-### Rearrange modules and redirect references
+Each theorem you add enters the canon as accepted. Check that the statement means what you intended and give the theorem its own record explaining the exact scope of the result. The proof must be complete in Lean and use only allowed axioms through all its dependencies. A definition must be complete and receives no proof verdict.
 
-Keep each declaration's full name, namespace, kind and statement. Preserve the text of definitions exactly. Keep the text of existing theorems, including the qualification of names, apart from layout and the changes described here. The canon modules imported directly or indirectly by the root's module at initialization are protected. Leave those files untouched.
+**To establish an agreement**, put the theorem in a new module. Explain in its record which formulations agree, under what conditions and how to pass between them.
 
-For a move, write the complete resulting modules under `rewrite/lean/`. Update each affected import. List obsolete modules in `delete` in `organization.json`. Supply a line for each new module path and revise the descriptions of the affected folders and modules that remain.
+If you use the agreement to derive one proposition directly from a formal proof of the other, first check that the agreement covers the entire target. Give the derivation a separate declaration with the exact target statement. In its record, set `proves` to the target’s declaration name. Leave the existing proof in place.
 
-A reference in a proof can change in two cases. A reference to a retired alternative points to the statement's own declaration. A reference to a private theorem can point to the theorem you make public in this change. Remove a redundant private copy only when no use remains. Trace the proof through the public theorem to check that it still uses the same premises and axioms and retains its completeness. The checks compare indexed declarations and, for proofs redirected to new theorems, the axioms outside the allowed list. They cannot establish that two private helpers use the same argument or that the full axiom lists agree. In particular, replacing a private proof that relied on `sorry` with a formal one would change what the calling proof establishes.
+**To make a private theorem public**, preserve its statement and proof. Where to put it depends on who needs to import it and whether the original module is protected.
 
-For a reference change alone, you can supply a `replace` entry instead of rewriting the module. For example, put the complete declaration in `replace/use.lean` and use this entry in `change.json`.
+* In an unprotected module you can promote the theorem in place. Copy the module under `rewrite/lean/`, remove `private` from the theorem and add its doc comment. Keep the name. This is the exception to putting new elements in new modules.
+* To make it available elsewhere, copy the theorem into a new module under `lean/`. You can give it a public name that tells readers what it provides. If the original module is protected, leave that file intact. Use the new module only if you can preserve the proof in its new setting.
+
+### Moving declarations and redirecting references
+
+For a move, put the complete resulting modules under `rewrite/lean/` and update all affected imports. List obsolete modules in the `delete` array of `organization.json`. Supply a module line for each new path. Update the descriptions of the affected folders and modules that remain.
+
+Keep each public declaration’s full name, namespace, kind and statement unless you’re retiring that declaration. Preserve the text of definitions exactly. Preserve the text of existing theorems too, including how names are qualified, apart from layout and the changes described here.
+
+You can redirect a reference in a Lean proof in two cases.
+
+* When you retire an alternative proof, change references to the alternative so they name the statement’s own declaration.
+* When you make a private theorem public, you can redirect uses of the private theorem to its new public declaration. Leave protected modules intact. Remove a redundant private copy only when no uses remain. Switching to a theorem that was already public requires a peer and official review.
+
+Trace each affected proof through the new reference. Check that it still uses the same premises and axioms and retains its completeness. You can’t replace a private proof that relied on `sorry` with a formal one as part of a rearrangement.
+
+The program compares indexed declarations. For proofs redirected to newly public theorems it also compares the axioms outside the allowed list. Check the private arguments and compare the full axiom lists yourself.
+
+If all you need to change is a reference, you can use `replace` instead of rewriting the module. For example, put the complete declaration in `replace/use.lean` and include this entry in `change.json`.
 
 ```json
 {"replace": [{"declaration": "Small.use", "file": "replace/use.lean"}]}
 ```
 
-To add imports with a replacement, put an optional `imports` array of module names in the same object as `declaration` and `file`. If you need to reorganize the imports, a whole module rewrite lets you see them together. Use only one method per module. The runner applies rewrites after replacements, so a rewrite would overwrite a replacement in the same file.
+To add imports with a replacement, include an `imports` array of module names alongside `declaration` and `file`. If the imports need reorganizing, you can rewrite the whole module instead. Choose one method per module. The runner applies rewrites after replacements, so a rewrite would undo a replacement in the same file.
 
-Even unchanged text can elaborate differently after an import or a move. Lean can give an unnamed binder such as `[Field K]` a different internal name when its file or position changes. If preparation cannot confirm an unchanged statement, leave the declaration where it was, with its preceding text and imports intact, and reconsider the move.
+Even unchanged text can elaborate differently after an import or a move. Lean can give an unnamed binder such as `[Field K]` a different internal name when its file or position changes. If preparation can’t confirm that the statement stayed the same, leave the declaration in its original location with the preceding text and imports intact, and reconsider the move.
 
-### Retire a separate proof
+### Retiring a separate proof
 
-A proof in a later module may have needed its own declaration because importing that module into the statement's original file would have created a cycle. If a rearrangement now lets the proof stand under the statement's own name, consider whether it should displace the proof there. Keep distinct routes that researchers still need.
+A proof may have needed a separate declaration because the original module couldn’t import one of its lemmas without creating a cycle. If a rearrangement has removed that obstacle, consider whether researchers still need both proofs.
 
-In the example below, `Small.bound_alt` supplies the proof and `Small.bound` is the destination. For each name, use `view <element> --part source` to read the Lean declaration and `view <element> --full` to read the record sections and verdict. Check the headers in the record files too. Proceed only if both names are current and the alternative proves the same statement.
+To **retire** the alternative, move its proof under the statement’s own name and remove the alternative declaration. For example, retiring `Small.bound_alt` into `Small.bound` keeps the statement of `Small.bound` and gives it the argument and verdict of `Small.bound_alt`. The original proof of `Small.bound` disappears from the current library.
 
-The alternative must rank at least as high as the proof it displaces. The order from lowest to highest is no proof, proof not confirmed, correct but held back, accepted. At equal standing, a complete Lean proof cannot give way to an incomplete one.
+Before making that choice, check what each proof contributes. A proof can suggest a method worth keeping even if the other proof settles the statement. Check which arguments use each declaration. If the transfer could affect an ongoing review, send the reviewer both names, the versions you checked and the evidence for the move.
 
-Then check what would still settle the statement. The transport check refuses retirement if the proof you would displace is the only one that settles the statement or the only one that settles it formally.
+#### Compare the two proofs
 
-* **Settlement.** The alternative itself can preserve settlement if it is accepted and all its premises are settled independently of the proof you would displace. Even an accepted alternative can depend on an open premise. In that case, look for a different proof that preserves settlement.
-* **Formal settlement.** An accepted written proof may keep the statement settled. To retain formal settlement, the alternative or another surviving proof must both settle the statement and be complete in Lean from the allowed axioms.
+For each name, use `view <element> --part source` for the declaration and `view <element> --full` for the record sections and verdict. Read the record headers too. Check that both names are current and that the canon lists the alternative as another proof of the statement you intend to keep.
 
-Also check what the proofs will depend on after all your changes together. Preserve every existing formal guarantee, including those of theorems that use the declaration you change.
+Choose at most one alternative per destination. If its Lean proof is unfinished, you can move it only if its record supplies the written argument to transfer.
 
-1. In `change.json`, give each retirement exactly these fields.
+The proof you move must rank at least as high as the one it displaces. The list below starts with the lowest rank.
+
+1. No proof.
+2. A proof without confirmation. A demonstrated error and an incomplete check have the same rank here. Read the reasons to tell them apart.
+3. A correct proof held for improvement.
+4. An accepted proof.
+
+When the proofs have the same rank, you can’t displace a complete Lean proof with an incomplete one. Even a higher rank doesn’t guarantee settlement. An accepted proof can still depend on an open premise.
+
+#### Check all the transfers together
+
+Suppose independent proofs settle $A$ and $B$. An alternative proof of $A$ uses $B$, and an alternative proof of $B$ uses $A$. Either transfer alone could preserve settlement because the other original proof remains. Moving both can leave a circle with no independent proof to start from.
+
+Set aside **all the proofs your proposal would displace**. Follow the premises of the surviving proofs, including those you plan to move. Use `list --uses <element>` for the dependencies of a declaration and `view <element>` to identify the statement it proves. Different names for one statement can hide a circular dependence.
+
+* Every settled statement must still have an accepted proof whose premises are settled independently of all the displaced proofs. A written proof can suffice. If the remaining routes would depend on one another, keep an independent proof in place.
+* For every formally settled statement, a surviving proof must both settle the statement and be complete in Lean from the allowed axioms. The proof you move or another surviving proof can supply that guarantee.
+
+Check the individual declarations as well. Run `list --used-by <element> --deep` for both names in each transfer and inspect the proofs that use them. Use `list --about <element>` to catch direct references in statements and types too. Every declaration that had a formal proof must keep that guarantee. Even if another declaration formally settles the statement, a proof that calls an unfinished declaration still inherits `sorryAx`.
+
+Preparation checks the Lean changes and records. `commands.check` tests whether settlement survives the retirements together. The runner repeats that check at publication. Reassess the transfers if a new finding or replacement changes the available support.
+
+#### Move the argument and its record
+
+1. List each retirement in `change.json` with exactly these fields.
 
    ```json
-   {"retire": [{"alternative": "Small.bound_alt", "into": "Small.bound", "reason": "The bound can now use the proof from the later module without a cycle."}]}
+   {"retire": [{"alternative": "Small.bound_alt", "into": "Small.bound", "reason": "After the move, the module containing Small.bound can import everything the alternative proof needs without creating a cycle."}]}
    ```
-2. In the rewritten module, keep the declaration named by `into` up to its proof's `:=`. From `:=` onward use the alternative's proof as it stands. The check compares tokens. A proof by equations without that split cannot be retired this way.
-3. Remove the alternative declaration, update the Lean references and imports, and list a module in `delete` if it disappears. Leave every other public element in place or move it intact.
-4. Carry the target's record. Transfer the alternative's written proof and the explanation it needs. Preserve the references to its sources and evidence. If the alternative is complete in Lean and has no written proof, remove the displaced argument. Preserve the target's statement and relationships.
 
-#### Check both proofs before and after preparation
+2. In the rewritten module, keep the statement of the declaration named by `into` exactly as written, up to the `:=` that begins the proof. From `:=` onward, use the alternative’s proof as it stands, allowing the reference changes described above. The check compares tokens. A proof by equations with no such split can’t be transferred this way.
+3. Remove the alternative declaration and update Lean references and imports. If a module disappears, list it in `delete`. Keep all other public elements intact whether they stay in place or move.
+4. Supply the destination’s complete record. Preserve its statement and relationships to other statements. In this example, copying `proves: Small.bound` from the alternative’s header would make `Small.bound` refer to itself.
+5. If the alternative has a written proof, copy it intact into `## Proof` in place of the old argument. If the alternative has a complete Lean proof and no written proof, remove the old argument. Include the explanation and sources readers need.
 
-The alternative's verdict and previously published concerns and findings about that proof follow it. Those about the displaced proof concern an earlier version. A peer can replace the written argument for `Small.bound_alt` without changing its Lean text. Copying the old argument would put it under the new verdict. A peer can also finish the Lean proof of `Small.bound` without touching a record that already describes it. You might then want to keep both proofs.
+#### Compare both declarations and records again
 
-Before each preparation, compare both current Lean declarations and both records with the versions you worked from. Check your proposed declaration and record against them. Do they carry the alternative's current argument intact and retain what still belongs to the destination? Repeat the comparison after preparation. If either declaration or record has changed, reconsider which proofs to keep and prepare any revised change again.
+Before and after each preparation, compare both current declarations and both current records with the versions you worked from. If either declaration or record changed, reconsider which proofs to keep and prepare any revised change again.
 
-Each successful preparation records the versions it finds in the canon. Preparing the same files again can give you a fresh receipt even if you based your decision on an older proof. The receipt cannot tell you whether you copied the written argument faithfully.
+In `output/prepared.json`, check `retired` for the pair of names. A transfer made by rewriting a module can leave the destination out of `replaced` and `entries`. Compare the proposed module and record directly with the current sources.
 
-Preparation and publication both check the proposed Lean declaration against the current canon. Its tokens must match the statement of `Small.bound` followed by the proof of `Small.bound_alt`, allowing the reference changes described above. That comparison leaves out the proof you are displacing.
+A peer can replace the written argument for `Small.bound_alt` without changing its Lean text. If you copy the earlier argument, it could end up under the new verdict. A peer could also finish the Lean proof of `Small.bound` without touching a record that already describes it. You might then want to keep both proofs.
 
-Before applying the change, the runner also compares the current canon with the versions recorded at preparation.
+Preparation records the versions it finds in the canon, even if your drafts are older. Both preparation and publication check that the proposed Lean declaration combines the current statement of `Small.bound` with the current proof of `Small.bound_alt`. That comparison leaves out the proof you’re displacing. If the Lean proof is unfinished, preparation checks for text under `## Proof` in the destination record. Compare that text with the alternative’s written argument yourself.
 
-* For `Small.bound`, it checks the entire Lean declaration, including the proof being displaced, even when the change lists no `replace` entry for it. A separate check covers the whole record you are replacing.
-* For `Small.bound_alt`, it checks the `proves` and `refutes` fields and the contents of `## Proof`, treating an absent proof as empty and ignoring surrounding whitespace. Changes confined to the alternative's explanation or literature section can go unnoticed.
+At publication the runner also checks what changed since preparation.
 
-If a comparison fails at publication, the runner returns the whole task to a replacement organizer with the reason. The same happens if the receipt lacks the information needed to check the destination's Lean declaration or the alternative's written proof.
+* For `Small.bound`, it compares the entire Lean declaration, including the proof being displaced, even without a `replace` entry. A separate check covers the whole record you supply for that name.
+* For `Small.bound_alt`, it compares `proves`, `refutes` and the text of `## Proof`. It treats an absent proof as empty and ignores surrounding whitespace. Changes confined to the explanation or literature section can go unnoticed.
 
-After publication a reader using the old name gets a pointer to the survivor, and `view Small.bound --part history` includes the retired record in this example. Make the change of name clear in your description for readers following older references.
+Preserve the alternative’s sources and qualifications along with its argument. Keep any explanation of the original statement that still applies.
 
-## Descriptions
+If a comparison fails at publication, the runner returns the whole task to a replacement organizer and explains why. It does the same if the receipt lacks the information needed to check the destination’s Lean declaration or the alternative’s written proof.
 
-Use [the record and description formats](records.md). Each description should help someone choose what to open among its neighbors. A folder identifies a part of the mathematics. A module line tells the reader which results or constructions are there, and each element's self-description states what it gives.
+#### What follows the proof
 
-### Work through `index --due`
+At publication the transferred proof gets a new `proof version` under the destination name. Its verdict and the published concerns and findings about that argument follow it. Those about the displaced proof refer to an earlier version. Redirecting a reference alone leaves the version unchanged.
 
-| What the listing flags | How to investigate |
+A reviewer may have requested a withdrawal or restoration under the retired name. If the runner publishes the finding after the transfer, the request remains in `assessment.json` and leaves the verdict under the surviving name unchanged. When you encounter such a finding, check whether it applies to the argument now in use.
+
+After publication, a reader who looks up the retired name gets a pointer to the survivor. In this example `view Small.bound --part history` includes the retired record. Explain the change of name in your decision for readers following earlier references.
+
+## Index descriptions
+
+At each level of the index, help readers decide what to open next. A folder description identifies a subject, a module line tells readers which results or constructions they can find there, and an element’s description tells them what it provides. Follow the [record and description formats](records.md).
+
+Use `index --due` to find gaps in the index and reports from researchers who missed a result. Compare what the descriptions suggest with what the modules contain. A report can point to the first place a reader went astray even when the explanation they needed belongs at another level.
+
+If a description still serves its purpose, you can **confirm** it by including the unchanged text in your change and testing it. The runner uses the revision you checked it against to decide which reports to keep listing.
+
+### Investigate the items in `index --due`
+
+| What the listing flags | What to check |
 |---|---|
-| Missing module lines | Read `index <module>` and open the records behind unclear self-descriptions. |
-| Missing folder descriptions | Read `index <folder>`, including the subfolders. A reader one level up sees only the outer description. |
-| Folders with newer modules | Check the description against each listed module, even deep in the folder. Include a purpose drawn from new material in the test. |
-| Untested descriptions | Test the current text and include it with the result. |
-| Reports of a missed element | Retrace the reader's purpose and test it where the route failed. Check the named description too, even if the repair belongs at another level. |
-| Folders marked `Boundary:` | Reconsider the filing and check what readers can find while it remains as it is. |
-| Folder listings over 50,000 characters | See whether the mathematics falls into distinct parts. Length alone does not justify a split. |
+| Missing module lines | Read `index <module>` and open the records behind any unclear descriptions. |
+| Missing folder descriptions | Read `index <folder>` and follow the subfolders. A reader one level up sees only the outer description. |
+| Folders with newer modules | Check each listed module, even deep in the folder. Include a purpose drawn from new material in the test. |
+| Untested descriptions | Compare the current text with the contents. Revise it if needed, then test the version you submit. |
+| Reports of a missed element | Retrace the reader’s search and test the route where it failed. Check the named description even if the repair belongs at another level. |
+| Folders marked `Boundary:` | Reconsider where the material belongs and check what readers can find in the meantime. |
+| Folder listings over 50,000 characters | See whether the mathematics falls into distinct parts. Length alone doesn’t justify a split. |
 
-If a description still serves, confirm it by including the unchanged text and testing it. If it misses a new kind of result, explain that kind in terms a researcher would recognize. For instance, “Comparisons of triangular numbers with squares in both directions, with the ranges where each holds” can cover a new upper bound without another sentence. Put the constant and its hypotheses in the module line and record where readers need them.
+### Decide how much a folder should say
 
-When a folder description has grown into a list of results, reconsider the subjects they have in common. Keep names that readers will recognize, such as a classical theorem, and make room for material unlike the rest. Before dropping detail, check that the module lines still lead to it. Restore missing information there in the same change. No due list detects this problem for you.
+Describe what the results have in common so readers can recognize where to look as the subject grows. For example, a folder described as “Upper and lower bounds for triangular numbers in terms of squares, with the ranges where they hold” can accommodate a new upper bound without another sentence. Give the constant and hypotheses for that bound in the module line and the element’s record.
 
-### A folder that does not follow a natural boundary
+Even a folder that doesn’t appear in `index --due` can have a description that’s grown into a catalogue. Keep names readers will recognize, such as the name of a classical theorem, and mention material that falls outside the general description. Before cutting details, check that the module lines still lead readers to them. Restore missing information there in the same change.
 
-Describe what is actually there. When material belongs elsewhere, finish with a separate paragraph beginning `Boundary:`. Say what is out of place and where it belongs. Give a pointer back from the place readers are likely to look. Keep the paragraph until the filing is fixed. Only the last paragraph can begin with that label, and it must follow the description and contain an explanation.
+If the subject has several substantial parts, consider whether readers would benefit from choosing among them before seeing every module. If so, move a part into a subfolder, describe it there and revise the outer description to help readers decide whether to enter. A large folder on one topic can stay together.
 
-A coherent subject may itself have several substantial parts. If readers would benefit from choosing among them before seeing every module, move a part into a subfolder and describe it there. Revise the outer description to help readers decide whether to enter. A large folder on one topic can remain a single folder.
+When material belongs elsewhere, first describe what the folder actually contains. Add a separate final paragraph beginning `Boundary:` and explain what’s out of place and where it belongs. Only the last paragraph may begin with that label. Keep the paragraph until the material moves. If readers would look in another existing folder, give a pointer there to the current location.
 
-### Test the reader's choice
+### Test the reader’s choice
 
-Before preparing, give each module line at least one purpose and each folder description at least three different purposes. Use the `target` and `purpose` format in [the candidate guide](change-format.md). Where a module and folder share a name, specify the intended item, for example `Small.Bounds (folder)` or `Small.Bounds (module)`.
+The blind descent test shows a reader the names and descriptions at one level of the proposed index. For each purpose you supply, the reader chooses which items to open without knowing the intended target.
 
-Draw purposes from across the contents, including what you no longer mention by name. Include every reported purpose that applies. If the result moved or a report names something that never entered the canon, check what the reader actually needs and test the appropriate destination. Do not ask a reader to find a result where it does not exist.
+Write `descriptions/purposes.json` in the `target` and `purpose` format in [the candidate guide](change-format.md). Each target must exist after your change and have a description. If a folder and module share a name, distinguish them as in `Small.Bounds (folder)` and `Small.Bounds (module)`.
 
-Run `descent-test` with `commands.canon`. The reader sees one level with your proposed texts and module layout. Check which neighbors the reader opened too. Try purposes aimed at a neighboring item to see whether your description draws readers away from it. Passing shows only that the reader chose the target for that purpose.
+For a new purpose, use the canon’s terms and names for the mathematics the researcher already knows. Explain what they need to find without giving away the destination.
 
-If a fair purpose fails, repair the route and test again. Correct a purpose only when it misstates the need or the target. An unavailable reader leaves a record that preparation accepts. Retry if availability may have changed. A description with no passing result and only unavailable results is published as untested. In a new session, run the test yourself even if a predecessor left a receipt. Preparation checks that the results belong to this session and the current text.
+Supply at least one purpose for each module line you submit and at least three distinct purposes for each folder description. Draw from across the contents, including results you no longer mention by name.
+
+Include every applicable purpose from reports of missed elements. Keep the terms the reader actually used. A name they learned only after finding the result could give away the answer. If a result moved or never entered the canon, check whether another item supplies what the reader needs. Test that destination if it exists.
+
+A description can help readers find one result and draw them away from a neighboring item when they need something else. To check for that second effect, make the neighbor a `target` in its own right and give it a purpose drawn from its contents. The test uses the neighbor’s published description unless you supply one. To confirm the published text, include it in the change.
+
+### Read the results
+
+Run `descent-test` with `commands.canon` in your own session, including after a handover. Read the result for each purpose. Exit 0 can mean that some purposes went untested.
+
+* If the reader chose the target, check what else they would open for that purpose. A description so broad that it attracts every reader can pass.
+* If the reader missed the target, compare the description with the other choices and revise the descriptions that misled the reader. Correct the purpose only if it misstates the need or asks for something absent. Test again.
+* If the result says the reader was unavailable, retry when service is likely to have resumed. Preparation accepts a recorded unavailable result. If every result for a description was unavailable, `index --due` lists it as untested after publication. An operator can publish a description directly, which marks it tested without consulting a receipt.
+
+Repeat the test after changing a description, a purpose or the choices readers see alongside the target. Preparation checks the receipt against your session and the text under test. Check for yourself whether another publication changed any neighboring choices.
 
 ## Prepare and check against the current canon
 
-1. Read `index --due` again before confirming descriptions. Compare your work with any intervening publications, including changes to descriptions. Run `commands.prepare` after testing. A text-only change needs preparation but no Lean build. If the command reports a pending build, repeat it to get the outcome. Correct errors and prepare again.
-2. Check the summary and `output/prepared.json` against your intentions. For descriptions, compare `descriptions.revision` in the receipt with the revision on `index --due`. The top-level `revision` tracks the Lean library and can lag behind. If the listing you used is older, read it again and check every affected folder against the modules that arrived. Preparation does not list those modules for you.
-3. Whenever the result includes `open_reports`, read every entry. It gives the description, element, purpose, origin in `from` and whether the proposed confirmation would clear the report at this revision. Address each purpose even if `answered_at_this_revision` is false. If a report reveals a gap in the text or the tests, fix it, run the test again and prepare again. Once you have addressed it, a report that must wait for a later revision can stay listed.
+### Before the examination
 
-A report clears by the revision of the description, so publication alone does not show that the reader's problem was solved. A published report needs confirmation against its revision or later. A report kept from an unpublished candidate needs a **later** revision because keeping it does not advance the revision. If a name denotes both a folder and a module, both descriptions must reach the required revision. A later organizer may need to confirm the text again.
+Check `commands.updates` before putting the proposal in `output/`. Read new messages and check publications and work in progress that could affect it. If a change on either side could invalidate another researcher’s work or your own, contact the researchers involved. For a merge, reread both questions. Another publication may have supplied an account or resolution since you chose which question to keep.
 
-After the examination, if you changed a description, a purpose or the neighboring items a reader would see together, run `descent-test` again on the updated proposal. If your output includes `change.json`, prepare again after any edit, even to `organization.json` alone. If the canon has advanced while you worked on Lean, check the current sources and prepare again before finishing. Review the new results as above. If your only file is `organization.json`, skip preparation even after corrections. In either case run `commands.check`.
+**For a decision alone**, put `organization.json` in `output/` and proceed to the examination.
 
-At publication the runner checks retirements again, builds changed Lean sources and compares declarations with the current canon. If your change conflicts with a newer proof or record, fails the checks or cannot build, a replacement organizer gets the whole task and the reason.
+**For a change**, compare the files you intend to replace with the current canon. If you supply index descriptions, reread `index --due` and compare the current descriptions with your drafts. The operator can publish descriptions without a notice. The runner skips a description if the item has disappeared by publication time, but your draft can overwrite a newer description for an item that remains.
 
-Descriptions have a separate rule. A description for a folder or module that has disappeared is skipped. For an item that remains, a newer description can be overwritten, so check its actual text before submitting.
+1. Put `change.json` and the files it needs in `output/`, then add `organization.json`.
+2. Test any module lines and folder descriptions.
+3. Run `commands.prepare`. Changes confined to text such as records or the account of `q0` need no Lean build. If the command reports a pending build, repeat it to get the outcome.
+4. Check any `open_reports` as described below, even if preparation failed. Read any errors, correct the proposal and prepare again.
+5. On success, compare the summary and `output/prepared.json` with what you intended. For each retirement, compare both declarations and both records again.
+
+### Which reports would your descriptions clear?
+
+A report can arrive while you’re revising a description or while your proposal waits for publication. A later publication date alone doesn’t show that you had a chance to read the report. The runner uses the research revision at preparation to decide whether to clear it.
+
+When you submit descriptions, compare `descriptions.revision` in `output/prepared.json` with the research revision at the top of `index --due`. The receipt’s top-level `revision` tracks the Lean library and can lag behind other publications.
+
+* If the listing is older, run `index --due` again. Check every affected folder against the modules that arrived. Preparation doesn’t list those modules for you.
+* If the listing is newer, check what changed and repeat the tests and preparation those changes require.
+
+Whenever `commands.prepare` returns `open_reports`, read every entry. These reports concern existing descriptions you’re submitting. Check the description, the element, the reader’s purpose and the origin in `from`. If the text or test missed an applicable purpose, correct it, test again and prepare again.
+
+The field `answered_at_this_revision` predicts whether publishing your proposal would clear the report. Even after you repair the route elsewhere, a report can stay on the list. Check which description the report names and what revision it needs.
+
+* For a report in a published change or comprehensive review, confirm the named description against that publication’s revision or later.
+* When the runner keeps a report from an unpublished candidate, the research revision stays the same. A confirmation at that revision could predate the report, so only a later revision counts.
+* If a folder and a module share the name, both descriptions must reach the required revision.
+
+If the prediction is false, check whether a second description still needs attention. Once you’ve addressed the reader’s purpose, a report that must wait for a later revision can stay listed for another organizer. To judge whether researchers can now find the result, use the descent test and your own reading.
+
+### Examine the proposal and check the final files
+
+Follow [Examinations](examinations.md) to obtain or recover the examiner’s independent account and report. Keep the files stable during the examination. Check the findings at their sources and decide what to correct. Run `commands.updates` again to see which questions, proofs or verdicts changed during the examination. Check how those changes affect the proposal.
+
+If the proposal includes `change.json`, repeat the applicable tests and prepare again after **any** edit to the proposal, even to `organization.json` alone. If the canon advanced while you worked on Lean, compare the current sources and prepare again. Review the new results as above.
+
+If you drop the entire change, move `change.json`, its accompanying folders and the receipts back under `work/`. Remove any `delete` instructions from the decision. Check that the decision describes what you still intend to publish.
+
+With `organization.json` alone, skip preparation even after corrections. In either case, run `commands.check` on the final output. Correct any errors and check again before finishing.
+
+### What happens after your session ends
+
+Other work can enter the canon after your last check, including while your proposal waits in the queue. At publication the runner rechecks retirements, builds changed Lean sources and compares declarations with the current canon. A detected conflict, failed publication check or compiler rejection sends the whole task to a replacement organizer with the reason. Your working report helps that organizer decide what still belongs in the proposal.
+
+The checks can’t tell whether a new result changes the meaning of a passage in `q0` or whether readers can still find the answer to a merged question. Before relying on an earlier decision, compare `organization.json` and `applied.json` in `knowledge/organizations/<id>/` with the resulting accounts, records and declarations. Check for later changes. If a conclusion no longer holds, correct it within your authority and alert researchers who may be relying on it.

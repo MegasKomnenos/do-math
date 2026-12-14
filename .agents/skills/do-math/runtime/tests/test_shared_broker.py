@@ -35,12 +35,12 @@ class SharedFixture(BrokerFixture):
         self.other = self.root / "other instance"
         for name in ("runner", "sessions"):
             (self.other / name).mkdir(parents=True)
-        runtime_support.write_json(self.other / "runner/state.json", {"sessions": {}, "finished": False})
+        runtime_support.write_json(self.other / "runner/state.json", {"schema": 3, "sessions": {}, "finished": False})
         self.settings["lean"]["shared_broker"] = str(self.folder)
         self.places = {self.instance: self.paths, self.other: lean_broker.Paths(self.other)}
         for instance in self.places:
             runtime_support.write_json(instance / "settings.json", self.settings)
-            runtime_support.write_json(instance / "instance.json", {"schema": 2})
+            runtime_support.write_json(instance / "instance.json", {"schema": 3})
             self.keep_at_work(instance)
         self.served = None
 
@@ -248,8 +248,9 @@ class SharedBrokerTests(SharedFixture):
         self.write_pool(memory_budget_mb=None)
         with patch.object(runtime_support, "memory_status", return_value=(32 * 1024 ** 3, 8 * 1024 ** 3)):
             brokers = self.join()
-        # Each member reserves its two main slots and two subinstances of two sessions each.
-        self.assertEqual(brokers[0].config["memory_budget_mb"], 32 * 1024 - 512 * (2 * (2 + 2 * 2)))
+        # Each of the two instances allows two sessions.
+        self.assertEqual(brokers[0].config["derived"]["max_sessions"], 4)
+        self.assertEqual(brokers[0].config["memory_budget_mb"], 32 * 1024 - 512 * 4)
 
 
 class ConnectionTests(SharedFixture):
@@ -330,6 +331,7 @@ class ConnectionTests(SharedFixture):
         shown = json.loads(self.cli("shared", "status", self.folder).stdout)
         self.assertTrue(shown["broker_alive"])
         self.assertEqual([one["served"] for one in shown["instances"]], [True, True])
+        self.assertEqual([one["state_request_answered"] for one in shown["instances"]], [True, True])
         self.assertEqual(shown["config"]["memory_budget_mb"], 2000)
         process = shown["broker"]["process"]
         self.assertEqual({lean_broker.broker_alive(paths)["process"]["pid"] for paths in self.places.values()},

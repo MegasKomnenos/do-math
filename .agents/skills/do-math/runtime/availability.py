@@ -44,11 +44,11 @@ def retain_snapshot(session, view):
 
 
 def opening_since(observed, current):
-    """Why work may have opened since a report that no worthwhile nonduplicative work remained: new remaining
-    work, or work under way that ended or took another objective.
+    """Identify a new or reopened element, a change of objective or the end of tracked work.
 
-    A description that is written where none was, and an investigation that moves on under the same objective,
-    open nothing: the work that the report found under way goes on."""
+    A new description or a change of method alone does not trigger reassessment here.
+    Runner.attempt_registered_since checks separately for an attempt's first description,
+    which can lift the pause directly."""
     if set(current['remaining']) - set(observed['remaining']):
         return 'new_or_reopened_element'
     for pid, work in observed['work'].items():
@@ -59,17 +59,15 @@ def opening_since(observed, current):
 
 
 def no_research_outcome(session, role):
-    """An attempt that described no work, or an explorer that took no question, ends here.
+    """Check the signals that rule out closing a task without a peer.
 
-    Either session described or took nothing and did nothing beyond assessing availability. Only an attempt
-    judges whether worthwhile work remains that would not reproduce work under way, so only its outcome may
-    report that none does.
+    Only the researcher can tell whether the task went beyond assessing available work. An earlier
+    report rules out this ending even if the task has no work description or question. Closing the
+    pipeline would also hide that report from searches of unpublished work.
 
-    A session that continues a task (`continues` in the task of its input.json) holds no description and no
-    question where the sessions before it wrote or took none, and those sessions can have undertaken research
-    all the same. Where the folder of one of them holds a report, output/report.md, the outcome is refused:
-    accepted, it would close the pipeline (Runner.finish_no_research), and what those sessions left would
-    go to no peer and be read by no later search of the canon (search.unpublished_work)."""
+    The session host checks this outcome separately from the optional request to pause new attempts.
+    See reported_availability and Runner.finish_no_research for that request.
+    """
     path = Path(session) / 'output/outcome.json'
     if not path.exists():
         return None
@@ -77,24 +75,41 @@ def no_research_outcome(session, role):
     if not isinstance(value, dict) or 'disposition' not in value:
         return None
     if role not in ('attempt', 'explore'):
-        raise ValueError('only attempts and explorers may declare disposition: no_research')
+        if role == 'peer':
+            raise ValueError('Only attempts and explorers can use no_research. A peer submits a candidate. '
+                             'Move output/outcome.json out of the candidate and keep any notes under work/. '
+                             'If you already prepared the candidate with that file, run commands.prepare again '
+                             'before submitting it for review.')
+        raise ValueError('Only attempts and explorers can use no_research. For a formalization, omit disposition '
+                         'and availability from output/outcome.json. Follow your role guide to finish or hand over.')
     if value['disposition'] != 'no_research':
-        raise ValueError('disposition can only be no_research; omit it from the outcome of a session that undertook research')
+        raise ValueError('The only valid disposition is "no_research". It closes the task without a peer. '
+                         'Use it only if you and any predecessors did no more than assess the available work. '
+                         'Check the other conditions in “Ending before research starts” in '
+                         'context/reference/retained-work.md. If research began or another condition rules '
+                         'out this exit, omit disposition and availability from output/outcome.json.')
     declaration = Path(session) / 'declaration.json'
     held = read_json(declaration) if declaration.exists() else {}
     if held.get('work'):
-        raise ValueError('no_research is incompatible with a description of work; omit the disposition from the '
-                         'outcome, as a session that undertook research does')
+        raise ValueError('This task already has a work description. You cannot use no_research. '
+                         'Omit disposition and availability from output/outcome.json. Keep output/report.md '
+                         'up to date for the peer and use your role guide to decide when to finish.')
     if held.get('question'):
-        raise ValueError('no_research is incompatible with an occupied question; omit the disposition from the '
-                         'outcome, as a session that undertook research does')
+        raise ValueError('This exploration already holds a question. You cannot use no_research. '
+                         'Omit disposition and availability from output/outcome.json. Keep output/report.md '
+                         'current for the peer as you explore that question. You can finish a worthwhile '
+                         'exploration even if the question remains open.')
     if role == 'explore' and 'availability' in value:
-        raise ValueError('only attempts report the availability of unresolved work')
+        raise ValueError('Explorers cannot request a pause in new attempts. If your exploration qualifies '
+                         'for no_research, omit availability from output/outcome.json. Otherwise, omit both '
+                         'disposition and availability and keep your report up to date for the peer.')
     earlier = read_json(Path(session) / 'input.json')['task'].get('continues', [])
     if any((Path(folder) / 'output/report.md').is_file() for folder in earlier):
-        raise ValueError('no_research is not open to a session that continues a task on which an earlier session '
-                         'left a report; write the report of the task as a whole in output/report.md and omit the '
-                         'disposition from the outcome, as a session that undertook research does')
+        raise ValueError('An earlier session in task.continues left output/report.md. You cannot use no_research '
+                         'because it would close the task without a peer to examine that work. Remove the '
+                         'obsolete no_research outcome before continuing. Follow context/reference/taking-over.md '
+                         'and keep output/report.md current for the whole task. When you finish, '
+                         'omit disposition and availability from output/outcome.json.')
     return value
 
 
@@ -103,19 +118,27 @@ def reported_availability(session, outcome):
     report = outcome.get('availability')
     if report is None:
         return None
+    consequence = (' As written, this report cannot pause new attempts. A valid no_research outcome can still close '
+                   'the task without a peer. Before ending the turn, correct the report or omit availability '
+                   'from output/outcome.json, then run commands.check again.')
     if not isinstance(report, dict) or set(report) != {'status', 'snapshot'}:
-        raise ValueError('availability needs exactly the fields status and snapshot, and no others')
+        raise ValueError('The optional availability report needs exactly two fields, status and snapshot.' + consequence)
     if report['status'] != NO_NONDUPLICATIVE_WORK:
-        raise ValueError(f'unknown availability status; the one status is {NO_NONDUPLICATIVE_WORK}, and an '
-                         'outcome that does not report it leaves "availability" out')
+        raise ValueError(f'Unknown availability status. Use availability.status "{NO_NONDUPLICATIVE_WORK}" '
+                         'only if every worthwhile route you see toward solving the root would duplicate '
+                         'work under way.' + consequence)
     token = report['snapshot']
     well_formed = isinstance(token, str) and re.fullmatch(r'[0-9a-f]{64}', token)
     # A token of the right form that updates never retained for this session is equally not one of its tokens.
     path = Path(session) / 'availability' / (token + '.json') if well_formed else None
     if path is None or not path.exists():
-        raise ValueError('availability.snapshot must be a token returned by commands.updates')
+        raise ValueError('The snapshot token is invalid or unavailable in this session. '
+                         'Set availability.snapshot to the availability_snapshot token from the commands.updates '
+                         'result you assessed in this session. If you request a new snapshot, reassess the '
+                         'work before using its token.' + consequence)
     observed = read_json(path)
     # retain_snapshot named the file by the token of its content, so content with that token is the view updates saved.
     if snapshot_token(observed) != token:
-        raise ValueError('availability snapshot is invalid or changed')
+        raise ValueError('The saved snapshot no longer matches its token. Run commands.updates again and '
+                         'reassess the work before reporting availability.' + consequence)
     return observed

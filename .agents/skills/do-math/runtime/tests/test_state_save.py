@@ -207,9 +207,12 @@ class WhenTheStateIsWritten(BrokerFixture):
         job_id = self.waiting("Asked.lean")
         self.assertEqual(self.writes, [])
         # Read without asking, as when no broker is alive: the file as it was last written.
-        self.assertNotIn(job_id, [job["id"] for job in lean_broker.broker_status(self.paths)["queued"]])
+        saved = lean_broker.broker_status(self.paths)
+        self.assertIs(saved["state_request_answered"], False)
+        self.assertNotIn(job_id, [job["id"] for job in saved["queued"]])
         asked_at = time.time()
         status = self.status()
+        self.assertIs(status["state_request_answered"], True)
         self.assertIn(job_id, [job["id"] for job in status["queued"]])
         self.assertEqual(len(self.writes), 1)
         self.assertEqual(self.requests(), [])
@@ -228,6 +231,7 @@ class WhenTheStateIsWritten(BrokerFixture):
         self.start_broker()
         del self.writes[:]
         status = self.status()
+        self.assertIs(status["state_request_answered"], True)
         self.assertIn("4.0.0-fake", status["version"])
         self.assertEqual(self.writes, [])
         self.assertEqual(self.requests(), [])
@@ -241,6 +245,8 @@ class WhenTheStateIsWritten(BrokerFixture):
         with patch.object(lean_broker, "broker_alive", return_value=receipt), patch.object(lean_broker, "READY_SECONDS", 0.4):
             status = lean_broker.broker_status(self.paths)
         waited = time.monotonic() - started
+        self.assertIs(status["state_request_answered"], False)
+        self.assertTrue(status["broker_alive"])
         self.assertGreaterEqual(waited, 0.4)
         self.assertLess(waited, 10)
         self.assertEqual(self.requests(), [])
@@ -250,7 +256,7 @@ class WhenTheStateIsWritten(BrokerFixture):
         looks = iter([receipt, receipt])  # by broker_status and by saved_state before it asks; none afterwards
         started = time.monotonic()
         with patch.object(lean_broker, "broker_alive", side_effect=lambda paths: next(looks, None)):
-            lean_broker.broker_status(self.paths)
+            self.assertIs(lean_broker.broker_status(self.paths)["state_request_answered"], False)
         self.assertLess(time.monotonic() - started, 5)
         self.assertEqual(self.requests(), [])
         self.assertEqual(self.writes, [])
@@ -262,6 +268,7 @@ class WhenTheStateIsWritten(BrokerFixture):
         with patch.object(lean_broker, "broker_alive", return_value=receipt), \
                 patch.object(Path, "touch", side_effect=PermissionError("the instance is read-only")):
             status = lean_broker.broker_status(self.paths)
+        self.assertIs(status["state_request_answered"], False)
         self.assertIn("4.0.0-fake", status["version"])
         self.assertEqual(self.requests(), [])
 

@@ -1,71 +1,132 @@
 # Explore a mathematical question
 
-Take time to get to know the subject of your question. Play with an idea that catches your attention, let it sink in and see what else you notice. You can spend a worthwhile exploration on a connection without knowing whether it will hold or how it might help solve the root. What you leave for others is what became clearer, why you think so and what still puzzles you.
+Use your question as a starting point. Give yourself time to get to know the subject and follow what interests you, even if you can’t yet see how it might help solve the root.
 
-The question gives you a starting point. Even when it asks whether a particular statement is true, you can finish an exploration with the question open. Another explorer can return to it with the benefit of what you learned.
+Share what you come to understand, what led you there and what still puzzles you. Even when the question asks for a proof, you can finish a worthwhile exploration with the question still open.
 
-## Find your question
+## Find your starting point
 
-Check your assignment and the live board in `commands.updates`. Your launch snapshot can predate the assignment. If `task.question` names a question, the runner has already given it to you. If you are [continuing an exploration](../reference/taking-over.md), you may already hold a question chosen by an earlier session, even when the assignment names none. Look for your pipeline's `question` on the live board. In either case, keep the question you hold and skip the selection commands below.
+If `task.continues` lists earlier sessions, start with [their handover](../reference/taking-over.md). Look for the question you’ve inherited as well as the ideas those sessions were pursuing.
 
-* With `q0` you can range over the whole problem. Read the other questions' accounts and review comments side by side. What do they have in common that none of them shows alone? Check the board and unpublished reports for narrower investigations, and consider what you can add from a wider perspective.
-* A narrower question can suggest where to look. Its grounds tell you what made someone curious about it. You can take the investigation in a direction they never anticipated.
-* In a subinstance, start from `task.goal`, your local root. The frontier and `root_state` refer to this goal. The shared question `q0` still concerns the whole problem. Compare the question you hold with the goal and any explanation the organizer gave for choosing it. If the question asks about something else, keep it and flag the mismatch for your peer in `output/report.md`. Follow what interests you about the goal.
+Check `task.question` and find your pipeline on the live board in `commands.updates`. The board in your pack can predate the assignment. Keep the question the runner assigned you. The same applies if you or a predecessor took a question after launch. The live board gives its current ID, even after a merge.
 
-Read `question <id>` with `commands.canon` for the current wording, grounds, understanding so far and any review commentary. Use `--history` to look for earlier accounts, especially after a merge. Read the reasons for the merge too. If you cannot find an earlier account, say what you could check.
+If neither the assignment nor the live board names a question, follow [Choosing a question](#choosing-a-question) below. Once you’ve taken one, return here.
 
-When you hold `q0`, look for recent discoveries in the log as well. A peer describes an exploration of the whole problem in the published change. The organizer may not have revised the account yet. Use `log --full --last N` and increase the number of changes `N` until you reach work the account already covers or the start of the log. Use `log <change>` for an individual change. Include submissions, since a reconciliation can carry the contribution under that role. Check which results actually reached the canon. A search does not read the log or the account of `q0`.
+Use `question <id>` in `commands.canon` to read the question, its account and any review comments. Look at what prompted the question and what earlier explorations left unexplained. You may find something quite different worth exploring.
 
-### If you still need to choose
+If you’re exploring [the whole problem](#exploring-the-whole-problem-q0), look beyond the account of `q0` for recent discoveries. For a [merged question](#when-narrower-questions-merge), check the earlier accounts too.
 
-Read the open questions listed with the frontier. Look into the grounds and earlier understanding of those that interest you. Search the canon before deciding. A question's own account may miss an observation made under a different name. Weigh what the research would benefit from understanding against what attracts your interest and what you could bring to it. You need no prediction of how a solution will follow.
+## Follow what interests you
 
-Check `commands.updates` again. In `questions`, `occupied_by` lists the current holders and `free` means the question is open, unoccupied and nobody holds or is waiting for its lease. When `q0` is free, take it first. Even a narrower question marked free will then be refused. Otherwise choose an open question with no occupants. You can choose one whose lease someone else holds, but you will have to wait for the lease and may lose the question to that explorer.
+Before choosing a direction, [search the canon](../reference/canon.md) for what others have learned. In your search question, use the terms, names and formulations you recognize from the canon. If you don’t yet know what to call a connection you’ve noticed, describe it as best you can and build on the terms you find. You can ask about it even before you can state a conjecture.
 
-If all are held, or you decide to leave the available questions for other explorers, you can end before research starts under [Retained work](../reference/retained-work.md). If you or a predecessor have already begun research, preserve it for a peer even if no question was taken.
+Read each answer in full and follow the leads to their sources, including work on other questions. Even when a statement is settled, an approach that failed can reveal something the successful proof never explains.
 
-### Taking your choice
+You may have only a vague sense that two objects are alike. Discovering where the resemblance breaks down can help you understand them both. That insight can be worth sharing even if it takes you away from the original question.
 
-A lease gives you the turn to take a question. Taking it commits the exploration to that question. You cannot give it back or take a second one. Use the command arrays in your pack with the question ID in place of `<question>`.
+As your interests develop, search the canon again before starting each new piece of mathematics. Before working out a missing idea or result yourself, check the available [literature](../reference/literature.md) too, in case someone has already supplied it. Where earlier work leaves something unexplained, you can build on it or try an idea of your own. If a computation would help, weigh it first as [Tools](../reference/tools.md) describes.
 
-1. Run `commands.question_lease`. If `leased` is true, proceed to take the question. If someone else has the lease, choose another question or use `commands.question_wait` to join the queue. Waiting succeeds when you get the lease. With `--timeout <seconds>`, exit 124 means you kept your place. Run the wait again or release your place. If only the shell stopped waiting, check the running command before starting another.
-2. Run `commands.question_take` while you have the lease. Success returns `taken: true` and ends the lease. Check the returned `question` for its current ID.
-3. If you decide against taking a question, release the lease or queue place promptly with `commands.question_release`. A lease has no time limit. Obtaining a lease or joining a queue elsewhere gives up the old place. A refused lease request does not.
+Follow a proof as far as it helps you understand the subject. Keep the full argument if you complete it. If something else catches your interest, you can leave a precise account of where you stopped and follow the new idea.
 
-**If the choice is refused**, read the reason and refresh the board. Leasing, waiting and taking can each fail with exit 1 if the question was resolved, another exploration took it or `q0` became free. A refused wait gives up your place on that question. A refused take leaves any lease you hold in place. Release an unused lease before choosing again. If you already hold a question, stay with it.
+Use `commands.updates` to see who else is working on these ideas. A connection you’ve noticed may help another researcher even before you know how far it goes. When it could change their work, [share the observation](../reference/tools.md#messages) and explain what you still doubt. If you prove a statement another session is working on, send them the proof and include it in the work you leave for your peer.
 
-An organizer can merge questions while you work. Old IDs then lead to the surviving question. All explorations already holding one of the merged questions keep it. Read what the others are doing and coordinate where it helps. Before another explorer can take the question, each account must reach publication or review must exclude the candidate carrying it. This includes any account still awaiting reconciliation.
+### Exploring the whole problem (`q0`)
 
-## Spend time with an idea
+Read the other questions’ accounts and review comments together. Connections that are hard to see within one investigation may emerge across several. Check the board and unpublished reports for related work so you can build on narrower investigations without repeating them.
 
-Begin each new piece of mathematical work with a [canon search](../reference/canon.md), including a new angle that occurs to you along the way. Use your own words, with a Lean statement and the names of relevant definitions where you have them. Read each answer whole and check the sources. Follow the objects across modules and look at earlier approaches even on statements now settled. An approach that failed can tell you something quite different from the proof that succeeded.
+The latest account of `q0` may be missing discoveries from earlier explorations. A peer describes those discoveries in a proposed change. Once the runner publishes that description, another explorer can take up the open question without waiting for the organizer to revise the account.
 
-Suppose a table shows that a difference is always positive in the cases examined. You might find yourself wondering about the rows where it is unusually small. Look at what those cases have in common. Perhaps the two terms nearly cancel for a reason you can see by drawing the objects. Perhaps the picture works beautifully except for one row. That row might be the one you most want to understand. You can learn a good deal this way from a table you already have. If a new computation would help, weigh it first as [Tools](../reference/tools.md) describes.
+Canon search omits both the change log and the account of `q0`. Read the changes since the latest account with `log --full`. If there’s no account or you can’t tell which changes it covers, read from the beginning. When the command omits older changes, its first line tells you what number to use with `log --full --last N` to see them all.
 
-A resemblance to something in another field is worth following even while you have only an impression. Check the [literature](../reference/literature.md) and work through the definitions. Try changing an assumption or moving between representations. If you see a pattern in a simpler model, explain what survives in the original setting and which connections are still guesses. A limiting formula, for example, may discard the very term that decides a sign at finite sizes.
+Include changes marked `submission` as well as `explore`. If a conflict delayed an entire contribution, a peer may have reconciled it with intervening work and published the discoveries through a separate submission. Use `log <change>` to check what actually entered the canon.
 
-When several approaches falter in the same place, consider what each misses there. After looking in the canon and the literature, you may want to develop the missing idea yourself. You can build on an earlier researcher's first version. Give it time to change in response to examples it cannot yet explain. Even learning why the first version fails can change how others see the problem.
+### When narrower questions merge
 
-Follow a proof as far as it helps you understand. If you finish it, keep the whole argument. If another session is working on that statement, coordinate and tell your peer. When another aspect of the subject draws your interest, you can leave a precise account of where you stopped and explore that instead.
+When the organizer merges two questions, both IDs lead to the surviving question. Use the current ID on the live board. If the assignment and the board still point to different questions after you follow the aliases, report the discrepancy to your peer. Don’t take a second question.
 
-## What can another explorer build on?
+Check for merges as you work, even if your question’s ID stays the same. Read the surviving question and the organizer’s reason for the merge. Use `question <id> --history` to find earlier accounts, even if there’s no current text. If an account is missing, say what you checked and what you couldn’t recover.
 
-Keep [your report and files](../reference/retained-work.md) current. State mathematical claims in Lean as you discover them, with the scope the evidence supports. Keep a finite observation separate from a conjecture about all cases. Explain the insight in words. Give the examples, arguments or sources that led to it, what tests it survived and what you still doubt. A result that stands on its own can go to a peer while you continue.
+After a merge, each exploration already under way keeps its hold on the surviving question. Even if the question inherits a resolution, you can keep exploring. Check how well the earlier answer fits the surviving question. Compare notes with other explorers when that could help you understand the subject or reconcile different accounts.
 
-Check updates at natural pauses and before finishing. Compare your findings with the current account. Explain what you would keep, change or qualify, and why. Identify a demonstrated obstruction by the evidence that rules out a step. Where you simply stopped, give the next step and any leads you saw but did not follow.
+## What can another researcher build on?
 
-For a narrower question, the peer of the whole task writes a replacement account. Point out any exact statement the investigation has brought to light and say how it bears on the question, if at all. If it gives a route to a frontier statement, include the argument. A statement outside the frontier is easier to find again if the account names it.
+Keep [your report and files](../reference/retained-work.md) current. Explain what became clearer and what still puzzles you. Describe the observations, arguments or sources behind an insight and how you checked it.
 
-If you think you answered a narrower question, show how the answer meets its wording. For a negative answer, establish exactly where it holds. Showing that the question rests on a false premise can also answer it. Explain any remaining work separately. Your peer can propose a resolution for review. To suggest a new question, describe the objects, what prompted it, why understanding it would matter and what existing questions leave out. Give the next explorer room to decide how to pursue it.
+Give precise Lean statements for mathematical claims worth keeping. Explain tentative ideas in words, including what you can’t yet state precisely. Distinguish what you verified in the cases you examined from what you think may hold more generally.
 
-The runner also counts a question linked to a subinstance as resolved while the local goal is settled or refuted, even by a written proof. If several goals share the question, that route requires all of them to be settled or refuted. This status alone does not tell you whether anyone answered the question as worded.
+If you’ve shown why a step cannot work, explain exactly what rules it out. If you simply stopped, describe where someone could pick up the argument and preserve leads you didn’t follow.
 
-Only formal settlement of the user's original proposition in either direction resolves `q0`. For `q0`, tell the peer what a new researcher should now understand about the whole problem, including connections across questions, results the existing arguments actually use and any corrections to the account. Include what you read about the origin of the problem or earlier results if the record lacks it.
+You can submit a result that stands on its own to a peer while you continue exploring. The peer for the whole exploration takes up the question itself.
 
-A question stays occupied through the peer's work and review. For a narrower question, a conflict that defers its account keeps it occupied through reconciliation until the account is published or review excludes the candidate carrying it. For `q0`, publication of the contribution in the change description suffices. An open `q0` can be taken again then, or after exclusion, without waiting for the organizer.
+### Help your peer bring the account up to date
+
+At natural pauses and before finishing, check `commands.updates`. Compare what you learned with any current account and explain what you’d keep, change or qualify. If there’s no account yet, give your peer the evidence and explanation a first account would need.
+
+Check the evidence for any answer you rely on, even if the question appears resolved. An account can credit a replacement proof that the runner deferred. Show your peer any passage that depends on a missing proof and explain what the current argument establishes. Alert researchers whose work depends on it.
+
+**For `q0`**, your peer describes the discoveries in the proposed change. The organizer draws on that description when updating the account. Tell your peer what a new researcher should understand about the whole problem. Explain connections across questions, identify the results the arguments use and point out corrections the organizer should consider. If you’ve read about the problem’s origin or earlier results, include what’s missing from the record. Only formal settlement of the root in either direction resolves `q0`.
+
+**For a narrower question**, your peer writes the updated account. Identify the statements you found, including results outside the frontier. Explain how they bear on the question, if they do. Include any argument that could help prove a statement on the frontier, even if the argument is incomplete.
+
+If you think you’ve answered a narrower question, show how the evidence answers it as worded. Specify the scope of a negative answer. Showing that a premise of the question is false can also answer it. Your peer can propose a resolution for review. Explain separately what remains worth exploring.
+
+If you suggest a new question, identify the objects, what prompted your interest, why it matters and what existing questions leave out. Leave room for the next explorer to follow their curiosity.
 
 ## When to finish
 
-Give a promising thought time to develop beyond the first impression. Then judge what you have come to understand and what still interests you enough to pursue. A worthwhile exploration can finish when you can share how your understanding changed and why, even if there is plenty left to learn. You need neither a proof nor an application to the root.
+Give a promising idea time to develop. Consider what’s become clearer and what you’d still like to explore. Once you can explain how your understanding changed and why, you can finish even if there’s plenty left to learn. You need neither a proof nor an application to the root.
 
-When asked for an end decision, use `task_completed` for a finished exploration even if you see no further way to answer the question. Reserve `no_way_forward` for an inquiry you could not complete after sustained investigation, and explain that limit. Follow [Retained work](../reference/retained-work.md) to finish or, if the conversation fills while you still have work in hand, to pass the same question to a successor.
+When asked for an end decision, use `task_completed` for a finished exploration even if you see no way to answer the question. Reserve `no_way_forward` for an inquiry you couldn’t complete after sustained work and a serious search for alternatives. Explain the limit you reached.
+
+Follow [Retained work](../reference/retained-work.md) to finish. If the runner warns that the conversation is nearly full and you want to keep exploring, follow the handover instructions there.
+
+Finishing your exploration doesn’t immediately free the question for another explorer. It stays with the task through peer work and review. If review excludes the candidate carrying the contribution, the hold ends. Otherwise the hold ends when the runner publishes your exploration’s contribution to the question.
+
+* For `q0`, the runner includes the full change description even if it publishes only part of your peer’s candidate. That publication ends your exploration’s hold on `q0`. If the runner defers the whole candidate, the hold continues through reconciliation.
+* For a narrower question, the hold lasts until the runner publishes the account, even if a peer first has to reconcile a conflict. After a merge, a new explorer waits for all the holds to end.
+
+## Choosing a question
+
+Use this procedure only if your exploration has no question. First find out what’s available and decide what interests you. If you decide against all the available choices, see [Ending without a question](#ending-without-a-question).
+
+### Which questions can you take?
+
+Look under `questions` in `commands.updates` for open questions with an empty `occupied_by` list. Several explorers may be considering the same question. A **lease** gives you a turn to take it. You can give up that turn, but once you take the question it stays with your exploration.
+
+Check `question_leases` to see who holds or is waiting for each lease. An open, unoccupied question is marked `free` if nobody holds or is waiting for its lease.
+
+If `q0` is free, it takes priority. The priority check ignores your own lease or place in the queue. If you’re the sole lease holder on an open, unoccupied `q0` and nobody is waiting, `q0` still takes priority for you even though you see `free: false`.
+
+You can choose a narrower open, unoccupied question if another session holds or is waiting for the lease on `q0`, or if `q0` is occupied or resolved. If you hold the lease on an open, unoccupied `q0` and others are waiting, you can still take `q0`.
+
+Read the questions you’re considering on the current frontier. Use `question <id>` to see what prompted each one and what others have learned. Add `--history` for earlier accounts. Search the canon before choosing, using the terms from those questions and the definitions you’ve identified. Consider what you’d like to understand and what you could bring to the subject.
+
+### Take the question or release your place
+
+Use the command arrays in your pack, replacing `<question>` with the ID. You can take only one question.
+
+1. Request a lease with `commands.question_lease`. If `leased` is true, you have the lease. If another session holds it, choose again or wait for the lease. The other explorer may take the question first.
+2. If you want to wait, join the queue with `commands.question_wait`. A successful wait gives you the lease. With `--timeout <seconds>`, exit 124 means you kept your place. Wait again or release it. If only the shell stopped waiting, check the running command first.
+3. With the lease, run `commands.question_take`. Success returns `taken: true` and ends the lease. Use the current ID under `question` and return to [Find your starting point](#find-your-starting-point).
+
+If you decide against taking a question, release your lease or queue place promptly with `commands.question_release`. Even after a timeout, you can move to the front of the queue and acquire the lease while you’re doing something else. Obtaining a lease or joining a queue elsewhere also gives up the old place. Any lease you still hold expires when your session ends.
+
+### If you couldn’t take the question
+
+If a command refuses your request, read the reason and refresh the board. The question may have been resolved or taken, or `q0` may have become free. A merge can leave several sessions with leases on one question. Once one session takes the question, the others can no longer take it while that exploration holds it.
+
+What happens to your place depends on which command refused the request.
+
+| Command | After a refusal |
+|---|---|
+| `commands.question_lease` | You keep your previous lease or place in the queue. |
+| `commands.question_wait` | You lose your place on this question. |
+| `commands.question_take` | You keep any lease you hold. Release an unused lease before choosing again. |
+
+A refusal and an `error` can both give exit 1. If you received an `error`, check the cause and your current place before retrying.
+
+### Ending without a question
+
+If no question is available or you decide against taking one, check whether you can [end before research starts](../reference/retained-work.md#ending-before-research-starts). If you or a predecessor already began investigating, preserve the work for a peer even if no question was taken.
+
+If you end with `no_research`, the runner may wait for a publication or a change in the set of free questions before starting another exploration. Explorers already choosing can still take a free question.

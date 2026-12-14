@@ -1,18 +1,15 @@
 """Schedule Lean compiles for research sessions and return their results.
 
-Four roles live in this file.
+Sessions use the client to submit work and retrieve results. A client can stop
+waiting without cancelling the request.
 
-- The client (`submit`, `run`, `build`, `wait`, `result`, `status`, `cancel`, `version`) is
-  what a session runs instead of Lean. It writes a request, waits for the result and
-  relays Lean's output and exit code.
-- The broker (`serve`) is one detached process per instance, single through
-  runner/lean/lock. It measures what compiles cost, keeps the calibration table, and
-  starts queued jobs within one memory budget and one thread budget.
-- The shared broker (`shared`) is one detached process that is the broker of several
-  instances, each in its own folder and under its own lock, and starts the jobs of all of
-  them within one memory budget and one thread budget.
-- The job host (`_job`) is the parent of each Lean process, so that a job's exit code
-  survives the broker's death exactly as a session's survives the runner's.
+A dedicated broker (`serve`) schedules compiles for one instance. A shared broker
+(`shared serve`) schedules several instances' jobs against the same memory and
+thread budgets. In both modes the broker holds runner/lean/lock for each instance
+it serves and keeps that instance's measurements and results in its own folder.
+
+Each compile has a separate job host (`_job`). It launches Lean and saves its exit
+code so a replacement broker can collect the result.
 """
 
 import argparse
@@ -36,19 +33,18 @@ import uuid
 
 from canon import IMPORT_LINE, header_code
 from coordination import ACTIVE_STATUSES, session_live
-from runtime_support import (LEAN_DEFAULTS, InstanceLock, allowed_sessions, alive, available_memory, file_stamp,
-                    lean_config, popen_options, process_identity, read_json, remove_file, runner_alive,
-                    terminate_process, wait_for_go, write_json, write_json_compact)
+from runtime_support import (LEAN_DEFAULTS, InstanceLock, alive, available_memory, file_stamp,
+                    lean_config, popen_options, process_identity, read_json, remove_file, require_current_instance,
+                    runner_alive, terminate_process, wait_for_go, write_json, write_json_compact)
 from settings import check_resources, load_settings
 
 SCRIPT = Path(__file__).resolve()
 MIB = 1024 * 1024
 POLL = 0.25
-# A client that waits for a job looks for the job's result file, which costs a file-system lookup, and reads
-# the broker's whole state only at the start and at its timeout, since that file holds every job and build that
-# has not ended and those that ended lately (Broker.save).
-WAIT_FIRST = 0.25  # the first pause of a waiting client; each later pause is half as long again
-WAIT_CAP = 1.0  # the longest pause between two looks for the result file
+# Poll for result.json between full record reads. Reading the state file on
+# every poll would also load every other active and recently finished request.
+WAIT_FIRST = 0.25  # first pause in seconds, increasing by 50% each time
+WAIT_CAP = 1.0  # maximum delay between polls
 STATE_SECONDS = 10.0  # the broker writes state.json at most this often, and at once in the cases Broker.save names
 STATE_REQUEST = ".state"  # an empty file with this suffix in the queue asks the broker to write its state now
 TREE_SECONDS = 1.0  # a running compile's processes are listed again at most this often
@@ -57,10 +53,9 @@ ESTIMATE_BASIS = 5  # the fewest measured import sets from which the baseline of
 ACTIVE = ("queued", "running")
 FINISHED = ("finished", "failed", "cancelled")
 BROKER_SESSION = "broker"
-# The session names under which the runner and an operator build, and no session does: the runner builds each
-# publication as `runner`, and `init` builds the canon as `operator`, the name an operator builds under as well.
-# The modules of such a build keep the build's place in the queue (Broker.new_job), and `cleanup` removes its
-# folders once it has ended (cleanup.survey_compiles).
+# Publication builds use "runner". Initialization and operator builds use
+# "operator". Their modules inherit the build's queue position (Broker.new_job).
+# Completed builds under either name are eligible for cleanup (cleanup.survey_compiles).
 OWNERS = ("runner", "operator")
 NICE = {"normal": 0, "below_normal": 10, "idle": 19}
 WINDOWS_PRIORITY = {"normal": 0x20, "below_normal": 0x4000, "idle": 0x40}
@@ -69,10 +64,10 @@ HISTORY = 20  # samples kept per import closure
 KEEP_FINISHED = 200  # finished job records kept in the broker state; result.json files stay
 KEEP_BUILD_SECONDS = 600.0  # a finished build stays in the broker state, where `status` lists it, this long; its result.json stays
 READY_SECONDS = 20.0
-# The resource settings that a shared broker has for all its instances together; the others stay each instance's own.
+# These settings apply to the whole pool. Each instance controls the rest.
 POOL_KEYS = ("memory_budget_mb", "confidence", "min_free_memory_mb", "cpu_threads_budget", "max_passes")
-IDLE_SECONDS = 60.0  # a shared broker lets go of an instance of which nothing was at work for this long (Broker.idle)
-REJOIN_SECONDS = 10.0  # the pause before a shared broker takes up an instance again that it could not serve
+IDLE_SECONDS = 60.0  # release an instance after this much idle time (Broker.idle)
+REJOIN_SECONDS = 10.0  # delay before retrying a failed connection to an instance
 # The emitted files a `module` file reads of a module it imports. Of the others, `.olean.private` holds proofs
 # and `.olean.server` editor data; the `.ir.sig` that Lean 4.36 adds is written by `lean` without content of its own.
 PUBLIC_SUFFIXES = (".olean", ".ir")
@@ -187,7 +182,7 @@ def module_name(root, path):
     relative = Path(path).resolve().relative_to(root)
     parts = relative.with_suffix("").parts
     if relative.suffix != ".lean" or not all(MODULE_PART.match(p) for p in parts):
-        raise ValueError(f"not a module path under the root: {path}")
+        raise ValueError(f"not a module path under the root: {path}. For a module such as Foo.Bar, use Foo/Bar.lean.")
     return ".".join(parts)
 
 
@@ -254,8 +249,9 @@ def discover_modules(root, targets):
         # module of the session's own lands here as well; the reason names both readings.
         clash = next((i for i in external if i.split(".")[0] == first), None)
         if clash:
-            raise ValueError(f"local module {name} would shadow the library's {first} modules, such as the import "
-                             f"{clash}; if {clash} is meant to be a module of yours, its file is missing under the root")
+            raise ValueError(f"local module {name} would shadow the library's {first} modules. "
+                             f"The source file is missing for {clash}, so the broker treated that import "
+                             f"as external. If it should be local, check the name and path under the module root.")
     return [(name, modules[name]) for name in order]
 
 
@@ -709,12 +705,13 @@ def remove_request(path):
 
 
 def build_result(build):
-    """The record of a build that has ended, as its result.json holds it and as the state file holds it from then on.
+    """Return the compact record for a completed build, saved in result.json and state.json.
 
-    It holds what is read after the build (report_build, canon.build_outcome, check.audit_formal, and
-    broker_status from the state file): the record without `sources`, and of each module's row its key, job,
-    status, exit code, reason and measurements. The rest of a row is read only while the build runs, from the
-    state the broker holds, and a build of a canon has a row for every module of the canon."""
+    Omit the source hashes and scheduling details needed only during the build.
+    Keep a row for every module so report_build, canon.build_outcome and
+    check.audit_formal can distinguish cached modules, compiler exits and jobs
+    that never ran. broker_status uses the rows to count outcomes.
+    """
     rows = {name: {key: row[key] for key in ("key", "job", "status", "exit_code", "reason", "measured") if key in row}
             for name, row in build["modules"].items()}
     return {**{key: value for key, value in build.items() if key != "sources"}, "modules": rows}
@@ -794,38 +791,23 @@ class Broker:
                     del self.unwritten[job_id]
 
     def reload_settings(self):
-        """Apply settings.json whenever it changes; keep the last good configuration on error.
-
-        A derived memory budget counts the sessions that the runner may run at one time (allowed_sessions),
-        and these change with its subinstances as well: one starts or stops running, or the operator gives
-        one a number of sessions of its own. The runner's state says so, and the configuration is derived
-        again whenever that number changes, without a new reading of settings.json."""
+        """Apply changes to settings.json, keeping the last valid settings and budget on error."""
         path = self.paths.instance / "settings.json"
         try:
             stamp = file_stamp(path)
         except OSError as exc:
             stamp = None
             error = str(exc)
-        def follow_sessions():
-            sessions = allowed_sessions(self.settings, self.runner_sessions())
-            if sessions != self.sessions:
-                # The settings in force are as they were, so is the Lean environment, and lake is not asked again.
-                self.sessions = sessions
-                self.config = self.state["config"] = lean_config(self.settings["lean"], sessions)
-                self.dirty = True
-                self.log(event="sessions_changed", config=self.config)
 
         # Before the first read the recorded stamp is None, as is the stamp of a missing file.
         if stamp is not None and stamp == self.settings_stamp and self.config_error is None:
-            follow_sessions()
             return
         self.settings_stamp = stamp
         try:
             if stamp is None:
                 raise ValueError(error)
             settings = load_settings(self.paths.instance)
-            sessions = allowed_sessions(settings, self.runner_sessions())
-            config = lean_config(settings["lean"], sessions)
+            config = lean_config(settings["lean"], settings["max_sessions"])
         except (OSError, ValueError, KeyError, TypeError) as exc:
             # Re-read on every poll while rejected: a file caught mid-write may not change its stamp
             # again. Logged once per distinct error; the last valid configuration stays in force.
@@ -834,13 +816,8 @@ class Broker:
                 self.state["config_error"] = self.config_error
                 self.dirty = True
                 self.log(event="settings_rejected", error=self.config_error)
-            if self.settings is not None:
-                # The runner goes on under its last valid settings as well (runner.Runner.reload_settings), and it
-                # runs the sessions of its subinstances under them, so the budget follows those sessions still.
-                follow_sessions()
             return
         self.settings, self.config, self.config_error = settings, config, None
-        self.sessions = sessions  # for a shared broker, which derives one budget from all
         environment = {key: settings['lean'][key] for key in ('command', 'cwd', 'env', 'cache_epoch')}
         environment_key = hashlib.sha256(json.dumps(environment, sort_keys=True).encode('utf-8')).hexdigest()[:16]
         # Lake is asked where one of these settings has changed or where it has given no answer yet, and not at every
@@ -1096,8 +1073,8 @@ class Broker:
         (module_key), so it can be computed only when those have been compiled or taken from the
         cache. Then the cache is asked for that key: when it holds a complete entry the module is
         `cached`, with the identities of that entry and no job; otherwise, or when the module is a
-        target of --fresh-targets, a job compiles it. So no module is compiled while an entry with
-        its key exists, and no entry is used under a key it was not stored under.
+        target of --fresh-targets, a job compiles it. A fresh target bypasses the cache lookup
+        even if the cache already holds that key. Its dependencies can still be cache hits.
 
         The files of a cached module stay in the cache until a compile of this build reads them.
         A build's lib is read by the compiles of that build and by nothing else, and a compile
@@ -1144,7 +1121,7 @@ class Broker:
                 continue  # an import is still queued or running
             if build["environment_key"] != self.state["environment_key"]:
                 # The imports were compiled in the environment the build was submitted in.
-                entry.update(status="failed", reason="Lean environment changed while queued; resubmit in the current environment")
+                entry.update(status="failed", reason="The Lean environment changed while this work was queued. Resubmit in the current environment.")
                 continue
             key = module_key(self.environment_identity(), name, entry["source_sha256"],
                              [(d, modules[d][entry["reads"]]) for d in needs(name)])
@@ -1164,7 +1141,7 @@ class Broker:
                         self.restore_module(row["key"], Path(row["olean"]))
                     except OSError as exc:
                         self.log(event="restore_failed", build=build["id"], module=needed, error=str(exc))
-                        unplaced = f"the cached files of {needed} could not be put into the build's lib: {exc}"
+                        unplaced = f"could not restore the cached files for {needed} to the build's lib folder: {exc}"
                         break
                     row["in_lib"] = True
             if unplaced:
@@ -1219,24 +1196,22 @@ class Broker:
         self.log(event="build_" + build["status"], build=build["id"], session=build["session"], reason=build["reason"])
 
     def new_job(self, job_id, request, source, imports, external, source_sha256, reads, **extra):
-        """A queued compile job. Of its imports the `external` ones alone key its calibration closure,
-        together with `reads`, how the file reads what it imports (reads_of).
+        """Queue one compile from a single-file request or a build.
 
-        `request` is a single file's submission or, for a module, its build, which carries the same
-        fields. `source_sha256` is the hash of the source bytes, read by the client at submission
-        for a single file and at build registration for a module; launch() compares the source
-        with it.
+        Only direct external imports enter the calibration key. The key also
+        accounts for the environment, launch mode and how the file reads its
+        imports (reads_of). The client hashes a single file at submission.
+        For builds, the broker hashes each module at registration. launch()
+        checks the source against that hash before starting Lean.
 
-        `submitted_at` is the time by which the job stands in the queue (queue_place). For a single file
-        it is the time of the submission. For a module of a build that a session submitted it is the
-        time at which this job is made, which is when the modules it imports are all compiled or
-        taken from the cache (advance_build), so the module stands behind the compiles that are in
-        the queue by then. Standing at the time of its build, every module of a build of a hundred
-        modules would go ahead of all that was submitted after the build, and the sessions that
-        submitted those compiles would wait, each holding its slot, until the build was through. A
-        module of a build that the runner or an operator made (OWNERS) does stand at the time of its
-        build: publications are made one at a time, and while the build of one waits, the session
-        whose work is being published holds its slot and the publications behind it wait as well."""
+        A single file takes its place in the queue at submission. For a session
+        build, each module joins once its imports are ready. Otherwise a large
+        build could keep every later request waiting and tie up session slots.
+
+        Publication and operator builds (OWNERS) keep their original submission
+        time for every module. A publication waiting for one module can occupy
+        a session slot and delay every publication behind it.
+        """
         session = request["session"]
         joined = request["submitted_at"]
         if extra.get("build") and session not in OWNERS:
@@ -1448,7 +1423,7 @@ class Broker:
             elif job["exit_code"] is not None and 0 < job["exit_code"] < 2 ** 31 and not job.get("cancel_requested"):
                 # Lean ran and rejected the imports: a verdict on the closure, kept until the Lean changes.
                 self.calibration.record_failure(job["closure"], identity, job["exit_code"],
-                                                "the calibration compile failed; see its stdout.log in "
+                                                "Calibration failed. Check stdout.log and stderr.log in "
                                                 f"runner/lean/jobs/{job['id']}/")
             else:
                 # A launch error, a cancellation or a crash records nothing, so the next compile calibrates
@@ -1671,8 +1646,8 @@ class Broker:
         `running` are the running jobs, each as (the job, what its own broker reserves for it); in a
         shared broker those of the other instances are among them.
 
-        A job that exceeds a budget on its own still runs, alone: refusing it
-        forever would strand it. Even then, the machine must have enough headroom.
+        With no running compiles, neither budget blocks a start. The headroom check
+        still applies, so even a job alone in the queue can wait indefinitely.
 
         `free_mb` shows what each running compile has taken so far. One started a tick ago is
         still loading its imports, so the gate counts the rest of every running compile's certain
@@ -1698,7 +1673,7 @@ class Broker:
         queued = sorted((j for j in jobs.values() if j["status"] == "queued"), key=queue_place)
         stale = [j for j in queued if j['environment_key'] != self.state['environment_key']]
         for job in stale:
-            self.finish(job, {'exit_code': None, 'launch_error': 'Lean environment changed while queued; resubmit in the current environment'})
+            self.finish(job, {'exit_code': None, 'launch_error': 'The Lean environment changed while this work was queued. Resubmit in the current environment.'})
         queued = [j for j in queued if j['status'] == 'queued']
         direct = self.direct is not None
         for job in queued:
@@ -1780,7 +1755,7 @@ class Broker:
                 raise OSError(f"source does not exist: {job['source']}")
             data = Path(job["source"]).read_bytes()
             if job.get('source_sha256') and hashlib.sha256(data).hexdigest() != job['source_sha256']:
-                raise OSError('source changed after submission; compile the current source again')
+                raise OSError('The source changed after submission. Submit the current file again.')
             if job.get("olean"):
                 Path(job["olean"]).parent.mkdir(parents=True, exist_ok=True)
                 # Lean writes its output into the file that stands at the path. A file left there can be a
@@ -1838,7 +1813,7 @@ class Broker:
                 while alive(job.get("host")) and time.monotonic() < deadline:
                     time.sleep(0.05)
                 if alive(job.get("host")):
-                    self.finish(job, {"exit_code": None, "launch_error": "an unstarted job host did not exit"})
+                    self.finish(job, {"exit_code": None, "launch_error": "the job host did not exit after startup was cancelled"})
                     continue
                 self.requeue(job)
                 if cancelled:
@@ -1882,7 +1857,8 @@ class Broker:
         self.state = read_json(self.paths.state) if self.paths.state.exists() else self.state
         # The version a predecessor recorded belongs to the installation it ran. `version` and `status`
         # read this file while this broker is still starting (restart-broker returns once it is alive),
-        # so nothing is reported as the version until this broker has run version_command itself.
+        # so clear the old version before asking Lake. A client can still read the previous
+        # broker's result between announce() and this first save.
         self.state.update(version=None, version_error=None)
         self.dirty = True
         self.save(now=True)
@@ -2014,10 +1990,10 @@ def pool_settings(shared):
     """The resource settings of a shared broker, checked, with the defaults of those its file leaves out."""
     given = read_json(shared.settings)
     if not isinstance(given, dict):
-        raise ValueError("the settings of a shared broker are a JSON object")
+        raise ValueError("Use a JSON object for the shared broker settings.")
     unknown = [key for key in given if key not in POOL_KEYS]
     if unknown:
-        raise ValueError("unknown setting of a shared broker: " + ", ".join(unknown))
+        raise ValueError("Unknown shared broker settings: " + ", ".join(unknown))
     values = {**{key: LEAN_DEFAULTS[key] for key in POOL_KEYS}, **given}
     check_resources(values)
     return values
@@ -2065,10 +2041,11 @@ class SharedBroker:
     def apply(self):
         """Put the settings of the pool into the configuration of every broker.
 
-        A derived memory budget is what a broker of one instance derives, with the sessions of all the instances
-        (runtime_support.lean_config)."""
+        A member's config can already include the pool's last total, so take
+        the individual limits from the settings each broker accepted."""
         brokers = self.started()
-        derived = lean_config({**LEAN_DEFAULTS, **self.settings}, sum(broker.sessions for broker in brokers))
+        sessions = sum(broker.settings["max_sessions"] for broker in brokers)
+        derived = lean_config({**LEAN_DEFAULTS, **self.settings}, sessions)
         pool = {key: derived[key] for key in (*POOL_KEYS, "derived")}
         for broker in brokers:
             if any(broker.config.get(key) != value for key, value in pool.items()):
@@ -2095,14 +2072,20 @@ class SharedBroker:
 
     def join(self, instance, path):
         paths = Paths(instance)
-        if not (instance / "runner").is_dir() or shared_folder(paths) != self.paths.folder:
-            remove_request(path)  # gone, or connected elsewhere
+        if not (instance / "runner").is_dir():
+            remove_request(path)
             return
-        lock = InstanceLock(paths.lock, "Lean broker")
         try:
+            # A request can outlive the installation that wrote it. Leave an
+            # incompatible member and its request for the matching broker.
+            require_current_instance(instance)
+            if shared_folder(paths) != self.paths.folder:
+                remove_request(path)  # connected elsewhere
+                return
+            lock = InstanceLock(paths.lock, "Lean broker")
             paths.ensure()
             lock.__enter__()
-        except (OSError, RuntimeError) as exc:  # its own broker still runs, or a command holds its lock
+        except (OSError, ValueError, RuntimeError) as exc:
             self.retry[instance] = time.monotonic() + REJOIN_SECONDS
             self.log(event="not_joined", instance=str(instance), error=str(exc))
             return
@@ -2164,7 +2147,7 @@ class SharedBroker:
             return step(*arguments)
         except Exception as exc:
             traceback.print_exc()
-            self.let_go(instance, f"an error: {exc}", again=True)
+            self.let_go(instance, f"error while serving this instance: {exc}", again=True)
             return None
 
     def tick(self):
@@ -2175,7 +2158,7 @@ class SharedBroker:
             if one["starting"].is_alive():
                 continue
             if one["error"] is not None:
-                self.let_go(instance, f"its broker did not start: {one['error']}", again=True)
+                self.let_go(instance, f"the broker could not start serving this instance: {one['error']}", again=True)
             else:
                 asked[instance] = self.guarded(instance, one["broker"].take_up)
         self.apply()
@@ -2199,7 +2182,7 @@ class SharedBroker:
             if named is None or Path(named).resolve() != self.paths.folder:
                 self.let_go(instance, "its settings no longer name this broker")
             elif one["idle_since"] is not None and now - one["idle_since"] >= IDLE_SECONDS:
-                self.let_go(instance, "nothing of it is at work")
+                self.let_go(instance, "the instance is idle")
 
     def serve(self):
         with InstanceLock(self.paths.lock, refusal="A shared Lean broker already runs for this folder"):
@@ -2216,7 +2199,7 @@ class SharedBroker:
                     time.sleep(POLL)
             finally:
                 for instance in list(self.served):
-                    self.let_go(instance, "the shared broker ends", again=True)
+                    self.let_go(instance, "the shared broker is shutting down", again=True)
             self.log(event="exit", reason="stopped by the operator")
             return 0
 
@@ -2256,7 +2239,7 @@ def start_shared(folder):
     deadline = time.monotonic() + READY_SECONDS
     while not (info := broker_alive(shared)):
         if time.monotonic() >= deadline:
-            raise RuntimeError(f"the shared Lean broker did not start; read {shared.log}")
+            raise RuntimeError(f"The shared Lean broker did not become ready in time. Check {shared.log}.")
         time.sleep(0.1)
     return {"folder": str(shared.folder), "settings": str(shared.settings), "broker": info}
 
@@ -2264,7 +2247,7 @@ def start_shared(folder):
 def made_shared(folder):
     shared = SharedPaths(folder)
     if not shared.instances.is_dir():
-        raise ValueError(f"not the folder of a shared Lean broker: {shared.folder}")
+        raise ValueError(f"The shared broker needs an instances directory under {shared.folder}. Check the path.")
     return shared
 
 
@@ -2275,7 +2258,9 @@ def stop_shared(folder):
     deadline = time.monotonic() + 60
     while broker_alive(shared):
         if time.monotonic() >= deadline:
-            raise RuntimeError("the shared Lean broker has been told to stop and is still alive after a minute")
+            raise RuntimeError("The shared Lean broker is still running a minute after the stop request. "
+                               "Before restarting, use 'shared status' to confirm that stopped is true and "
+                               "broker_alive is false. Starting the broker lifts the stop for all members.")
         time.sleep(0.1)
     return {"folder": str(shared.folder), "broker_alive": False}
 
@@ -2288,9 +2273,18 @@ def shared_status(folder):
     state = read_json(shared.state) if shared.state.exists() else {}
     instances = []
     for path in sorted(shared.instances.glob("*.json")):
-        one = broker_status(Paths(read_json(path)["instance"]))
+        paths = Paths(read_json(path)["instance"])
+        try:
+            # Even a status request can write to the member's queue.
+            require_current_instance(paths.instance)
+        except (OSError, ValueError) as exc:
+            instances.append({"instance": str(paths.instance), "error": str(exc), "served": None,
+                              "state_request_answered": False, "queued": None, "running": None})
+            continue
+        one = broker_status(paths)
         instances.append({"instance": one["instance"],
                           "served": (one["broker"] or {}).get("shared") == str(shared.folder),
+                          "state_request_answered": one["state_request_answered"],
                           "queued": one["queued"], "running": one["running"]})
     return {"folder": str(shared.folder), "broker_alive": bool(info), "broker": info,
             "stopped": shared.stop.exists(), "config": state.get("config"),
@@ -2362,7 +2356,7 @@ def stop_broker(paths):
     deadline = time.monotonic() + 10
     while serving():
         if time.monotonic() >= deadline:
-            raise RuntimeError("the Lean broker did not end")
+            raise RuntimeError("The broker did not stop serving this instance within 10 seconds. Check its status.")
         time.sleep(0.05)
     return True
 
@@ -2418,9 +2412,11 @@ def ensure_broker(paths):
         if info:
             return info
         time.sleep(0.1)
-    raise NoBroker(missing + " Check broker_alive in status for this instance. Once service resumes, "
-                   "retry the command if you have no ID. If you already have a job or build ID, "
-                   "wait on it again with the same instance.")
+    raise NoBroker(missing + " Check broker_alive in 'status'. Once service resumes, repeat 'prepare' or "
+                   "'verify' for a candidate check. If you already submitted a job or build, use its ID "
+                   "and the same instance to wait on it again. If 'run', 'submit' or 'build' gave this "
+                   "error before issuing a receipt, submit again. If you may have missed the receipt, "
+                   "check 'status' for your session's work first.")
 
 
 def submit(paths, source, expect_mb, session):
@@ -2428,9 +2424,9 @@ def submit(paths, source, expect_mb, session):
     if not source.is_file():
         raise ValueError(f"source file does not exist: {source}")
     if type(expect_mb) is not int or expect_mb < 1:
-        raise ValueError("--expect-mb must be a positive integer: your probable peak private memory in MiB")
+        raise ValueError("For --expect-mb, give the estimated peak private memory in MiB as a positive integer.")
     if not isinstance(session, str) or not session.strip():
-        raise ValueError("--session must be your session ID")
+        raise ValueError("Supply the session ID with --session.")
     source_hash = hashlib.sha256(source.read_bytes()).hexdigest()
     ensure_broker(paths)
     job_id = "j" + uuid.uuid4().hex
@@ -2455,9 +2451,9 @@ def build(paths, root, targets, expect_mb, session, fresh_targets=False):
     if not names:
         raise ValueError("at least one target file is required")
     if type(expect_mb) is not int or expect_mb < 1:
-        raise ValueError("--expect-mb must be a positive integer: the probable peak private memory of one module compile in MiB")
+        raise ValueError("Estimate peak private memory for each compile. Give --expect-mb the largest estimate in MiB as a positive integer.")
     if not isinstance(session, str) or not session.strip():
-        raise ValueError("--session must be your session ID")
+        raise ValueError("Supply the session ID with --session.")
     ensure_broker(paths)
     build_id = "b" + uuid.uuid4().hex
     request = {"id": build_id, "kind": "build", "root": str(root), "targets": [str(module_path(root, n)) for n in names], "fresh_targets": fresh_targets,
@@ -2472,49 +2468,53 @@ def result_file(paths, job_id):
     return (paths.build(job_id) if BUILD_ID.match(job_id) else paths.job(job_id)) / "result.json"
 
 
+def request_state(paths):
+    """Did the client observe an answer to its request to save pending changes?
+
+    Broker.take_up collects requests before processing the queue. Broker.settle removes
+    them after saving changes, even when there was nothing to write. A file timestamp
+    alone therefore cannot distinguish an unchanged queue from an unresponsive broker.
+    Check for removal before withdrawing our own request. Work can arrive at any time."""
+    if not broker_alive(paths):
+        return False
+    request = paths.queue / (uuid.uuid4().hex + STATE_REQUEST)
+    deadline = time.monotonic() + READY_SECONDS
+    try:
+        request.touch()
+        while request.exists():
+            if time.monotonic() >= deadline or not broker_alive(paths):
+                return False
+            time.sleep(0.05)
+        return True
+    except OSError:
+        return False
+    finally:
+        remove_request(request)
+
+
 def saved_state(paths, current=False):
-    """The broker's state as its file holds it or, with `current`, as the broker holds it at this moment.
+    """Read the saved state. With current=True first ask the broker to save changes.
 
-    The broker writes the file at most every STATE_SECONDS (Broker.save), so the file can be that
-    far behind in what does not start or end a compile: the memory measured for a running compile,
-    a registered request that has not started, the progress of a build through the cache. A caller
-    that shows the state to a reader asks for it to be written first, through the folder that
-    requests for work go to. It puts an empty file `<name>.state` into the queue; the broker writes
-    its state at the end of the poll in which it finds that file and then removes it; and the state
-    is read once the file is gone.
-
-    Only a live broker is asked: when none is alive, nothing is newer than the file. The wait ends
-    after READY_SECONDS at the latest, and at once when the broker is no longer alive; the file is
-    then read as it is, so a broker that does not answer never holds the caller. A caller that
-    cannot write into the queue reads the file as it is as well."""
-    info = broker_alive(paths) if current else None
-    if info:
-        request = paths.queue / (uuid.uuid4().hex + STATE_REQUEST)
-        deadline = time.monotonic() + READY_SECONDS
-        try:
-            request.touch()
-            while request.exists() and time.monotonic() < deadline and broker_alive(paths):
-                time.sleep(0.05)
-        except OSError:
-            pass
-        finally:
-            remove_request(request)  # an unanswered one; whatever is left, the next live broker removes
+    Job lookup and cleanup use the file even if the broker never answers. Status
+    calls request_state separately so the reader can tell when this happened."""
+    if current:
+        request_state(paths)
     return read_json(paths.state) if paths.state.exists() else {}
 
 
 def job_record(paths, job_id, current=False):
-    """The job's or build's record from the result or the broker state, or None if unknown.
+    """Look up a job or build, returning None for an unknown ID.
 
-    A job that has ended is read from its result, which the broker writes at that moment. One that
-    has not ended is read from the state file, which can be STATE_SECONDS behind the broker;
-    `current` has the broker write it first (saved_state), for a caller that shows the record to a
-    reader."""
+    Prefer result.json for completed or duplicate requests. Otherwise read
+    the saved state. With current=True we ask the broker to save changes
+    first, but saved_state still returns the file if the broker is silent.
+    broker_status separately reports whether the broker answered its own request.
+    """
     is_build = BUILD_ID.match(job_id) is not None
     result = result_file(paths, job_id)
-    # The broker answers a request with a result, or writes a state that holds it, before it removes the
-    # request from the queue. So the queue is looked at first: a request that leaves it after this look
-    # has left its record for the reads below, and one already gone was recorded before this look. A
-    # registered request can stay in the queue for STATE_SECONDS and is reported as submitted meanwhile.
+    # Check the queue first. The broker saves a result or registration before
+    # removing the request, so a request that disappears during this lookup
+    # will still have a record. Until the first save it can look submitted.
     submitted = (paths.queue / (job_id + ".json")).exists()
     if result.exists():
         return read_json(result)
@@ -2527,24 +2527,21 @@ def job_record(paths, job_id, current=False):
 
 
 def await_record(paths, job_id, timeout=None, broker_first=False):
-    """Wait until a job or build has ended, or until the timeout has passed; the job continues either way.
+    """Wait for a result without cancelling the request on timeout.
 
-    Returns (ID, record, ended). The ID is the one the wait finished on, which differs from the one
-    given when that one was answered as a duplicate. `ended` is False when the timeout passed first,
-    and the record is then the one read at that moment.
+    Return (ID, record, ended). Follow a duplicate to the original ID.
+    If the timeout expires first, return the saved record with ended=False.
 
-    The wait is cheap however long it lasts, and the end is learnt no later for the broker's state being
-    written only every STATE_SECONDS. The broker writes `result.json` into the job's or build's folder
-    when it ends and when it is answered as a duplicate, and at no other time, so between two reads of
-    the whole record only the presence of that file is looked at. The record is read in full
-    at the start, when the file has appeared, and once more when the timeout
-    has passed, so that a job which ended during the last pause is still returned as ended. The pauses
-    grow from WAIT_FIRST to WAIT_CAP and never run past the timeout.
+    The broker writes result.json on completion or when it identifies a
+    duplicate, independently of the periodic state saves. Between full reads,
+    just check for that file. Read the record at the start, when the file
+    appears and at timeout so we catch a job that ended during the last pause.
+    The pauses grow from WAIT_FIRST to WAIT_CAP, bounded by the remaining time.
 
-    A job makes progress only while a broker is alive, so one is asked for every two seconds and its
-    absence is raised instead of waited out. With `broker_first` the first request is made at once and
-    comes before the timeout is honoured; without it the first request comes after two seconds and the
-    timeout is honoured first."""
+    The job host can finish a compile while the broker is down, but the broker must
+    collect its exit before a client can read the result. Check for service every
+    two seconds. With `broker_first`, check immediately even if the timeout has
+    already elapsed. Otherwise honour the timeout before asking for service."""
     deadline = None if timeout is None else time.monotonic() + timeout
     checked = 0.0 if broker_first else time.monotonic()
     pause, record = WAIT_FIRST, None
@@ -2553,7 +2550,8 @@ def await_record(paths, job_id, timeout=None, broker_first=False):
         if record is None or expired or result_file(paths, job_id).exists():
             record = job_record(paths, job_id)
             if record is None:
-                raise ValueError(f"unknown job: {job_id}")
+                raise ValueError(f"unknown job or build: {job_id}. Check the ID and instance folder. "
+                                 "Cleanup can remove completed results.")
             if record["status"] == "duplicate":
                 job_id, record = record["duplicate_of"], None
                 continue
@@ -2576,7 +2574,7 @@ def wait(paths, job_id, timeout=None):
     if not ended:
         kind = "build" if BUILD_ID.match(job_id) else "job"
         print(json.dumps({kind: job_id, "status": record["status"], "timeout": True,
-                          "hint": f'The {kind} continues. Use the same broker client with '
+                          "hint": f'The wait timed out without cancelling the {kind}. To resume waiting, use the same client with '
                                   f'wait "{paths.instance}" {job_id}'}), file=sys.stderr, flush=True)
         return 124
     if BUILD_ID.match(job_id):
@@ -2608,9 +2606,9 @@ def relay(stdout_log, stderr_log):
 def report_build(paths, build):
     """Relay each target's Lean output, cached or fresh, then one summary line for the whole build.
 
-    The line has a row for each module that was not taken from the cache and names the cached modules in
-    one list. The row of a cached module would say the same of each but its name, and a session's build of
-    a canon takes nearly every module from the cache."""
+    Give each uncached module a row in modules. Cached modules have no new
+    measurements or exit codes to report, so list their names under cached.
+    """
     modules = build.get("modules", {})
     for name in build.get("targets", []):
         entry = modules.get(name) or {}
@@ -2656,16 +2654,17 @@ def cancel(paths, job_id):
 
 
 def broker_status(paths):
-    """What `status` shows of the broker: its state as it is now, when a live broker writes it on request (saved_state).
+    """Read the process receipt, request a state update and report the saved queues.
 
-    `state_written_at` is the time at which the state that was read was written. A broker that answers
-    writes only if its state has changed since its last write (Broker.save). So the time is the present
-    moment when the broker wrote for this request, and the time of that last write when it answered
-    with nothing to write. When no broker answered, it says how old the report is."""
+    The receipt can precede startup checks. The timestamp comes from a separate
+    file lookup and can change between reads. Neither tells us whether the
+    broker answered this request (request_state)."""
     info = broker_alive(paths)
-    state = saved_state(paths, current=True)
+    answered = request_state(paths)
+    state = saved_state(paths)
     jobs = state.get("jobs", {})
     return {"instance": str(paths.instance), "broker": info, "broker_alive": bool(info),
+            "state_request_answered": answered,
             "state_written_at": paths.state.stat().st_mtime if paths.state.exists() else None,
             'environment_key': state.get('environment_key'),
             "config": state.get("config"), "config_error": state.get("config_error"),
@@ -2689,12 +2688,12 @@ def broker_status(paths):
 def version(paths):
     """The Lean version that the instance's broker read as it started, or the error of its version command.
 
-    A broker reads the version at the end of its start, after it has asked lake for Lean's environment
-    (Broker.start), and its state holds neither until then. How long that takes is lake's to say: in one
-    instance asking lake alone took between 3.5 and 38 seconds, over 31 times. So the wait has no length of
-    its own. It lasts for as long as the broker that was found alive stays alive, and that broker ends each
-    of the two steps after 300 seconds (capture_environment, read_version). A broker that ends without
-    having read the version, as one does that starts on a rejected settings.json, ends the wait with an error."""
+    Broker.start clears version and version_error before checking Lean. The receipt can
+    precede this first write, so callers may briefly see the previous result. In one
+    instance, 31 calls to Lake took between 3.5 and 38 seconds each. The client waits for
+    a result while the broker is alive. The broker allows 300 seconds for each step
+    (capture_environment, read_version). If the broker exits without a result, for example
+    because it rejected settings.json, the client reports the failure."""
     ensure_broker(paths)
     while True:
         # Looked at before the state is read: what a broker that has ended wrote last is then what is read.
@@ -2703,69 +2702,123 @@ def version(paths):
         if "version" in state and (state["version"] is not None or state.get("version_error")):
             return {"version": state["version"], "error": state.get("version_error")}
         if not live:
-            raise RuntimeError(f"the Lean broker ended before it had read the Lean version; read {start_log(paths)}")
+            raise RuntimeError(f"The Lean broker ended before it had read the Lean version. Check {start_log(paths)}.")
         time.sleep(POLL)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Use build for local imports and run for a single file with only external imports. "
-                    "Keep the job or build ID to recover the result. See the skill's reference/lean.md for session commands "
-                    "and reference/lean-broker.md for operator procedures.")
+        description="Compile Lean files through the broker and retrieve the results. "
+                    "Use 'build' for files that import local modules and 'run' for a single file "
+                    "that needs only installed libraries. Save the instance path and the job or build ID.",
+        epilog="Research sessions can find build instructions in context/reference/lean.md in the session "
+               "folder. Operators can find service and resource settings in reference/lean-broker.md in the installed skill.")
     commands = parser.add_subparsers(dest="command", required=True)
     actions = {
-        "submit": "Queue a single file and return its job ID.",
-        "run": "Submit a single file and wait for its result.",
-        "build": "Build targets and their local imports under one module root.",
-        "wait": "Wait for a job or build and relay the compiler output and summary.",
-        "result": "Print the current job or build record without waiting for completion.",
-        "status": "Show the broker and this instance's jobs and builds.",
-        "cancel": "Check the ID yourself. Cancel only work your session submitted. Use wait to check the outcome.",
-        "version": "Show the Lean version the broker read at startup or the error it encountered.",
-        "serve": "Internal command for a dedicated broker.",
-        "shared": "Manage a shared broker. Stopping it pauses queued work across all members. Running compiles continue.",
-        "_job": "Internal command for a compile host.",
+        "submit": "Queue one file with only external imports. Save the job ID from stdout for 'wait'.",
+        "run": "Compile one file with only external imports. The client prints the job ID on stderr and waits.",
+        "build": "Check the targets and their local imports. By default, the client prints the build ID on stderr and waits.",
+        "wait": "Wait for a job or build and collect the compiler output and final summary.",
+        "result": "Look up a job or build at any stage. Exit 0 means the lookup succeeded.",
+        "status": "Show this instance's broker, jobs and builds. Check state_request_answered before relying on the queues.",
+        "cancel": "Request cancellation of your job or build. Cancelling a duplicate affects the original.",
+        "version": "Show the saved Lean version from broker startup. Check the 'error' field even on exit 0.",
+        "serve": "Start a dedicated broker (internal command).",
+        "shared": "Manage a broker shared by several instances. Stopping it affects every member of the pool.",
+        "_job": "Start the host for a single compile (internal command).",
     }
     for name, description in actions.items():
-        sub = commands.add_parser(name, help=description, description=description)
+        detail = description
+        if name in ("submit", "run", "build"):
+            detail += " Keep the source files unchanged until compilation ends."
+        if name in ("run", "build", "wait"):
+            detail += (" Check the final lean-broker summary on stderr. Success requires both 'status' set to "
+                       "'finished' and 'exit_code' set to 0. If the wait times out, use 'wait' with the same instance and ID.")
+        if name in ("build", "wait"):
+            detail += (" For a build, the client prints compiler output only for the targets. If an import fails, "
+                       "use 'result' with the build ID and follow the module rows to the failed dependency.")
+        if name == "result":
+            detail += (" The record can describe a failure or work still in progress. A pending record can be "
+                       "out of date if the broker did not answer. Check state_request_answered in 'status'. "
+                       "For a duplicate, look up the original job or build using the ID in 'duplicate_of'. "
+                       "A successful job has 'status' set to 'finished' and 'exit_code' set to 0. "
+                       "A build has no overall compiler exit code in this record. Check that its status "
+                       "is 'finished' and that every module is either 'cached' or 'finished' with exit code 0. "
+                       "Use 'wait' for compiler output and the final summary.")
+        if name == "status":
+            detail += (" If state_request_answered is false, the queues may be out of date even if broker_alive "
+                       "is true. Operators can use 'shared status' to check activity across a pool.")
+        if name == "version":
+            detail += (" This command can start a broker. Use 'status' to inspect the saved version without "
+                       "starting one. During a restart you may see the previous broker's result. Confirm the version with "
+                       "'status' once the new broker answers (state_request_answered is true).")
+        if name == "cancel":
+            detail += (" Use the build ID to cancel a whole build. A reply of 'requested' confirms only "
+                       "the request. Use 'wait' with the same ID to check how the work ended.")
+        if name == "shared":
+            detail += (" Keep incompatible installations in separate pools. To pause dispatch in just one instance, "
+                       "use 'runner.py stop'. When you stop a shared broker, running compiles continue but queued "
+                       "jobs and publications that need builds can stall. In 'shared status', an error for a member "
+                       "means its service and queue status are unknown. If 'served' is true, the client found a live "
+                       "broker for that instance in this pool. Check state_request_answered for each member "
+                       "before relying on its queues.")
+        sub = commands.add_parser(name, help=description, description=detail)
         if name == "shared":
             sub.add_argument("action", choices=("start", "stop", "status", "serve"),
-                             help="start brings the broker online and lifts a stop. status lists members with queued and running jobs. "
-                                  "stop prevents automatic restart. The broker uses serve internally.")
-            sub.add_argument("folder", type=Path, help="the folder of the shared broker")
+                             help="Use 'status' to see members and queues. Use 'stop' to stop the broker and prevent "
+                                  "automatic restart. Before restarting, check that stopped is true and broker_alive "
+                                  "is false. Use 'start' to bring the broker online and lift any stop for all members. "
+                                  "The broker uses 'serve' internally.")
+            sub.add_argument("folder", type=Path, help="a folder for the shared broker outside all instances")
             continue
         if name == "_job":
             sub.add_argument("job_dir", type=Path)
             continue
-        sub.add_argument("instance", type=Path, help="the research instance folder")
+        sub.add_argument("instance", type=Path, help="the instance folder or the work root supplied for a package run")
         if name in ("submit", "run"):
-            sub.add_argument("source", type=Path, help="a Lean file with only external imports")
+            sub.add_argument("source", type=Path, help="a Lean file with only external imports. Use 'build' for local imports.")
         if name == "build":
-            sub.add_argument("root", type=Path, help="the module root: <root>/Foo/Bar.lean is the module Foo.Bar")
-            sub.add_argument("targets", type=Path, nargs="+", help="the files to compile, with everything they import under the root")
-            sub.add_argument("--fresh-targets", action="store_true", help="compile the named targets afresh while allowing cached dependencies")
-            sub.add_argument("--no-wait", action="store_true", help="return the build ID immediately. Collect with wait <instance> <build ID>.")
+            sub.add_argument("root", type=Path, help="the root of your local modules. "
+                             "For example, <root>/Foo/Bar.lean defines Foo.Bar.")
+            sub.add_argument("targets", type=Path, nargs="+", help="paths under the root. To check files that import "
+                             "a changed module, include them too.")
+            sub.add_argument("--fresh-targets", action="store_true", help="compile the named targets again even if "
+                             "cached. Dependencies can still come from the cache.")
+            sub.add_argument("--no-wait", action="store_true", help="print the build ID on stdout and return immediately. "
+                             "Collect the result with 'wait <instance> <build ID>'.")
         if name in ("submit", "run", "build"):
-            estimate = "probable peak private memory in MiB for one compile"
+            estimate = "Estimate peak private memory for one compile. Use a positive integer in MiB."
             if name == "build":
-                estimate += ". Give the highest of the individual estimates."
+                estimate += " Give the largest individual estimate."
             sub.add_argument("--expect-mb", type=int, required=True, help=estimate)
-            sub.add_argument("--session", required=True, help="your session ID, the `session` value in your input.json")
+            sub.add_argument("--session", required=True, help="Use the research session ID from input.json. "
+                             "Delegates use the commissioning session's ID. For a package, use the last "
+                             "component of the session folder's path. Operators use 'operator'.")
         if name in ("wait", "result", "cancel"):
-            sub.add_argument("job", help="a job ID or a build ID")
+            sub.add_argument("job", help="the job or build ID from the submission receipt")
         if name in ("run", "build", "wait"):
-            sub.add_argument("--timeout", type=float, help="seconds to wait. A timeout returns 124 without cancelling the work.")
+            sub.add_argument("--timeout", type=float, help="seconds to wait. Exit 124 with 'timeout' set to true "
+                             "means the client stopped waiting without cancelling the work.")
     args = parser.parse_args(argv)
     try:
-        if args.command == "_job":
-            return job_host(args.job_dir)
         if args.command == "shared":
+            if (args.folder / "instance.json").exists():
+                raise ValueError("Choose a shared broker folder outside all research instances.")
             if args.action == "serve":
                 return SharedBroker(args.folder).serve()
             act = {"start": start_shared, "stop": stop_shared, "status": shared_status}[args.action]
             print(json.dumps(act(args.folder), ensure_ascii=True, indent=2))
             return 0
-        paths = Paths(args.instance)
+        # Job hosts run in <instance>/runner/lean/jobs/<id>. Initialization
+        # and package builds use private brokers before or without instance.json.
+        root = args.job_dir.resolve().parent.parent.parent.parent if args.command == "_job" else args.instance
+        try:
+            require_current_instance(root)
+        except FileNotFoundError:
+            pass
+        if args.command == "_job":
+            return job_host(args.job_dir)
+        paths = Paths(root)
         # Checked before serve as well: a broker started for an instance that has since been
         # deleted must not recreate its folders.
         if not (paths.instance / "runner").is_dir():
@@ -2791,7 +2844,8 @@ def main(argv=None):
         if args.command == "result":
             record = job_record(paths, args.job, current=True)
             if record is None:
-                raise ValueError(f"unknown job: {args.job}")
+                raise ValueError(f"unknown job or build: {args.job}. Check the ID and instance folder. "
+                                 "Cleanup can remove completed results.")
             print(json.dumps(record, ensure_ascii=True, indent=2))
             return 0
         if args.command == "status":

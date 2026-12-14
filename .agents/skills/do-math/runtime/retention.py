@@ -91,8 +91,8 @@ def shown(block, pack, reads):
 
     A session has its pack from its first prompt (context.assemble), and it can read pack.md with its Read tool
     all the same. What the tool returns of the
-    pack stands in the session folder already, so the result of a call that read `pack` shows PACK_READ in
-    place of that text. The result of a call that read another file shows the line of `output_read` where that
+    pack stands in the session folder already. Use PACK_READ in place of that text, retaining any
+    result marked as an error so a later reader can see what went wrong. The result of a call that read another file shows the line of `output_read` where that
     gives one. The call, with the range it read, and every other block are shown as they are.
     `reads` collects, under the ID of each call of the Read tool, the file that the call named."""
     if not isinstance(block, dict):
@@ -101,7 +101,8 @@ def shown(block, pack, reads):
         path = block['input'].get('file_path')
         if isinstance(path, str) and isinstance(block.get('id'), str):
             reads[block['id']] = path
-    elif (block.get('type') == 'tool_result' and isinstance(block.get('tool_use_id'), str)
+    elif (block.get('type') == 'tool_result' and not block.get('is_error')
+          and isinstance(block.get('tool_use_id'), str)
           and block['tool_use_id'] in reads):
         path = reads[block['tool_use_id']]
         line = (PACK_READ if Path(os.path.abspath(os.path.join(pack.parent, path))) == pack
@@ -134,21 +135,24 @@ def conversation(source, destination, native, *, append=False, label=None, note=
     with Path(source).open(encoding='utf-8', errors='replace') as inp, Path(destination).open('a' if append else 'w', encoding='utf-8', errors='backslashreplace', newline='\n') as out:
         if not append:
             out.write('# Retained conversation\n\n'
-                      'Each heading gives the source file, line number and event type. See `retention.json` '
-                      'for the files the runner captured and any limits it recorded.\n\n')
+                      'This record shows selected messages and tool results from the session. '
+                      'See `retention.json` for the source files and any known gaps. If you can’t find '
+                      'a check here, the record alone can’t tell you whether it ran.\n\n')
             if not native:
                 out.write('No native transcript was available. This account uses the CLI stream. '
                           'Messages and tool results may be missing.\n\n')
-            out.write('Open `pack.md` here for the launch instructions. A pointer replaces the full pack '
-                      'where it occurred in a message. For a `Read` call on that file, the call shows what '
-                      'was requested and a pointer replaces the result.\n\n'
-                      'Some results point to matching lines in an `output/` file. The path identifies the '
-                      'session that owns the file. If the instance moved, use that session’s folder under '
-                      '`sessions/` and the same path from `output/` onward. Compare the file’s SHA-256 with '
-                      'the recorded hash before relying on those lines.\n\n'
-                      'For the original events, including omitted binary data, look for the source files '
-                      'named in the headings. They are in this session folder or, after archiving, under '
-                      'the same paths in `raw.tar.xz`. The archive does not contain `output/`.\n\n')
+            out.write('Each heading gives the source file, line number and event type. To inspect the original event '
+                      'or recover omitted binary data, open that file here in the session folder. After archiving, '
+                      'look for the same path in `raw.tar.xz`.\n\n'
+                      'Some entries point to files instead of repeating their contents.\n\n'
+                      '* Open `pack.md` here for the full launch message. If the session used `Read` on that file, '
+                      'the tool call shows the range requested. Check the original result to see how much the '
+                      'tool returned. This record includes any errors the tool marked.\n'
+                      '* For a reference to lines in `output/`, compare the file’s SHA-256 with the recorded hash '
+                      'before relying on those lines. If the instance moved, find the named session under '
+                      '`sessions/` and follow the path from `output/` onward. The archive `raw.tar.xz` doesn’t '
+                      'include `output/`. If the file is missing or the hash differs, try to recover the result '
+                      'from the original event.\n\n')
             if note:
                 out.write(note + '\n\n')
         for number, line in enumerate(inp, 1):
@@ -426,15 +430,15 @@ def capture(session, provider):
                'cli_activity': activity, 'native_activity': native_activity,
                'streams': [str(path.relative_to(session)).replace('\\', '/')
                            for stream in streams for path in (stream, stream.with_name('cli.stderr.log'))],
-               'limitation': None if copied else 'No native transcript was located; retained CLI streams and artifacts are the available source.'}
+               'limitation': None if copied else 'The runner found no native transcript. Consult the saved CLI streams and session files.'}
     sources = [session / name for name in sorted(copied)] if copied else [p for p in streams if p.exists()]
     # A Claude transcript keeps only a preview of a large tool result and names the file in the operator's
     # profile that holds the rest; the readable conversation says where this session keeps its copy. The
     # subagents/ of that copy is the one part of it that the archiver packs (runtime_support.archive_subagents).
-    note = ('For a Claude tool result shown as a preview, look for the named file in the retained '
-            'copy of the conversation folder here, under ' + ', '.join(name + '/' for name in companions)
-            + '. Look for sub-agent conversations under `subagents/` in that copy or under the same paths '
-            'in `subagents.tar.xz` after archiving.') if companions else None
+    note = ('Claude may show only a preview of a tool result. Look for the file named in that preview '
+            'under ' + ', '.join(name + '/' for name in companions)
+            + '. For sub-agent conversations, look in the `subagents/` folders there or, after archiving, '
+            'at the same paths in `subagents.tar.xz`. The tool results stay in place.') if companions else None
     if sources:
         receipt['conversation_items'] = sum(conversation(source, session / 'conversation.md', bool(copied),
                                                         append=i > 0, label=source.relative_to(session).as_posix(),

@@ -78,7 +78,7 @@ def write_canon(folder, rows):
     pairs.update({f"negation|{row['name']}|{row['refutes']}": True for row in rows if row.get('refutes')})
     for part in ('canon', 'knowledge/events', 'knowledge/changes/c1'):
         (folder / part).mkdir(parents=True, exist_ok=True)
-    write_json(folder / 'instance.json', {'schema': 2, 'root': 'Lib.root', 'library': 'Lib'})
+    write_json(folder / 'instance.json', {'schema': 3, 'root': 'Lib.root', 'library': 'Lib'})
     write_json(folder / 'settings.json', defaults())
     write_json(folder / 'canon/index.json', {'revision': 1, 'modules': {}, 'entries': entries, 'aux': {}, 'hidden': {},
                                              'pairs': pairs})
@@ -221,6 +221,16 @@ class Derivation(MapCase):
         self.assertEqual(draw.scope_words(data), 'the units reached from the root and from its refutation')
         self.assertIn('data-scope="the units reached from the root and from its refutation"', draw.guide_of(data))
 
+    def test_a_contested_card_identifies_which_side_can_still_support_settlement(self):
+        for positive, negative, expected in (
+                ('accepted', 'accepted', 'excluded'), ('held', 'held', 'neither'),
+                ('held', 'accepted', 'negation'), ('accepted', 'held', 'statement')):
+            with self.subTest(positive=positive, negative=negative):
+                data = self.map([statement('Lib.root', 'unit', standing=positive),
+                                 statement('Lib.opposite', 'unit', standing=negative, refutes='Lib.root')])
+                unit = self.unit(data, 'Lib.root')
+                self.assertEqual((unit['status'], unit['conflict']), ('contested', expected))
+
     def test_a_card_carries_the_statement_in_words_that_its_record_gives(self):
         # The refutation is a step by its record and has a card all the same, so its card carries the statement
         # of its record as the card of a unit does. A unit whose record has no statement in words carries none.
@@ -272,7 +282,7 @@ class Derivation(MapCase):
         self.assertEqual(draw.status_of(other), ['another proof', 'proved', 'a simpler or more explanatory proof is sought'])
         self.assertEqual((root['status'], other['status']), ('proved', 'improvable'))
         self.assertEqual(data['root_state'], 'informal_proved')
-        self.assertEqual(draw.state_words(data), 'the root is proved; its proof is not yet formally verified in Lean')
+        self.assertEqual(draw.state_words(data), 'the root is settled. No proof that settles it meets all the Lean and axiom requirements')
 
     def test_a_proof_named_by_another_proof_is_read_as_its_statement(self):
         data = self.map([statement('Lib.root', 'unit', uses=['Lib.aAgain']), statement('Lib.a', 'unit', proof=None),
@@ -577,7 +587,7 @@ class Drawing(MapCase):
         self.assertIn(draw.COLOUR_WORDS, texts)
         self.assertIn(sample, svg.split('<g id="drawing"')[0])
         self.assertIn(draw.LIGHT_WORDS, guide)
-        self.assertIn('Lines that leave one card have one colour.', guide)
+        self.assertIn('Lines from the same card share a colour.', guide)
         self.assertIn(sample, guide)
         self.assertIn(f'stroke="{draw.SAMPLE_COLOUR}" stroke-width="1.7" stroke-dasharray="{draw.LINES["mention"][0]}"', guide)
         # A heavy line has the colour of its kind, so on a map with a heavy line the sentence speaks of the thin ones.
@@ -587,7 +597,7 @@ class Drawing(MapCase):
         texts = [''.join(element.itertext()) for element in tree.iter(f'{SVG}text')]
         self.assertIn('thin ' + draw.COLOUR_WORDS, texts)
         self.assertNotIn(draw.COLOUR_WORDS, texts)
-        self.assertIn('Thin lines that leave one card have one colour.', draw.guide_of(wide))
+        self.assertIn('Thin lines from the same card share a colour.', draw.guide_of(wide))
         heavy = [edge.get('stroke') for edge in tree.findall(f".//{SVG}g[@class='edge']") if edge.get('data-kind') == 'alternative']
         self.assertEqual(heavy, [draw.ALTERNATIVE_COLOUR])
         # The definition of that map is only mentioned, and its dotted lines have the colour of its card as well.
@@ -902,7 +912,7 @@ class Drawing(MapCase):
         write_json(instance / 'instance.json', {'schema': 1})
         with contextlib.redirect_stderr(io.StringIO()) as errors:
             self.assertEqual(depmap.main([str(instance), '--out', str(out)]), 2)
-        self.assertRegex(errors.getvalue(), r'^depmap: .*instance schema 2')
+        self.assertRegex(errors.getvalue(), r'^depmap: .*instance schema 3')
         self.assertFalse(out.exists())
 
 
@@ -1044,7 +1054,7 @@ class Page(MapCase):
                     page.goto(address + '#node=' + missing)
                     page.reload()
                     self.assertFalse(page.evaluate(seen)['focus'])
-                    self.assertIn('no unit and no folded step named ' + missing, page.inner_text('#content'))
+                    self.assertIn('no card or intermediate step named ' + missing, page.inner_text('#content'))
                 # A unit may itself carry a name that every object of the page's script answers to. Its card is a card
                 # like any other: with the root selected, what the root rests on is followed through that unit.
                 inherited = tempfile.TemporaryDirectory()
@@ -1085,8 +1095,19 @@ class Page(MapCase):
                 self.assertIn(draw.LEGEND['refutation'], page.inner_text('#part-above + ul'))
                 # A search that finds nothing says what this map holds: what is reached from its root and from the refutation.
                 page.fill('#query', 'nowhere')
-                self.assertIn('The map holds the units reached from the root and from its refutation and the steps folded',
+                self.assertIn('This map shows the units reached from the root and from its refutation and the steps folded',
                               page.inner_text('#results'))
+                for positive, negative, expected in (
+                        ('accepted', 'accepted', 'excludes both sides as premises for settlement'),
+                        ('held', 'held', 'Neither side is settled.'),
+                        ('held', 'accepted', 'Only the negation is settled.'),
+                        ('accepted', 'held', 'Only this statement is settled.')):
+                    with self.subTest(positive=positive, negative=negative), tempfile.TemporaryDirectory() as folder:
+                        conflict = self.map([statement('Lib.root', 'unit', standing=positive),
+                                             statement('Lib.opposite', 'unit', standing=negative, refutes='Lib.root')])
+                        depmap.write(conflict, folder)
+                        page.goto((Path(folder) / 'dependency_map.html').resolve().as_uri() + '#node=Lib.root')
+                        self.assertIn(expected, page.inner_text('#content'))
                 # A settled statement and an independently formal alternative need separate evidence.
                 mixed = self.map([statement('Lib.root', 'unit'),
                                   statement('Lib.rootInLean', proves='Lib.root', proof='formal',

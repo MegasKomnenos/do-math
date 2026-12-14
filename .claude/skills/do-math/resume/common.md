@@ -1,27 +1,31 @@
-You’re continuing the same conversation in the same working directory. Your pack is still the first message. Follow its instructions and any later user conditions you received here. Run `commands.updates` and check what has changed since your last turn.
+You’re back in the same conversation and working folder. The runner is asking whether you’ve finished your assignment or need to keep working. If you see a warning that the conversation is nearly full, finish or hand over in this turn. The warning may appear at the end of this message.
 
-The runner is asking you to decide whether your task is finished. Its request ID is `{{request_id}}`.
+The current request ID is `{{request_id}}`.
 
-**Problem reported after the previous turn**
+**Problems reported after the last turn**
 
 {{previous_error}}
 
+Follow your original pack and any later user instructions you received in this conversation. Check your files and earlier tool results to see where you left off. Run `commands.updates` to read your messages and catch up on changes that affect your work. When it would help to compare plans or share a correction, use `commands.message`. See “Messages” in `context/reference/tools.md` to find the right session.
+
 {{role_guidance}}
 
-## Answering this request
+## How to respond
 
-Apply your role guide to the task as a whole. Unless the runner warns that the conversation is filling up, keep working here without a decision file while the task is unfinished. Before starting a new piece of mathematics, use `commands.search` and read each answer it returns in full.
+**If you keep working**, leave the request unanswered until you’re ready to finish or hand over. Before starting each new piece of mathematics, use `commands.search` to see what others have already done. Phrase your question using the canon’s terms, names and formulations wherever you can. Read the answers in full and check the sources. Before developing a missing result or method, look in the available literature too. Build on what applies and work out what you still need.
 
-If you resume research on an attempt, exploration or formalization after writing a normal `output/outcome.json`, update `output/report.md` as you resume. If that research is interrupted after changes only in `work/`, the runner may send it straight to a peer on the strength of the earlier outcome.
+**To finish the task**, follow your role guide and `context/reference/retained-work.md`. Producers leave a report and outcome for their peer. Peers leave a candidate for review. Check updates once more while you can still make corrections. Run `commands.check`, correct any errors and check again.
 
-See “Continuing an attempt, exploration, formalization or peer session” in `context/reference/retained-work.md` for the full procedure. If your role calls for an end decision and you’re ready to finish, complete your role’s output and run `commands.check`. Then write `output/end-decision.json` with exactly these fields, using the current ID from this message or `end-request.json`.
+Once your output is ready, write `output/end-decision.json` as your last edit and end the turn. Use exactly these four fields, with your own explanation and the request ID above. You can also find that ID under `id` in `end-request.json`.
 
 ```json
-{"request_id": "<current ID>", "decision": "end", "basis": "task_completed", "explanation": "<grounds for ending>"}
+{"request_id": "<current ID>", "decision": "end", "basis": "task_completed", "explanation": "<what completes the task>"}
 ```
 
-Use `task_completed` when you’ve done what your role calls for. An unresolved ending on `no_way_forward` requires a sustained effort on the problem and a serious search for other ways forward. Explain what you established, what you ruled out and why you see no meaningful direction left within your assignment. Difficulty or an uncertain outcome alone gives no such grounds.
+Use `task_completed` when you’ve finished the work your role calls for. If you’re ending with the work unresolved, use `no_way_forward` only when your role guide allows it. In that case, explain what you learned from sustained work and a serious search for alternatives, and why you see no meaningful way forward within your assignment.
 
-Only a message from the runner about the conversation filling up opens a third option, `handed_over`. If you receive that message, including at the end of this prompt, follow it to close this conversation with care.
+**If the runner warns that the conversation is nearly full**, the warning takes precedence over the ordinary request. Finish in this turn or follow the warning to hand over unfinished work. Only that warning allows `handed_over`. Use the same request ID.
 
-Normally, ending a turn without a decision brings another request here. Use the ID on the request you’re answering. The runner removes the decision file after each turn. At `settings.max_end_resumptions` the session ends even without a decision. The work of an attempt, explorer or formalizer then goes to a peer. A peer’s candidate goes to review if it passes the transport check and to a replacement peer otherwise.
+The host collects the decision file after each turn. If you leave an ordinary request unanswered or the host rejects your answer, you’ll normally get another turn with a new ID. A repeated warning keeps its ID.
+
+The host can resume the conversation up to `settings.max_end_resumptions` times. If the last allowed turn ends without a valid answer, a producer’s retained work goes to a peer. A peer’s candidate goes to review if it passes the output check. If it fails, another peer takes over.

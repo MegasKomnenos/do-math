@@ -12,13 +12,13 @@ from pathlib import Path
 from canon import Canon, beyond_allowed, name_path, read_approaches, read_record
 import canon_index
 from runtime_support import (append_lines, appended_objects, file_stamp, holds_json, read_bytes, read_json,
-                             write_json, write_text)
+                             require_current_instance, write_json, write_text)
 from settings import allowed_axioms
 
 ROOT_QUESTION = 'q0'
 ROOT_QUESTION_STATEMENT = 'The root problem itself, taken as a whole.'
-ROOT_QUESTION_GROUNDS = ('An explorer holding this question investigates the root proposition, its objects and the '
-                         'mathematics accumulated around them without a narrower focus.')
+ROOT_QUESTION_GROUNDS = ('An explorer can use this question to study the root, the objects it concerns and the work '
+                         'on the problem as a whole.')
 # The words of each standing, as the materials of a paper give them (paper.py). The views and the canon
 # commands say where a statement stands in the words of mathematics instead (status_parts).
 STANDINGS = {'no_proof': 'no proof', 'not_confirmed': 'proof not confirmed',
@@ -38,16 +38,8 @@ def canonical_question(model, question):
 
 
 def instance_metadata(instance):
-    """instance.json of an instance of this runtime; a file with another schema than the one `init` writes
-    is refused.
-
-    The commands of the runner come here directly, and the commands that read the research, such as the
-    canon commands, the map and the paper, come here through replay, so each of them refuses it with the
-    same sentence."""
-    meta = read_json(Path(instance) / 'instance.json')
-    if meta.get('schema') != 2:
-        raise ValueError('this runtime operates instances whose canon is a Lean library (instance schema 2)')
-    return meta
+    """Runner commands and readers that replay publications share one instance check."""
+    return require_current_instance(instance)
 
 
 def new_model(instance, index=None, axioms=None):
@@ -78,7 +70,7 @@ def new_model(instance, index=None, axioms=None):
             # description did not lead a session to an element, from the published changes and the published
             # comprehensive reviews (change_event, assessment_event).
             'modules': sorted(index['modules']), 'module_since': {}, 'index_reports': [],
-            'verdicts': {}, 'changes': {},
+            'verdicts': {}, 'changes': {}, 'proof_versions': {},
             # The changes that organizers have studied, each with the sequence of the publication of the organizer
             # that studied it last, and what each organizer wrote of its batch (organization_event).
             'organized': {}, 'passes': [],
@@ -90,8 +82,6 @@ def new_model(instance, index=None, axioms=None):
                                           'grounds': ROOT_QUESTION_GROUNDS, 'source': None, 'origin': 'root',
                                           'resolutions': []}},
             'question_aliases': {}, 'question_proposals': [],
-            # The subinstances that organizers launched, each under its goal (organization_event).
-            'subinstances': {},
             # What review and the organizers wrote for the sessions that read a question later, which the view of
             # the question prints (canon_tool.question_view): review's judgment of each resolution a change
             # proposed, with its reason (change_event), and each merge with the organizer's reason
@@ -106,6 +96,38 @@ def add_concerns(model, values, source):
     for item in values:
         cid = source + '/' + item['id']
         model['concerns'][cid] = {**deepcopy(item), 'id': cid, 'source': source, 'status': 'pending', 'earlier': []}
+
+
+def installed_proofs(kind, applied):
+    """Declarations receiving a new version in this publication, after selection and reconciliation.
+
+    A peer replaces even an exclusively written argument through "replace". An organizer uses that
+    key to redirect references without changing the proof. Only a retirement displaces a proof then.
+    """
+    if kind == 'change':
+        return set(applied['added']) | set(applied['replaced'])
+    return set(applied['added']) | {item['into'] for item in applied.get('retired', [])}
+
+
+def record_versions(model, kind, applied, sequence):
+    """Keep the installation sequences a reviewer could have read, even if the proof changed before check.
+
+    Replay starts with the final index, so reconstruct versions from ordered events alone. A first
+    replacement displaces version zero. Retirement ends the name's use until a possible new addition.
+    """
+    versions = model['proof_versions']
+    installed = installed_proofs(kind, applied)
+    added = set(applied['added'])
+    for name in sorted(installed):
+        versions.setdefault(name, [] if name in added else [0]).append(sequence)
+    for item in applied.get('retired', []):
+        versions.setdefault(item['alternative'], [0]).append(None)
+    return installed
+
+
+def proof_version(model, name):
+    """The version under this name, independent of any later judgment of the same proof."""
+    return model['proof_versions'].get(name, [0])[-1]
 
 
 def proof_changed(model, name, moved_from=None):
@@ -126,30 +148,48 @@ def proof_changed(model, name, moved_from=None):
         named = item[key]
         if name not in named and moved_from not in named:
             continue
-        follows = moved_from in named and moved_from not in item['earlier']
+        unapplied = item['unapplied'] if key == 'elements' else []
+        follows = moved_from in named and moved_from not in item['earlier'] and moved_from not in unapplied
         item[key] = list(dict.fromkeys(name if target == moved_from else target for target in named))
+        # One finding can cover both the moving proof and a declined replacement at its destination.
+        # Show the current proof's finding under the shared name. The assessment retains both targets.
+        if follows and name in unapplied:
+            unapplied.remove(name)
+        elif moved_from in unapplied:
+            unapplied[:] = sorted((set(unapplied) - {moved_from}) | {name})
         item['earlier'] = ([target for target in item['earlier'] if target not in (name, moved_from)]
-                           + ([] if follows else [name]))
+                           + ([] if follows or name in unapplied else [name]))
 
 
-def apply_findings(model, findings, source, followup=True):
+def apply_findings(model, findings, source, followup=True, installed=()):
     """A finding is the only thing that changes a judgment already published.
 
     It can withdraw the confirmation of an element's proof, and it can establish or restore it, with
     or without a judgment of whether the proof is accepted; and it can reopen a question whose
     resolution it found insufficient. A status alone changes nothing."""
     for number, finding in enumerate(findings):
-        # `present` holds the elements whose present proof the finding is about: those it names itself, and those
-        # a concern it names was raised about. An element it reaches only through a concern raised about a proof
-        # that has been replaced since stands under `earlier` from the start (proof_changed).
-        present = set(finding.get('invalidates', [])) | set(finding.get('validates', []))
-        affected = set(present)
+        # Check at this event, after its own replacements. A submitted version can become stale while
+        # the review waits. A proposal that never entered cannot change the incumbent's verdict.
+        targets = set(finding.get('invalidates', [])) | set(finding.get('validates', []))
+        versions = finding.get('proof_versions', {})
+        matched, unapplied = set(), set()
+        for name in targets:
+            version = versions.get(name)
+            if version == 'candidate':
+                (matched if name in installed else unapplied).add(name)
+            elif type(version) is not int:
+                raise ValueError(f'{source}: no valid proof version for {name}')
+            elif version == proof_version(model, name):
+                matched.add(name)
+        affected, present = set(targets), set(matched)
         for cid in finding['concerns']:
             concern = model['concerns'][cid]
             affected.update(concern['targets'])
-            present.update(set(concern['targets']) - set(concern['earlier']))
+            # A related concern cannot make a mismatched explicit action current.
+            present.update(set(concern['targets']) - set(concern['earlier']) - targets)
         model['findings'].append({'source': source, 'reason': finding['reason'], 'status': finding['status'],
-                                  'elements': sorted(affected), 'earlier': sorted(affected - present),
+                                  'elements': sorted(affected), 'earlier': sorted(affected - present - unapplied),
+                                  'unapplied': sorted(unapplied),
                                   'questions': list(finding.get('reopens', []))})
         for cid in finding['concerns']:
             item = model['concerns'][cid]
@@ -161,7 +201,8 @@ def apply_findings(model, findings, source, followup=True):
             began = model['elements'].get(name, {}).get('lean_proof') == 'complete'
             return {'element': name, 'accepted': began, 'change': None}
 
-        for name in finding.get('invalidates', []):
+        withdrawals = [name for name in finding.get('invalidates', []) if name in matched]
+        for name in withdrawals:
             verdict = model['verdicts'].setdefault(name, unjudged(name))
             if verdict.get('correct') == 'confirmed':
                 # Kept for a restoration: the reason a confirmed proof stood with says why it is held back
@@ -169,6 +210,8 @@ def apply_findings(model, findings, source, followup=True):
                 verdict['confirmed_reason'] = verdict.get('reason')
             verdict.update(correct='not_confirmed', later_review=source, reason=finding['reason'])
         for name in finding.get('validates', []):
+            if name not in matched:
+                continue
             verdict = model['verdicts'].setdefault(name, unjudged(name))
             if verdict.get('correct') != 'confirmed':
                 # A restored confirmation brings back the reason the proof was confirmed with. A proof that
@@ -185,8 +228,8 @@ def apply_findings(model, findings, source, followup=True):
             question = model['questions'].get(canonical_question(model, qid))
             if question:
                 question['resolutions'] = []
-        if followup and finding.get('invalidates') and not finding['concerns']:
-            add_concerns(model, [{'id': 'withdrawal-' + str(number), 'targets': finding['invalidates'],
+        if followup and withdrawals and not finding['concerns']:
+            add_concerns(model, [{'id': 'withdrawal-' + str(number), 'targets': withdrawals,
                                   'reason': finding['reason'],
                                   'evidence': 'The source review explicitly withdrew these confirmations.'}], source)
 
@@ -208,6 +251,7 @@ def change_event(model, event, files):
     applied, assessment, change = files['applied.json'], files['assessment.json'], files['change.json']
     cid = event['id']
     modules_brought(model, applied, event['sequence'])
+    installed = record_versions(model, 'change', applied, event['sequence'])
     # What the peer and the review reported of the index: a description that did not lead a session to an
     # element. The peer's reports are the file descriptions/reports.json of its candidate, which the runner
     # put into the folder of the change as index_reports.json (Runner.publish), and the review's stand in its
@@ -236,7 +280,7 @@ def change_event(model, event, files):
             # as accepted although no review compared its statement with what was meant.
             model['verdicts'][name] = {'element': name, 'correct': 'undetermined', 'accepted': False, 'change': cid,
                                        'sequence': event['sequence'],
-                                       'reason': 'The review of the change that brought this proof did not judge it.'}
+                                       'reason': 'The reviewer gave no verdict on this proof when it entered the canon.'}
     # A change that was published in part names under `withheld` what it held back for reconciliation, with the
     # pipeline that reconciles it (Runner.separate_candidate); its title and description are those of the whole
     # candidate.
@@ -276,13 +320,7 @@ def change_event(model, event, files):
             if question:
                 question['resolutions'].append(cid + '/' + resolution['id'])
     add_concerns(model, assessment.get('concerns', []), cid)
-    apply_findings(model, assessment.get('findings', []), cid)
-
-
-def subinstance_question(goal):
-    """The ID and the statement of the question that is opened with a subinstance about this goal."""
-    return ('goal-' + name_path(goal).replace('/', '-'),
-            f'What keeps the statement `{goal}` from being proved or refuted, and what would get past that?')
+    apply_findings(model, assessment.get('findings', []), cid, installed=installed)
 
 
 def organization_event(model, event, files):
@@ -291,6 +329,7 @@ def organization_event(model, event, files):
     data, applied = files['organization.json'], files['applied.json']
     oid = event['id']
     modules_brought(model, applied, event['sequence'])
+    record_versions(model, 'organization', applied, event['sequence'])
     for merge in data.get('merge_questions', []):
         source, target = canonical_question(model, merge['from']), canonical_question(model, merge['into'])
         if source != target:
@@ -298,15 +337,6 @@ def organization_event(model, event, files):
             model['questions'][target]['resolutions'] += model['questions'][source]['resolutions']
             model['question_merges'].append({'from': source, 'into': target, 'organization': oid,
                                              'reason': merge['reason']})
-    for item in data.get('subinstances', []):
-        # Keep the organizer's reason with the goal. The question ID may already be taken,
-        # and a later merge can leave a different question's grounds in the launch pack.
-        goal = item['goal']
-        qid, statement = subinstance_question(goal)
-        model['subinstances'].setdefault(goal, {'goal': goal, 'question': qid, 'reason': item['reason']})
-        model['questions'].setdefault(qid, {
-            'id': qid, 'statement': statement,
-            'grounds': item['reason'], 'source': oid, 'origin': 'organizer', 'resolutions': []})
     for name in applied['added']:
         # Lean's check of a proof stands where review's judgment of it would. A definition has no proof, so it
         # takes the verdict that a definition has after a review (check.py), with the reason that no review
@@ -315,8 +345,8 @@ def organization_event(model, event, files):
         model['verdicts'][name] = {
             'element': name, 'correct': 'confirmed' if proved else 'not_applicable', 'accepted': proved,
             'change': oid, 'sequence': event['sequence'],
-            'reason': ('Proved in Lean from the allowed axioms; added by the organizer.' if proved else
-                       'A definition; added by the organizer, and no review has judged it.')}
+            'reason': ('The organizer supplied a Lean proof using only the allowed axioms.' if proved else
+                       'The organizer added this definition without an official review.')}
     for item in applied.get('retired', []):
         # The proof that stood under the alternative's name now stands under the statement's own.
         verdict = model['verdicts'].pop(item['alternative'], None)
@@ -680,7 +710,7 @@ def settle(model):
                 elements[name]['findings'].append(number)
     if model['root'] not in elements:
         raise ValueError('the root declaration is missing from the canon: ' + model['root'])
-    look_from(model, model['root'])
+    settle_root(model)
     settle_questions(model)
 
 
@@ -693,22 +723,10 @@ def statement_now(model, name):
     return model['elements'][name]['statement_of']
 
 
-def goal_ending(model, goal):
-    """'settled' or 'refuted' where the goal of a subinstance is, and None while it is open.
-
-    The subinstance ends on it (Runner.oversee) and the question about the goal is resolved by it
-    (settle_questions), so one rule decides both."""
-    element = model['elements'][statement_now(model, goal)]
-    return 'settled' if element['statement_settled'] else 'refuted' if element['refuted_by'] else None
-
-
-def look_from(model, name):
-    """Compute the root's state, the frontier and the work that remains, with the statement `name` as the root.
-
-    That is the root of the instance (settle) or, for the sessions of a subinstance, its goal. The questions
-    are no part of it: q0 asks the root of the instance in either case."""
+def settle_root(model):
+    """Compute the root's state, the frontier and the remaining work."""
     elements = model['elements']
-    model['root'] = name = statement_now(model, name)
+    model['root'] = name = statement_now(model, model['root'])
     root, refuters = elements[name], elements[name]['refuted_by']
     if root['contested']:
         state = 'contested'
@@ -727,7 +745,6 @@ def look_from(model, name):
     model['remaining'] = sorted({row['name'] for row in model['frontier']
                                  if row['kind'] != 'repeat' and not row['refuted_by'] and not row['settled']
                                  and (row['standing'] in REMAINING or row['names_refuted'])})
-    return model
 
 
 def refuting_proofs(model, statement, formal=False):
@@ -760,9 +777,6 @@ def root_settlement(model):
 def settle_questions(model):
     """A question is resolved while review's acceptance of a resolving account stands.
 
-    The question about the goal of a subinstance is resolved as well while the goal is settled or refuted.
-    Where an organizer merged the questions about several goals, each of those goals has to be.
-
     The root question is never resolved by an explanation. It asks the root problem itself, so it is
     resolved while the root is formally proved or refuted, and that is derived on every replay."""
     settlement = root_settlement(model)
@@ -775,30 +789,21 @@ def settle_questions(model):
     withdrawn = {proof for statement in reached for proof in elements[statement]['proofs']
                  if (elements[proof]['verdict'] or {}).get('later_review')
                  and elements[proof]['verdict'].get('correct') != 'confirmed'}
-    # The goals each question asks about, with how each of them has ended.
-    goals = {}
-    for one in model['subinstances'].values():
-        goals.setdefault(canonical_question(model, one['question']), {})[
-            statement_now(model, one['goal'])] = goal_ending(model, one['goal'])
     for qid, question in model['questions'].items():
         representative = canonical_question(model, qid)
         question['canonical'] = representative
         root = representative == ROOT_QUESTION
         question['root_settlement'] = deepcopy(settlement) if root else None
-        ended = goals.get(representative, {})
-        question['goals_ended'] = ended if all(ended.values()) else {}
-        question['state'] = 'resolved' if (
-            settlement if root else question['resolutions'] or question['goals_ended']) else 'open'
+        question['state'] = 'resolved' if (settlement if root else question['resolutions']) else 'open'
         # A later review stays beside the question it reopened, under whatever name it used for it, and
-        # beside the root question when it withdrew a confirmation the root's settlement rested on. A finding
-        # says nothing of a proof that came in after it, so the elements under its `earlier` are left out
-        # (proof_changed).
+        # beside the root question when it withdrew a confirmation the root's settlement rested on.
+        # Neither a superseded proof nor a proposal that stayed out can explain a current withdrawal.
         question['annotations'] = [
             i for i, finding in enumerate(model['findings'])
             if any(canonical_question(model, q) == representative for q in finding['questions']
                    if q in model['questions'] or q in model['question_aliases'])
             or (root and finding['status'] != 'cleared'
-                and withdrawn & (set(finding['elements']) - set(finding['earlier'])))]
+                and withdrawn & (set(finding['elements']) - set(finding['earlier']) - set(finding['unapplied'])))]
 
 
 def root_solved(model):
@@ -951,15 +956,20 @@ WORDS = (PROVED, FORMAL, NOT_FORMAL, SOUGHT, SOUGHT_PART, PROVED_BY_OTHER, OPEN,
          GAP, UNCONFIRMED, DISPROVED, SOUGHT_NEGATION, CONTESTED)
 # What status returns, in the order in which the dependency map lists the marks of its cards.
 STATUSES = ('proved', 'improvable', 'follows', 'open', 'uses_disproved', 'gap', 'unconfirmed', 'disproved', 'contested')
-# Which lines of the frontier are the work that remains (look_from), in these words. The frontier and the canon
-# command `frontier` both say it.
+# The frontier command explains its count with REMAINS. FRONTIER_HEAD introduces the same list in the pack.
 REMAINS = ('whose own proof is missing, has a gap or error, awaits confirmation, uses a refuted premise '
            'or is held for a simpler or more explanatory argument')
-FRONTIER_HEAD = ('Follow the indentation from the root to the premises each proof needs. An “other proof” '
-                 'line starts a separate route to the same statement. The frontier stops at settled statements '
-                 'and settled refutations. It can skip intermediate steps and show their premises directly. '
-                 'The remaining work includes each unresolved line ' + REMAINS + '. For an accepted deduction '
-                 'with open premises, follow those premises below it.')
+FRONTIER_HEAD = ('The frontier shows what each proposed proof of the root still needs. '
+                 'Each proof relies on all the premises indented one level beneath it. '
+                 'A line marked “other proof” starts a separate argument for the statement one level above it. '
+                 'The frontier stops at settled statements and settled refutations. '
+                 'It can skip intermediate deductions and show their premises directly. '
+                 'Use `list --remaining` to find unresolved declarations on the frontier that need work on their '
+                 'own proofs. A proof may be missing, have a gap or error, or still await confirmation. The list '
+                 'also includes proofs that rely on a refuted premise or are held for a simpler or more explanatory '
+                 'argument. An accepted deduction can be absent from the list even while its premises remain '
+                 'open. Use `view <element> --full` for the record and verdict and '
+                 '`view <element> --part source` for the Lean declaration.')
 
 
 def status(element, own=None):
@@ -1054,13 +1064,19 @@ def status_parts(element, own=None, mark=None, premises=()):
     return parts
 
 
-def line_standing(element):
-    """Where an element stands, as a line that lists it among others gives it: the line of its declaration
-    (canon_tool.head), its line in index.md (render) and the line of a hit of a search (search.compact). For
-    a definition, which has no proof, it is the kind. A session reads what the canon already holds off these
-    lines, so a statement that review found proved and one whose proof rests on open statements have
-    different words (status_parts)."""
-    return '; '.join(status_parts(element)) or element['kind']
+def line_standing(element, *, declaration=None):
+    """Format the standing for a listing, search hit or reference to a declaration.
+
+    On the "rests on" line, the status describes the statement across all its proofs.
+    The name beside it can be that of an alternative proof, supplied as `declaration`.
+    """
+    parts = status_parts(element)
+    if declaration is None:
+        declaration = element
+    words = '; '.join(parts) or element['kind']
+    if FORMAL in parts and not declaration['formal']:
+        return words + ' under another name'
+    return words
 
 
 def root_words(model, mark='`'):
@@ -1079,6 +1095,8 @@ def describe(element, row):
     if row['kind'] == 'repeat':
         return 'shown above'
     text = '; '.join(status_parts(element, row['kind'] != 'proof', '`', row['premises']))
+    if row['kind'] == 'statement' and element['statement_settled'] and not element['settled']:
+        text += f" · settled by a different proof (view {element['name']})"
     if row['reason'] and row['status'] not in ('proved', 'disproved', 'contested', 'open'):
         # The whole reason, on one line. An attempt chooses its work from this view, and what a reason says of the
         # proof and of where work on it begins can stand anywhere in it.
@@ -1100,7 +1118,7 @@ def frontier_lines(model, board=()):
     for row in model['frontier']:
         label = {'statement': '', 'proof': 'other proof: ', 'repeat': ''}[row['kind']]
         held = holders.get(row['name'])
-        tail = f" · named by the work of {held} pipeline{'s' if held != 1 else ''} under way" if held else ''
+        tail = f" · listed on the board in {held} pipeline{'s' if held != 1 else ''}" if held else ''
         step = ' (step)' if row['weight'] == 'step' and row['kind'] != 'repeat' else ''
         lines.append(f"{'  ' * row['depth']}- {label}`{row['name']}`{step} — {row['short']} — "
                      f"{describe(model['elements'][row['name']], row)}{tail}")
@@ -1114,14 +1132,16 @@ def frontier_notes(model, investigation=None):
     once every proof it was raised about has been replaced (proof_changed)."""
     lines = []
     if model['contested']:
-        lines += ['', 'Contested: accepted proofs support both sides. Neither side can settle another statement '
-                  'until review resolves the conflict over '
+        lines += ['', 'Contested: accepted arguments support both sides. Until review resolves the conflict, '
+                  'neither side can serve as a premise for settlement. Affected statements: '
                   + ', '.join('`' + s + '`' for s in model['contested']) + '.']
     pending = [(concern, [name for name in concern['targets'] if name not in concern['earlier']])
                for concern in model['concerns'].values() if concern['status'] != 'cleared']
     pending = [(concern, targets) for concern, targets in pending if targets]
     if pending:
         lines += ['', '## Concerns', '']
+        if any(concern['status'] == 'confirmed' for concern, _ in pending):
+            lines += ['A confirmed concern means review found a defect. Check the current verdict on each proof.', '']
         for concern, targets in pending:
             tail = f"; comprehensive review {investigation(concern['id'])}" if investigation else ''
             lines.append(f"- {concern['id']} on {', '.join('`' + t + '`' for t in targets)}: "
@@ -1142,11 +1162,10 @@ def questions_in_state(model, state):
 def resolved_by(question):
     """What resolved a question, as the views say it after "resolved by"."""
     settlement = question['root_settlement']
-    return (question['resolutions']
-            + (["the root's formal settlement, not by an explanation: "
-                + ', '.join('`' + p + '`' for p in settlement['proofs'])] if settlement else [])
-            + [f"the {'settlement' if ending == 'settled' else 'refutation'} of `{goal}`"
-               for goal, ending in question['goals_ended'].items()])
+    if settlement:
+        return ["formal settlement of the root or its negation: "
+                + ', '.join('`' + p + '`' for p in settlement['proofs'])]
+    return question['resolutions']
 
 
 def question_outcome(model, question):
@@ -1185,9 +1204,9 @@ def question_lines(model):
     model, and the canon commands `question` and `questions` print them when a session's work calls for
     them. The list says so itself, so that a reader who has only the list knows where the rest is."""
     lines = ['', '# Questions', '',
-             'An open question is listed with its statement. The canon command `question <question>` prints the '
-             'grounds on which a question was asked and its understanding so far. A resolved question takes one '
-             'line here, and `questions --resolved` prints the resolved questions with their statements.', '']
+             'An open question is listed with its statement. Use `question <id>` to see why researchers asked it '
+             'and what they’ve learned so far. Resolved questions get one line each. '
+             'Use `questions --resolved` to read their statements.', '']
     for qid in questions_in_state(model, 'open'):
         lines += question_entry(model, qid)
     resolved = questions_in_state(model, 'resolved')
@@ -1201,9 +1220,9 @@ def question_lines(model):
     proposals = model['question_proposals']
     if proposals:
         count = lambda verdict: sum(1 for item in proposals if item['verdict'] == verdict)
-        lines += ['## Question proposals review did not admit', '',
-                  f"Review returned {count('revise')} for revision and declined {count('declined')}. "
-                  '`questions --proposals` prints each with the reason review gave.', '']
+        lines += ['## Question proposals returned for revision or declined', '',
+                  f"Reviewers returned {count('revise')} for revision and declined {count('declined')}. "
+                  '`questions --proposals` shows each proposal and the reviewer’s reason.', '']
     return lines
 
 
@@ -1220,11 +1239,11 @@ def resolved_question_lines(model):
 
 def question_proposal_lines(model):
     """The proposals review did not admit, each with the reason review gave."""
-    lines = ['# Question proposals review did not admit', '']
+    lines = ['# Question proposals returned for revision or declined', '']
     if not model['question_proposals']:
-        return lines + ['Review has returned or declined no proposal.', '']
-    lines += ['A proposal marked revise lacked specificity or clarity; the review reason beside it says what would make it a question. '
-              'A declined proposal duplicated an existing question or did not meet the bar of importance.', '']
+        return lines + ['No proposals have been returned for revision or declined.', '']
+    lines += ['For a proposal marked revise, check what the reviewer asked the peer to clarify. '
+              'For a declined proposal, check the reason and any existing question it duplicates.', '']
     for item in model['question_proposals']:
         duplicate = f" (duplicate of {item['duplicate_of']})" if item['duplicate_of'] else ''
         lines.append(f"- {item['verdict']}{duplicate}: {item['statement']} — review: {item['reason']} — change {item['change']}")
@@ -1283,9 +1302,11 @@ def render(instance, model, board, research=True, state=None):
         described = canon_index.read_summary(instance)
         write_view(base / 'folders.md', canon_index.folder_level(model, described) + '\n')
         index = ['# Index of the canon', '', f"Revision: {model['sequence']}", '',
-                 'Each module lists its declarations with their descriptions and current standing. An alternative '
-                 'proof has its own standing. Use `view <element>` to compare proofs of the same statement. '
-                 'Start at `knowledge/folders.md` to browse by subject.', '']
+                 'Each module lists its declarations with their descriptions and current standing. '
+                 'To browse by subject, start at `knowledge/folders.md`. '
+                 'For a theorem, the original name gives the standing across all proofs. '
+                 'An alternative proof has its own standing. Use `view <element>` to see which proof '
+                 'supports the statement.', '']
         by_module = {}
         for name, element in elements.items():
             by_module.setdefault(element['module'], []).append(element)
@@ -1295,14 +1316,17 @@ def render(instance, model, board, research=True, state=None):
                 index += [escape(canon_index.one_line(described['modules'][module]['text'])), '']
             for element in sorted(by_module[module], key=lambda e: e['name']):
                 standing = line_standing(element)
+                if element['statement_of'] not in (None, element['name']):
+                    standing += f" · another proof of `{element['statement_of']}`"
                 index.append(f"- `{element['name']}` · {element['weight']} · {standing} — {escape(element['description'])}")
             index.append('')
         write_view(base / 'index.md', '\n'.join(index) + '\n')
     board_lines = ['# Research work under way', '', f"Research revision: {model['sequence']}", '',
                    'Each entry shows an unfinished pipeline as last recorded. Its session may no longer be running. '
-                   'Work descriptions help identify overlap and reserve no statement. An exploration holds its '
-                   'question through publication or exclusion. If publication defers the account, look for the '
-                   'question on the submission that carries it forward.', '']
+                   'Use the descriptions to check for overlap. They don’t reserve any statements. An exploration '
+                   'keeps its question until the runner publishes its contribution to that question or review '
+                   'excludes the candidate carrying it. If a conflict delays that publication, look for the '
+                   'question on the submission sent for reconciliation.', '']
 
     def text(label, value):
         # The lines of a description after the first stay inside the entry: indented, as a list item continues.

@@ -232,15 +232,21 @@ class ReadingTests(IndexCase):
             'Small.root · theorem · unit · open — The sum of the first n odd numbers equals n times n.\n'
             '1 element.\n')))
         self.assertEqual(self.command_line('index', reader, '--due'), (0, (
-            'What the index of the canon lacks, and what has been reported about it · revision 0\n\n'
-            'Modules without a line (2)\n\n'
+            'Index descriptions to check · revision 0\n\n'
+            'Modules without a description (2)\n\n'
             '- Small.Defs · 1 element\n'
             '- Small.Root · 1 element\n\n'
             'Folders without a description (0)\n\n'
             'Folders that received modules after their description was last written or confirmed (0)\n\n'
-            'Descriptions published without a blind descent test (0)\n\n'
-            'Reports that a description did not lead a session to an element, each listed until its description '
-            'is written or confirmed against a revision of the canon that showed the report (0)\n\n'
+            'Descriptions marked untested (0)\n\n'
+            'A description can remain untested if the reader was unavailable. Direct publication by the operator '
+            'marks descriptions as tested without checking a receipt.\n\n'
+            'Each report tells you what a reader was looking for and which element they missed. '
+            'Check where the element is now and whether the descriptions would lead a reader there. '
+            'A report leaves this list when the named description is written or confirmed against the '
+            'required revision or a later one. If a folder and module share a name, both descriptions '
+            'must qualify. Clearing the report doesn’t establish that readers can now find the element.\n\n'
+            'Reports still listed against folder or module descriptions (0)\n\n'
             'Folders whose description ends in a Boundary paragraph (0)\n\n'
             'Folders whose listing is longer than 50,000 characters (0)\n')))
         # Reading and rendering make no file of descriptions.
@@ -278,7 +284,7 @@ class ReadingTests(IndexCase):
             '- Small.Root · 1 element — (no line yet)\n\n'
             '1 folder and 2 modules at this level.\n')))
         code, text = self.command_line('index', self.reader(), '--due')
-        self.assertIn('Modules without a line (4)\n\n- Small.Defs · 1 element\n- Small.Root · 1 element\n'
+        self.assertIn('Modules without a description (4)\n\n- Small.Defs · 1 element\n- Small.Root · 1 element\n'
                       '- Small.Sums.Two · 1 element\n- Small.Sums.Zero · 1 element\n', text)
         self.assertIn('Folders without a description (1)\n\n- Small.Sums · 2 modules · 2 elements\n', text)
         # The record of the publication has the keys it always had.
@@ -301,11 +307,11 @@ class PeerDescriptionTests(IndexCase):
         code, printed = self.prepare_command(peer)
         self.assertEqual((code, printed['ok'], printed['build']), (1, False, None))
         self.assertEqual(printed['errors'], [
-            'the module Small.Step has no line; write descriptions/modules/Small/Step.md, one paragraph that says '
-            'what the module holds, and take the blind descent test on it'])
+            'Module Small.Step needs a description. Write one paragraph in descriptions/modules/Small/Step.md '
+            'and run descent-test.'])
         refused = check_session(peer)
         self.assertEqual(len(refused), 1)
-        self.assertIn('prepare reported errors: the module Small.Step has no line', refused[0])
+        self.assertIn('prepare reported errors: Module Small.Step needs a description.', refused[0])
         # Review's `verify` compiles a candidate and asks nothing of its descriptions (canon_tool.build_candidate).
         review = self.session_folder('sreview', 'review', task={'kind': 'candidate', 'candidate': str(peer / 'output')})
         code, text = self.command_line('verify', review, '--timeout', self.patience)
@@ -317,34 +323,34 @@ class PeerDescriptionTests(IndexCase):
         code, printed = self.prepare_command(peer)
         self.assertEqual(code, 1)
         self.assertEqual(printed['errors'], [
-            'the line of the module Small.Step has taken the blind descent test on 0 different purposes with the '
-            'text it has now and needs at least 1; give it a purpose in descriptions/purposes.json, each as '
-            '{"target": "Small.Step", "purpose": "..."}, and run the canon command descent-test'])
+            'descriptions/modules/Small/Step.md needs at least 1 distinct purpose for the blind descent test. '
+            'The receipt covers 0 for the current text. In descriptions/purposes.json, give each purpose as '
+            '{"target": "Small.Step (module)", "purpose": "..."}. Run descent-test.'])
         # A receipt that no test produced: written by hand, it names a test that is not there, or a path in the
         # place of a test. A receipt that names no test, the receipt of another session and results that are not
         # those of the test it names are refused on receipts that the command wrote (DescentTests in test_search.py).
         passed = {'target': 'Small.Step', 'kind': 'module', 'text_sha': canon_index.text_sha(STEP_LINE),
                   'level': 'Small', 'purpose': PURPOSE, 'opened': ['Small.Step'], 'passed': True}
-        refusal = ('descriptions/tests.json is not the receipt of a blind descent test of this session: {}. The canon '
-                   'command descent-test takes the test and writes the file; run it, and then prepare again')
+        refusal = ('Invalid receipt in descriptions/tests.json: {}. Run descent-test in this session to generate '
+                   'a new receipt. Check its results, then run prepare again.')
         write_json(output / 'descriptions/tests.json', {'results': [passed], 'work': 't-none'})
         self.assertEqual(self.prepare_command(peer)[1]['errors'],
-                         [refusal.format('the test it names, t-none, has no result in this instance')])
+                         [refusal.format('this instance has no result for test t-none')])
         write_json(output / 'descriptions/tests.json', {'results': [passed], 'work': '../search/t-none'})
-        self.assertEqual(self.prepare_command(peer)[1]['errors'], [refusal.format('it names no test that was taken')])
-        # A test that failed: the reader opened something else.
+        self.assertEqual(self.prepare_command(peer)[1]['errors'],
+                         [refusal.format('the test ID or results are missing or invalid')])
+        # A test that failed: the reader chose something else.
         self.receipt(output, ('module', 'Small.Step', PURPOSE, False))
         code, printed = self.prepare_command(peer)
         self.assertEqual(code, 1)
         self.assertEqual(printed['errors'], [
-            'the line of the module Small.Step did not pass the blind descent test for the purpose '
-            f'"{PURPOSE}": the reader opened Small.Root. Rewrite the description so that it leads a reader with '
-            'that purpose there, or the purpose if the module does not hold what it asks for, and run descent-test '
-            'again'])
+            f'descriptions/modules/Small/Step.md failed the blind descent test for "{PURPOSE}". '
+            'The reader chose Small.Root. If the module lacks what the purpose asks for, correct the purpose. '
+            'Otherwise revise the description. Run descent-test again.'])
         # A test that passed, and the line rewritten after it: the receipt is for another text.
         self.receipt(output, ('module', 'Small.Step', PURPOSE, True))
         (output / 'descriptions/modules/Small/Step.md').write_text('Another line.\n', encoding='utf-8')
-        self.assertIn('has taken the blind descent test on 0 different purposes with the text it has now',
+        self.assertIn('1 distinct purpose for the blind descent test. The receipt covers 0 for the current text.',
                       self.prepare_command(peer)[1]['errors'][0])
         (output / 'descriptions/modules/Small/Step.md').write_text(STEP_LINE, encoding='utf-8', newline='\n')
         code, printed = self.prepare_command(peer)
@@ -387,7 +393,7 @@ class PeerDescriptionTests(IndexCase):
         self.assertEqual(self.prepare_command(peer)[0], 0)
         self.publish(output)
         self.assertEqual(self.summary()['modules']['Small.Step']['tested'], False)
-        self.assertIn('Descriptions published without a blind descent test (1)\n\n- module Small.Step · revision 0\n',
+        self.assertIn('Descriptions marked untested (1)\n\n- module Small.Step · revision 0\n',
                       self.command_line('index', self.reader(), '--due')[1])
 
     def interrupted(self, step):
@@ -448,9 +454,9 @@ class PeerDescriptionTests(IndexCase):
         code, printed = self.prepare_command(peer)
         self.assertEqual(code, 1)
         self.assertEqual(printed['errors'], [
-            'descriptions/modules/Small/Sums/Zero.md is the line of a module this candidate does not add; a peer '
-            "writes the line of each module it adds, and the lines of the other modules are the organizer's to write",
-            "descriptions/folders/Small/Sums.md: the description of a folder is the organizer's to write; remove the file",
+            'Remove descriptions/modules/Small/Sums/Zero.md. A peer describes only the modules the candidate adds. '
+            'The organizer maintains descriptions of existing modules.',
+            'Remove descriptions/folders/Small/Sums.md. Only the organizer writes folder descriptions.',
             'descriptions/reports.json names no folder or module of the canon: Small.Nowhere',
             'descriptions/reports.json names no element of the canon: Small.nothing'])
 
@@ -462,17 +468,18 @@ class PeerDescriptionTests(IndexCase):
         # A file that is not UTF-8 is refused by its path, where the decoder's own sentence names no file.
         (output / 'descriptions/modules/Small/Step.md').write_bytes('Le pas de la récurrence.\n'.encode('latin-1'))
         self.assertEqual(self.prepare_command(peer)[1]['errors'],
-                         ['descriptions/modules/Small/Step.md is not UTF-8; write the description as UTF-8 text'])
+                         ['Save descriptions/modules/Small/Step.md as UTF-8 text.'])
         (output / 'descriptions/modules/Small/Step.md').write_text(STEP_LINE, encoding='utf-8')
         report = {'description': 'Small.Defs', 'element': 'Small.root', 'purpose': 'the definition of the sum'}
         for written, said in (
                 ('{not json', r'^descriptions/reports\.json is not JSON \('),
-                (json.dumps({'description': 'Small.Defs'}), r'^descriptions/reports\.json is an array$'),
+                (json.dumps({'description': 'Small.Defs'}), r'^descriptions/reports\.json must be an array\.$'),
                 (json.dumps([{'description': 'Small.Defs', 'element': 'Small.root'}]),
-                 r'^an entry of descriptions/reports\.json has exactly "description", the name of a folder or module, '
-                 r'"element", the name of an element, and "purpose", each as nonempty text$'),
-                (json.dumps([{**report, 'purpose': ' '}]), r'^an entry of descriptions/reports\.json has exactly'),
-                (json.dumps([{**report, 'session': 'speer'}]), r'^an entry of descriptions/reports\.json has exactly')):
+                 r'^Each entry in descriptions/reports\.json must have exactly three nonempty strings\. '
+                 r'Use "description" for the folder or module name, "element" for the declaration name '
+                 r'and "purpose" for what the reader wanted to find\.$'),
+                (json.dumps([{**report, 'purpose': ' '}]), r'^Each entry in descriptions/reports\.json must have exactly'),
+                (json.dumps([{**report, 'session': 'speer'}]), r'^Each entry in descriptions/reports\.json must have exactly')):
             with self.subTest(written=written):
                 self.fill(output, {'descriptions/reports.json': written})
                 with self.assertRaisesRegex(CanonError, said):
@@ -486,9 +493,9 @@ class PeerDescriptionTests(IndexCase):
         with self.assertRaises(CanonError) as refused:
             load_change(output)
         self.assertEqual(str(refused.exception), (
-            'unknown key in change.json: index_reports. A report that a description did not lead to an element is '
-            'written in the file descriptions/reports.json of the candidate, as an array of {"description", '
-            '"element", "purpose"}, and in no key of change.json'))
+            'unknown key in change.json: index_reports. Put index reports in descriptions/reports.json. '
+            'Use an array of objects with the keys "description", "element" and "purpose". '
+            'Omit "index_reports" from change.json.'))
         self.assertEqual(self.prepare_command(peer)[1]['errors'], [str(refused.exception)])
         self.fill(output, {}, replace=[], notes='x')
         with self.assertRaisesRegex(CanonError, r'^unknown key in change\.json: notes$'):
@@ -551,7 +558,7 @@ class OrganizerDescriptionTests(IndexCase):
                       '  A session that wants a base case or a numerical check of the closed form finds it here.\n', level)
         self.assertEqual((self.instance / 'knowledge/folders.md').read_text(encoding='utf-8'), level)
         due = self.command_line('index', self.reader(), '--due')[1]
-        self.assertIn('Modules without a line (3)', due)
+        self.assertIn('Modules without a description (3)', due)
         self.assertIn('Folders without a description (0)', due)
         # The research is as it was: the publication changed the sequence and nothing else that a session reads of it.
         self.assertEqual(engine.model['sequence'], 2)
@@ -562,7 +569,8 @@ class OrganizerDescriptionTests(IndexCase):
         session = self.described()
         (session / 'output/change.json').unlink()
         self.assertEqual(check_session(session), [
-            'descriptions: this takes effect only as part of a change; write change.json and prepare the change'])
+            'descriptions: this takes effect only as part of a change. Include change.json '
+            'and run commands.prepare with organization.json in place'])
         session = self.organizer('sreporting', {
             'descriptions/modules/Small/Sums/Zero.md': ZERO_LINE,
             'descriptions/reports.json': json.dumps([
@@ -570,13 +578,13 @@ class OrganizerDescriptionTests(IndexCase):
         self.receipt(session / 'output', ('module', 'Small.Sums.Zero', 'a base case', True))
         self.assertEqual(self.prepare_command(session)[0], 0)
         self.assertEqual(check_session(session), [
-            'descriptions/reports.json belongs to the candidate of a peer, and a review reports under "index_reports" '
-            'in its assessment. An organizer that finds a description which does not lead to an element rewrites that '
-            'description in its own change; remove the file and prepare the change again'])
+            'Peers report index problems in descriptions/reports.json. Reviewers use "index_reports" in assessment.json. '
+            'As organizer, revise the misleading description in your change, remove descriptions/reports.json '
+            'and prepare again.'])
         # An organization.json that is no object is refused by `prepare` with what to correct.
         write_json(session / 'output/organization.json', [])
         code, printed = self.prepare_command(session)
-        self.assertEqual((code, printed['errors']), (1, ['organization.json is an object']))
+        self.assertEqual((code, printed['errors']), (1, ['organization.json must contain a JSON object.']))
 
     def test_prepare_asks_an_organizer_for_three_tests_of_a_folder_and_for_the_line_of_each_module_it_creates(self):
         self.filed()
@@ -592,19 +600,19 @@ class OrganizerDescriptionTests(IndexCase):
         code, printed = self.prepare_command(session)
         self.assertEqual(code, 1)
         self.assertEqual(printed['errors'][:4], [
-            'the module Small.Fresh has no line; write descriptions/modules/Small/Fresh.md, one paragraph that says '
-            'what the module holds, and take the blind descent test on it',
-            'the module Small.Moved has no line; write descriptions/modules/Small/Moved.md, one paragraph that says '
-            'what the module holds, and take the blind descent test on it',
-            'descriptions/modules/Small/Sums/Missing.md names no module of the canon as it is after this change',
-            'descriptions/folders/Small/Gone.md names no folder of the canon as it is after this change'])
-        needs = ('the description of the folder Small.Sums has taken the blind descent test on {} with the text it '
-                 'has now and needs at least 3; give it 3 different purposes in descriptions/purposes.json, each as '
-                 '{{"target": "Small.Sums", "purpose": "..."}}, and run the canon command descent-test')
-        self.assertEqual(printed['errors'][-1], needs.format('2 different purposes'))
+            'Module Small.Fresh needs a description. Write one paragraph in descriptions/modules/Small/Fresh.md '
+            'and run descent-test.',
+            'Module Small.Moved needs a description. Write one paragraph in descriptions/modules/Small/Moved.md '
+            'and run descent-test.',
+            'descriptions/modules/Small/Sums/Missing.md describes a module that would not exist after this change.',
+            'descriptions/folders/Small/Gone.md describes a folder that would not exist after this change.'])
+        needs = ('descriptions/folders/Small/Sums.md needs at least 3 distinct purposes for the blind descent test. '
+                 'The receipt covers {} for the current text. In descriptions/purposes.json, give each purpose as '
+                 '{{"target": "Small.Sums (folder)", "purpose": "..."}}. Run descent-test.')
+        self.assertEqual(printed['errors'][-1], needs.format('2'))
         # One purpose given three times asks the reader one thing, and counts as one.
         self.receipt(session / 'output', *[('folder', 'Small.Sums', FOLDER_PURPOSES[0], True)] * 3)
-        self.assertEqual(self.prepare_command(session)[1]['errors'][-1], needs.format('1 different purpose'))
+        self.assertEqual(self.prepare_command(session)[1]['errors'][-1], needs.format('1'))
 
     def test_a_folder_falls_behind_when_a_module_comes_beneath_it_and_a_confirmed_description_is_current_again(self):
         self.filed()
@@ -787,11 +795,11 @@ class OrganizerDescriptionTests(IndexCase):
         self.assertEqual((folder['revision'], folder['published']), (2, 4))
         self.assertEqual((summary['since']['Small.Sums.Four'], summary['since']['Small.Sums.Low']), (3, 4))
         # The module the organizer did not see is listed, and the one its own change brought is not.
+        due = self.command_line('index', self.reader(), '--due')[1]
         self.assertIn(f'{self.BEHIND} (1)\n\n'
                       '- Small.Sums · described at revision 2 · 1 module since\n'
-                      '  - Small.Sums.Four · revision 3 · 1 element — The sum of the first four odd numbers.\n\n'
-                      'Descriptions published without',
-                      self.command_line('index', self.reader(), '--due')[1])
+                      '  - Small.Sums.Four · revision 3 · 1 element — The sum of the first four odd numbers.\n\n', due)
+        self.assertNotIn('Small.Sums.Low', due)
 
 
 DEFS_LINE = 'The definition of the sum of the first n odd numbers, by recursion on n.\n'
@@ -808,10 +816,10 @@ class OperatorDescriptionTests(IndexCase):
                 ({}, 'R.', 'holds no descriptions/ folder'),
                 ({'descriptions/notes.md': 'A note.\n'}, 'R.', 'holds no description'),
                 ({'descriptions/modules/Small/Nowhere.md': 'A line.\n'}, 'R.',
-                 'no module or folder of the canon has the name: Small.Nowhere'),
+                 'The index has no matching entry for Small.Nowhere'),
                 # The line of a module filed where the descriptions of folders are.
                 ({'descriptions/folders/Small/Defs.md': DEFS_LINE}, 'R.',
-                 'no module or folder of the canon has the name: Small.Defs'),
+                 'The index has no matching entry for Small.Defs'),
                 ({'descriptions/modules/Small/Defs.md': 'One.\n\nTwo.\n'}, 'R.', 'a module line is one paragraph'),
                 (DESCRIBED, '  ', 'describe needs a nonempty --reason')):
             with self.subTest(said=said):
@@ -952,12 +960,12 @@ class OperatorDescriptionTests(IndexCase):
     def test_the_operator_names_the_revision_the_descriptions_were_written_against(self):
         self.filed()
         text = {'descriptions/folders/Small/Sums.md': SUMS_TEXT}
-        for given, said in (('5', 'from 0 to 1, the revision the canon has now; got 5'),
-                            ('-1', 'from 0 to 1, the revision the canon has now; got -1')):
+        for given, said in (('5', 'from 0 to 1, got 5'),
+                            ('-1', 'from 0 to 1, got -1')):
             code, answer = self.describe(text, 'R.', '--revision', given)
             self.assertEqual(code, 1)
-            self.assertEqual(answer['error'], '--revision takes the revision of the canon the descriptions were '
-                                              'written against, ' + said)
+            self.assertEqual(answer['error'], 'For --revision, use the publication sequence shown by canon_tool.py index '
+                                              'when you read the canon to write these descriptions. Expected a number ' + said)
         self.assertEqual(list((self.instance / 'control/requests').iterdir()), [])
         # Written against the canon of revision 0, which did not have the two modules of the folder.
         code, answer = self.describe(text, 'Written from the canon as it began.', '--revision', '0')
@@ -998,8 +1006,7 @@ ROOT_LINE = 'The statement the research is about: the closed form of the sum of 
 
 
 class ReportTests(IndexCase):
-    TITLE = ('Reports that a description did not lead a session to an element, each listed until its description is '
-             'written or confirmed against a revision of the canon that showed the report')
+    TITLE = 'Reports still listed against folder or module descriptions'
 
     # The session of an organizer whose change carries the description of Small.Sums and the line of a module.
     described = OrganizerDescriptionTests.described
@@ -1011,8 +1018,9 @@ class ReportTests(IndexCase):
         has now (None where there is none)."""
         return (f"- {origin} · from the {by} · description {report['description']} · element {report['element']}\n"
                 f"  purpose: {report['purpose']}\n"
-                f"  listed until the description is written or confirmed against revision {needs} or later; "
-                + ('there is none yet' if has is None else f'it is of revision {has}') + '\n')
+                f"  Required revision: {needs} or later. "
+                + ('At least one description is missing.' if has is None else
+                   f'Earliest revision used for the current descriptions: {has}.') + '\n')
 
     def reporting(self, sid='speer', reports=(MINE,)):
         """The output of a peer that touches no Lean, prepared and checked: a record it replaces and, with
@@ -1041,7 +1049,8 @@ class ReportTests(IndexCase):
         review.mkdir()
         (review / 'feedback.md').write_text('Checked.', encoding='utf-8')
         model = knowledge.replay(self.instance)
-        for reports, said in (('Small.Root', 'is an array'), ([{'description': 'Small.Root'}], 'has exactly'),
+        for reports, said in (('Small.Root', 'must be an array'),
+                              ([{'description': 'Small.Root'}], 'must have exactly three nonempty strings'),
                               ([{**theirs, 'description': 'Small.Nowhere'}], 'names no folder or module of the canon'),
                               ([{**theirs, 'element': 'Small.nothing'}], 'names an unknown element')):
             with self.subTest(reports=reports), self.assertRaisesRegex(Invalid, said):
@@ -1317,7 +1326,7 @@ class ReportTests(IndexCase):
         self.assertNotIn('index-reports', (self.instance / 'runner/state.json').read_text(encoding='utf-8'))
         # The reports were kept when the canon had revision 2. A description of that revision may have been
         # prepared before they were kept, so they are answered from revision 3 on.
-        origin = 'candidate that the review sexcluding excluded · revision 2'
+        origin = 'candidate excluded by review sexcluding · revision 2'
         both = (f'{self.TITLE} (2)\n\n' + self.listed(origin, 'peer', MINE, 3, 1) + self.listed(origin, 'review', THEIRS, 3)
                 + '\nFolders whose description')
         self.assertIn(both, self.due())
@@ -1339,7 +1348,8 @@ class ReportTests(IndexCase):
         self.publish_organizer(session)
         folder = self.summary()['folders']['Small.Sums']
         self.assertEqual((folder['revision'], folder['published']), (2, 3))
-        self.assertIn(both.replace('it is of revision 1', 'it is of revision 2'), self.due())
+        self.assertIn(both.replace('Earliest revision used for the current descriptions: 1.',
+                                   'Earliest revision used for the current descriptions: 2.'), self.due())
         # The description is confirmed against the canon of revision 3: published again with the text it
         # has. The report against it leaves the list, and the report against the module without a line stays.
         self.describe({'descriptions/folders/Small/Sums.md': SUMS_TEXT})
@@ -1361,7 +1371,7 @@ class ReportTests(IndexCase):
         # The file of the reports cannot be written: a folder stands where it belongs.
         kept.mkdir()
         engine, job = self.exclude(output, 'sexcluding')
-        self.assertIn('the reports about the index of the candidate that the review sexcluding judged were not kept: ',
+        self.assertIn('The runner could not save all index reports for review sexcluding and its candidate. ',
                       engine.state['last_error']['error'])
         kept.rmdir()
         # A candidate whose file of reports cannot be read as its form, and a candidate that is gone.
@@ -1369,7 +1379,8 @@ class ReportTests(IndexCase):
         (candidate / 'descriptions/reports.json').write_text('{not json', encoding='utf-8')
         engine.state['last_error'] = None
         engine.keep_reports('excluded', 'sexcluding', job, {'publish': False})
-        self.assertIn('were not kept: descriptions/reports.json is not JSON', engine.state['last_error']['error'])
+        self.assertIn('The runner could not save all index reports for review sexcluding and its candidate. '
+                      'descriptions/reports.json is not JSON', engine.state['last_error']['error'])
         engine.state['last_error'] = None
         engine.keep_reports('excluded', 'sexcluding', {'task': {'candidate': str(self.root / 'gone')}}, {'publish': False})
         self.assertIsNone(engine.state['last_error'])
@@ -1404,7 +1415,7 @@ class ReportTests(IndexCase):
         engine, job = self.exclude(self.reporting(), 'sexcluding', index_reports=[THEIRS])
         self.assertIsNone(engine.state['last_error'])
         whole = kept.read_bytes()
-        origin = 'candidate that the review sexcluding excluded · revision 1'
+        origin = 'candidate excluded by review sexcluding · revision 1'
         both = (f'{self.TITLE} (2)\n\n' + self.listed(origin, 'peer', MINE, 2) + self.listed(origin, 'review', THEIRS, 2)
                 + '\nFolders whose description')
         self.assertIn(both, self.due())
@@ -1455,13 +1466,14 @@ class ReportTests(IndexCase):
         # The file of the reports cannot be written: the runner goes on, and says so in its state.
         kept.mkdir()
         engine, review = failing(self.reporting('sunkept'))
-        self.assertIn(f'the reports about the index of the candidate that the review {review} judged were not kept: ',
+        self.assertIn(f'The runner could not save all index reports for review {review} and its candidate. ',
                       engine.state['last_error']['error'])
         kept.rmdir()
         # A review whose assessment cannot be read leaves nothing either, and stops nothing.
         engine.state['last_error'] = None
         engine.keep_reports('publication_failed', 'snowhere', {'task': {'candidate': str(self.root / 'gone')}})
-        self.assertIn('the review snowhere judged were not kept: ', engine.state['last_error']['error'])
+        self.assertIn('The runner could not save all index reports for review snowhere and its candidate. ',
+                      engine.state['last_error']['error'])
         self.assertFalse(kept.exists())
         # The reports of the candidate and of the review are kept, with where they came from.
         engine, review = failing(self.reporting())
@@ -1470,7 +1482,7 @@ class ReportTests(IndexCase):
                          [{'sequence': 1, 'by': 'peer', 'review': review, 'origin': 'publication_failed', **MINE},
                           {'sequence': 1, 'by': 'review', 'review': review, 'origin': 'publication_failed', **THEIRS}])
         self.assertEqual(len(self.events()), 1)
-        origin = f'candidate that the review {review} accepted and whose publication failed · revision 1'
+        origin = f'failed publication of candidate selected by review {review} · revision 1'
         self.assertIn(f'{self.TITLE} (2)\n\n' + self.listed(origin, 'peer', MINE, 2) + self.listed(origin, 'review', THEIRS, 2)
                       + '\nFolders whose description', self.due())
         # A description written against the revision at which they were kept leaves them, and a later one
@@ -1519,7 +1531,7 @@ class ReportTests(IndexCase):
         due = self.due()
         self.assertIn(f'{self.TITLE} (2)\n\n' + self.listed(origin, 'peer', MINE, 2) + self.listed(origin, 'review', THEIRS, 2)
                       + '\nFolders whose description', due)
-        self.assertNotIn('whose publication failed', due)
+        self.assertNotIn('failed publication', due)
 
     def test_the_reports_of_a_review_whose_candidate_is_found_changed_are_kept_for_the_organizers(self):
         self.filed()
@@ -1547,7 +1559,7 @@ class ReportTests(IndexCase):
         lines = [json.loads(line) for line in kept.read_text(encoding='utf-8').splitlines()]
         self.assertEqual([{key: value for key, value in line.items() if key != 'at'} for line in lines],
                          [{'sequence': 1, 'by': 'review', 'review': review, 'origin': 'publication_failed', **THEIRS}])
-        origin = f'candidate that the review {review} accepted and whose publication failed · revision 1'
+        origin = f'failed publication of candidate selected by review {review} · revision 1'
         self.assertIn(f'{self.TITLE} (1)\n\n' + self.listed(origin, 'review', THEIRS, 2) + '\nFolders whose description',
                       self.due())
         # A review that excluded its candidate has its reports kept as those of an excluded candidate.
@@ -1557,7 +1569,8 @@ class ReportTests(IndexCase):
         # An assessment that cannot be read leaves no line and stops nothing.
         engine.state['last_error'] = None
         engine.keep_reports(None, 'snowhere', {'task': {}}, candidate=False)
-        self.assertIn('the review snowhere judged were not kept: ', engine.state['last_error']['error'])
+        self.assertIn('The runner could not save all index reports for review snowhere and its candidate. ',
+                      engine.state['last_error']['error'])
         self.assertEqual(len(kept.read_text(encoding='utf-8').splitlines()), 2)
 
     def test_review_reports_the_line_of_a_module_that_its_candidate_adds(self):

@@ -5,44 +5,71 @@ description: Start and operate autonomous mathematical research in Lean. Agree o
 
 # Operating do-math
 
-You are the **operator**, the assistant working with the user. The user chooses the mathematical problem, the conditions on the research and the access and resources they authorize. You turn those choices into a research run and explain what it has established. A program called the **runner** manages the research after this conversation ends.
+do-math coordinates AI researchers working to prove or refute a mathematical proposition in Lean. As the **operator**, you help the user state the problem, manage the research and understand the results.
 
-**Before the first launch**, have the user confirm exactly what the problem says in words and in Lean. Explain the unattended access and potentially unlimited use of their accounts and obtain permission to run. Creating the instance and starting the runner are separate steps. Follow [Starting a run](operator/start.md) through both.
+Each research run, or **instance**, has its own directory and Git repository. The proposition under investigation is called the **root**. It stays fixed throughout the run.
 
-## Find the procedure for the request
+The researchers work in separate conversations called **sessions**. A program called the **runner** starts sessions, collects the researchers’ work and publishes results locally. It can keep working after your conversation with the user ends.
 
-Use the folder containing this file as the installation. For an existing run, begin with [Operations](reference/operations.md) to identify the instance, check its current state and find any reports addressed to you. Follow the guide for the task before acting.
+The user decides what to study, what conditions apply and what access and resources to allow. Ask the user to resolve ambiguities that affect the mathematics or to grant any permission you still need. Handle routine implementation choices yourself. Speak to the user in their language and write in English inside the instance.
+
+## Where to begin
+
+For a new run, use the folder containing this file as the installation. Follow [Starting a run](operator/start.md) to prepare the problem and compile it in Lean. **Before the first launch**, show the user what compiled, have them confirm the exact problem in words and in Lean, and obtain permission for unattended access and potentially unlimited use of their accounts. Neither `start` nor `run` asks for confirmation.
+
+For an **existing instance**, begin with [Operations](reference/operations.md). Match the instance to its installation before issuing commands. If the user wants an immediate pause, issue `stop` as soon as you’ve identified both. It pauses new sessions and further turns. Check what’s still running and read any notices addressed to you.
+
+If someone else prepared the instance, find out whether research ever started and what the user confirmed. Check the controls and permissions before restarting the runner or lifting a pause. Either action can let work begin.
 
 | What the user wants | Where to work |
 |---|---|
-| Prepare a problem, choose settings, check the machine or launch | [Starting a run](operator/start.md) and [The Lean broker](reference/lean-broker.md) for compilation resources |
-| Check status, pause, resume, wind down, end a run or manage a subinstance | [Operations](reference/operations.md) |
-| Give or lift a condition, reach a running session, add questions or descriptions, submit work or withdraw parts of a development | [Contributions](operator/contributions.md) |
+| Prepare a problem, choose settings or launch research | [Starting a run](operator/start.md) |
+| Allocate resources for compilation or manage a shared service | [The Lean broker](reference/lean-broker.md) |
+| Check status, pause, resume, wind down or end a run | [Operations](reference/operations.md) |
+| Set, change or lift a condition, contact a researcher, publish questions or descriptions, submit work or withdraw unassigned parts | [Contributions](operator/contributions.md) |
 | Understand progress, verify a result, trace a decision, estimate usage or draw a map | [Results](operator/results.md) |
 | Investigate a wait or failure, recover work, clean up, restart or change the installation or Lean | [Recovery](operator/recovery.md) |
 | Produce or revisit a paper after formal proof or refutation | [Paper](operator/paper.md) |
 | Prepare a local publication package after formal proof | [Package](operator/package.md) |
 
-Speak to the user in their language. Write everything that goes into the instance in English. Preserve what the user actually decided. Ask about an ambiguity that changes the mathematics or a permission only they can grant. Choose ordinary implementation details yourself.
-
 ## What the researchers do
 
-An **instance** is one run in a directory with its own Git repository. Its **root** is the proposition fixed at creation. If the Lean statement turns out to express a different problem, tell the user exactly what was studied. A corrected proposition needs a new instance.
+The **canon** brings together the researchers’ shared Lean library and their written accounts of the mathematics. A public declaration and its written record form an **element**. The record explains the definition or claim in words and can give an argument even while the Lean proof is unfinished.
 
-The **canon** is the shared Lean library and its written records. Each public declaration tracked as an **element** has a record explaining the mathematics. The **frontier** shows the proposed proof routes from the root down to their unmet premises. It also lists questions and pending concerns. Researchers also have a board describing work in progress.
+The **frontier** traces proposed proofs from the root to the statements each proof still needs. It also lists questions and concerns awaiting investigation. A separate **board** shows work in progress.
 
-* An **attempt** studies the frontier and pursues the route it judges will do the most to solve the root. It can find a better route outside the existing arguments. Describing work on the board helps others avoid duplicating it and reserves nothing.
-* An **explorer** takes time to get to know a subject. A question gives it somewhere to start. It can follow an unexpected idea and leave a useful insight while the question remains open. Question `q0` concerns the whole problem.
-* A **formalizer** works on a settled statement that still needs a formal proof on a route to the root or its negation.
+### From investigation to publication
 
-A **peer** looks at the producer's work with fresh eyes, checks and develops it and prepares a proposed change called a **candidate**. An independent **reviewer** examines the candidate against the original work and judges what to publish. These stages form a **pipeline**. The runner publishes the selected material. A researcher can submit a finished part to its own pipeline while continuing the rest. Give mathematics from the user or from your own reading to a peer through `submit` or `intake`. Never install it in the canon yourself.
+Three of the six roles are **producers**. Their work goes to a peer for further development.
 
-The **organizer** keeps the library usable and writes the account of the whole problem. It can open a **subinstance**, a group of sessions with additional capacity devoted to one open statement in the same canon. Peers and organizers obtain advisory examinations while they can still revise their work. The official reviewer separately obtains reports from Claude Opus and GPT-6.2-Sol and weighs both against the reviewer’s own examination.
+* In an **attempt**, a researcher studies the existing mathematics and the frontier to choose the most promising route to a proof or refutation of the root. The researcher returns to the canon as ideas develop. Proving a lemma may be just the first step toward overcoming the difficulty that prompted the investigation.
+* An **explorer** starts from a question and takes time to understand the subject. An unexpected connection can be worth sharing even if the question stays open. The question `q0` concerns the whole problem.
+* A **formalizer** works on a settled statement in a proposed proof or refutation of the root. The statement’s Lean declaration can compile even when the accepted argument exists only in writing. The goal is a complete Lean proof of that exact statement using only the allowed axioms.
+
+A **peer** studies the producer’s work independently, develops the mathematics further and prepares a proposed change to the canon, called a **candidate**. The peer commissions an advisory examination while the candidate can still change.
+
+An independent **reviewer** compares the candidate with the original work. Every official review requires two independent reports, one from Claude Opus and one from GPT-6.2-Sol. The reviewer weighs both against the evidence and decides what to publish. The runner checks the selection against the latest canon before installing it. If another publication has changed the same material, a peer may need to reconcile part or all of the candidate.
+
+The runner tracks each contribution through these stages in a **pipeline**. The board shows unfinished pipelines. During an attempt, the researcher posts what they aim to accomplish and what they’re working on now. Peers do the same as they develop a candidate. These descriptions help researchers avoid duplication while leaving them free to pursue the same problem.
+
+A producer can submit a finished part and keep working. If the runner accepts the submission, the part gets its own pipeline. Before launching the peer for the whole task, the runner waits for the producer to finish and for all submissions and follow-up work to end. That peer checks what actually entered the canon and develops what remains.
+
+You can also send mathematics from the user or your own reading to a peer with [`submit` or `intake`](operator/contributions.md#submit-mathematics-for-review). Leave publication to the runner. Work you include in [the initial library](operator/start.md#decide-what-belongs-in-the-initial-library) bypasses this review.
+
+### Looking after published work
+
+The **organizer** keeps the mathematics easy to find and reuse and writes the account of the whole problem. The organizer’s proposals receive an advisory examination and go to the runner without official review.
+
+If a published argument comes into question, a reviewer can investigate it and trace the effects on other results in a **comprehensive review**.
 
 ## What you can tell the user
 
-A request can be waiting on disk, a session can have finished without publishing anything, and a published argument can still depend on an open premise. Trace the action to the result the user asked about. Say what you verified and what remains pending.
+Trace each request to the outcome the user cares about. The runner may still have to collect a request saved on disk. Even a completed review may have led to no publication. Tell the user what you verified and what remains pending.
 
-An accepted proof with no premises left to prove in the canon **settles** its statement. Each further statement is settled as soon as one accepted proof uses only settled statements. A circular argument cannot start this process. An accepted written proof can do that. Formal settlement requires a settling proof complete in Lean that depends only on allowed axioms. When reporting formal settlement, follow [Results](operator/results.md) to check the direction, the comparison with the original root and the Lean sources. A formal refutation resolves the problem in the opposite direction.
+A publication can include an open conjecture. To tell the user whether a statement is **settled**, check the proofs and the premises each one needs.
 
-Report separately whether the runner has finished. It can keep working after formal settlement. It can also finish a user-requested drain with the problem still open.
+An accepted proof, including a written one, settles its statement once all the premises it uses from the canon are settled. One such proof suffices even if other proofs still need work. Circular reasoning alone settles nothing. If accepted arguments would settle both a statement and its negation, the conflict blocks settlement through either side.
+
+**Formal settlement** requires one proof that both settles the statement and is complete in Lean using only the allowed axioms. Follow [Results](operator/results.md) to check which declaration proves the root or its negation, compare it with the original problem and inspect the Lean sources. If the Lean proposition differs from the problem in words, explain exactly what was proved and what remains open. Correcting the proposition requires a new instance.
+
+Report separately whether the runner has finished. It can keep working after formal settlement. If the user asks you to wind down the run, `drain` lets outstanding work finish. The runner can then exit with the problem still open.

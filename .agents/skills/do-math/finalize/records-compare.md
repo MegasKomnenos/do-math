@@ -1,73 +1,78 @@
 # Check the assigned records against Lean
 
-Independently compare every record in `todo.json` with the current library and correct the differences yourself. Readers will rely on these records to understand the selected proof through `{{main}}` to `{{root}}`. Paper writers may have only the record to explain a step in the proof. A true observation in the wrong section can even become an extra assertion in a numbered theorem.
+Check the mathematics in each record listed in `todo.json` independently and correct any discrepancies you find. The paper’s writers rely on these records to understand the proofs. They can also take a numbered theorem directly from the statement in a record. Even a true observation added there can change what the paper claims.
 
-Work through the whole assignment after finding an error. If you cannot finish a comparison, return the record with any corrections you could make and identify the unchecked portion in your verdict.
+The package presents a proof of `{{root}}` with `{{main}}` as its main theorem. These names may refer to the same declaration. Check the argument in Lean even when the record cites a source for the theorem. You have no bibliography, so leave source verification to the source reader. Do not write or compile Lean.
 
-## What you are given
+## Identify the version to check
 
-- `todo.json`: the declarations whose records you compare, each with its `file` under `lean/` and the path of its `record`. The field `why` says why the record was written:
-  - `new`: the declaration had no record.
-  - `changed`: the declaration had changed since its earlier record was written.
-  - `names a declaration that is gone`: its earlier record named a declaration that the library no longer has.
-  - `claims what Lean did not confirm`: its earlier record claimed under `proves` or `refutes` what Lean did not confirm for the library as it now stands.
-  - `its statement in words says something that its Lean statement does not`: a comparison of the paper's draft with the library found this, and the entry gives what it found under `disagreement`.
-  - `the source that its header named was taken out`: the source reader removed `source`. The paper now needs the proof in words, even if the earlier record gave only a citation.
+Read “The record” and “Weight: units and steps” in `records-format.md`. Use the format and mathematical criteria there. Follow this assignment for the treatment of sources and the scope of your corrections.
+
+You have the full library and the current set of records, including the work of other writers. Open `todo.json` to see which records you’re assigned to check. Here’s an example of one row.
 
 ```json
 [{"declaration": "Lib.count_le", "file": "Lib/Count/Basic.lean", "why": "changed", "record": "records/Lib/count_le.md"}]
 ```
 
-When the earlier record had a `proves` or `refutes` key, `confirmed` tells you whether Lean confirmed that relation in the current library. The flag stays in `todo.json` even if the writer removed the key. A value of `false` applies only to the earlier relation. Check the current header and proof on their own merits and leave source verification to the source reader.
+For each row in `todo.json`, open the writer’s submission at the path in `record`. Under `lean/`, open the module named in `file`.
 
-- `records/`: all records, those of your list in the form their writer left them.
-- `lean/`: the whole library.
-- `records-format.md` contains “The record” and “Weight: units and steps”. Read both sections first. Apply the package instructions below to the records in this assignment.
+The `why` field refers to the **earlier** record. Use it to locate a possible problem, then check whether the writer has already fixed it.
 
-Do not write or compile Lean.
+* `new` means there was no record. For `changed`, the earlier library lacked a declaration with this name and the same source text.
+* `names a declaration that is gone` flags an obsolete reference in the earlier text or header.
+* `claims what Lean did not confirm` concerns an earlier `proves` or `refutes` key. When an earlier header had one of these keys, `confirmed` tells you whether Lean confirmed that relation in the current library. The flag stays in `todo.json` even if the writer removed the key. A value of `false` applies only to the earlier relation.
+* `its statement in words says something that its Lean statement does not` identifies a possible overstatement in `## Statement`. Read the report in `disagreement` whenever present, even if `why` gives another reason.
+* `the source that its header named was taken out` means the source reader removed `source`. Check that the record now explains the Lean proof even if the earlier version gave only a citation.
 
-## What to compare, for every record of the list
+## Compare the mathematics
 
-Read the declaration in its Lean file, statement and proof, with the private declarations the proof uses. Then read the record against it.
+Read the Lean declaration, the definitions it uses and the argument, including the private lemmas. Compare the record with what the declaration says and what the proof actually does.
 
-- **The statement.** Does `## Statement` say exactly what the Lean statement says? Check every hypothesis, every range and its end points, every quantifier and its order, every constant digit for digit, and strict against non-strict. Where the record restates a convention of the proof assistant in ordinary terms, such as subtraction of natural numbers, a cast, or an index that starts at zero, is the restatement equivalent under the hypotheses that are there? Check the boundary cases one by one. A true assertion that the Lean statement does not make does not belong in `## Statement` either. A sentence such as "for $R = 0$ both sides are $0$", or the value of a quantity at a boundary row, is true, and comparers passed such sentences for that reason. The paper then copied one into a numbered statement that Lean had not proved in that form. Move such a sentence to `## Explanation`, or take it out. `## Description` can be shorter, but it must still identify the result accurately when read on its own.
-- **The proof.** Does `## Proof` follow the Lean proof, with the same case distinction, the same lemmas at the same places and the same route? Is every public declaration it names one that the Lean proof uses, with the contribution it is said to make? Is the content of every private lemma the proof uses told, with its argument, and told correctly? Is there a step in the record that the Lean does not have, or a step of the Lean that the record passes over where the argument could fail? For a statement established by evaluating a finite check, do the ranges, the counts, the arithmetic and the statement that turns the result into the mathematical fact agree with the Lean definitions of the check? A sentence that says which tactic or lemma establishes a step in the Lean, without an account in words, marks a step that the writer could not follow. Where you can follow the step, put the account in its place. Where you cannot, the sentence stays.
-- **The explanation.** Is every factual remark true? Such remarks say what the declaration is used for and by which declaration, where a hypothesis is needed, how much room a constant leaves, what would fail without a condition, or how the statement relates to another. Check each remark on the Lean. A remark that you cannot check, because nothing in the library settles it, does not stay in the record as a fact.
-- **Citations.** Leave `source`, `## Literature` and claims attributed to cited works unchanged. A separate reader checks the sources. Check the mathematical reasoning in the library, including the proof of a result whose record names a source.
-- **Uses elsewhere.** Check each example of how another declaration uses this one. Remove counts and claims of exclusivity, even if true now. Later edits elsewhere can invalidate them without changing this record. A count within the declaration's own proof can stay if you verified it.
+### Statement and description
 
-- **The header and the form.** Check these points.
-  - The weight agrees with the criteria of `records-format.md` for the role the declaration has in the proof now. For an existing record, change the weight only when the present role clearly requires it. A paper can number a step or leave a unit unnumbered with a reason.
-  - The optional keys `proves` and `refutes` are mutually exclusive. Keep only a relation confirmed in this library. The writer’s submission already passed the program’s check of those keys.
-  - The `short` name says what the thing is.
-  - Every symbol is defined, or referred to a record that defines it.
-  - Every declaration named between backticks is one that the library has.
-  - No Lean name of a private declaration appears.
-- **One proof, presented by itself.** No sentence about the research, its sessions or reviews, another proof, or this run, as the common text requires.
+Compare hypotheses, ranges and endpoints, order of quantifiers, constants and strictness of inequalities. Check that any change of convention is valid under the actual hypotheses, including at the boundaries. Remove extra assertions from `## Statement` even if true. For example, a theorem may state an inequality without asserting that both sides vanish at an endpoint. If you can verify such an observation and it helps, put it in `## Explanation`. Check that `## Description` still identifies the result accurately on its own.
 
-Compare every record of your list, even after you have found something in one of them. If you set out to raise a point and find on checking that the record was right, drop the point.
+### Proof
+
+Trace the cases and inferences. Check what each public lemma supplies and whether the record gives the content and argument of every private lemma used. For a finite check, verify the range, counts, arithmetic and implication from the computation to the claim. A reference to a tactic in place of an argument can mark a step the writer could not explain. Supply that explanation if you can. Otherwise preserve the qualification and record the limit in your verdict.
+
+### Explanation and citations
+
+Check the writer’s explanations against the library. Remove any unsupported claim about why a condition matters or how two results relate.
+
+Leave `source`, `## Literature` and claims attributed to cited works unchanged. Check any deduction the record makes from a quoted theorem separately from the attribution. If a claim about the source prevents you from reconciling the record with Lean, identify that limit in `difference`. A separate reader handles source verification. On a rewrite after a header citation was removed, that check has already taken place.
+
+Check each example of how another declaration uses this one. Remove counts of uses by other declarations and claims that the record lists every use, even if true now. Later edits elsewhere can invalidate them without changing this record. A count within the declaration's own proof can stay if you verified it.
+
+## Check the record as a whole
+
+Check the weight against the declaration’s role in this proof, using `records-format.md`. Change an existing weight only when the present role clearly requires it. A paper can number a step or leave a unit unnumbered with a reason. Check that `short` identifies the object or result for a reader of the dependency map.
+
+Check the current header on its own merits. The optional keys `proves` and `refutes` are mutually exclusive. The program has checked any such key in the submitted record against the current library. Keep only a confirmed relationship. Do not introduce a new one.
+
+Make sure the record defines its symbols or points to records that do. Check local names in backticks against the public declarations in `lean/`. Omit private names. For a result credited to an imported library, check the name in that library if available. Disclose any limit on that check. Keep the explanation focused on the selected proof, leaving out research sessions, reviews, other routes and the packaging process.
 
 ## What to do with a difference
 
-You correct it. No session comes after you to act on a report, so a difference that you describe and leave is published.
+Verify a suspected discrepancy against the Lean library before changing the record. The program uses the full record you return for a correction. The user receives your explanation separately. Continue through the entire batch even after finding an error.
 
-Where the Lean settles a matter of fact, such as a wrong constant, range or index, a strict sign written as non-strict, or a declaration named that is not the one used, change the words or the formula. Where the difference is larger, such as a proof told by another route than the Lean's, the argument of a private lemma missing, or an explanation that rests on a wrong idea of what the statement is for, write that part again from the Lean. Where a remark of the explanation cannot be borne out, take it out. A corrected record is held to everything a written record is held to. It keeps the form of `records-format.md`, its notation agrees with the records around it, and it reads well for someone who has that record alone.
+Fix a local error where it occurs. If the writer followed a different proof or missed an essential argument, reconstruct that portion from Lean. Then read the whole record on its own. Keep the format in `records-format.md` and the notation of the surrounding records.
 
 ## What you write
 
-- `output/verdicts.json`, with one entry for each entry of `todo.json`, in this form:
+Write `output/verdicts.json` with one verdict per row of `todo.json`. Use the declaration name from that row. This example shows how to report agreement.
 
 ```json
 [{"declaration": "Lib.count_le", "verdict": "agrees", "difference": ""}]
 ```
 
-Use `agrees` with an empty `difference` only after checking the entire record within your remit and finding no difference. Otherwise use `corrected`. In `difference`, describe each discrepancy, the correction and where the Lean establishes it.
+Use `agrees` with an empty `difference` only after checking the entire record within the scope of this assignment and finding no difference. Otherwise use `corrected`. In `difference`, describe each discrepancy, the correction and where to check it in the Lean files.
 
-There is no separate verdict for an incomplete comparison. Use `corrected` even if the file itself is unchanged. In `difference`, state explicitly what you could not check and why. The program preserves this text in `decisions.md`.
+If you could not complete the comparison, use `corrected` even if the file itself is unchanged. There is no separate verdict for that case. In `difference`, state explicitly what you could not check and why. The program preserves this text in `decisions.md`.
 
 For each `corrected` verdict, return the entire record. Prefix the exact `record` path with `output/`, for example `output/records/Lib/count_le.md`.
 
-The program requires a verdict for every listed record and requires every record to parse. Check the corrected records with the parser:
+The program requires a verdict for every listed record and requires every record to parse. If you return any records, run the parser on those files. Replace `<record.md>...` with their paths. In PowerShell, put `&` before the quoted Python path.
 
 ```text
 "{{python}}" -B -c "import sys, pathlib; sys.path.insert(0, sys.argv[1]); import canon; [canon.parse_record(pathlib.Path(p).read_text(encoding='utf-8'), p) for p in sys.argv[2:]]; print('all parse')" "{{skill}}/runtime" <record.md>...

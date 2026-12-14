@@ -1,57 +1,50 @@
 # Finish the merged proof and organize the library by subject
 
-Earlier editors had to keep old statements available while other parts still used them. You can now update the callers and remove obsolete declarations. Read the actual merge, finish the improvements that need changes across parts and return a complete library that a reader can navigate by subject.
+Read the merged proof as a whole. Editors working in parallel had to preserve the names and statements other parts relied on. You can now update all the proofs that use a revised lemma, remove obsolete declarations and arrange results where readers will expect to find them.
 
-The folders you choose also group results on the dependency map and determine who can edit them after the draft is written. Aim for a coherent portion of the mathematics in each folder, small enough for one editor to understand in full, with few dependencies crossing the boundaries.
+The dependency map groups results by folder. If the draft paper reveals a need for changes, the program assigns those edits by folder too. Group results by subject so that one editor can understand the argument in each folder. Avoid unnecessary dependencies between folders.
 
-## What you are given
+## Reconstruct the merged proof
 
-- `lean/`: the merged library, every file of it. Read it in full, proofs included.
-- `review.json` lists each part's modules and proposed improvements under `parts`. For each change in `cross`, read `owner` for the responsible part, `what` for the assignment and `touches` for the other parts affected.
-- `reports/<part>.json` lists removed files under `deleted`. In `cross`, each item's `done` and `note` describe the owner's progress. The separate `notes` field explains changes throughout the part, including new names, private helpers and further opportunities. A missing report means the proposed changes from that part did not enter the merge.
-- `declarations.md`: the public declarations of the merged library, as the program's index has them. These are the names your output is held to.
+Start with `review.json`. Under `parts` you’ll find each part’s modules and proposed improvements. For work spanning several parts, each entry in `cross` identifies the responsible part in `owner`, describes the work in `what` and lists the other parts affected in `touches`.
 
-Read `review.json` and all reports first. Check `declarations.md` against the merged files as you read. Treat the reports as guides to changes you can verify there.
+Read all available reports in `reports/<part>.json`. A missing report means that part’s changes did not enter the merge. The field `deleted` lists removed files. In `cross`, read `done` with `note` to see how far the editor got. An editor who left the part unchanged had to mark every item `done: false`, even after deciding a change was unnecessary. The separate `notes` field describes the overall result, new names, private helpers and further opportunities.
 
-## What you do
+Now read the entire library in `lean/`, proofs included. Check the reported changes against the files. The list in `declarations.md` gives the public names you’ll need to account for when you return the library.
 
-**Finish the cross-part items.** For each item that its owner reports as done, find the new form and move every use of the old form to it. For unfinished items and items without an owner’s report, check the merged files to see what remains and what you can now do on both sides. The review's `what` and the owner's note are your material. Also consider improvements suggested but left unfinished in `notes`. Make a change if it simplifies the mathematics and you can build the result. A proof made shorter by an opaque automation call does not leave a reader less to take in, and neither does a lemma stated more generally than anything needs.
+## What must survive
 
-**Remove what was left behind.** Remove a superseded declaration once nothing uses it. Remove a declaration that nothing in the library uses and that states nothing a reader of this proof would look for. Unite duplicates under one name. Where a declaration is used only inside its own module and exists only because one proof was written in pieces, it can become `private`. Search all of `lean/` for a name before you remove or rename it, since a use in a notation or an attribute line appears in no list, and let the compile decide.
+The first line of `declarations.md` names the fixed definition modules. Preserve their paths and bytes. Keep the names and statements of the root `{{root}}` and the main theorem `{{main}}` fixed, along with the definitions underlying both statements. See the Lean reference below for the full preservation rules and build commands.
 
-**Arrange by subject.** Decide the folders from the mathematics, that is, from what the proof's main portions are, which results belong to each, and in which order a reader would meet them. Move declarations to the module of their subject, join modules that hold one topic in pieces, divide a module that holds two, and give modules and folders names that say what they hold. Every module stays under `{{library}}`. Rename a declaration where its name misleads or still carries the bookkeeping of the research, such as a namespace named after a session. A rename has a cost, because the record of a renamed declaration is written again in the next step, so rename for the reader and not for taste.
+When the names differ, check that the proof still derives the root from the main theorem. A shorter intermediate proof can bypass it. The program traces references through statements and proofs. Read the argument to see how the proof actually uses the theorem.
 
-**Bring the comments to the mathematics.** A comment that describes how the research went, or that mentions another proof, is rewritten to say what the declaration states, or it goes.
+## Finish the argument before moving it
 
-Some things keep their form through all of this. The definition modules, which the first line of `declarations.md` names, keep their paths and their bytes, and `{{root}}` and `{{main}}` keep their names and their statements. A definition that either statement rests on, whether the statement names it or the body of a definition under the statement does, keeps its name and its text as well. The reason is that the selection described the result in words from the main theorem as it stood, and the package prints that description as it was written.
+Keep a copy of the original merge as your first working version. Work in `lean/`. Finish changes to the argument before reorganizing modules so you can check the reasoning independently of any moves. After each stage that changes the library, build every `.lean` file under `lean/`, in several commands if necessary. Save each successful version outside `lean/` and `output/` so you can return to it.
 
-Keep a copy of the original merged library as your first buildable state. Do this work in the order in which it is described above, in `lean/` itself, and build after each kind of change. Build with `lean/` as the module root and every `.lean` file under it named as a file to compile, in several commands if the list is too long for one. When a build has passed, keep a copy of that state in a folder of your own before you go on, so that you can return to it. Changing the name of a module changes the import line of every module that imports it. Make such changes by script, and build afterwards.
+1. **Finish work across parts.** For each item in `cross`, check the owner’s files and the callers in the merged library, including those in the parts listed under `touches`. Even when `done` is true, the owner could change only its own part. Update callers where the new form serves them. When `done` is false, read the item’s `note` to see whether the editor found the change unnecessary or left work unfinished. Decide what would improve the argument yourself, including where a report is missing. Follow up on opportunities in `notes` as well.
+2. **Remove obsolete declarations.** Retire superseded declarations once nothing needs them. Remove unused results that a reader of this proof would have no reason to seek out. Combine duplicates under one name. A helper that serves only to divide a proof into pieces within one module can become `private`. Before removing or renaming a declaration, search all of `lean/` for uses, including in notation or attributes.
+3. **Arrange by subject.** Identify the major parts of the argument and the order in which a reader would meet them. Put each declaration with the results on its subject. Join or split modules where that will help the reader. Keep every module under `{{library}}`. Choose names that describe the mathematics. Rename a declaration when the new name would help readers understand its role, especially if the old one misleads or still reflects research bookkeeping. The program moves a renamed declaration’s record and updates references it recognizes. Check for other uses of the old name in the Lean files, including in comments. If you rename a module, update every file that imports it.
+4. **Revise the comments.** Replace comments about the research process or discarded arguments with any explanation the reader needs about the mathematics. Remove comments that serve no further purpose.
 
-## By what your output is judged
-
-The program takes the library you return and requires five things.
-
-1. The whole library builds.
-2. The files satisfy the module and line limits. The original definition modules and root statement are intact, public names do not collide even ignoring case, and the extracted index shows complete proofs within the allowed axioms, including no unfinished private lemmas.
-3. `{{main}}` states what it states in the library you received. The program compares its statement, the statement of every declaration that the statement rests on, and the whole source text of each definition among them, with its comment and its attributes.
-4. Where `{{main}}` is another theorem than `{{root}}`, the proof of `{{root}}` still rests on it. The package presents the root as proved from its main theorem, so the program follows what each proof names, from `{{root}}` downward, and has to arrive at `{{main}}`. A proof that lies between the two keeps using what leads to `{{main}}`, also where a proof without it would be shorter.
-5. Every public declaration that `declarations.md` lists is accounted for. It is in the new library under its name, or under the new name that `renames.json` gives for it, or it is listed in `removed.json`. A declaration that you made private is no longer public and is listed in `removed.json` with that reason. A declaration that you united with another is listed there with the name of the one that remains.
-
-Your arrangement is taken whole or not at all. If the attempts to supply a usable arrangement fail these checks, the program can proceed with the unchanged merge. If you cannot bring a rearrangement to build, return the last state that did, even where that means a smaller rearrangement than you intended.
+Check the file limits and compare the final names with `declarations.md`. The program extracts an index to check completeness, allowed axioms, name collisions and preservation of the statements and definitions. If a change will not build, recover the last working version and continue with any independent improvements. Base both name lists below on the library you actually return. The program accepts or discards the arrangement as a whole. If your submission fails the checks, the run can continue with the original merge.
 
 ## What you write
 
-- `output/lean/`: the library, with every file of it, at the paths of your arrangement. This is the whole library from here on, so a file you leave out is a file removed. Copy the tree when your work is done and the build has passed, and see that no trial file lies in it.
-- `output/renames.json`: an object that maps the full old name of each public declaration in `declarations.md` that you renamed to its full new name. A declaration that only moved to another module and kept its name has no entry. An empty object when you renamed nothing.
+Return the complete library under `output/lean/` at its final paths. Include unchanged modules. Every omitted file disappears. Copy the tree after a successful build and exclude trial files.
+
+Account for changes to the public names in `declarations.md` in two files. Return both even if there are no changes.
+
+In `output/renames.json`, map each renamed declaration’s full old name to its full new name. Omit declarations that moved to another module without changing names. Use `{}` if there were no renames.
 
 ```json
 {"Lib.old_name": "Lib.new_name"}
 ```
 
-- `output/removed.json`: an array with one entry for each public declaration from `declarations.md` that you removed or made private, with the reason. Report a rename only in `renames.json`. When merging duplicates, record the eliminated name here and identify the survivor in the reason. An empty array when there is none.
+In `output/removed.json`, give one entry and a reason for each public declaration you removed or made private. Report a rename only in `renames.json`. When merging duplicates, record the eliminated name here and identify the survivor in the reason. Use `[]` if nothing was removed.
 
 ```json
 [{"declaration": "Lib.unused", "reason": "..."}]
 ```
 
-Write each reason for someone who has this file and not the library. Say what the declaration was, and why the library is better without it or what stands in its place.
+If the program accepts your arrangement, the user will see your reasons in `decisions.md` and may have no copy of the removed declaration. Describe what it did and explain why the library is better without it or what replaces it.

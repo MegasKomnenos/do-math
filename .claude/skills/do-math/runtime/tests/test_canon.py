@@ -822,7 +822,7 @@ class ApplyLeanTests(TempCase):
 
     def test_a_replacement_of_a_name_the_index_does_not_have_is_a_conflict(self):
         folder, change = self.candidate(replace={'Small.fourth': 'theorem fourth : True := trivial'})
-        with self.assertRaisesRegex(CanonError, 'Small.fourth is not a declaration of the canon'):
+        with self.assertRaisesRegex(CanonError, r'Small\.fourth is missing from the canon'):
             apply_lean(self.lean, folder, change, self.index)
         self.assertEqual(self.text(), LIB)
 
@@ -887,13 +887,13 @@ class ApplyLeanTests(TempCase):
         self.assertEqual(self.text(), published)
         current = source_index(published, {'Small.first': FIRST, 'Small.second': NEW_SECOND, 'Small.third': THIRD})
         later, change = self.candidate(replace={'Small.second': 'theorem second : oddSum 0 = 0 := by\n  simp [oddSum]'})
-        with self.assertRaisesRegex(CanonError, 'the proof of Small.second was replaced by another publication'):
+        with self.assertRaisesRegex(CanonError, r'Another publication replaced the proof of Small\.second'):
             apply_lean(self.lean, later, change, current, bases)
         self.assertEqual(self.text(), published)
 
     def test_a_conflict_on_one_replacement_leaves_the_whole_file_unchanged(self):
         folder, change = self.candidate(replace={'Small.first': NEW_FIRST, 'Small.third': NEW_THIRD})
-        with self.assertRaisesRegex(CanonError, 'the proof of Small.first was replaced by another publication'):
+        with self.assertRaisesRegex(CanonError, r'Another publication replaced the proof of Small\.first'):
             apply_lean(self.lean, folder, change, self.index, {'Small.first': sha256_text('another proof')})
         self.assertEqual(self.text(), LIB)
 
@@ -1618,26 +1618,30 @@ class StatementDifferenceTests(unittest.TestCase):
 
     def test_a_changed_statement_of_the_root(self):
         self.now['entries']['S.root']['statement_hash'] = 'restated'
-        self.assertEqual(self.differences(), ['the statement of S.root is not the statement the first commit has'])
+        self.assertEqual(self.differences(), ['the statement of S.root differs from the one in the first commit'])
 
     def test_a_changed_definition_under_the_statement(self):
         for name in ('S.object', 'S.base', 'S.shape'):  # named by the statement, by a body, by a type
             with self.subTest(name):
                 self.now = copy.deepcopy(self.first)
                 self.now['entries'][name]['source_sha'] = 'rewritten'
-                self.assertEqual(self.differences(), [f'the text of the definition {name} is not the text the first commit has'])
+                self.assertEqual(self.differences(),
+                                 [f'the text defining {name} differs from the version in the first commit'])
 
     def test_a_changed_statement_of_a_theorem_that_a_definition_names(self):
         self.now['entries']['S.exists']['statement_hash'] = 'restated'
-        self.assertEqual(self.differences(), ['the statement of S.exists is not the statement the first commit has'])
+        self.assertEqual(self.differences(), ['the statement of S.exists differs from the one in the first commit'])
 
     def test_a_declaration_under_the_statement_that_is_in_one_canon_only(self):
         del self.now['entries']['S.base']
-        self.assertEqual(self.differences(), ['S.base is under the statement and is not in the canon as it stands'])
+        self.assertEqual(self.differences(),
+                         ['S.base is part of the statement or its dependencies but is missing from the current canon'])
         self.now = copy.deepcopy(self.first)
         self.now['entries']['S.object']['uses'].append('S.instance')
         self.now['entries']['S.instance'] = entry('S.instance', 'def')
-        self.assertEqual(self.differences(), ['S.instance is under the statement and is not in the canon of the first commit'])
+        self.assertEqual(self.differences(),
+                         ['S.instance is part of the statement or its dependencies but is '
+                          'missing from the first commit'])
 
     def test_a_changed_kind(self):
         self.now['entries']['S.base']['kind'] = 'opaque'
@@ -1678,8 +1682,8 @@ class CheckAppliedTests(unittest.TestCase):
     def test_a_declaration_added_to_a_module_the_canon_has(self):
         errors = self.check(in_place=('Small.step',))['errors']
         self.assertEqual(len(errors), 1, errors)
-        self.assertRegex(errors[0], 'Small.step is declared in Small.M, a module the canon already has; '
-                                    'a new declaration goes in a new module')
+        self.assertRegex(errors[0], r'Small\.step is declared in Small\.M, an existing module\. '
+                                    r'Use a new module for new declarations\.')
 
     def test_an_added_name_that_differs_from_another_only_in_case(self):
         self.add(entry('Small.Step'))
@@ -1732,14 +1736,19 @@ class CheckAppliedTests(unittest.TestCase):
         # of the proof find another lemma, which shows when that module is extracted again.
         self.old['entries']['Small.user'] = entry('Small.user', uses=['Small.root'], axioms=['sorryAx'])
         self.add(entry('Small.user', uses=['Small.root', 'Small.step'], axioms=['sorryAx']))
-        self.refused('the proof of Small.user names other declarations with this change, or differs in whether it '
-                     'is complete in Lean, although its text is unchanged')
+        self.refused(r'The source of Small\.user is unchanged\. Lean now reports different dependencies or '
+                     r'a different completion status for its proof\.')
 
     def test_a_proof_proved_in_lean_from_the_allowed_axioms_gives_way_only_to_another_such_proof(self):
         # The root is proved in Lean from the allowed axioms, and the candidate puts a written proof in its place.
         self.old['entries']['Small.root'].update(axioms=[], lean_proof='complete')
         self.refused('Small.root is proved in Lean from the allowed axioms, and its new proof is not: Lean reports '
                      'sorryAx for it')
+        # An unfinished auxiliary can count against completeness without occurring in the term.
+        self.new['entries']['Small.root']['axioms'] = []
+        error, = self.check()['errors']
+        self.assertIn('the reported axioms omit sorryAx', error)
+        self.assertNotIn('Lean reports sorryAx', error)
         # A new proof that Lean proves from the allowed axioms as well takes its place.
         self.new['entries']['Small.root'].update(axioms=['propext'], lean_proof='complete')
         self.assertEqual(self.check()['errors'], [])
@@ -1752,7 +1761,7 @@ class CheckAppliedTests(unittest.TestCase):
         self.old['entries']['Small.user'] = entry('Small.user', uses=['Small.root'])
         self.add(entry('Small.user', uses=['Small.root'], axioms=['sorryAx']))
         self.refused('Lean proves Small.user from the allowed axioms now and would not with this change: its proof '
-                     'reaches the new proof of Small.root, which is not so proved')
+                     'reaches the new proof of Small.root, which fails the same check')
 
     def test_a_name_of_the_canon_that_a_new_module_declares_again_is_refused_as_that(self):
         # Two candidates were prepared against the same canon and each declared `Small.step` in a module of its
@@ -1761,7 +1770,7 @@ class CheckAppliedTests(unittest.TestCase):
         self.untouched_base()
         self.new['entries']['Small.step'].update(module='Small.New', file='Small/New.lean', source_sha='another proof')
         self.records['Small/step'] = parse_record(record_text('Passing from n to n + 1.', proof='By induction instead.'))
-        self.refused('Small.step is declared in Small.New, and the canon already has a declaration of that name in Small.M')
+        self.refused(r'Small\.step is declared in Small\.New but already exists in Small\.M')
 
     def test_a_definition_replaced_in_place(self):
         self.change['replace'].append({'declaration': 'Small.oddSum', 'file': 'replace/oddSum.lean', 'imports': []})
@@ -1815,7 +1824,7 @@ class CheckAppliedTests(unittest.TestCase):
     def test_the_record_of_an_untouched_element_may_not_change_its_written_proof(self):
         self.untouched_base()
         self.records['Small/step'] = parse_record(record_text('Passing from n to n + 1.', proof='By induction instead.'))
-        self.refused('Small.step: ' + UNTOUCHED + '; list the declaration in "replace"')
+        self.refused('Small.step: ' + UNTOUCHED + r'\. List the declaration in "replace"')
 
     def test_the_record_of_an_untouched_element_may_not_drop_or_gain_a_written_proof(self):
         self.untouched_base()
@@ -1997,27 +2006,29 @@ class CheckAppliedTests(unittest.TestCase):
     def test_a_retirement_whose_alternative_is_still_there(self):
         self.organizer_base()
         self.add(self.old['entries']['Small.root_alt'])
-        self.refused('retiring Small.root_alt into Small.root needs the first removed and the second kept', organizer=True)
+        self.refused(r'To retire Small\.root_alt into Small\.root, remove the alternative declaration '
+                     'and keep the original one', organizer=True)
 
     def test_a_retirement_whose_statement_is_gone(self):
         self.organizer_base()
         del self.new['entries']['Small.root']
         errors = self.check(organizer=True)['errors']
-        self.assertTrue(any(re.search('retiring Small.root_alt into Small.root needs', e) for e in errors), errors)
+        self.assertTrue(any(re.search(r'To retire Small\.root_alt into Small\.root, remove the alternative '
+                                      'declaration and keep the original one', e) for e in errors), errors)
         self.assertTrue(any(re.search('declarations disappeared from the canon: Small.root$', e) for e in errors), errors)
 
     def test_a_retirement_that_changed_what_the_proof_names(self):
         self.organizer_base()
         self.new['entries']['Small.root']['uses'] = []
-        self.refused('after retiring Small.root_alt, the proof of Small.root does not name what the retired proof named',
-                     organizer=True)
+        self.refused(r'Transferring the proof of Small\.root_alt to Small\.root changes its dependencies '
+                     'or whether it is complete in Lean', organizer=True)
 
     def test_a_retirement_that_left_the_proof_open(self):
         self.organizer_base()
         self.new['entries']['Small.root'].update(lean_proof='sorry', axioms=['sorryAx'])
         errors = self.check(organizer=True)['errors']
-        self.assertTrue(any(re.search('after retiring Small.root_alt, the proof of Small.root does not name what '
-                                      'the retired proof named, or differs from it in whether it is complete in Lean', e)
+        self.assertTrue(any(re.search(r'Transferring the proof of Small\.root_alt to Small\.root changes its '
+                                      'dependencies or whether it is complete in Lean', e)
                             for e in errors), errors)
 
     def test_a_retirement_that_takes_from_the_statement_s_own_declaration_its_proof_from_the_allowed_axioms(self):
@@ -2098,14 +2109,14 @@ class CheckAppliedTests(unittest.TestCase):
     def test_a_rearrangement_does_not_change_whether_a_proof_is_complete(self):
         self.organizer_base()
         self.new['entries']['Small.step'].update(lean_proof='sorry', axioms=['sorryAx'])
-        self.refused('the proof of Small.step changed in what it names or in whether it is complete', organizer=True)
+        self.refused(r'The dependencies of Small\.step or the completeness of its Lean proof changed', organizer=True)
 
     def test_a_rearrangement_does_not_change_what_a_proof_names(self):
         for uses in (['Small.oddSum'], ['Small.root']):
             with self.subTest(uses=uses):
                 self.organizer_base()
                 self.new['entries']['Small.step']['uses'] = uses
-                self.refused('the proof of Small.step changed in what it names or in whether it is complete',
+                self.refused(r'The dependencies of Small\.step or the completeness of its Lean proof changed',
                              organizer=True)
 
     def test_a_reference_to_a_retired_declaration_becomes_one_to_its_statement(self):
@@ -2116,7 +2127,7 @@ class CheckAppliedTests(unittest.TestCase):
         self.assertEqual(self.check(organizer=True)['errors'], [])
         # Turned into a reference to anything else, the proof was changed.
         self.new['entries']['Small.user']['uses'] = ['Small.step']
-        self.refused('the proof of Small.user changed in what it names or in whether it is complete', organizer=True)
+        self.refused(r'The dependencies of Small\.user or the completeness of its Lean proof changed', organizer=True)
 
     def test_an_organizer_does_not_change_the_written_proof_of_a_declaration_it_names_in_replace(self):
         # An organizer names a declaration in "replace" to turn a reference to a retired declaration. No review
@@ -2128,7 +2139,8 @@ class CheckAppliedTests(unittest.TestCase):
         self.existing['Small.user'] = parse_record(record_text('A user of the root.', proof='From the root and the step.'))
         self.change['replace'] = [{'declaration': 'Small.user', 'file': 'replace/user.lean', 'imports': []}]
         self.records = {'Small/user': parse_record(record_text('A user of the root.', proof='A proof nobody reviewed.'))}
-        self.refused('Small.user: ' + UNTOUCHED + '; an organizer', organizer=True)
+        self.refused('Small.user: ' + UNTOUCHED + r'\. An organizer can use "replace" only to redirect references',
+                     organizer=True)
         # With the written proof the canon has, the record is carried, here with another self-description.
         self.records = {'Small/user': parse_record(record_text('What follows from the root and the step.',
                                                                proof='From the root and the step.'))}
@@ -2142,7 +2154,7 @@ class CheckAppliedTests(unittest.TestCase):
         # A theorem the change adds may take the place of a private declaration in a proof only where the proof
         # then rests on what it rested on before; this one rests on Small.oddSum, which the proof of step did not.
         self.new['entries']['Small.step']['uses'] = ['Small.agree']
-        self.refused('the proof of Small.step changed in what it names or in whether it is complete', organizer=True)
+        self.refused(r'The dependencies of Small\.step or the completeness of its Lean proof changed', organizer=True)
 
     def promotion(self):
         """The canon has a private theorem `Small.lift` in Small.M, folded into the proof of Small.user; the organizer
@@ -2166,15 +2178,16 @@ class CheckAppliedTests(unittest.TestCase):
         self.old['hidden']['_private.Small.M.0.Small.lift']['user'] = 'Small.other'
         errors = self.check(organizer=True, in_place=('Small.lift',))['errors']
         self.assertEqual(len(errors), 1, errors)
-        self.assertRegex(errors[0], 'Small.lift is declared in Small.M, a module the canon already has; a new '
-                                    'declaration goes in a new module. An organizer may also make public')
+        self.assertRegex(errors[0], r'Small\.lift is declared in Small\.M, an existing module\. '
+                                    r'Use a new module for new declarations\. An organizer can make an '
+                                    'existing private theorem public')
 
     def test_a_proof_that_names_a_promoted_theorem_keeps_its_axioms(self):
         # The private theorem used a computation that the public one does without: the proof of Small.user would
         # become formal through the change, which no review has judged.
         self.promotion()
         self.old['entries']['Small.user']['axioms'] = ['Lean.ofReduceBool']
-        self.refused('Small.user would be proved in Lean from other axioms than before', organizer=True)
+        self.refused(r'Small\.user would depend on a different set of unapproved axioms', organizer=True)
 
     def test_the_statement_a_proof_is_retired_into_takes_that_proof(self):
         # Its Lean proof changes, by the retirement's own rule, and its record may take the written proof.
@@ -2375,6 +2388,9 @@ class WrittenPartTests(TempCase):
         text = (self.canon.history / 'questions/q0/000012.md').read_text(encoding='utf-8')
         self.assertIn('q0', text.split('\n')[0])
         self.assertIn('c-new', text.split('\n')[0])
+        self.assertNotIn('installed the replacement at', text)
+        self.assertIn('Lines marked `-` belong to the replacement', text)
+        self.assertIn('Lines marked `+` belong to the earlier version', text)
         self.assertEqual(apply_diff(current.splitlines(), history_diff(text)), OLD_UNDERSTANDING.splitlines())
         self.assertIn('+Nothing is known about why.', history_diff(text).split('\n'))  # what the new text removed
 
@@ -2714,7 +2730,7 @@ class CandidateToolTests(InstanceCase):
         result = canon_tool.build_candidate(self.instance, 'test', folder, self.root / 'work', 64, 5, 'peer')
         self.assertFalse(result['ok'])
         self.assertEqual(len(result['errors']), 1, result['errors'])
-        self.assertIn('Small.root: ' + UNTOUCHED + '; list the declaration in "replace"', result['errors'][0])
+        self.assertIn('Small.root: ' + UNTOUCHED + '. List the declaration in "replace"', result['errors'][0])
         self.assertIsNone(result['build'])
 
     def test_a_candidate_whose_manifest_is_refused(self):
@@ -2878,8 +2894,7 @@ class CandidateToolTests(InstanceCase):
         folder = self.candidate(modules={'Small/Again.lean': module_text(again)}, prepare=False)
         result = self.prepare(folder, expect_ok=False)
         self.assertEqual(len(result['errors']), 1, result['errors'])
-        self.assertIn('Small.root is declared in Small.Again, and the canon already has a declaration of that name in '
-                      'Small.Root', result['errors'][0])
+        self.assertIn('Small.root is declared in Small.Again but already exists in Small.Root', result['errors'][0])
 
     def test_a_module_outside_the_library_is_refused(self):
         # All modules live under one top-level name, the library (reference/canon.md), and the entries of
@@ -2889,8 +2904,8 @@ class CandidateToolTests(InstanceCase):
                                 prepare=False)
         result = self.prepare(folder, expect_ok=False)
         self.assertFalse(result['ok'], result)
-        self.assertEqual(result['errors'], ['module Other/Thing.lean is outside the library; the modules of this canon '
-                                            'are Small.lean and the files under Small/'])
+        self.assertEqual(result['errors'], ['module Other/Thing.lean is outside the library. '
+                                            'Put Lean code in Small.lean or in files under Small/'])
         self.assertIsNone(result['build'])  # refused before anything is compiled
         self.assertNotIn('Other.thing', result['added'])
 
@@ -2934,11 +2949,11 @@ class CandidateToolTests(InstanceCase):
             session = self.session(role)
             self.fill(session / 'output', records={'Small/root.md': ROOT_RECORD})
             with self.subTest(role):
-                with self.assertRaisesRegex(CanonError, 'a peer or an organizer'):
+                with self.assertRaisesRegex(CanonError, 'Only a peer or organizer can run prepare'):
                     canon_tool.prepare(session, 64, 5)
                 code, answer = self.tool('prepare', session)
                 self.assertEqual(code, 1)
-                self.assertIn('a peer or an organizer', answer['error'])
+                self.assertIn('Only a peer or organizer can run prepare', answer['error'])
                 self.assertFalse((session / 'output/prepared.json').exists())
 
     def test_an_organizer_change_is_checked_as_one(self):
@@ -2967,7 +2982,7 @@ class CandidateToolTests(InstanceCase):
         write_json(output / 'change.json', {})  # the form reference/organizer-output.md gives an organizer's file
         code, answer = self.tool('prepare', session)
         self.assertEqual(code, 1, answer)
-        self.assertIn('organization.json is not in the output folder yet', answer['error'])
+        self.assertIn('Write output/organization.json before running prepare', answer['error'])
         self.assertFalse((output / 'prepared.json').exists())
         # A file that is there and is not JSON is refused by its name.
         write(output / 'organization.json', '{not json')
@@ -3116,7 +3131,7 @@ class CandidateToolTests(InstanceCase):
                                  ('organizer', {'batch': []}, 'organization.json')):
             with self.subTest(role):
                 session = self.session(role, task)
-                self.assertEqual(check_session(session), [f'the output folder holds no {name}'])
+                self.assertEqual(check_session(session), [f'Missing file in output/ — {name}'])
                 # Nor does it leave the name out where the file is there and is not JSON.
                 write(session / 'output' / name, '{"reason": "$n \\log n$"}')
                 [fault] = check_session(session)

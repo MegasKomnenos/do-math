@@ -81,20 +81,19 @@ def parse_description(text, kind, what):
     folder description is one or more, and its last paragraph may begin with `Boundary:`."""
     parts = paragraphs(text)
     if not parts:
-        raise CanonError(f'{what} is empty; a description says what lies beneath in plain sentences')
+        raise CanonError(f'{what} is empty. Describe the mathematics a reader can find here in plain sentences.')
     if any(line.startswith(('#', '```')) for part in parts for line in part.split('\n')):
-        raise CanonError(f'{what}: a line begins with "#" or with three backticks. The text is shown inside views '
-                         'that have headings of their own, so write it as plain paragraphs and break the line '
-                         'elsewhere')
+        raise CanonError(f'{what}: a line begins with "#" or with three backticks. Use plain paragraphs '
+                         'so the description fits into an index listing. Remove the heading or code fence, '
+                         'or move the line break.')
     if kind == 'module' and len(parts) > 1:
-        raise CanonError(f'{what}: a module line is one paragraph, a line or two; this text has an empty line '
-                         'inside')
+        raise CanonError(f'{what}: a module line is one paragraph. Remove any blank lines between paragraphs.')
     if kind == 'folder':
         marked = [number for number, part in enumerate(parts) if part.startswith(BOUNDARY)]
         if marked and (marked != [len(parts) - 1] or len(parts) == 1 or not parts[-1][len(BOUNDARY):].strip()):
-            raise CanonError(f'{what}: "{BOUNDARY}" begins the last paragraph of a folder description and no other. '
-                             'The paragraphs before it say what the folder holds, and the text after the label '
-                             'says in what the folder departs from a natural boundary')
+            raise CanonError(f'{what}: "{BOUNDARY}" begins the last paragraph of a folder description. '
+                             'Describe the contents first. Use the label only once, in a separate final paragraph, '
+                             'and say which material belongs elsewhere and where to put it.')
     return normalise(text)
 
 
@@ -131,9 +130,9 @@ def described_files(root, kind):
             continue
         parts = path.relative_to(base).with_suffix('').parts
         if any('.' in part for part in parts):
-            raise CanonError(f'descriptions/{KINDS[kind]}/{path.relative_to(base).as_posix()}: the path of a '
-                             'description follows the name of its module or folder, one component for each '
-                             'part of the name, as descriptions/modules/Lib/A/B.md does for the module Lib.A.B')
+            raise CanonError(f'descriptions/{KINDS[kind]}/{path.relative_to(base).as_posix()}: use a separate folder '
+                             'for each part of the name before the last dot. For example, the description of '
+                             'module Lib.A.B belongs in descriptions/modules/Lib/A/B.md.')
         found.append(('.'.join(parts), path))
     return sorted(found)
 
@@ -153,7 +152,7 @@ def candidate_descriptions(candidate):
                 text = path.read_text(encoding='utf-8-sig')
             except UnicodeDecodeError:
                 # The decoder's own sentence names no file, and a candidate holds many.
-                raise CanonError(f'{what} is not UTF-8; write the description as UTF-8 text') from None
+                raise CanonError(f'Save {what} as UTF-8 text.') from None
             found[key][name] = parse_description(text, kind, what)
     return found
 
@@ -167,12 +166,13 @@ def check_reports(values, where):
     the list in the message of a refusal. Whether the names exist is asked where the canon is at hand
     (canon_tool.description_errors, check.index_reports_check)."""
     if not isinstance(values, list):
-        raise CanonError(f'{where} is an array')
+        raise CanonError(f'{where} must be an array.')
     for item in values:
         if (not isinstance(item, dict) or set(item) != {'description', 'element', 'purpose'}
                 or not all(isinstance(value, str) and value.strip() for value in item.values())):
-            raise CanonError(f'an entry of {where} has exactly "description", the name of a folder or module, '
-                             '"element", the name of an element, and "purpose", each as nonempty text')
+            raise CanonError(f'Each entry in {where} must have exactly three nonempty strings. Use "description" for '
+                             'the folder or module name, "element" for the declaration name and "purpose" for what '
+                             'the reader wanted to find.')
     return values
 
 
@@ -198,8 +198,8 @@ def candidate_reports(candidate):
 
 # The two ends of a frozen candidate at which nothing of it is published, as a kept report names them under
 # `origin` (Runner.keep_reports), each with the words in which a listing says where the report came from.
-KEPT = {'excluded': 'candidate that the review {review} excluded',
-        'publication_failed': 'candidate that the review {review} accepted and whose publication failed'}
+KEPT = {'excluded': 'candidate excluded by review {review}',
+        'publication_failed': 'failed publication of candidate selected by review {review}'}
 
 
 def kept_reports(instance):
@@ -344,7 +344,7 @@ def taken_results(candidate, instance, session):
     home = Path(instance) / 'runner' / 'search'
     why = None
     if not isinstance(results, list) or not isinstance(work, str) or not work or Path(work).name != work:
-        why = 'it names no test that was taken'
+        why = 'the test ID or results are missing or invalid'
     else:
         try:
             request, result = read_json(home / work / 'request.json'), read_json(home / work / 'result.json')
@@ -352,15 +352,15 @@ def taken_results(candidate, instance, session):
             request = result = None
         tests = result.get('tests') if isinstance(result, dict) else None
         if not isinstance(request, dict) or not isinstance(tests, dict):
-            why = f'the test it names, {work}, has no result in this instance'
+            why = f'this instance has no result for test {work}'
         elif request.get('kind') != 'descent-test' or request.get('caller') != session:
-            why = f'the test it names, {work}, was not taken for this session'
+            why = f'test {work} was not a descent test for this session'
         elif tests.get('results') != results:
-            why = f'its results are not those of the test it names, {work}'
+            why = f'the results differ from those recorded for test {work}'
     if why:
-        return [], ('descriptions/tests.json is not the receipt of a blind descent test of this session: ' + why
-                    + '. The canon command descent-test takes the test and writes the file; run it, and then '
-                    'prepare again')
+        return [], ('Invalid receipt in descriptions/tests.json: ' + why
+                    + '. Run descent-test in this session to generate a new receipt. '
+                    'Check its results, then run prepare again.')
     return [item for item in results if isinstance(item, dict)], None
 
 
@@ -719,22 +719,28 @@ def due_text(model, summary, kept=()):
                 if name in existing[key] and not summary[key][name]['tested']]
     reports = [[f"- {report['from']} · description {report['description']} · element {report['element']}",
                 '  purpose: ' + one_line(report['purpose']),
-                f"  listed until the description is written or confirmed against revision {report['needs']} or later; "
-                + ('there is none yet' if report['has'] is None else f"it is of revision {report['has']}")]
+                f"  Required revision: {report['needs']} or later. "
+                + ('At least one description is missing.' if report['has'] is None else
+                   f"Earliest revision used for the current descriptions: {report['has']}.")]
                for report in open_reports(model, summary, kept)]
     boundaries = [[folder_line(name), f'  {BOUNDARY} ' + summary['folders'][name]['boundary']]
                   for name in sorted(counted) if (summary['folders'].get(name) or {}).get('boundary')]
-    lines = [f"What the index of the canon lacks, and what has been reported about it · revision {model['sequence']}", '']
-    lines += section('Modules without a line',
+    lines = [f"Index descriptions to check · revision {model['sequence']}", '']
+    lines += section('Modules without a description',
                      [[f"- {name} · {plural(len(modules[name]), 'element')}"] for name in modules
                       if name not in summary['modules']])
     lines += section('Folders without a description',
                      [[folder_line(name)] for name in sorted(counted) if name not in summary['folders']])
     lines += section('Folders that received modules after their description was last written or confirmed', behind)
-    lines += section('Descriptions published without a blind descent test', untested)
-    lines += section('Reports that a description did not lead a session to an element, each listed until its '
-                     'description is written or confirmed against a revision of the canon that showed the report',
-                     reports)
+    lines += section('Descriptions marked untested', untested)
+    lines += ['A description can remain untested if the reader was unavailable. Direct publication by the '
+              'operator marks descriptions as tested without checking a receipt.', '']
+    lines += ['Each report tells you what a reader was looking for and which element they missed. '
+              'Check where the element is now and whether the descriptions would lead a reader there. '
+              'A report leaves this list when the named description is written or confirmed against the '
+              'required revision or a later one. If a folder and module share a name, both descriptions '
+              'must qualify. Clearing the report doesn’t establish that readers can now find the element.', '']
+    lines += section('Reports still listed against folder or module descriptions', reports)
     lines += section('Folders whose description ends in a Boundary paragraph', boundaries)
     # What a session reads that opens the folder. The length says nothing of whether the folder is one part of
     # the mathematics, which the organizer judges (reference/organizer-output.md).

@@ -1,29 +1,46 @@
-"""Write a mathematical paper about the proposition that started the research
-(the root), once a formal proof settles that proposition or its negation.
-The command takes the results and records needed for the article from the
-instance's Lean library. These are the paper's materials. Each element pairs
-a public declaration with its written record.
+"""Write and check a mathematical paper from a research instance.
 
-Before production, the person requesting their first paper must confirm the
-method in ../reference/paper-method.md. The command does not ask for confirmation.
-See ../operator/paper.md for the procedure and recovery options.
-Run with INSTANCE and --out FOLDER. Use a new or empty folder for a new run.
-Production starts unattended AI sessions. It can download missing articles
-from the exemplar collection as models of mathematical writing.
-Use --dry-run to preview the work without starting sessions or downloading papers.
+A new paper requires a formal proof that settles the original proposition
+(the root) or its negation. The article presents the argument in English.
+A separate file, correspondence.json, links each numbered statement to
+its Lean declaration and written record.
 
-With no mode selected, plan, write and check the article. The folder holds
-paper.tex, references.bib, a PDF if typeset, and the files needed to resume.
-Read correspondence.json for each numbered statement, its record and Lean
-form, and the comparison verdict. Check the last end event in
-log.json for open findings, reasons for keeping text and checks not made.
-Keep the run folder intact for further work.
+Before the first paper, review ../reference/paper-method.md with the user
+and obtain their confirmation. Check permission for unattended work and
+account use separately. See ../operator/paper.md for the full procedure.
 
-Exit 0 means a finished draft or a typeset paper with no open findings.
-Checks can still have been skipped. Exit 1 indicates failure or refusal.
-Exit 2 means open findings, or a command-line error if usage was printed.
-Exit 3 means a finished manuscript with no TeX command and no open findings.
-A successful dry run exits 0 without producing a paper.
+To preview a new paper, choose a new or empty output folder and run
+
+    python paper.py INSTANCE --out FOLDER --dry-run
+
+The preview starts no sessions and fetches nothing. Omit --dry-run to
+begin production. The command can download missing model articles and
+replace local copies that differ from the manifest.
+
+By default the command writes paper.tex and references.bib. Successful
+typesetting also produces paper.pdf. Keep the folder intact for further
+work. Check that log.json ends with an "end" event whose
+status differs from "failed". Look under "open" for outstanding findings,
+"kept" for reasons the editors retained text and "not_done" for skips.
+Earlier "not done" events can reveal skips that later checks superseded.
+
+For each statement marked "not compared" in correspondence.json, look
+for not_done in the comparison object. A missing verdict counts as an
+open finding unless that object records a skipped check.
+
+Exit codes
+  0  Successful preview, finished draft or typeset paper with no open
+     findings. Some checks may still have been skipped.
+  1  The command failed or refused the request.
+  2  Findings remain open, or the command printed usage for invalid options.
+  3  The manuscript is ready with no open findings, but no TeX command
+     was available.
+
+For an interrupted standalone run with materials.json, check the last
+event in log.json. If the event is missing, is not an "end" event or has
+status "failed", fix the cause and use --resume. A pass that ended with
+"open_findings" has finished. Follow the advice for those findings.
+During packaging, let the package command handle all follow-up work.
 """
 import argparse
 from collections import Counter
@@ -46,14 +63,14 @@ from command_sessions import (PARALLEL, Sessions, Stop, Unusable, alone, collaps
                               read_file)
 import depmap
 from knowledge import ROOT_QUESTION, STANDINGS, replay, root_settlement
-from runtime_support import contain_session_processes, popen_options, read_json, write_json, write_text
+from runtime_support import contain_session_processes, popen_options, read_json, require_current_instance, write_json, write_text
 
 REFERENCE = Path(__file__).resolve().parents[1] / 'reference'
 METHOD = REFERENCE / 'paper-method.md'
 READER_SECTION = 'The reader'  # the part of the method that the reading session receives, and nothing else of it
 # This heading separates the common production instructions from the independent
 # comparison with published articles and the user's account of the checks.
-LIKENESS_SECTION = 'Reading the manuscript beside real papers'
+LIKENESS_SECTION = 'Comparing the manuscript with published articles'
 EXEMPLARS = Path(__file__).resolve().parents[1] / 'exemplars'  # the collection: manifest.json, <key>.tex, fetch.py
 MANIFEST_FIELDS = ('key', 'arxiv', 'title', 'authors', 'journal', 'year', 'category', 'field', 'pages', 'licence',
                    'abstract', 'sha256', 'why')
@@ -88,29 +105,25 @@ NARROW_KINDS = {READING: 'reading', LIKENESS: 'likeness', COMPARISON: 'compariso
 READINGS = (READING, LIKENESS)
 # The reason with which such a finding is listed under "kept" when the session of the stage `resolve` answered it by
 # a change, and the manuscript with the changes of that session failed and was put back (Paper.resolve, step `undo`).
-RESOLVE_UNDONE = ('The session that resolves what the readings left open changed the manuscript for this finding. With '
-                  'the changes of that session the manuscript did not pass its machine checks or could not be typeset, '
-                  'also after the repairs that follow such a failure, so every change of the session was put back, and '
-                  'the text is as the readings left it.')
+RESOLVE_UNDONE = ('The editor changed the manuscript for this finding. Even after repairs the revised manuscript '
+                  'failed the machine checks or typesetting. The command restored the previous plan and parts, '
+                  'so this correction did not survive.')
 # Why a plan with another title is sent back in a run that keeps the title of its paper (produce, `keep_title`).
-TITLE_KEPT = ('"title" stays as plan.json has it: the title of the paper was fixed before this run, and files that are '
-              'published with the paper already carry it and can no longer be changed')
-# Why a finding is open after the last repair it received, as the open list says it under "open_because".
-KEPT = 'the repair session kept the text: '
-UNDONE = 'changed, and the change was undone, because the reading of the changed passages found it unsound: '
-UNANSWERED = 'changed, and the reading of the changed passages found that the change does not answer the finding; the change stays: '
-FAILING = ('changed, and every change of this repair was undone, because the manuscript did not pass its machine checks '
-           'or could not be typeset with them: ')
-NO_CHANGE = 'the repair session reported a change, and the manuscript does not differ from the text that was read'
-ONCE_CONFIRMED = ('repaired after the reading that reported it; the one reading that followed found no departure, and '
-                  'the readings ended at their bound before a second reading confirmed that')
-NOT_CONFIRMED = ('repaired after the reading that reported it; the readings ended at their bound before a reading '
-                 'confirmed the repair, because the reading that was to follow was not made')
-DIFFERS_NOW = ('the statement was changed by a repair of open findings, and the comparison that followed found this '
-               'difference')
-DIFFERS_LATE = ('the statement, or the notation in which it is read, was changed after the comparisons of the statements '
-                'had ended, and the one comparison of its present text found this difference; no repair follows that '
-                'comparison')
+TITLE_KEPT = ('Keep "title" exactly as it appears in plan.json. The frozen project metadata already carries '
+              'this title.')
+# The open list gives the reason for each unresolved finding under "open_because".
+KEPT = 'The editor kept the text. '
+UNDONE = 'The command reversed this edit because a reader found it or a linked change unsound. '
+UNANSWERED = 'The reader found that the changes did not resolve this finding. Check which edits survived. '
+FAILING = ('The revised manuscript failed the machine checks or typesetting. The command reversed all changes '
+           'from this repair. ')
+NO_CHANGE = 'The editor reported a change, but the manuscript still matches the version the reader saw.'
+ONCE_CONFIRMED = ('Only one completed reading since this report found no departures. The series ended before '
+                  'a second reading could confirm the result.')
+NOT_CONFIRMED = ('The series ended without a completed reading after this report. The later rounds were skipped.')
+DIFFERS_NOW = 'The comparison after the repair of open findings still found a difference.'
+DIFFERS_LATE = ('The statement needed another comparison after the ordinary comparison rounds. That check '
+                'found a difference. No further repair follows this comparison in the current pass.')
 COVERED_AGAIN = ('The new comparison of the running text reported this finding after the repair. '
                  'No further repair follows in this pass.')
 CLOSING_ATTEMPTS = 3   # sessions that restate statements or take passages out, before the run gives up (Paper.close)
@@ -174,8 +187,8 @@ RUNNING_HEAD = (r'\sbox0{\normalfont\scriptsize\RunningHead}\ifdim\wd0>.85\textw
 
 def not_done_lines(entries):
     """The checks that a run records as not done (Sessions.session), one sentence for each, as a report gives them."""
-    return [f"Not made: {entry['what']}. A safeguard of the AI system stopped the session that had this task, in each "
-            f"of its {entry['attempts']} attempts." for entry in entries]
+    return [f"Check skipped after {entry['attempts']} attempts: {entry['what']}. "
+            "A model safeguard stopped every attempt." for entry in entries]
 
 
 def method_part(title):
@@ -216,7 +229,7 @@ def collection_state():
     except ValueError as exc:
         raise Stop(f'{path} is not JSON: {exc}')
     if not isinstance(manifest, list) or not all(isinstance(entry, dict) for entry in manifest):
-        raise Stop(f'{path} holds an array of objects, one for each paper')
+        raise Stop(f'{path} must contain an array of objects, one per paper')
     for number, entry in enumerate(manifest, 1):
         lacking = [field for field in MANIFEST_FIELDS if field not in entry]
         if lacking:
@@ -227,9 +240,9 @@ def collection_state():
     if len(set(keys)) != len(keys):
         raise Stop(f'{path}: two papers have the same key')
     if len(keys) < CHOSEN_PAPERS + LIKENESS_PAPERS:
-        raise Stop(f"{path} lists {counted(len(keys), 'paper')}; the plan chooses {CHOSEN_PAPERS} and each reading beside real "
-                   f'papers needs {LIKENESS_PAPERS} others, so the collection has at least '
-                   f'{CHOSEN_PAPERS + LIKENESS_PAPERS}')
+        raise Stop(f"{path} lists {counted(len(keys), 'paper')}. The collection needs at least "
+                   f"{CHOSEN_PAPERS + LIKENESS_PAPERS} articles. The planner chooses {CHOSEN_PAPERS} as models "
+                   f"and each comparison uses {LIKENESS_PAPERS} others.")
     wrong = [entry['key'] for entry in manifest
              if not (EXEMPLARS / (entry['key'] + '.tex')).is_file()
              or hashlib.sha256((EXEMPLARS / (entry['key'] + '.tex')).read_bytes()).hexdigest() != entry['sha256']]
@@ -246,8 +259,8 @@ def load_collection():
     if wrong:
         fetch = EXEMPLARS / 'fetch.py'
         if not fetch.is_file():
-            raise Stop(f'papers of the collection are missing or differ from {EXEMPLARS / "manifest.json"}: '
-                       + ', '.join(wrong) + f'; and {fetch}, which fetches them, is missing')
+            raise Stop(f'These articles are missing or differ from {EXEMPLARS / "manifest.json"}: '
+                       + ', '.join(wrong) + f'. The script needed to rebuild them is missing: {fetch}')
         try:
             # -X utf8: fetch.py then prints in UTF-8 whatever the locale, and its output is read as UTF-8 below.
             done = subprocess.run([sys.executable, '-X', 'utf8', str(fetch)], cwd=EXEMPLARS, stdin=subprocess.DEVNULL,
@@ -265,10 +278,10 @@ def load_collection():
             # Everything that fetch.py printed: it says of each paper why the paper stayed wrong, and this stop is
             # recorded in no log, so the message is the one place that has it.
             printed = fetched['output'].strip()
-            raise Stop(f'papers of the collection are missing or differ from {EXEMPLARS / "manifest.json"} after '
-                       f'fetch.py ran (exit code {fetched["exit_code"]}): ' + ', '.join(wrong)
-                       + f'. Fetch them with: "{sys.executable}" "{fetch}" ' + ' '.join('--only ' + k for k in wrong)
-                       + ('\nWhat fetch.py printed:\n' + printed if printed else ''))
+            raise Stop(f'These articles are still missing or differ from {EXEMPLARS / "manifest.json"} '
+                       + f'after fetch.py ran (exit code {fetched["exit_code"]}): ' + ', '.join(wrong)
+                       + f'. Retry these articles with "{sys.executable}" "{fetch}" ' + ' '.join('--only ' + k for k in wrong)
+                       + ('\nDetails from the fetch attempt:\n' + printed if printed else ''))
     papers = {entry['key']: read_file(EXEMPLARS / (entry['key'] + '.tex')) for entry in manifest}
     return manifest, papers, fetched
 
@@ -286,15 +299,16 @@ def unfetched_collection():
 def render_exemplars(manifest):
     """exemplars.md: the list of the collection for the sessions."""
     lines = ['# The collection of papers', '',
-             f'{len(manifest)} research articles from refereed journals, each kept as the LaTeX source its authors '
-             'wrote. A paper that a session is given stands in its folder as `exemplars/<key>.tex`.', '']
+             f'This collection contains {len(manifest)} articles from refereed journals. Each `exemplars/<key>.tex` is a reading '
+             'copy rebuilt from the authors’ arXiv source. Page counts refer to that version. Choose models by '
+             'subject and length, then read the articles themselves to see how they present the mathematics.', '']
     for entry in manifest:
         authors = entry['authors'] if isinstance(entry['authors'], list) else [entry['authors']]
         lines += [f"## `{entry['key']}`: {entry['title']}", '',
                   f"{', '.join(map(str, authors))}. {entry['journal']}, {entry['year']}.", '',
                   f"Field: {entry['field']}. Pages: {entry['pages']}.", '',
                   f"Abstract: {collapsed(str(entry['abstract']))}", '',
-                  f"Why it is in the collection: {entry['why']}", '']
+                  f"What to look for: {entry['why']}", '']
     return '\n'.join(lines)
 
 
@@ -314,10 +328,10 @@ def check_likeness(report):
     problems = []
     bad = problems.append
     if not is_text(report.get('likeness')):
-        bad('output/likeness.json: "likeness" is a text that is not empty')
+        bad('output/likeness.json: "likeness" must be a nonempty string')
     departures = report.get('departures')
     if not isinstance(departures, list):
-        return problems + ['output/likeness.json: "departures" is an array, empty when there is no departure']
+        return problems + ['output/likeness.json: "departures" must be an array. Use [] if there are no departures.']
     for number, departure in enumerate(departures, 1):
         where = f'departure {number}'
         if not isinstance(departure, dict):
@@ -325,14 +339,14 @@ def check_likeness(report):
             continue
         for field in ('where', 'difference'):
             if not is_text(departure.get(field)):
-                bad(f'{where}: "{field}" is a text that is not empty')
+                bad(f'{where}: "{field}" must be a nonempty string')
         if not isinstance(departure.get('quote'), str):
-            bad(f'{where}: "quote" is a text: a passage of paper.tex, or the empty string when something is missing')
+            bad(f'{where}: "quote" must be a string. Quote paper.tex exactly or use "" for an omission.')
         evidence = departure.get('evidence')
         if not isinstance(evidence, list) or not all(
                 isinstance(item, dict) and isinstance(item.get('exemplar'), str) and isinstance(item.get('quote'), str)
                 for item in evidence):
-            bad(f'{where}: "evidence" is an array of objects, each with "exemplar" and "quote" as text')
+            bad(f'{where}: "evidence" must be an array of objects with string fields "exemplar" and "quote".')
     return problems
 
 
@@ -345,8 +359,8 @@ def settling_proof(model):
     taken where it is one of them, and otherwise the first by name."""
     settlement = root_settlement(model)
     if settlement is None:
-        raise Stop(f"the root is {model['root_state']}; the paper is written once the root is settled by a formal "
-                   'proof (formal_proved or formal_refuted)')
+        raise Stop(f"the root is {model['root_state']}. A paper requires a formal proof of the root or its "
+                   'negation (formal_proved or formal_refuted).')
     return model['root'] if model['root'] in settlement['proofs'] else settlement['proofs'][0]
 
 
@@ -365,13 +379,20 @@ def chosen_main(model, main):
     if main is None or main == settling_proof(model):
         return None
     element = model['elements'].get(main)
-    reason = ('the instance has no declaration of that name' if element is None
-              else 'it is a definition' if element['kind'] != 'theorem'
-              else None if element['settled'] and element['formal'] else 'its proof is not settled and formal')
-    if reason:
-        raise Stop(f'--main {main}: the main result of the paper is a theorem of the instance that is settled by a '
-                   f'formal proof, and {reason}')
-    return main
+    if element is None:
+        reason = 'the instance has no declaration of that name'
+    elif element['kind'] != 'theorem':
+        reason = 'it is a definition'
+    elif element['settled'] and element['formal']:
+        return main
+    elif element['formal']:
+        reason = 'its proof is formal but is not marked settled'
+    elif element['settled']:
+        reason = 'its proof is marked settled but is not formal'
+    else:
+        reason = 'its proof is neither settled nor formal'
+    raise Stop(f'--main {main}: cannot use this declaration because {reason}. '
+               'Choose a theorem of this instance whose own proof is marked both settled and formal.')
 
 
 def settling(materials):
@@ -382,13 +403,10 @@ def settling(materials):
 
 
 def settled_words(materials):
-    """Two phrases for a text that speaks of the declaration that settles the root beside another main result: what
-    that declaration states, and what its statement in the paper does. They name the root when it was proved and
-    its negation when it was refuted, as head_lines does and as the method has it in "Every numbered statement
-    says what its element says"."""
+    """Describe the settling declaration and the check against the question in words."""
     if materials['root']['state'] == 'formal_proved':
-        return 'the root', 'says what the root says in words'
-    return 'the negation of the root', 'says the negation of what the root says in words'
+        return 'the root', 'matches the original proposition in words'
+    return 'the negation of the root', 'negates the entire proposition given in words'
 
 
 def reached(elements, name, first=('uses', 'mentions'), through=lambda n: True):
@@ -408,7 +426,7 @@ def reached(elements, name, first=('uses', 'mentions'), through=lambda n: True):
 
 
 def extract(instance, model, further=(), main=None):
-    """Everything the paper is written from: what the formal proof of the root rests on, with the records.
+    """The declarations and records reached for the paper through the dependencies described below.
 
     The elements are those reached from the settling proof through what each proof names and each
     statement mentions. A statement with several proofs is followed through the declaration that
@@ -433,14 +451,11 @@ def extract(instance, model, further=(), main=None):
     declaration after it, since as a rule the second rests on the first. Without `main`, or when it
     is the settling declaration, the materials are exactly what they are without this parameter.
 
-    `further` names declarations that the materials hold as well, with everything they rest on: in a
-    paper that is written from a draft, the declarations that were added to the library to close a
-    gap of the draft, which the proof of the root need not use. A statement among them is taken only
-    when its own proof is settled and formal. They are reached before the settling proof, so the main
-    result is still the last element, unless one of them rests on the main result and has to come after
-    it. An element that neither the proof of the root nor the main result rests on carries "outside",
-    and the materials then name the further declarations under "further". Without `further` the
-    materials are exactly what they are without this parameter."""
+    `further` names declarations that closed gaps in a draft. We visit eligible declarations first,
+    following the same dependencies as for the main and settling results. A theorem qualifies here
+    only if its own proof is settled and formal. The materials list qualifying names under "further"
+    when there are any. Only elements reached exclusively through those names carry "outside".
+    The Lean proof of a theorem credited to a source can still use such an element."""
     instance = Path(instance)
     canon = Canon(instance)
     index = canon.load_index()['entries']
@@ -474,8 +489,8 @@ def extract(instance, model, further=(), main=None):
             else:
                 order.append(name)
                 stack.pop()
-    # What the proof of the root and the main result rest on, to tell the elements that are here for a further
-    # declaration alone.
+    # Repeat the traversal from the main and settling results alone. A dependency hidden behind a
+    # citation can still enter through a draft request.
     rested, pending = {main, settles}, [main, settles]
     while pending:
         for used in below(pending.pop()):
@@ -568,7 +583,7 @@ def main_lines(materials):
     return ['## The main result of the paper', '',
             f'The main result of this paper is `{main}`. ' + follows + ' State '
             f'`{main}` as the first theorem in the introduction. Give `{settles}` its own number, as a corollary '
-            f'or a separate theorem. Its statement {says}.', '']
+            f'or a separate theorem. Check whether its statement {says}.', '']
 
 
 def main_note(materials):
@@ -578,26 +593,23 @@ def main_note(materials):
         return ''
     main, settles = materials['main'], materials['settles']
     stated, says = settled_words(materials)
-    return (f'\n\nIn this paper the main result is `{main}`, and the declaration that settles the root is another '
-            f'element, `{settles}`. The head of the materials says so under "The main result of the paper". The main '
-            f'theorem that the plan states first is therefore `{main}`. The script also requires that `{settles}` is a '
-            f'numbered statement, so that the paper states {stated} with its exact statement. It is a corollary where it '
-            'follows from the main theorem in a few lines, and otherwise a theorem beside it. That statement, and not '
-            f'the main theorem, is the one that {says} (method, section "Every numbered '
-            'statement says what its element says").')
+    return (f'\n\nState `{main}` as the first theorem in the introduction. Give `{settles}` its own number. '
+            f'It states {stated}. Check whether `{settles}` {says}. This extra check applies only to `{settles}`. '
+            'Check how the two results are connected in the records. Use a corollary if the settling statement '
+            'follows from the main theorem in a few lines and a theorem otherwise.')
 
 
 def head_lines(materials):
     """The root, how it was settled, and the account of the problem as a whole, as lines of a text."""
     root = materials['root']
     proved = root['state'] == 'formal_proved'
-    lines = ['## The root', '', 'The root in words, as it was fixed when the research began:', '',
+    lines = ['## The root', '', 'The original proposition in words', '',
              *('> ' + line for line in root['words'].splitlines()), '',
-             'The root in Lean:', '', '```lean', 'theorem ' + root['lean'], '```', '',
-             ('The root has been proved' if proved else 'The root has been refuted') + ' by a formal proof. '
-             + (f"The declaration whose formal proof settles it is `{settling(materials)}`"
-                + ('.' if proved else ', whose statement is the negation of the root.')),
-             'Axioms that formal proof depends on: ' + (', '.join(materials['axioms']) or 'none')
+             'The original proposition in Lean', '', '```lean', 'theorem ' + root['lean'], '```', '',
+             ('The research proved the root. ' if proved else 'The research refuted the root. ')
+             + f"The declaration whose formal proof settles it is `{settling(materials)}`."
+             + ('' if proved else ' It states the negation of the root.'),
+             'Axioms used by the proof: ' + (', '.join(materials['axioms']) or 'none')
              + '. Axioms the instance allows: ' + ', '.join(materials['allowed_axioms']) + '.', '']
     if settling(materials) != root['name']:
         for title, text in (("The statement in the root's record", root['statement']),
@@ -607,13 +619,13 @@ def head_lines(materials):
                 lines += [f'**{title}.**', '', text, '']
     lines += main_lines(materials)
     lines += ['## The account of the problem as a whole', '',
-              materials['understanding'] or 'No account of the problem as a whole has been written.', '']
+              materials['understanding'] or 'No account was supplied.', '']
     return lines
 
 
 RECORD = (('Description', 'description'), ('Statement', 'statement'), ('Explanation', 'explanation'), ('Proof', 'proof'),
           ('Literature', 'literature'))
-# How a text marks an element that neither the proof of the root nor the main result rests on (extract, `further`).
+# Mark elements reached only through a draft request under the rules in extract.
 OUTSIDE = ' · added for the draft of the paper'
 
 
@@ -625,14 +637,15 @@ def role_mark(element):
 def order_note(materials):
     """What a text that lists the elements says of their number and their order, as one paragraph."""
     elements = materials['elements']
-    note = (f"{counted(len(elements), 'element')} in dependence order: each comes after everything its statement mentions and its "
-            'proof names, ' + ('and the last is the main result.' if elements[-1]['main'] else
-                               f"and the main result is `{materials['main']}`, which is not the last of them."))
+    note = (f'This list contains {counted(len(elements), "element")} in dependency order. Each element follows '
+            'the declarations it uses within these materials. For a theorem credited to a source, the list follows only the references in its statement. '
+            + ('The last element is the main result.' if elements[-1]['main'] else
+               f"The main result is `{materials['main']}`. Other elements follow it."))
     if 'settles' in materials:
         note += f" The declaration that settles the root is `{materials['settles']}`."
     if any(element.get('outside') for element in elements):
-        note += (' Elements marked as added for the draft support a request from the draft. '
-                 'They lie outside the dependencies of the main and settling results.')
+        note += (' Elements marked as added for the draft enter this list only through draft requests. '
+                 'The Lean proof of a cited theorem may also use them.')
     return note
 
 
@@ -648,9 +661,15 @@ def names_sentence(element):
     or what a definition is defined from. A result from the literature is cited and not proved, and the materials do
     not follow its proof (extract), so of such a result only what its statement mentions is said."""
     if element['kind'] != 'statement':
-        return f"It is defined from {backquoted(sorted(set(element['mentions'] + element['uses'])))}."
-    return (f"Its statement mentions {backquoted(element['mentions'])}."
-            + ('' if element['source'] else f" Its proof names {backquoted(element['uses'])}."))
+        dependencies = sorted(set(element['mentions'] + element['uses']))
+        return ('This definition uses ' + backquoted(dependencies) + '.' if dependencies else
+                'This definition has no dependencies among the other elements.')
+    statement = ('The statement uses ' + backquoted(element['mentions']) + '.' if element['mentions'] else
+                 'The statement uses no other element.')
+    if element['source']:
+        return statement
+    return statement + (' The proof uses ' + backquoted(element['uses']) + '.' if element['uses'] else
+                        ' The proof uses no other element.')
 
 
 def element_lines(element, users=True):
@@ -666,31 +685,32 @@ def element_lines(element, users=True):
     else:
         lines += ['```lean', 'theorem ' + element['lean'], '```', '']
     if element.get('outside'):
-        lines += ['The proof of the root does not rest on this element. The library received it, or what rests on it, '
-                  'so that the paper can state what its draft asked for.', '']
+        lines += ['A draft request brought this element into the materials, either directly or through a declaration '
+                  'that depends on it. Check what the element actually supplies.', '']
     if element['states']:
         lines += [f"This declaration gives another proof of the statement `{element['states']}`. "
                   "Check its standing below before using the argument.", '']
     if element['source']:
-        lines += [f"A result taken from the literature; bibliography key `{element['source']}`.", '']
+        lines += [f"The record attributes this result to the work with bibliography key `{element['source']}`.", '']
     if element['kind'] == 'statement':
-        lines.append(f"At this revision this proof has the standing \"{STANDINGS[element['standing']]}\", and it is "
-                     + ('settled' if element['settled'] else 'unsettled') + ' and '
-                     + ('formal.' if element['formal'] else 'not formal.'))
+        lines.append(f"Proof status at this revision: {STANDINGS[element['standing']]} · "
+                     + ('settled' if element['settled'] else 'unsettled') + ' · '
+                     + ('formal' if element['formal'] else 'not formal'))
         if not element['settled']:
             # What extract adds for such a statement. The method names these lines where it says that a proof which
             # review did not accept is not carried into the paper as it stands.
             if element['review_reason']:
-                lines.append("Review's reason for not accepting this proof: " + collapsed(element['review_reason']))
+                reason = ("The reviewer’s reason for withholding acceptance: " if element['standing'] == 'held'
+                          else "The reviewer’s reason for not confirming the proof: ")
+                lines.append(reason + collapsed(element['review_reason']))
             if element['settled_through']:
                 one = len(element['settled_through']) == 1
-                lines.append('The statement is settled all the same, through '
-                             + ('another proof of it, ' if one else 'other proofs of it, ')
-                             + backquoted(element['settled_through'])
-                             + (', which is' if one else ', each of which is')
-                             + ' among these elements only where a proof names it too.')
+                lines.append(('Another proof of this statement is marked settled' if one else
+                              'Other proofs of this statement are marked settled')
+                             + ' (' + backquoted(element['settled_through']) + '). '
+                             'Check the list of elements to see which records are available here.')
     lines.append(names_sentence(element))
-    lines += ([f"Among these elements it is named or mentioned by {backquoted(element['used_by'])}."]
+    lines += ([f"Other elements that use this declaration: {backquoted(element['used_by'])}."]
               if element['used_by'] and users else []) + ['']
     for title, key in RECORD:
         if element[key]:
@@ -714,7 +734,7 @@ def summary_lines(element, users=True):
              '', '```lean', element['definition_text'] if element['kind'] == 'definition' else 'theorem ' + element['lean'],
              '```', '']
     lines += [names_sentence(element)
-              + (f" It is named or mentioned by {backquoted(element['used_by'])}." if users and element['used_by'] else ''),
+              + (f" Other elements that use this declaration: {backquoted(element['used_by'])}." if users and element['used_by'] else ''),
               '']
     for title, key in RECORD:
         if element[key] and (key in ('description', 'statement') or (key == 'literature' and element['source'])):
@@ -727,13 +747,12 @@ def summary_lines(element, users=True):
 def bibliography_lines(materials):
     return ['## Bibliography', ''] + (['```bibtex', materials['bibliography'].strip(), '```']
                                       if materials['bibliography'].strip()
-                                      else ['The canon has no bibliography: the paper cites nothing.'])
+                                      else ['The canon has no bibliography. Omit citations from the paper.'])
 
 
 def lean_names_note(materials):
-    return (f"Taken by script from the canon at revision {materials['revision']}. A name between backquotes, such as "
-            f"`{materials['root']['name']}`, is the name of a Lean declaration. It identifies an element here and in the "
-            'plan, and it does not appear in the paper.')
+    return (f"The recorded revision of the canon is {materials['revision']}. Each Lean name, "
+            f"such as `{materials['main']}`, identifies a declaration and its record. These names stay outside the article.")
 
 
 def render_materials(materials):
@@ -743,8 +762,10 @@ def render_materials(materials):
     session the brief of its section (render_brief), and both have the record of every element as a
     file of its own (record_files)."""
     lines = ['# Materials for the paper', '', lean_names_note(materials), '', *head_lines(materials),
-             '## The elements of the materials', '',
-             order_note(materials), '']
+             '## Elements and dependencies', '',
+             order_note(materials), '',
+             'A proof marked settled is accepted and has settled premises. The proof labels do not show whether '
+             'a conflict with a proof of the negation excludes the statement as a premise for settlement.', '']
     for number, element in enumerate(materials['elements'], 1):
         lines += [f"### {number}. `{element['name']}`", '', *element_lines(element)]
     return '\n'.join(lines + bibliography_lines(materials)) + '\n'
@@ -774,9 +795,9 @@ def record_files(materials):
     the problem as a whole. `elements/` holds the full record of every element, one file each, and
     `elements.md` lists them with their files."""
     files, note = element_files(materials), lean_names_note(materials)
-    listed = ['# The elements of the materials', '', note, '',
-              order_note(materials) + ' Each line gives the name, the kind, the weight, the short '
-              'name where the record has one, and the file that holds the full record.', '']
+    listed = ['# Elements and dependencies', '', note, '',
+              order_note(materials) + ' Each entry gives the Lean name, kind, weight, short '
+              'name if available and path to the full record.', '']
     found = {'root.md': '\n'.join(['# The root and the account of the problem', '', note, '',
                                     *head_lines(materials)]).rstrip('\n') + '\n'}
     for element in materials['elements']:
@@ -790,49 +811,43 @@ def record_files(materials):
 
 
 def render_digest(materials):
-    """The materials for the session that plans the paper: every element by what it says, and the proof as a whole.
+    """Summarise the argument and its dependencies for the planner.
 
-    The planning session decides how each element appears in the paper, for which it needs what each
-    element says and what it rests on. The explanations and the proofs in words are most of the
-    materials; they are left to the files of the elements, and their lengths are given here. Two
-    records are given in full, because the account of the whole proof is in them: the root's, and that
-    of the declaration that settles the root. When the main result of the paper is another element,
-    its record is given in full as well, before that of the settling declaration.
-
-    The standing of the proofs is left out where it is the same for all. It need not be: the materials
-    follow what the proofs name (extract), and a statement counts as settled when one of its proofs is
-    (knowledge.settle), so a proof can name a declaration whose own proof is not settled while another
-    declaration settles that statement. The digest names such an element."""
+    Include the full records for the main and settling declarations. For the other
+    elements, give the locations and lengths of any explanations and written proofs.
+    Flag proofs that lack either the settled or the formal label. Another declaration
+    can settle a statement while the proof used here is still on hold.
+    """
     files = element_files(materials)
     by_name = {element['name']: element for element in materials['elements']}
     main, chosen = by_name[settling(materials)], 'settles' in materials
     apart = [f"`{element['name']}`" for element in materials['elements']
              if element['kind'] == 'statement' and not (element['settled'] and element['formal'])]
     lines = ['# Digest of the materials for the paper', '', lean_names_note(materials), '',
-             'This digest gives every element of the materials by what it says: its name, its kind '
-             'and its weight, its short name, its Lean form, what it names and what names it, its description and its '
-             'statement in words. It leaves out the explanation and the proof in words of each element and gives their '
-             'lengths in characters instead, and it leaves out the standing of each proof, '
-             + ('which is the same for all: everything here is settled by a formal proof. ' if not apart else
-                'which the file of each element gives: every proof here is settled and formal except '
-                + ('that of ' if len(apart) == 1 else 'those of ') + ', '.join(apart) + '. ')
-             + 'The full record of every element is in a file of its own, which the digest names at the element. '
-             + ('The records of the main result of the paper and of the declaration that settles the root are given '
-                if chosen else 'The record of the declaration that settles the root is given ')
-             + 'in full, before the list of the elements: the account of the whole proof is there.', '',
+             'Read the question and the full record of the settling result'
+             + ('. Read the separate main theorem’s record too.' if chosen else '.')
+             + ' The list that follows gives the statements, definitions and dependencies. Each entry tells you '
+             'where to open the record and whether it includes an explanation or a proof in words. Trace the '
+             'argument through those records before deciding how to divide it among writers.', '',
+             ('Each theorem here has its own proof marked both settled and formal.' if not apart else
+              'For the following declarations, the proof lacks one or both of the labels “settled” and “formal”: '
+              + ', '.join(apart) + '. Read their full records before using their arguments. '
+              'A different proof can settle the same statement.'), '',
+             'The labels “settled” and “formal” describe individual proofs. They cannot tell you whether '
+             'a conflict excludes a statement as a premise for settlement. Check the argument in the records.', '',
              *head_lines(materials),
              *(['## The main result of the paper, with its record in full', '', f"### `{materials['main']}`", '',
                 *element_lines(by_name[materials['main']])] if chosen else []),
              '## The declaration that settles the root, with its record in full', '',
              f"### `{main['name']}`", '', *element_lines(main),
-             '## The elements of the materials', '',
+             '## Elements and dependencies', '',
              order_note(materials), '']
     for number, element in enumerate(materials['elements'], 1):
         lengths =[f'{title} in words: {len(element[key])} characters' if element[key] else f'no {title} in words'
                    for title, key in (('explanation', 'explanation'), ('proof', 'proof'))]
         lines += [f"### {number}. `{element['name']}`", '', *summary_lines(element),
                   f"Full record: `{files[element['name']]}` ({'; '.join(lengths)})."
-                  + (' It is given in full above.' if element['main'] or element.get('settles') else ''), '']
+                  + (' The full record also appears above.' if element['main'] or element.get('settles') else ''), '']
     return '\n'.join(lines + bibliography_lines(materials)) + '\n'
 
 
@@ -863,8 +878,8 @@ def choice_problems(plan, keys):
     """The reasons the papers a plan chooses are not CHOSEN_PAPERS different keys of the collection."""
     chosen = plan.get('exemplars')
     if not isinstance(chosen, list) or not all(isinstance(key, str) for key in chosen):
-        return [f'"exemplars" is an array of the keys of the {CHOSEN_PAPERS} papers in the collection that this paper is '
-                'written like']
+        return [f'"exemplars" is an array of the keys of the {CHOSEN_PAPERS} papers chosen as writing models. '
+                'Use distinct keys from the collection.']
     problems = []
     unknown = [key for key in chosen if key not in keys]
     if unknown:
@@ -873,14 +888,20 @@ def choice_problems(plan, keys):
     if repeated:
         problems.append('"exemplars" names a paper more than once: ' + ', '.join(repeated))
     if len(chosen) != CHOSEN_PAPERS:
-        problems.append(f'"exemplars" names {counted(len(chosen), "paper")}; it names exactly {CHOSEN_PAPERS} different ones')
+        problems.append(f'"exemplars" names {counted(len(chosen), "paper")}. Choose exactly {CHOSEN_PAPERS} different articles.')
     return problems
 
 
-def check_plan(materials, plan, keys):
+def proof_section(place):
+    """Return just the section id. Older plans can have a section called 'cited' as well as citations."""
+    return None if place == 'cited' else place
+
+
+def check_plan(materials, plan, keys, *, prior=None):
     """The reasons the script cannot carry a plan out, as sentences for the next planning session.
 
-    `keys` are the keys of the collection, from which the plan chooses its papers."""
+    `keys` are the keys of the collection, from which the plan chooses its papers. A saved plan
+    (`prior`) may keep its old section id so that existing parts, labels and draft formulas still match."""
     problems = []
     bad = problems.append
     elements = {e['name']: e for e in materials['elements']}
@@ -890,7 +911,7 @@ def check_plan(materials, plan, keys):
         if not is_text(plan.get(key)):
             bad(f'Provide nonempty text for "{key}".')
     if 'short_title' in plan and not is_text(plan['short_title']):
-        bad('"short_title", when the plan has it, is a nonempty text')
+        bad('If you include "short_title", provide a nonempty string.')
     keywords = plan.get('keywords', [])
     if not isinstance(keywords, list) or not all(is_text(word) and all(ord(char) < 128 for char in word) for word in keywords):
         bad('"keywords", when the plan has it, is an array of key words and phrases, each a nonempty text in ASCII')
@@ -899,20 +920,24 @@ def check_plan(materials, plan, keys):
     sections, statements, others = plan.get('sections'), plan.get('statements'), plan.get('others')
     for key, value in (('sections', sections), ('statements', statements), ('others', others)):
         if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
-            return problems + [f'"{key}" is an array of objects']
+            return problems + [f'Use an array of objects for "{key}".']
     if not sections:
         return problems + ['"sections" names at least the introduction']
+    legacy = prior is not None and any(s.get('id') == 'cited' for s in prior['sections'])
     for section in sections:
         if not (isinstance(section.get('id'), str) and SECTION_ID.fullmatch(section['id'])) or section['id'] == 'abstract':
-            bad(f"section id {section.get('id')!r}: a short lowercase word ([a-z][a-z0-9-]*) other than \"abstract\"")
+            bad(f"Replace section id {section.get('id')!r} with an id matching [a-z][a-z0-9-]* other than 'abstract' or 'cited'.")
+        elif section['id'] == 'cited' and not legacy:
+            bad("Rename section 'cited' and update its references. The proof value 'cited' calls for a citation "
+                "in place of a proof.")
         if not is_text(section.get('title')) or not is_text(section.get('content')):
-            bad(f"section {section.get('id')!r} needs a \"title\" and a \"content\"")
+            bad(f"section {section.get('id')!r} needs nonempty strings for \"title\" and \"content\"")
         # The writer of a section reads these papers whole, so the plan names them for every section.
         papers, chosen = section.get('exemplars'), plan.get('exemplars')
         if not (isinstance(papers, list) and len(papers) == SECTION_PAPERS and all(isinstance(key, str) for key in papers)
                 and len(set(papers)) == SECTION_PAPERS and isinstance(chosen, list) and all(key in chosen for key in papers)):
-            bad(f"section {section.get('id')!r}: \"exemplars\" names {SECTION_PAPERS} different papers among those of the "
-                'plan\'s own "exemplars": the ones closest to a section of this kind')
+            bad(f"section {section.get('id')!r}: \"exemplars\" names {SECTION_PAPERS} different papers. "
+                'Use two distinct keys from the top-level "exemplars" array.')
     # One object has one notation, and the plan fixes it: a writer does not see how another section names an object.
     notation, symbols = plan.get('notation'), {}
     if not isinstance(notation, list) or not all(isinstance(entry, dict) and is_text(entry.get('symbol'))
@@ -922,18 +947,17 @@ def check_plan(materials, plan, keys):
     for entry in notation:
         listed = entry.get('elements', [])
         if not isinstance(listed, list) or not all(isinstance(name, str) for name in listed):
-            bad(f"notation {entry['symbol']}: \"elements\" is an array of the names of the definitions whose object the "
-                'entry denotes, empty when it denotes none')
+            bad(f"notation {entry['symbol']}: \"elements\" is an array of the names of the definitions for this object. "
+                'Use [] if the materials contain no definition for it.')
             continue
         for name in listed:
             if name not in elements or elements[name]['kind'] != 'definition':
-                bad(f"notation {entry['symbol']}: {name!r} is not a definition of the materials")
+                bad(f"notation {entry['symbol']}: {name!r} is not a definition in the supplied materials")
             elif name in symbols:
-                bad(f'{name} is named in two entries of "notation"; one object has one notation')
+                bad(f'{name} is named in two entries of "notation". Keep it in just one entry.')
             else:
                 symbols[name] = entry
-    # A draft names the results that the paper would cite if their records named a source. The plan of a paper
-    # that is not drafted has no such list.
+    # A draft requests searches for sources. A carried plan may still list requests after the search.
     wanted, listed = plan.get('citations', []), set()
     if not isinstance(wanted, list) or not all(isinstance(entry, dict) for entry in wanted):
         bad('"citations", when the plan has it, is an array of objects, each with an "element", a "result" and a "reason"')
@@ -941,14 +965,15 @@ def check_plan(materials, plan, keys):
     for entry in wanted:
         name = entry.get('element')
         if name not in elements or elements[name]['kind'] != 'statement':
-            bad(f'citations: {name!r} is not a statement of the materials')
+            bad(f'citations: {name!r} does not name a theorem in the supplied materials')
         elif elements[name]['source']:
-            bad(f"citations: {name} has the source {elements[name]['source']} in its record, so the plan cites it already; "
-                '"citations" lists results whose record names no source')
+            bad(f"citations: {name} has the source {elements[name]['source']} in its record. "
+                'Remove the request to find a source for this result.')
         elif name in listed:
             bad(f'citations: {name} is listed twice')
         elif not is_text(entry.get('result')) or not is_text(entry.get('reason')):
-            bad(f'citations: {name} needs a "result", the name under which the result is known, and a "reason"')
+            bad(f'citations: {name} needs a "result" identifying the claim in the canon’s terms and a "reason" '
+                'explaining why the paper needs a source.')
         listed.add(name)
     order = {section.get('id'): number for number, section in enumerate(sections)}
     if len(order) != len(sections):
@@ -963,21 +988,21 @@ def check_plan(materials, plan, keys):
     for entry in displays:
         label, owner, users = entry.get('label'), entry.get('section'), entry.get('used_in')
         if not isinstance(owner, str) or owner not in order:
-            bad(f'displays: {label!r}: "section" is the id of the section that displays the formula')
+            bad(f'displays: {label!r}: "section" must identify the section that displays the formula')
             continue
         if not (isinstance(label, str) and LABEL_FORM.fullmatch(label) and label.startswith(f'eq:{owner}-')
                 and label not in shared):
-            bad(f'displays: the label {label!r} begins with eq:{owner}-, the id of the section that displays the formula, '
-                'and is used once')
+            bad(f'displays: check that the label {label!r} begins with eq:{owner}- and is unique. '
+                'Use lowercase letters, digits and hyphens after the prefix.')
         shared.add(label)
         if not isinstance(entry.get('element'), str) or entry['element'] not in elements:
-            bad(f"displays: {label!r}: \"element\" is the name of the element of the materials that states the formula")
+            bad(f"displays: {label!r}: \"element\" must name the element that states the formula")
         if not is_text(entry.get('formula')):
-            bad(f'displays: {label!r}: "formula" is the formula in LaTeX')
+            bad(f'displays: {label!r}: "formula" must give the formula in LaTeX')
         if not (isinstance(users, list) and users and all(isinstance(user, str) and user in order
                                                            and order[user] > order[owner] for user in users)):
-            bad(f'displays: {label!r}: "used_in" lists the ids of the sections after {owner} that refer to the formula; '
-                'the section that displays it is the first that needs it')
+            bad(f'displays: {label!r}: in "used_in", list the ids of the later sections that refer to the formula. '
+                f'At least one section after {owner} must use it.')
     # The titles stand in the manuscript as the plan has them, and a repair keeps the plan. A Lean name or the
     # word Lean in a title is therefore reported here, where a planning session can still change it. So is a
     # character that is not ASCII in the title of the paper, in its short title or in the title of a section. The
@@ -993,25 +1018,25 @@ def check_plan(materials, plan, keys):
             plain = title.replace('\\_', '_')
             found = sorted({m[0] for m in pattern.finditer(plain)} | {m[0] for m in LEAN_WORDS.finditer(plain)})
             if found:
-                bad(f'{where} has ' + ', '.join(found) + '; the paper names no declaration of the canon and does not '
-                    'mention Lean (method, section "The implementation does not show")')
+                bad(f'{where} has ' + ', '.join(found) + '. Remove references to Lean, Mathlib and canon '
+                    'declarations (method, section "Presenting the mathematics without the software")')
     for where, title in titles[:2 + len(sections)]:  # the title, the short title and the titles of the sections
         strange = sorted({char for char in title if ord(char) > 127}) if is_text(title) else []
         if strange:
-            bad(f'{where} is written in ASCII, as the parts of the manuscript are; write these characters as LaTeX: '
+            bad(f'{where} must use ASCII. Write these characters with LaTeX commands: '
                 + ' '.join(strange))
     placed = {}
     for item in statements + others:
         name = item.get('element')
         if name not in elements:
-            bad(f'{name!r} is not an element of the materials')
+            bad(f'{name!r} is not in the supplied materials')
         elif name in placed:
             bad(f'{name} appears twice in the plan')
         else:
             placed[name] = item
     missing = [name for name in elements if name not in placed]
     if missing:
-        bad('the plan says nothing about these elements of the materials: ' + ', '.join(missing))
+        bad('the plan omits these elements: ' + ', '.join(missing))
     if problems:
         return problems
     numbered = {item['element']: number for number, item in enumerate(statements)}
@@ -1022,53 +1047,55 @@ def check_plan(materials, plan, keys):
         if kind not in NUMBERED:
             bad(f'{name}: "kind" is one of ' + ', '.join(NUMBERED))
         elif (kind == 'definition') != (element['kind'] == 'definition'):
-            bad(f"{name} is a {element['kind']}; a definition is numbered as a definition and a statement as a "
-                'theorem, proposition, lemma or corollary')
+            bad(f"{name} is a {element['kind']}. In the plan, a definition is numbered as a definition. "
+                'For a statement, choose theorem, proposition, lemma or corollary.')
         if isinstance(label, str) and LABEL_FORM.fullmatch(label) and not label.startswith('sec:') and label not in labels:
             labels.add(label)
         else:
-            bad(f'{name}: "label" {label!r} is a prefix, a colon and a lowercase word, used once; "sec:" is the script\'s')
+            bad(f'{name}: replace "label" {label!r} with a unique label matching [a-z]+:[a-z0-9-]+. '
+                'The command reserves sec: for sections.')
         if section not in order:
             bad(f'{name}: "section" {section!r} is not the id of a section')
             continue
         if number and order.get(statements[number - 1].get('section'), 0) > order[section]:
-            bad(f'{name}: "statements" lists the numbered statements in the order of the paper, section by section')
+            bad(f'{name}: list the numbered statements in manuscript order, section by section, in "statements".')
         proof = proof_place(item, element)
         if element['kind'] == 'definition' and item.get('proof') is not None:
             bad(f'{name} is a definition and has no "proof"')
         if element['source'] and element['kind'] == 'statement' and proof != 'cited':
-            bad(f'{name} is taken from the literature: its "proof" is "cited"')
+            bad(f'{name} is taken from the literature. Set "proof" to "cited".')
         if proof == 'cited' and not element['source']:
-            bad(f'{name} has no source in the literature; it cannot be "cited" in place of a proof')
+            bad(f'{name} has no source designated in its record. Assign a proof instead of using "cited".')
         if proof not in (None, 'cited') and (proof not in order or order[proof] < order[section]):
-            bad(f'{name}: "proof" {proof!r} is the id of its own section or of a later one')
+            bad(f'{name}: replace "proof" {proof!r} with the id of this section or a later one')
         if element['weight'] == 'step' and not is_text(item.get('reason')):
-            bad(f'{name} has the weight step and is numbered; say why in "reason"')
+            bad(f'{name} has the weight step and is numbered. Explain why in "reason".')
     for item in others:
         name, element, treatment = item['element'], elements[item['element']], item.get('treatment')
         if treatment == 'absorbed':
             into = item.get('into')
             if not isinstance(into, list) or not into:
-                bad(f'{name}: "into" lists the numbered elements or the section ids it is written into')
+                bad(f'{name}: list at least one numbered element or section id in "into"')
             for target in into if isinstance(into, list) else []:
                 if target in order:
                     continue
                 if target not in numbered:
                     bad(f'{name} is absorbed into {target!r}, which is neither a numbered element nor a section id')
                 elif name not in reached(elements, target):
-                    bad(f'{name} is absorbed into {target}, which does not rest on it')
+                    bad(f'The plan absorbs {name} into {target}, but the dependencies traced for the paper '
+                        f'do not connect {target} to {name}.')
         elif treatment == 'cited':
             if not element['source']:
-                bad(f'{name} has no source in the literature; it cannot be cited')
+                bad(f'{name} has no source designated in its record for a direct citation.')
             if item.get('section') not in order:
-                bad(f'{name}: "section" is the id of the section that cites it')
+                bad(f'{name}: "section" must identify the section that cites this result')
         elif treatment == 'not_stated':
             other = item.get('by')
             if other not in elements or other == name or placed[other].get('treatment') == 'not_stated':
-                bad(f'{name}: "by" names the element of the materials that stands in its place and is itself in the paper')
+                bad(f'{name}: "by" must name a different element that appears in the paper in its place')
             elif not stands_in(element, elements[other], elements):
-                bad(f'{name} is not stated, but {other} does not stand in its place: the proof of {name} does not '
-                    f'name it, the two do not prove one statement, and no element states that two definitions agree')
+                bad(f'The plan omits {name}, but {other} does not stand in its place under the dependency '
+                    'and equivalence checks. Check both records before choosing a replacement.')
         else:
             bad(f'{name}: "treatment" is absorbed, cited or not_stated')
         if (element['weight'] == 'unit' or treatment == 'not_stated') and not is_text(item.get('reason')):
@@ -1077,14 +1104,13 @@ def check_plan(materials, plan, keys):
     leading = next((number for number, item in enumerate(statements) if item.get('kind') != 'definition'), None)
     if main not in numbered or statements[numbered[main]].get('kind') != 'theorem' \
             or statements[numbered[main]].get('section') != sections[0]['id'] or leading != numbered[main]:
-        bad(f'the main result {main} is a theorem stated in the first section, before every other theorem, '
+        bad(f'state the main result {main} as a theorem in the first section, before every other theorem, '
             'proposition, lemma and corollary')
     # When the paper is built around another theorem than the one that settles the root, what that one states still
     # stands in the paper with its exact statement: the root, or its negation when the root was refuted.
     if 'settles' in materials and materials['settles'] not in numbered:
-        bad(f"the declaration that settles the root, {materials['settles']}, is a numbered statement: the paper states "
-            f'{settled_words(materials)[0]} with its exact statement, as a corollary of the main theorem {main} or as a '
-            'theorem beside it')
+        bad(f"Give `{materials['settles']}`, the declaration that settles the root, its own number. "
+            f'State {settled_words(materials)[0]} exactly, as a corollary of {main} or a separate theorem.')
     if problems:
         return problems
     passes = lambda name: name not in numbered
@@ -1092,14 +1118,14 @@ def check_plan(materials, plan, keys):
         name, proof = item['element'], proof_place(item, elements[item['element']])
         for needed in sorted(reached(elements, name, ('mentions',), passes) & set(numbered)):
             if numbered[needed] > number:
-                bad(f'{name} is stated before {needed}, which its statement mentions')
+                bad(f'{name} is stated before {needed}, which its statement mentions. Introduce {needed} first.')
         if proof in (None, 'cited'):
             continue
         for needed in sorted(reached(elements, name, through=passes) & set(numbered)):
             where = statements[numbered[needed]]
             late = order[where['section']] > order[proof] if proof != item['section'] else numbered[needed] > number
             if late:
-                bad(f'the proof of {name} comes before the statement of {needed}, which it rests on')
+                bad(f'the proof of {name} comes before the statement of {needed}, which it rests on. State {needed} first.')
     if problems:
         return problems
     # Sections are written side by side. An object that the writers of two sections meet is named alike in both
@@ -1109,9 +1135,9 @@ def check_plan(materials, plan, keys):
         met = layout.sections_of(name)
         if element['kind'] == 'definition' and name not in symbols and len(met) > 1 \
                 and placed[name].get('treatment') != 'not_stated':
-            bad(f'the definition {name} is met by the writers of the sections ' + ', '.join(met) + ', who do not see each '
-                'other\'s text, and no entry of "notation" names it in its "elements"; give the symbol or the name under '
-                'which the paper knows this object')
+            bad('The briefs for sections ' + ', '.join(met) + f' share the definition {name}. '
+                'Give its symbol or name and its meaning in "notation". List the definition under "elements" '
+                'in that entry so all writers use the same notation.')
     return problems
 
 
@@ -1159,7 +1185,11 @@ class Layout:
         result is cited, the writer meets only what the statement mentions."""
         element = self.elements[name]
         item = self.numbered.get(name) or self.others[name]
-        elsewhere = (self.proof_of(item) not in (None, sid)) if name in self.numbered else item['treatment'] == 'cited'
+        if name in self.numbered:
+            proof = self.proof_of(item)
+            elsewhere = proof is not None and proof_section(proof) != sid
+        else:
+            elsewhere = item['treatment'] == 'cited'
         return element['mentions'] + ([] if elsewhere else element['uses'])
 
     def spread(self, names, sid, wanted):
@@ -1218,19 +1248,27 @@ class Layout:
             item = self.numbered[name]
             proof = self.proof_of(item)
             return (f"{self.called(name)}, stated in section `{item['section']}`"
-                    + (' with its citation and not proved' if proof == 'cited'
+                    + (' with a citation in place of a proof' if proof == 'cited'
                        else f' and proved in section `{proof}`' if proof not in (None, item['section']) else ''))
         item = self.others[name]
         if item['treatment'] == 'cited':
-            return (f"it has no number; section `{item['section']}` cites it in its running text, as a result of "
-                    f"`{self.elements[name]['source']}`")
+            return (f"unnumbered result cited in the text of section `{item['section']}` "
+                    f"from `{self.elements[name]['source']}`")
         if item['treatment'] == 'absorbed':
-            verb = 'defined' if self.elements[name]['kind'] == 'definition' else 'written'
-            places = [f'in the running text of section `{target}`' if target in self.ids
-                      else f"with {self.called(target)} (used in section `{'`, `'.join(self.hosts(name, target))}`)"
-                      for target in item['into']]
-            return f'it has no number; it is {verb} ' + ' and '.join(places)
-        return f"the paper does not state it; `{item['by']}` stands in its place ({self.placement(item['by'])})"
+            verb = 'definition' if self.elements[name]['kind'] == 'definition' else 'step'
+            places = []
+            for target in item['into']:
+                if target in self.ids:
+                    places.append(f'in the running text of section `{target}`')
+                    continue
+                host = self.numbered[target]
+                proof = self.proof_of(host)
+                if self.elements[name]['kind'] == 'statement' and proof not in (None, 'cited', host['section']):
+                    places.append(f"in the proof of {self.called(target)} in section `{proof}`")
+                else:
+                    places.append(f"with {self.called(target)} (used in section `{'`, `'.join(self.hosts(name, target))}`)")
+            return f'unnumbered {verb} ' + ' and '.join(places)
+        return f"the plan substitutes `{item['by']}` for this element ({self.placement(item['by'])})"
 
     def role(self, name, sid):
         """What a section does with an element whose record it has in full, as a sentence for its writer."""
@@ -1238,45 +1276,49 @@ class Layout:
             item = self.numbered[name]
             proof = self.proof_of(item)
             if item['section'] == sid:
-                return (f'This section states it as {self.called(name)}'
-                        + ('.' if proof is None else '; it is cited and not proved.' if proof == 'cited'
-                           else '; its proof follows it.' if proof == sid else f'; its proof is written in section `{proof}`.'))
-            if proof == sid:
-                return f"This section proves it; it is stated as {self.called(name)} in section `{item['section']}`."
+                return (f'The plan assigns {self.called(name)} to this section.'
+                        + ('' if proof is None else ' Cite its source in place of a proof.' if proof == 'cited'
+                           else ' The proof follows immediately.' if proof == sid else f' Section `{proof}` gives the proof.'))
+            if proof_section(proof) == sid:
+                return f"This section gives the proof of {self.called(name)}, stated in section `{item['section']}`."
         else:
             item = self.others[name]
             if item['treatment'] == 'cited' and item['section'] == sid:
-                return 'This section cites it in its running text; it has no number.'
+                return 'The plan calls for a citation in the running text, without a numbered statement.'
             if item['treatment'] == 'not_stated':
-                return (f"The paper does not state it; `{item['by']}` stands in its place ({self.placement(item['by'])}). "
-                        'Where a proof used it, the paper calls that element, with a clause on how the case that is '
-                        'needed follows if that is not immediate.')
+                return (f"The plan substitutes `{item['by']}` for this element ({self.placement(item['by'])}). "
+                        'Use the replacement in any proof that relied on the omitted result. Explain how the '
+                        'needed case follows unless it is immediate.')
             here = [target for target in item.get('into', []) if sid in self.hosts(name, target)]
             if here:
                 # An object is defined once: where the plan writes a definition into several sections, in the first.
                 homes = sorted(self.homes(name), key=self.ids.index)
                 once = ('' if self.elements[name]['kind'] != 'definition' or len(homes) < 2
-                        else ' The plan writes it into other sections as well, and this one is the first of them in the '
-                             'order of the paper: this section defines the object.' if homes[0] == sid
-                        else f' Section `{homes[0]}` comes before this one in the paper and defines the object; this '
-                             'section uses it under the notation of the plan and does not define it a second time.')
-                return ('This section writes it into ' + ' and into '.join(
-                    'its running text' if target == sid else self.called(target) for target in here)
-                        + '; it has no number.' + once)
-        reason = ('The proof of the main result names it directly, and the introduction draws on its explanation.'
+                        else ' This section defines the object before later sections use it.' if homes[0] == sid
+                        else f' Section `{homes[0]}` defines the object. This section uses the shared notation '
+                             'without repeating the definition.')
+                places = ['the running text' if target == sid else
+                          ('the proof of ' if self.elements[name]['kind'] == 'statement'
+                           and self.proof_of(self.numbered[target]) == sid else '') + self.called(target) for target in here]
+                return 'The plan includes this element in ' + ' and '.join(places) + ' without a separate number.' + once
+        reason = ('The Lean proof of the main result uses this declaration directly. '
+                  'The introduction writer receives this record to help outline the argument.'
                   if sid == self.ids[0] and name in self.drawn else
-                  'This section cannot refer to it by a number; where a proof of this section uses it, its content is '
-                  'written at that place.')
-        return f'It belongs to another section: {self.placement(name)}. {reason}'
+                  'This step has no number. Any proof here that needs the step must give the argument at the point of use.')
+        return f'Planned location: {self.placement(name)}. {reason}'
 
     def used_elsewhere(self, name, sid):
-        """The places in other sections where an element is used: the numbered statements and the running texts."""
+        """Where to check uses in other sections. A statement and its proof can appear in different sections."""
         places = []
         for user in self.elements[name]['used_by']:
             if user in self.numbered:
                 item = self.numbered[user]
                 proof = self.proof_of(item)
-                where = [(self.called(user), proof if proof not in (None, 'cited') else item['section'])]
+                where = []
+                if proof is None or name in self.elements[user]['mentions']:
+                    where.append((self.called(user), item['section']))
+                if name in self.elements[user]['uses'] and proof not in (None, 'cited'):
+                    where.append((self.called(user), proof))
             elif self.others[user]['treatment'] == 'absorbed':
                 where = [('the running text', target) if target in self.ids else (self.called(target), host)
                          for target in self.others[user]['into'] for host in self.hosts(user, target)]
@@ -1288,13 +1330,13 @@ class Layout:
     def known_as(self, name):
         """The notation of the plan for an element, as a sentence, or nothing."""
         entry = self.symbols.get(name)
-        return [f"The paper writes {entry['symbol'].strip()} for it: {entry['meaning'].strip().rstrip('.')}."] if entry else []
+        return [f"Shared notation: {entry['symbol'].strip()} denotes {entry['meaning'].strip().rstrip('.')}."] if entry else []
 
     def by_statement(self, name):
         """An element under its name by what it says, as lines of a text that leaves its explanation and its proof to
         its file: where the paper has it, the notation of the plan for it, the file of its record, and its summary."""
         return [f'### `{name}`', '',
-                ' '.join([f'In the paper: {self.placement(name)}.'] + self.known_as(name)
+                ' '.join([f'Planned location: {self.placement(name)}.'] + self.known_as(name)
                          + [f'Full record: `{self.files[name]}`.']), '', *summary_lines(self.elements[name], users=False)]
 
     def assignment(self, sid):
@@ -1303,11 +1345,12 @@ class Layout:
         for item in self.plan['statements']:
             proof = self.proof_of(item)
             if item['section'] == sid:
-                tail = ('' if proof is None else '; it is cited and not proved' if proof == 'cited'
-                        else '; its proof follows it' if proof == sid else f'; its proof is written in section `{proof}`')
-                lines.append(f"- stated here: {self.called(item['element'])}, which states the element `{item['element']}`{tail}")
-            elif proof == sid:
-                lines.append(f"- proved here: {self.called(item['element'])} (`{item['element']}`), stated in section `{item['section']}`")
+                tail = ('' if proof is None else ' Cite the source in place of a proof.' if proof == 'cited'
+                        else ' Give the proof immediately afterwards.' if proof == sid else f' Section `{proof}` gives the proof.')
+                lines.append(f"- State `{item['element']}` as {self.called(item['element'])}.{tail}")
+            elif proof_section(proof) == sid:
+                lines.append(f"- proved here: {self.called(item['element'])} (`{item['element']}`), stated in section `{item['section']}`. "
+                             'Include the steps the plan assigns to this proof.')
         for item in self.plan['others']:
             if item['treatment'] == 'cited' and item['section'] == sid:
                 lines.append(f"- cited in the running text: `{item['element']}`")
@@ -1336,24 +1379,30 @@ def drafted_lines(plan, section, draft):
                 if entry.get('section') == section['id'] and not entry.get('cut') and is_text(entry.get('text'))]
     if not statements and not formulas:
         return []
-    lines = ['## The statements and formulas of this section as they were drafted', '',
-             'Use the surviving draft texts below in the notation of the current plan. Check each statement and '
-             'formula against its current element before writing it. Preserve the mathematical content of a supported '
-             'draft, including all hypotheses, quantifiers and ranges. You can adjust the wording to fit the sentence. '
-             'If the draft still asks for more than the materials support, follow the element for a numbered statement '
-             'and omit unsupported claims. The library cannot change during writing.', '']
+    lines = ['## Draft statements and formulas', '',
+             'When writing this section, use the draft passages below in the notation of the current plan. Check each '
+             'against its current element. Preserve the content of a supported draft, including all hypotheses, '
+             'quantifiers and ranges. You can adjust the wording to fit the sentence. If the draft differs from the current element, follow '
+             'the element for a numbered statement and omit unsupported claims.\n\nDuring repair, work from the current '
+             'manuscript. A draft passage can predate a correction, a cut or a change of notation. Do not reinstate '
+             'it just because it appears here.', '']
     for entry in statements:
         item = stated[entry['label']]
-        lines += [f"- {item['kind']} `{entry['label']}`, which states the element `{item['element']}`:", '',
+        lines += [f"- {item['kind']} `{entry['label']}`, from `{item['element']}`:", '',
                   *('  ' + line for line in entry['text'].strip().splitlines()), '']
-    # A formula stands in the proof it was drafted in while the paper proves that statement. A statement that left the
-    # plan, or that is now cited, has no proof in the paper; a formula drafted in its proof stands in the running text,
-    # where the element named with it states it and the text that refers to it still finds it.
-    proved = {item['label'] for item in plan['statements'] if item.get('proof') != 'cited'}
+    # A formula stays with its draft section. A proof can move or disappear when the plan changes.
+    # Only a proof still assigned here can host the display here.
+    proved = {item['label'] for item in plan['statements'] if item['kind'] != 'definition'
+              and proof_section(item.get('proof') or item['section']) == section['id']}
+    if formulas:
+        lines += ['The sketch uses a label to identify each formula during comparison. '
+                  'In the manuscript, keep the label the current plan assigns to each shared formula in `displays`. '
+                  'If the formula is local to this section, label and number it only if you refer to it here. '
+                  'Keep a supported formula even when you display it without a number.', '']
     for entry in formulas:
         where = f"in the proof of `{entry['host']}`" if entry.get('host') in proved else 'in the running text'
-        states = (f", which says what the element `{entry['element']}` states" if is_text(entry.get('element')) else '')
-        lines += [f"- the displayed formula with the label `{entry.get('label')}`, {where}{states}:", '',
+        states = (f", to check against `{entry['element']}`" if is_text(entry.get('element')) else '')
+        lines += [f"- formula with draft label `{entry.get('label')}`, {where}{states}:", '',
                   *('  ' + line for line in entry['text'].strip().splitlines()), '']
     return lines
 
@@ -1370,18 +1419,18 @@ def display_lines(plan, section):
     if not own and not used:
         return []
     lines = ['## Displayed formulas that several sections use', '',
-             'The plan gives each formula below one section, which displays it once, in `equation` or `align`, with '
-             'exactly the label given here. Every other section refers to it with `\\eqref` and does not display it '
-             'again. These labels exist whoever writes the other sections, like the labels of the numbered statements.', '']
+             'Check each formula against its named element, including the hypotheses and notation. The plan '
+             'assigns a label and a section but cannot guarantee that the formula follows. The assigned section '
+             'displays the supported result once. Later sections use `\\eqref` only where its conditions hold.', '']
     for entry in own:
         one = len(entry['used_in']) == 1
-        lines += [f"- This section displays the formula below with `\\label{{{entry['label']}}}`. The element "
-                  f"`{entry['element']}` states it, and the " + ('section ' if one else 'sections ')
+        lines += [f"- This section displays the formula below with `\\label{{{entry['label']}}}`. "
+                  f"Check it against `{entry['element']}`. The " + ('section ' if one else 'sections ')
                   + ', '.join(f'`{user}`' for user in entry['used_in']) + (' refers' if one else ' refer') + ' to it:', '',
                   *('  ' + line for line in entry['formula'].strip().splitlines()), '']
     for entry in used:
-        lines += [f"- The section `{entry['section']}` displays the formula below, which the element "
-                  f"`{entry['element']}` states. This section refers to it as `\\eqref{{{entry['label']}}}`:", '',
+        lines += [f"- Section `{entry['section']}` is to display the formula below. Check it against "
+                  f"`{entry['element']}` before referring to it as `\\eqref{{{entry['label']}}}`:", '',
                   *('  ' + line for line in entry['formula'].strip().splitlines()), '']
     return lines
 
@@ -1399,21 +1448,21 @@ def instance_lines(section, draft, layout, keys):
         name = entry.get('element')
         if entry.get('key') not in keys:
             continue
-        if name in layout.numbered and layout.proof_of(layout.numbered[name]) == sid:
+        if name in layout.numbered and proof_section(layout.proof_of(layout.numbered[name])) == sid:
             found.append((layout.called(name) + f', which states `{name}`', entry))
-        elif name in layout.others and sid in layout.homes(name):
-            found.append((f'`{name}`, which this section writes into a proof', entry))
+        elif name in layout.others and layout.treatment(name) == 'absorbed' and sid in layout.homes(name):
+            found.append((f'`{name}`, absorbed in this section', entry))
     if not found:
         return []
-    lines = ['## Results of this section that a cited theorem contains', '',
-             'For each result below, cite the general theorem at the given location and give the specialisation as '
-             'the proof. State the particular result in the form of its element. For a step within a proof, give '
-             'the application at the point of use. Check each hypothesis and carry out any remaining steps in your '
-             'own words. The supplied argument may come from a source read only in part.', '']
+    lines = ['## Applying a general theorem from the literature', '',
+             'Check each proposed application against the current record. Cite the general theorem at the '
+             'given location and show how it yields the particular result. Give the substitutions, verify every '
+             'hypothesis and complete the deduction. For an absorbed step, give this argument at the point of use. '
+             'Limit the attribution to what the record supports.', '']
     for what, entry in found:
-        lines += [f"- {what}: an instance of `\\cite[{collapsed(entry['where'])}]{{{entry['key']}}}`.", '',
-                  '  The theorem states: ' + collapsed(entry['states']), '',
-                  '  The specialisation: ' + collapsed(entry['specialisation']), '']
+        lines += [f"- {what}. Proposed source: `\\cite[{collapsed(entry['where'])}]{{{entry['key']}}}`.", '',
+                  '  General theorem: ' + collapsed(entry['states']), '',
+                  '  Proposed substitution: ' + collapsed(entry['specialisation']), '']
     return lines
 
 
@@ -1430,64 +1479,60 @@ def render_brief(materials, plan, section, layout=None, draft=None):
     sid, elements = section['id'], layout.elements
     full, cited = layout.full[sid], layout.cited[sid]
     lines = [f"# Brief for the section \"{section['title'].strip()}\"", '',
-             f"Section `{sid}` in the plan. The materials come from revision {materials['revision']}. "
-             f"Use declaration names such as `{materials['main']}` to find records in `elements.md`. "
+             f"Section `{sid}` · research revision {materials['revision']}. "
+             f"Use Lean names such as `{materials['main']}` to find records in `elements.md`. "
              'Keep these identifiers out of the article.', '',
              '## The paper', '', 'Title: ' + plan['title'].strip(), '',
-             *([f"The main theorem of the paper is {layout.called(materials['main'])}, which states "
-                f"`{materials['main']}`. The root of the research is settled by another element, "
-                f"`{materials['settles']}`, which the paper states as {layout.called(materials['settles'])}. That "
-                f'statement is the one that {settled_words(materials)[1]}, in the conventions of the root as '
-                '`root.md` gives it; the main theorem says what its own element says.', '']
+             *([f"The paper presents `{materials['main']}` as its main result ({layout.called(materials['main'])}). "
+                f"A separate declaration, `{materials['settles']}`, settles the root in Lean. "
+                f"The paper presents it as {layout.called(materials['settles'])}. "
+                f"If you state that result here, check whether it {settled_words(materials)[1]}. "
+                "Read the question in `root.md` for this comparison. "
+                "Compare the main theorem with its own declaration.", '']
                if 'settles' in materials else []),
-             'Proof strategy and main difficulty from the plan', '',
+             '### Proof strategy and main difficulty', '',
              plan['outline'].strip(), '',
-             'The sections in the order of the paper, each with its id and what the plan says it does. A section is '
-             'referred to as `Section~\\ref{sec:<id>}`.', '']
+             'The sections below appear in manuscript order. Refer to a section as `Section~\\ref{sec:<id>}`.', '']
     for number, other in enumerate(plan['sections'], 1):
         lines.append(f"{number}. `{other['id']}`, \"{other['title'].strip()}\"" + (' (this section)' if other['id'] == sid else '')
                      + ': ' + collapsed(other['content']))
     lines += ['', '## The notation', '']
     if plan.get('notation'):
-        lines += ['The plan fixes these symbols and names for the whole paper. Every section uses them, and no others, '
-                  'for these objects.', '']
+        lines += ['Use these symbols and names consistently throughout the paper.', '']
         lines += [f"- {entry['symbol'].strip()}: {collapsed(entry['meaning'])}"
-                  + (f" (the object of {backquoted(entry['elements'])})" if entry.get('elements') else '')
+                  + (f" (defined by {backquoted(entry['elements'])})" if entry.get('elements') else '')
                   for entry in plan['notation']]
     else:
-        lines.append('The plan fixes no notation.')
+        lines.append('The plan specifies no shared notation.')
     lines += ['', '## The numbered statements of the paper', '',
-              'All of them in the order of the paper: the kind and the label under which every section refers to the '
-              'statement, the section that states it, what it is, and the element it states.', '']
+              'Use these labels and kinds for references. A short name or description helps locate a result. '
+              'For the precise claim, read the element and check any version already in the manuscript.', '']
     for item in plan['statements']:
         element, proof = elements[item['element']], layout.proof_of(item)
         lines.append(f"- {layout.called(item['element'])} · section `{item['section']}`"
                      + (' · cited, not proved' if proof == 'cited' else f' · proved in section `{proof}`'
                         if proof not in (None, item['section']) else '')
                      + f" · {element['short'] or collapsed(element['description'] or '')} · `{item['element']}`")
-    lines += ['', '## What the plan puts into this section', '', collapsed(section['content']), '', *layout.assignment(sid), '',
+    lines += ['', '## Assignments for this section', '', *layout.assignment(sid), '',
               *display_lines(plan, section),
               *(drafted_lines(plan, section, draft)
                 + instance_lines(section, draft, layout, materials['bibliography_keys']) if draft else []),
               '## The records in full', '',
-              f"{counted(len(full), 'element')} in dependence order: each comes after everything among them that it names. They are "
-              'the elements that the plan puts into this section and, where the first line under a name says so, elements '
-              'of other sections whose record this section needs whole.', '']
+              f"The records below cover {counted(len(full), 'element')} in dependency order. "
+              'The first paragraph under each name explains how this section uses the element.' if full else
+              'The plan assigns no full records to this section. Use `elements.md` to find any records you need.', '']
     for name in full:
         # Of a statement that this section states, the writer says what it is for: where the paper uses it.
         users = layout.used_elsewhere(name, sid) if name in layout.numbered and layout.numbered[name]['section'] == sid else []
         lines += [f'### `{name}`', '', ' '.join([layout.role(name, sid)] + layout.known_as(name)
-                                              + (['Other sections use it in ' + ', in '.join(users) + '.'] if users else [])),
+                                              + (['Check how this result is used in ' + ', in '.join(users) + '.'] if users else [])),
                   '', *element_lines(elements[name], users=False)]
-    lines += ['## Elements of other sections, by their statements', '']
+    lines += ['## Dependencies on other sections', '']
     if cited:
-        lines += [f"The elements above name {counted(len(cited), 'element')} that "
-                  f"{'belongs' if len(cited) == 1 else 'belong'} to other sections. Each is given by "
-                  'what it says, with the place where the paper has it and, where the plan fixes one, the symbol or name '
-                  'under which the paper knows it. A numbered one is referred to by its kind and its label. The full '
-                  'record of each is in the file named with it.', '']
+        lines += ['For each dependency below, the summary gives the planned location, any agreed notation '
+                  'and a path to the full record. Refer to numbered statements by kind and label.', '']
     else:
-        lines += ['No additional summaries are needed. The relevant records appear in full above.', '']
+        lines += ['The plan lists no further dependencies for this section.', '']
     for name in cited:
         lines += layout.by_statement(name)
     return '\n'.join(lines).rstrip('\n') + '\n'
@@ -1499,42 +1544,40 @@ def render_records(materials, names, layout):
     chosen = [name for name in elements if name in names]
     mentioned = [name for name in elements
                  if name not in names and any(name in elements[other]['mentions'] for other in chosen)]
-    lines = ['# The records of the elements whose statements are compared', '', lean_names_note(materials), '',
-             f"## The {counted(len(chosen), 'element')} that `statements.json` names, with "
-             + ('its record' if len(chosen) == 1 else 'their records') + ' in full', '']
+    lines = ['# Records for the comparison', '', lean_names_note(materials), '',
+             f"## Full records for {counted(len(chosen), 'element')} in `statements.json`", '']
     for name in chosen:
         lines += [f'### `{name}`', '', *layout.known_as(name), *([''] if name in layout.symbols else []),
                   *element_lines(elements[name])]
-    lines += ['## What their statements mention', '']
+    lines += ['## Dependencies of the assigned statements', '']
     if mentioned:
-        lines += ['Each is given by what it says, with the place where the paper has it and, where the plan fixes one, '
-                  'the symbol or name under which the paper knows it. The full record of each is in the file named with it.', '']
+        lines += ['For each dependency, the summary gives the statement, planned location, any agreed notation '
+                  'and a path to the full record.', '']
     else:
-        lines += ['Their statements mention no other element.', '']
+        lines += ['These statements refer to no elements outside the assignment.', '']
     for name in mentioned:
         lines += layout.by_statement(name)
     return '\n'.join(lines).rstrip('\n') + '\n'
 
 
 def render_section_records(materials, section, layout):
-    """records.md for the comparison of the running text of one section: the records in full of the elements whose
-    record the writer of the section had in full, and every other element of the materials by what it says."""
+    """Use the current layout, which can differ from the one the writer used before a revision."""
     elements, full = layout.elements, layout.full[section['id']]
     lines = [f"# The records for the section \"{section['title'].strip()}\"", '', lean_names_note(materials), '',
-             f"## The {counted(len(full), 'element')} whose {'record' if len(full) == 1 else 'records'} the writer of this "
-             'section had in full', '',
-             'The first line under a name says what the section does with the element.', '']
+             f"## Full records for {counted(len(full), 'element')} in the section plan", '',
+             'The first paragraph under each name describes the plan for the writer. An absorbed element has no '
+             'number of its own. When the plan assigns a step to a theorem, look for the step in its proof, which may be in a '
+             'later section. Read the manuscript to check what it actually says.', '']
     for name in full:
         lines += [f'### `{name}`', '', ' '.join([layout.role(name, section['id'])] + layout.known_as(name)), '',
                   *element_lines(elements[name], users=False)]
     rest = [name for name in elements if name not in full]
-    lines += ['## Every other element of the materials, by what it says', '']
+    lines += ['## Summaries of the remaining elements', '']
     if rest:
-        lines += [f"{counted(len(rest), 'element')}. Each is given with the place where the paper has it and, where the plan fixes "
-                  'one, the symbol or name under which the paper knows it. The full record of each is in the file named '
-                  'with it.', '']
+        lines += [f"The list below covers {counted(len(rest), 'element')}. "
+                  'Each summary gives the planned location, any agreed notation and a path to the full record.', '']
     else:
-        lines += ['There is none: the writer of this section had the record of every element in full.', '']
+        lines += ['All the records appear in full above.', '']
     for name in rest:
         lines += layout.by_statement(name)
     return '\n'.join(lines).rstrip('\n') + '\n'
@@ -1679,9 +1722,9 @@ def unwritable(authors):
 
 
 # What a refusal says after it has named such characters.
-UNWRITABLE = ('. The author lines are written in ASCII, so that every TeX engine typesets them: a Latin letter with '
-              'one accent, or a letter that TeX has a command for, such as the sharp s, becomes that command. Give the '
-              'text without these characters, and a name in another script in Latin letters')
+UNWRITABLE = ('. The author details must be representable in ASCII TeX. The command converts supported Latin '
+              'letters and accents automatically. Supply an approved spelling without the listed characters. '
+              'For a name in another script, use a Latin transliteration.')
 
 
 def read_title_page(path):
@@ -1694,8 +1737,8 @@ def read_title_page(path):
     if not isinstance(authors, list) or not all(
             isinstance(author, dict) and is_text(author.get('name'))
             and all(key not in author or is_text(author[key]) for key in ('address', 'email')) for author in authors):
-        raise Stop(f'the title page {path} holds {{"authors": [...]}}, an array that may be empty; each author has a '
-                   '"name" that is not empty and may have an "address" and an "email", each a text that is not empty')
+        raise Stop(f'{path}: provide {{"authors": [...]}}. The array may be empty. Each author needs a nonempty '
+                   '"name". If you include "address" or "email", give each as a nonempty string.')
     return [{key: author[key] for key in ('name', 'address', 'email') if key in author} for author in authors]
 
 
@@ -1846,12 +1889,12 @@ def machine_findings(materials, plan, parts, instances=()):
     got = [(item['label'], item['kind'], item['section']) for item in found]
     for label, kind, section in planned:
         if (label, kind, section) not in got:
-            bad(section, f'part {section}: the plan has a {kind} with \\label{{{label}}} here, and the part has none')
+            bad(section, f'part {section}: the plan requires a {kind} with \\label{{{label}}} here. No matching statement was found.')
     for item in found:
         if (item['label'], item['kind'], item['section']) not in planned:
             bad(item['section'], f"part {item['section']}: the {item['kind']} numbered {item['number']} "
                 + (f"with \\label{{{item['label']}}}" if item['label'] else 'without a \\label')
-                + ' is not a numbered statement of the plan; every numbered statement states an element the plan names')
+                + ' is missing from the plan. Match each numbered statement to its planned element.')
     # A statement without a \label has the label None, which cannot be ordered beside a text; repr can.
     if sorted(got, key=repr) == sorted(planned, key=repr) and got != planned:
         for section in plan['sections']:
@@ -1868,34 +1911,33 @@ def machine_findings(materials, plan, parts, instances=()):
             continue
         if proof == 'cited':
             if element['source'] not in cited_keys(here['text']):
-                bad(item['section'], f"part {item['section']}: {label} is a result from the literature; its statement "
-                    f"carries \\cite{{{element['source']}}}")
+                bad(item['section'], f"part {item['section']}: {label} lacks the required citation. "
+                    f"Include \\cite{{{element['source']}}} in the statement, with the location if supplied.")
             if here['proof_follows']:
-                bad(item['section'], f"part {item['section']}: {label} is a result from the literature; it is cited and "
-                    'has no proof')
+                bad(item['section'], f"part {item['section']}: {label} has a proof. Cite the source in its place.")
         elif proof == item['section']:
             if not here['proof_follows']:
-                bad(proof, f"part {proof}: the proof of {label} follows its statement directly, in a proof environment")
+                bad(proof, f"part {proof}: put the proof of {label} immediately after its statement in a proof environment.")
         elif not re.search(r'\\begin\{proof\}\[[^\]]*\\ref\{' + re.escape(label) + r'\}', uncommented(parts[proof])):
-            bad(proof, f"part {proof}: the plan puts the proof of {label} here; it opens with "
+            bad(proof, f"part {proof}: the plan puts the proof of {label} here. Start it with "
                 f"\\begin{{proof}}[Proof of ...~\\ref{{{label}}}]")
     for item in plan['others']:
         key = elements[item['element']]['source']
         if item['treatment'] == 'cited' and key not in cited_keys(uncommented(parts[item['section']])):
-            bad(item['section'], f"part {item['section']}: the plan cites the result with the bibliography key {key} "
-                'here, and the part does not')
+            bad(item['section'], f"part {item['section']}: cite the source of {item['element']} in the running text. "
+                f"The required citation with key '{key}' is missing.")
     # A formula that several sections use is displayed by the section the plan names, under the plan's label.
     for entry in plan.get('displays') or []:
         if '\\label{' + entry['label'] + '}' not in uncommented(parts[entry['section']]):
             one = len(entry['used_in']) == 1
-            bad(entry['section'], f"part {entry['section']}: the plan has this section display a formula to which the "
-                + ('section ' if one else 'sections ') + ', '.join(entry['used_in']) + (' refers' if one else ' refer')
-                + f", with \\label{{{entry['label']}}}, and the part has no such label: " + shortened(entry['formula'], 200))
+            bad(entry['section'], f"part {entry['section']}: missing \\label{{{entry['label']}}}. "
+                + ('Section ' if one else 'Sections ') + ', '.join(entry['used_in']) + (' needs' if one else ' need')
+                + " this shared formula: " + shortened(entry['formula'], 200))
     # A statement that the draft found to be an instance of a cited theorem is proved by that citation.
     for label, key, proof in instances:
         if key not in cited_keys(uncommented(parts[proof])):
-            bad(proof, f"part {proof}: the proof of {label} takes the result from a theorem of the literature, by the "
-                f"specialisation that the brief gives; it carries \\cite{{{key}}}")
+            bad(proof, f"part {proof}: the proof of {label} requires \\cite{{{key}}}, which is missing. "
+                "Check the specialisation in the brief and show how the cited theorem applies.")
     # Labels and citations resolve. A label the plan gives to a section is that section's: when it is defined twice
     # the other part gives it up, and when it is missing the part that owes it is the one to correct.
     owner = {**{item['label']: item['section'] for item in plan['statements']},
@@ -1908,37 +1950,36 @@ def machine_findings(materials, plan, parts, instances=()):
         for name in dict.fromkeys(places):
             if name != keeper or places.count(name) > 1:
                 bad(name, f'{name}: \\label{{{label}}} is defined more than once'
-                    + (f', here and in {keeper}; this part takes another label' if name != keeper and keeper else ''))
+                    + (f', here and in {keeper}; use a different label in this part' if name != keeper and keeper else ''))
     keys = set(materials['bibliography_keys'])
     for name, text in texts.items():
         plain = uncommented(text)
         for target in sorted({m[1] for m in REF.finditer(plain)} - set(labels)):
             bad(owner.get(target, name), f'{name}: \\ref{{{target}}} points to a label that the manuscript does not define')
         for key in sorted(set(cited_keys(plain)) - keys):
-            bad(name, f'{name}: \\cite{{{key}}} is not a key of the bibliography; only works in the bibliography of the '
-                'materials are cited')
+            bad(name, f"{name}: '{key}' in \\cite{{{key}}} is missing from references.bib. Cite only works listed there.")
         commands = sorted({m[1] for m in FORBIDDEN.finditer(plain)})
         if commands and name != 'the title':
-            bad(name, f'{name}: a part does not use ' + ', '.join('\\' + c for c in commands) + '; the script supplies the '
-                'preamble, the title, the section headings and the bibliography')
+            bad(name, f'{name}: remove the following commands from this part: ' + ', '.join('\\' + c for c in commands) + '. The command supplies the '
+                'preamble, title, section headings and bibliography.')
         strange = sorted({c for c in text if ord(c) > 127})
         if strange:
-            bad(name, f'{name}: the manuscript is written in ASCII; write these characters as LaTeX: ' + ' '.join(strange))
+            bad(name, f'{name}: the manuscript must be written in ASCII. Use LaTeX commands for these characters: ' + ' '.join(strange))
     if REF.search(uncommented(parts['abstract'])) or CITE.search(uncommented(parts['abstract'])):
-        bad('abstract', 'abstract: the abstract stands by itself, without \\ref and without \\cite')
+        bad('abstract', 'abstract: remove all references and citations so the abstract stands by itself, without \\ref and without \\cite')
     # The paper names no declaration or module of the canon and does not mention Lean, anywhere in a part, comments
     # and labels included. Only the words are looked for; another way of speaking of a formal proof is not.
     pattern = identifier_pattern(materials['identifiers'])
-    where = ' (method, section "The implementation does not show")'
+    where = ' (method, section "Presenting the mathematics without the software")'
     for name, text in texts.items():
         plain = text.replace('\\_', '_')
         names = sorted({m[0] for m in pattern.finditer(plain)})
         if names:
-            bad(name, f'{name}: Lean names of the canon appear: ' + ', '.join(names) + '; the paper calls an object by its '
-                'mathematical name' + where)
+            bad(name, f'{name}: replace these Lean identifiers with mathematical names: '
+                + ', '.join(names) + where)
         words = sorted({m[0] for m in LEAN_WORDS.finditer(plain)})
         if words:
-            bad(name, f'{name}: the paper does not mention Lean, and this text has the '
+            bad(name, f'{name}: remove the reference to the proof software. This passage contains the '
                 + ('word ' if len(words) == 1 else 'words ') + ', '.join(words) + where)
     return found_problems
 
@@ -1975,9 +2016,9 @@ def remove_pdf(folder):
     try:
         path.unlink(missing_ok=True)
     except PermissionError as exc:
-        raise Stop(f'{path} cannot be removed ({exc}). On Windows that is so while another program has the file open, '
-                   'as a viewer has while it shows the paper. Close the file there and give the command again: '
-                   '--resume continues a run that was stopped, and --typeset-only typesets a finished manuscript')
+        raise Stop(f'{path} cannot be removed ({exc}). On Windows a PDF viewer or another program '
+                   'may have the file open. Close the file there and give the command again. '
+                   'Use --resume for an interrupted run or --typeset-only for a finished manuscript.')
 
 
 def typeset(folder, recipe):
@@ -2012,10 +2053,9 @@ def typeset(folder, recipe):
                 done = subprocess.run(command, cwd=folder, stdin=subprocess.DEVNULL, stdout=printed,
                                       stderr=subprocess.STDOUT, timeout=TEX_SECONDS, **popen_options())
             except subprocess.TimeoutExpired:
-                raise Stop(f'{command[0]} did not finish within {TEX_SECONDS} seconds. No part of the manuscript is known '
-                           'to cause that, so it goes to no repair session. See why the TeX command takes this long, as '
-                           'it can when it fetches its files at its first run, and give the command again: --resume '
-                           'continues a run that was stopped, and --typeset-only typesets a finished manuscript')
+                raise Stop(f'{command[0]} did not finish within {TEX_SECONDS} seconds. A timeout identifies no '
+                           'passage to repair. Check for delays such as downloads on the first run. '
+                           'Use --resume for an interrupted run or --typeset-only for a finished manuscript.')
             except OSError as exc:
                 raise Stop(f'{command[0]} could not be started: {exc}')
             printed.seek(0)
@@ -2027,12 +2067,11 @@ def typeset(folder, recipe):
             text = (log.read_text(encoding='utf-8', errors='replace') if log.is_file() else '') + '\n' + output
             lacking = MISSING_FILE.search(text)
             if lacking:
-                raise Stop(f'{command[0]} did not find a file of the TeX installation: {lacking[0]}. The class, the '
-                           'packages and the bibliography style are those of the preamble that the script supplies, '
-                           'and a part names no such file, so no part of the manuscript causes this and it goes to no '
-                           'repair session. Install what is missing, or give another TeX command, and give the command '
-                           'again: --resume continues a run that was stopped, and --typeset-only typesets a finished '
-                           'manuscript')
+                raise Stop(f'{command[0]} could not find a required TeX file: {lacking[0]}. '
+                           'The paper command supplies the preamble and bibliography style. '
+                           'Section editors cannot repair a missing installation file. Make the file available '
+                           'or specify another TeX command. Use --resume for an interrupted run or '
+                           '--typeset-only for a finished manuscript.')
             lines = text.splitlines()
             starts = [i for i, line in enumerate(lines) if line.startswith('!') or re.match(r'\S*:\d+: ', line)
                       or 'error:' in line.lower()][:10]
@@ -2128,338 +2167,441 @@ def part_at(spans, line):
 
 # ----------------------------------------------------------------------------- prompts
 
-CONTEXT = '''You are working on a mathematical article about a problem called the root. A formal proof in the shared \
-Lean library (the canon) settles the root or its negation. A public declaration and its written record form an element. \
-Use the files supplied for your assignment. Other sessions work independently and cannot answer questions.'''
+CONTEXT = '''The article presents a proof or refutation of the original proposition, called the root. \
+The researchers’ shared Lean library and written records form the canon. A public Lean declaration and its record \
+together form an element. Use only the files supplied for this assignment. You cannot consult other sessions.'''
 
 METHOD_BEFORE_CHECKS = '''- Read `paper-method.md` in full first. It gives the conventions for this article.'''
 
 # The prompt of the planning session is made of the pieces below. The session that repairs the plan of a draft and
 # the session that resolves what the readings left open are given the keys of a plan and the conditions under which
 # the script accepts one in the same words.
-PLAN_OPENING = CONTEXT + '''
+PLAN_OPENING = '''Plan the argument of a mathematical article and decide what each section will establish. \
+Writers work in separate sessions. The command combines your plan with the research records to brief each writer.
 
-Plan the article. Later sessions will write its sections independently. Give them enough information to use one \
-another's results without guessing at definitions, notation, labels or where to find a proof.
+{next_step}
+
+''' + CONTEXT + '''
 
 ''' + METHOD_BEFORE_CHECKS + '''
 - Read `materials-digest.md` in full. It includes the problem, dependencies, statements and bibliography. Open the \
-files it names in `elements/` whenever a decision depends on an explanation, proof or source. For example, read a \
-step's proof before deciding that it is routine enough to absorb.
+files it names in `elements/` whenever a decision depends on an explanation, proof or source. Work out which \
+results carry the argument and where the reader will need the most help. Read the proof before deciding that a writer can \
+explain a step in a few words. Revisit the records when planning reveals a dependence \
+between sections or a convention that another writer will need.
 - Use `exemplars.md` to choose ''' + str(CHOSEN_PAPERS) + ''' articles suited to this subject and length. You may \
 inspect `exemplars/<key>.tex` before choosing. Read the selected articles in full before planning. Follow the \
 section "Learning from published papers" in the method. Writers receive your study and two articles per section.
 
-Write `output/plan.json` as one JSON object. Use LaTeX for printed text. Double each backslash in a JSON string.
+Write two files. In `output/study.md`, explain what the writers can learn from the selected articles. \
+In `output/plan.json`, give the plan as one JSON object. The writers need to know which statements \
+they can use, what those statements mean and where each proof belongs.
+
+On a retry, you may correct the earlier selection or choose the papers afresh. \
+Make sure the section assignments and `output/study.md` match the six papers you finally choose.
 
 '''
-PLAN_KEYS = '''Use these fields in `plan.json`. Use arrays for "exemplars", "keywords", "sections", "statements", \
-"others", "notation" and "displays". Use [] for an empty list.
+PLAN_KEYS = '''## The plan in `plan.json`
 
-- "exemplars" gives the ''' + str(CHOSEN_PAPERS) + ''' distinct keys chosen for this article. When revising a plan, \
-preserve this array exactly.
+Use LaTeX for printed text. Double each backslash in a JSON string. Use arrays for "exemplars", "keywords", \
+"sections", "statements", "others", "notation" and "displays". Use [] for an empty list.
+
+### The article as a whole
+
+- "exemplars" gives the ''' + str(CHOSEN_PAPERS) + ''' distinct keys chosen for this article.
 - "title" gives the full title. For a title longer than about 55 letters and spaces, also give a "short_title" \
-for the running head. The command omits a head that would crowd the page number. Write all titles, including \
-section titles, and all "keywords" in ASCII, with TeX commands for accents.
+for the running head. The command omits the running head if it would crowd the page number. Write all titles, including \
+section titles, and all "keywords" in ASCII, with TeX commands for accents. Make sure each title stands \
+on its own. Leave references to numbered statements and formulas out of the paper title and running head. \
+Section editors cannot revise the titles.
 - "keywords" gives a few terms or phrases a reader would search for. The command prints them on the first page.
-- "outline" explains the strategy, the main difficulty and how the proof overcomes it. The writers will use \
-these few sentences to decide where to concentrate the explanation.
+- "outline" explains the strategy, the main difficulty and how the proof overcomes it. Show how each section \
+contributes to the argument so its writer can explain the connection before seeing the other sections.
+
+### Sections and their writers
 
 List the "sections" in order, starting with the introduction. The abstract and references go outside this list. \
-Each entry needs an "id" matching [a-z][a-z0-9-]* other than "abstract", a "title", a sentence or two of \
-"content" describing the section's work, and "exemplars" naming ''' + str(SECTION_PAPERS) + ''' different keys from \
+For each new section choose an "id" matching `[a-z][a-z0-9-]*` other than "abstract" or "cited". \
+Include the "id" and "title" in each entry. Use \
+"content" to describe the section in a sentence or two. In "exemplars", list ''' + str(SECTION_PAPERS) + ''' different keys from \
 the chosen set. Select articles with useful examples of this kind of section.
+
+### Where each element appears
 
 Place each element exactly once, in "statements" or "others". Use the exact name from the materials for "element".
 
-- In "statements", list numbered statements in manuscript order. Give "element", "section" (the section id), \
-"kind" (theorem, proposition, lemma, corollary or definition) and a unique "label" matching [a-z]+:[a-z0-9-]+. \
-Use mathematical labels such as "thm:main". Reserve sec:, eq: and subsec: for sections, equations and subsections. \
-Omit "proof" for definitions and immediate proofs. Give the later section id for a deferred proof or "cited" for \
-a result taken directly from the literature. Add a "reason" for numbering a step.
-- In "others", give "element" and "treatment". For "absorbed", add "into", a nonempty array naming the numbered \
-elements whose proofs use the step or whose statements need the definition, or the section ids for running text. \
-For "cited", give "section", the id where the running text cites it. For "not_stated", give "by", the element that \
-replaces it and itself appears in the paper. Add a "reason" for every unnumbered unit and every replacement.
+List the numbered statements in "statements" in manuscript order. Give each its "element", "section" (the \
+section id), "kind" (theorem, proposition, lemma, corollary or definition) and a unique "label" matching \
+`[a-z]+:[a-z0-9-]+`. Use mathematical labels such as "thm:main". Reserve sec:, eq: and subsec: for sections, \
+equations and subsections. Add a "reason" for numbering a step.
+
+For each numbered result, decide whether to prove it immediately, defer its proof or cite a source.
+
+- Omit "proof" for definitions and for proofs that follow the statement immediately.
+- For a deferred proof, give the later section id in "proof".
+- If the record designates a direct source, set "proof" to "cited". An application of a more general theorem \
+still needs a proof.
+
+In "others", give each unnumbered element its "element" name and "treatment". Add a "reason" for every \
+unnumbered unit and every replacement.
+
+- For "absorbed", give a nonempty "into" array. For a step in a proof or a definition needed in a statement, \
+give the full Lean name of the numbered element that uses it. List all such elements. For use in running text, \
+give section ids.
+- For "cited", give "section", the id of the section that cites the result in running text.
+- For "not_stated", give "by", the name of the element that replaces it. That element must appear in the paper.
+
+### Shared notation and references
 
 Use the method's section "What holds the sections together" to coordinate the writers.
 
-- For each shared object in "notation", give its "symbol" or name in words, its exact "meaning" with conventions, \
-and "elements", an array of definitions for it. Give [] for an object with no corresponding definition. List a \
-definition in only one entry.
-- For each shared formula in "displays", give "section" (the first section that needs it), "label" beginning \
-with eq:<id>- for that section, "element" naming the element that states it, "formula" in LaTeX using the \
-agreed notation, and "used_in", a nonempty array of later section ids. If the whole result deserves a number, \
-writers can refer directly to the numbered statement instead.
+A writer needs to know which object a symbol denotes even when another section defines it. In "notation", \
+use "symbol" for the symbol or name of each shared object. Give its exact "meaning", including any \
+conventions. In "elements", list the names of the definitions for that object. Give [] if there are none. \
+List each definition in only one entry.
+
+When several sections need a formula, the writers can refer to a numbered statement if the whole result \
+deserves a number. For a shared display, give one entry in "displays".
+
+- In "section", give the id of the first section that needs the formula. Start the unique "label" with `eq:<id>-` \
+using that id. Complete it with lowercase letters, digits and hyphens.
+- Give the supporting declaration in "element" and the LaTeX expression in "formula", using the agreed notation.
+- In "used_in", list the ids of the later sections that refer to the display. This array must be nonempty.
 '''
-# One more key, which only the plan of a draft is asked for (--draft): the results the paper would cite.
-PLAN_CITATIONS = '''- "citations": an array of requests to look for sources, empty if there are none. For each \
-result you recognise as already known in this form, whose record lacks a source and which the paper should cite \
-instead of proving, give {"element", "result", "reason"}. Use the exact element name, the name under which to \
-look up the result (including its author when known), and a sentence explaining the request. A familiar-looking \
-result alone is no reason to request a citation. For now plan to prove or absorb it. A package can check sources \
-and change the treatment later.
+# One more key, which only the plan of a draft is asked for (--draft): requests to look for sources.
+PLAN_CITATIONS = '''
+### Requests for sources in a draft
+
+Use the "citations" array to request searches for sources. Give [] if there are none. Request a search for a theorem \
+when you recognise the exact result as one the paper should cite but the record designates no direct source. \
+A resemblance to a familiar theorem is insufficient. Give at most one request per theorem.
+
+For each request, give the exact element name in "element". In "result", describe the claim using the \
+mathematical terms and formulation you found in the canon. Include the name used in the literature and the \
+author when you know them. In "reason", explain why the paper needs a source for this result.
+
+A separate session investigates these requests when preparing a publication package. Until the record \
+identifies a direct source, plan to prove or absorb the result.
 '''
 PLAN_ACCEPTS = '''
-Check the plan before returning it.
+## Check the plan before returning it
 
-- Each element has one placement. References to that element elsewhere in the plan are allowed.
-- Kinds, labels, sections and reasons have the form above.
+- Account for every element once. References to it elsewhere in the plan are allowed. Check kinds, labels, sections and reasons against the formats above.
 - The main result is a theorem stated in the first section before every other theorem, proposition, lemma and corollary.
-- No statement mentions an object that is defined in a later numbered definition, and no proof comes before a numbered \
-statement it rests on.
-- An element absorbed into a numbered statement is one that statement or its proof rests on.
+- Definitions precede the statements that need them. If a proof relies on a later numbered statement, assign \
+the proof to a later section where that result will be available. A local proof must immediately follow its statement.
+- To absorb an element into a numbered statement, check that the materials trace a dependency from the \
+statement or its proof to that element.
 - Only an element whose record names a source can use a citation in place of a proof.
-- If a newer result replaces a consequence, the proof of that consequence must use the replacement. For duplicate \
-proofs, give the declaration whose proof the paper uses. For equivalent definitions, identify the retained \
-definition that replaces the omitted one or makes the agreement statement redundant.
+- When one result follows from another and you omit the consequence, check that its proof names the \
+replacement directly. The writer can then explain how the needed case follows.
+- If you omit a duplicate proof, identify the declaration you retain.
+- To replace a definition, find a statement in the materials that mentions both definitions and check that \
+the definitions agree. If you omit a statement of agreement, name the definition you use in its place.
 - "exemplars" names ''' + str(CHOSEN_PAPERS) + ''' different keys from the collection, and every section names \
-''' + str(SECTION_PAPERS) + ''' different ones of them.
-- Every entry of "displays" names an element of the materials, a section, later sections that use the formula, and a \
-label that begins with `eq:` and the id of its section.
+''' + str(SECTION_PAPERS) + ''' different keys from that set.
+- Check that one element supports each shared display. List only later sections in "used_in".
 - Check shared notation beyond the definitions the command can detect, including quantities introduced in proofs.'''
 PLAN_CLOSING = '''
 
-Write `output/study.md` as the account of the chosen papers described in the method. Use only the files supplied \
-here. Leave the writing of the article to the section writers.
+Leave the writing of the article to the section writers.
 '''
 
+
+def plan_revision_instructions(plan, materials):
+    """Instructions for a session revising the supplied plan."""
+    instructions = PLAN_KEYS + PLAN_ACCEPTS
+    if any(section.get('id') == 'cited' for section in plan['sections']):
+        instructions += ('\n- If you keep the existing section id "cited", assign proofs to other sections. '
+                         'For a numbered result stated there, omitting "proof" has the same effect as '
+                         'setting it to "cited".')
+    return instructions + main_note(materials)
+
+
 BRIEF_FILE = '''- Read `brief.md` in full. It gives the outline, shared notation, statements, labels, assignments \
-and records for this section. Follow the current plan even if an earlier draft differs.'''
+and records for this section. Use the current plan for assignments, notation and references.'''
 
 RESEARCH_FILES = '''- `root.md` gives the problem in words and Lean, the settling declaration and the account of the \
 problem, if one exists. {root}
 - `elements.md` lists the full records under `elements/`. {elements}
 - Cite only works in `references.bib`, using their keys.'''
 ROOT_FIRST = 'Read the whole file for the introduction.'
-ROOT_LATER = ('Read the root in words for its conventions. Consult the rest if you need more context than the outline gives.')
+ROOT_LATER = ('Read the original question in words to check the conventions it uses. Consult the rest of the file '
+              'if the outline leaves a question about the argument.')
 ELEMENTS_SECTION = ('Use `plan.json` for details outside your brief. Open a full record when a summary leaves a question '
                     'about a definition or proof unanswered.')
-ELEMENTS_WHOLE = ('Use `plan.json` to locate each element. Read the records behind passages you change. '
+ELEMENTS_WHOLE = ('Read the records behind passages you change. '
                   'Where the manuscript proves a result by specialising a cited theorem, preserve that form of proof.')
 
 STUDY_FILE = '''- `study.md` describes how the six chosen articles present their mathematics.'''
 
-WRITE_PROMPT = CONTEXT + '''
+WRITE_PROMPT = '''Write "{title}" (section `{id}`){also}. {order}
 
-Write "{title}" (section `{id}`).{also} {order}
+**Plan for the finished section**
 
-{content}
+> {content}
+
+''' + CONTEXT + '''
 
 ''' + METHOD_BEFORE_CHECKS + '''
 ''' + BRIEF_FILE + '''{drafted}
 ''' + RESEARCH_FILES + '''
 {parts}
 ''' + STUDY_FILE + '''
-- Read the study and both articles in full before writing. The plan assigns {papers} to this section. Study how \
-they handle the kind of argument you need here. Use the supplied mathematical records for the content.
+- The two model articles for this section are {papers}. Read the study and both articles in full before writing. Look at \
+how they present arguments like yours. Draw the mathematics from the supplied records.
+
+## Writing your section
 
 Keep the plan's order, statement kinds, labels and notation. Refer to another section as `Section~\\ref{{sec:<id>}}` \
 and to its numbered statements by kind and label. For shared displays follow the labels and instructions in the \
 brief. Other sections may change, so do not refer to their local equations, subsections or remarks. Start your own \
 equation and subsection labels with `eq:{id}-` and `subsec:{id}-`.
 
-Define local notation when you introduce it. Use an object defined earlier under the plan's notation and point \
-back to its section if needed. If you need an unnumbered step from another argument, give it where you use it. \
+Before writing a proof, work through its argument from the full records, including the steps absorbed into it. \
+Check that earlier results apply under this section’s hypotheses. When a statement is already written, make \
+sure the proof establishes it as written. When only the plan is available, use the declaration and agreed notation \
+to determine the exact claim. A summary can omit a condition that matters here.
+
+Define local notation when you introduce it. For an object already defined, use the agreed notation and refer \
+back to the definition if needed. If you need an unnumbered step from another argument, give it where you use it. \
 Keep a derivation within the proof that needs it. Check mathematical claims outside proofs against the elements, \
 including a display used outside its proof.
 
-Write `output/{id}.tex`, beginning after the section heading.{abstract} Follow the method's section "The LaTeX of a part". \
-Use only the files in this folder. Read your part from the beginning as the intended reader would and correct any \
-step the reader could not follow.
+Write `output/{id}.tex`, beginning after the section heading.{abstract} Follow the method's section "Writing a section or abstract in LaTeX". \
+Read your section from the beginning as the intended reader would. Correct any step the reader could not follow.
 '''
 # What the writer of a section is told when the paper is written from a draft (--from-draft).
 DRAFTED = (' Check the draft texts in the brief against the elements before using them. Follow the instructions '
-           'under "The statements and formulas of this section as they were drafted".')
+           'under "Draft statements and formulas".')
 ORDER_FIRST = 'Write the introduction first. The other writers will receive it and the abstract.'
-ORDER_AGAIN = 'The other completed sections in `parts/` come from an earlier run.'
-ORDER_LATER = 'The introduction came first. Other writers may still be working in parallel.'
+ORDER_AGAIN = 'The completed sections in `parts/` were written before the interruption.'
+ORDER_LATER = 'Use the introduction and abstract to see how the paper presents the result. Other writers may still be working in parallel.'
 NO_PARTS = '- No section was finished when this session started, so this folder has no `parts/`.'
-PARTS = ('- `parts/` contains the finished parts available when you started. Consult {held} for consistency of '
-         'terminology and style.{others}')
+PARTS = ('- Match the terminology and style of the completed sections in `parts/`. The following files were available '
+         'when this session began: {held}.{others}')
 PARTS_OTHERS = ' Rely on the plan for sections that are still in progress.'
 
-RESPONSE = ''' Write also `output/response.json`: an array with one object for each entry of the findings, in their \
-order, {"finding": <its number, from 1>, "action": "revised" or "kept", "note": "<what you changed, or why the text stays>"}, \
-or an empty array when there is no finding.'''
+RESPONSE = '''
+
+Also write `output/response.json`. Give an array with one object for each assigned finding in order, or \
+an empty array when there is no finding. Number the findings from 1 within this assignment.
+
+`{"finding": <number>, "action": "revised" or "kept", "note": "<what you changed and where, or why the text stays>"}`'''
 
 # What a repair session is told about its findings: for a session that repairs one section, and for the session that
 # takes up what concerns no single section and may change every part. Each text says first what the findings are and
 # then what the session does with them; a narrow repair is told the first in the same words and the second otherwise.
-READ_SECTION = '''A reader worked through the manuscript on its own. In `findings.json`, "findings" lists the \
+READ_SECTION = '''A reader assessed the manuscript without access to the research. In `findings.json`, "findings" lists the \
 problems assigned to this section. "understanding" gives the reader's account of the result and proof{compared}.'''
-READ_DECIDE = '''Check each report against the manuscript. If the reader misread a passage that is clear as written \
-or asks for something the method excludes, keep the text and explain why.'''
-READ_ELSEWHERE = ''' If the cause lies in another section, keep the text here. Identify that section in your note \
-and say what needs to change there.'''
+READ_DECIDE = '''Check each finding against the current manuscript. If an earlier edit already solved the problem, \
+the reader misread a clear passage or the request conflicts with the method, keep the text and explain why.'''
+READ_ELSEWHERE = ''' If the correction belongs entirely in another section, keep the text here. Identify that section \
+in your note and say what needs to change there.'''
 READ_WHOLE = '''In `findings.json`, "understanding" gives a reader's account of the result and proof from the \
-manuscript alone. "findings" lists the problems that concern no single section. Use `paper.tex` as it stands \
-after any section repairs.'''
+manuscript alone. The report predates this round of repairs. The "findings" array lists problems that span \
+sections or concern the paper as a whole. Check what still needs attention in `paper.tex`.'''
 COMPARED_SECTION = '''For each label in `findings.json`, check the reported difference against the element. \
-Restore exact agreement, then adjust the proof and any uses in this section as necessary. If the difference is a \
-permitted change of convention, keep the text and explain why it preserves the claim. If a use or deferred proof \
-elsewhere also needs attention, name the section and the necessary change in your note.'''
+If the text already agrees, explain why, including any change of convention. Otherwise restore exact agreement, \
+then adjust the proof and any uses in this section as necessary. Check uses and deferred proofs elsewhere in \
+`paper.tex`. If you find a problem outside your section, describe the correction in your note. The command \
+records the note in the repair log but does not assign the work to another editor.'''
 LIKE_FOUND = '''A reader compared the manuscript with ''' + str(LIKENESS_PAPERS) + ''' other articles. In \
 `findings.json` each reported departure{scope} gives the location, manuscript quotation (empty for an omission), \
 examples from the articles and the difference the reader noticed.'''
 LIKE_SECTION, LIKE_WHOLE = (LIKE_FOUND.format(scope=scope)
                             for scope in (' in this section', ' affecting the whole paper'))
-LIKE_KEPT = '''Preserve the mathematics, plan and conventions in the method. Use the examples as evidence of \
-practice. Do not copy or paraphrase their sentences. Keep the text and explain why when the proposed change would \
-violate these constraints.'''
-COVERED_FINDINGS = '''Check the passages in `findings.json`. For each, read the location ("where"), exact text \
-("quote"), claim ("asserts") and reported problem ("difference"). For a mathematical claim, "nearest" identifies \
-the closest element. For an attribution, "source" gives a bibliography key and `attributions.json` supplies the \
-evidence available for this repair.'''
-COVERED_DECIDE = '''For an unsupported mathematical claim, cut it or reword it to say only what a single element supports. \
-Keep what the reader needs to follow the argument. Adjust passages that depend on the change as far as necessary. \
-Do not add a proof to justify a new claim in the running text. If an element already covers it, keep the passage \
-and identify that element in your note.
+LIKE_KEPT = '''Preserve the mathematics, plan and conventions in the method. The reader compared the \
+manuscript with articles outside the six chosen for writing. Use the quoted passages to judge the range of \
+published practice without copying or paraphrasing them. If the text already fits that range, keep it and \
+explain why. Do the same if the concern no longer applies or a change would violate the method or plan.'''
+COVERED_FINDINGS = '''Check each passage in `findings.json` against the current manuscript. Use the location \
+("where") and exact text ("quote") to find the claim ("asserts"). Read the reported problem ("difference") \
+in context. Answer each finding separately even when several quote the same words.'''
+COVERED_ABSTRACT = '''For the abstract’s account of the main result, check the main theorem itself. Narrow any \
+overstatement to what that theorem establishes.'''
+COVERED_DECIDE = '''For each mathematical finding, "nearest" names the closest element the reader found. Check \
+whether one element covers the whole claim, starting with the one named here. For a claim about a specific \
+result, check that result itself. If you find the support the method requires, \
+keep the passage and identify the element in your note.
 
-For an attribution, use the evidence for that work in `attributions.json`. Check what the manuscript says the \
-work contains against a quotation from the stated location, or from anywhere in that work if no location is \
-given. For a claim about what the work omits, require the same observation in a supplied record sentence. \
-Keep a supported attribution and identify the evidence. Otherwise narrow it to what the evidence shows or \
-remove it, dropping the citation if nothing else requires it. Preserve supported mathematics and leave the \
-bibliography alone. Answer each finding separately even when several quote the same words.
+For an unsupported claim, check where the argument needs it. If a proof relies on the claim, verify that \
+the derivation works under the hypotheses of that proof. Do not add a proof to justify a new claim in the running text.
 
 If a derivation belongs in just one proof in this section, move it unchanged to the point of use inside that \
-proof. Report "moved" only for this case. The quoted words, formulas and labels must remain together inside the \
-proof and disappear from the running text. Keep labelled formulas before their references. The check normalises \
-whitespace. Mend the surrounding text only as needed.
+proof. Report "moved" only for this case. Keep the quoted words, formulas and labels together inside the \
+proof and remove them from the running text. Keep labelled formulas before their references. The check \
+normalises whitespace. Adjust the surrounding text only as needed.
+
+For other unsupported claims in the running text, cut the claim or limit it to what one element supports. \
+Preserve the steps the reader needs and adjust dependent passages within your assignment.
 
 A formula already inside a proof can stay as a step. If its use outside the proof is unsupported, remove or \
-correct that use and report "revised". A move cannot fix a result still relied on outside that proof. If cutting \
-the passage would break a proof and no permitted correction works, keep it and explain the difficulty.'''
+correct that use within your assigned parts and report "revised". A move cannot fix a result still relied on \
+outside that proof. If the correction requires edits outside your assignment or would break a proof, keep the passage and \
+explain what remains to be done.'''
+COVERED_ATTRIBUTION = '''For a finding with "source", use the bibliography key in that field to find the evidence \
+for the work in `attributions.json`. Check what the manuscript says the work contains against a quotation from the stated location, \
+or from anywhere in that work if no location is given. For a claim about what the work omits, require the same observation in a supplied record sentence for that work.
+
+Keep a supported attribution and identify the evidence. Otherwise narrow it to what the evidence shows or \
+remove it, dropping the citation if nothing else requires it. Preserve supported mathematics and leave the \
+bibliography alone. Moving a passage cannot correct an unsupported attribution. Report "revised" if you \
+corrected or removed the attribution and "kept" if you left it unchanged.'''
 RESPONSE_MOVED = RESPONSE.replace('"revised" or "kept"', '"revised", "moved" or "kept"')
 
 SECTION_KINDS = {
-    'machine': '''The script's checks of the assembled manuscript found in this section the problems listed in \
-`findings.json`. Each is a requirement of the method or of the plan. Correct every one.''',
-    'wide': '''TeX typeset the manuscript, and some lines of this section came out wider than the text block, so that they \
-stand out into the margin of the printed page. Some displayed formulas may also have less room on their line than they \
-need. TeX then closes up the spaces inside the formula, or moves the number of the formula to a line of its own. \
-`findings.json` lists these lines and formulas, with the lines of `paper.tex` they come from and by how much each is too \
-wide. Where the line is a displayed formula, break the formula over two or more lines, with an environment such as \
-`multline*` or `align*`. A formula with a number keeps its number and its label, in `multline` or in `equation` with \
-`split` inside. Where it is a line of a paragraph, TeX found no place to break it, so display the long formula or reword \
-the sentence. Change nothing in what the text says.''',
+    'machine': '''Check each problem in `findings.json` against the plan and the manuscript. Correct the problems \
+you can resolve within your assigned parts. If a reference points to a missing label, check what it should \
+refer to. Restore a label only on the intended statement or formula. If no permitted edit can fix the problem, \
+leave the parts unchanged even though the command will reject the submission.''',
+    'wide': '''TeX produced a PDF. An overfull line can stand out into the margin. A display can also be too \
+wide even when no text protrudes, if TeX closes up the spaces inside the formula or moves its number to a \
+separate line. Use the line numbers and measurements in `findings.json` to locate each problem in `paper.tex`.
+
+Break long displays across lines and preserve each number and label. For an overfull paragraph, give TeX a \
+place to break the line by displaying a formula or rewording the sentence. Follow the method’s typesetting \
+conventions and preserve the mathematical meaning.''',
     'reading': READ_SECTION.format(compared='. Another session compares that understanding with the research') + '''
 
-''' + READ_DECIDE + READ_ELSEWHERE + ''' In every \
-other case revise so that the next reader does not meet the same difficulty, which may mean rewriting the passage from \
-the records in your brief instead of adjusting its wording.''',
-    'comparison': COMPARED_SECTION + ' A change to a part calls for another reading of the manuscript.',
+''' + READ_DECIDE + READ_ELSEWHERE + ''' Otherwise revise the passage so readers can follow the argument. You may need to reconstruct it from the \
+records in your brief.''',
+    'comparison': COMPARED_SECTION + ' If you change a part, the command requests a fresh reading of the manuscript.',
     'likeness': LIKE_SECTION + '''
 
 Revise the section to address these departures in structure, wording or flow. ''' + LIKE_KEPT}
 
 WHOLE_KINDS = {
-    'machine': '''The script's checks of the assembled manuscript found the problems listed in `findings.json`. Each is a \
-requirement of the method or of the plan. Correct every one.''',
-    'typeset': '''TeX could not typeset the manuscript. `findings.json` holds the errors of the TeX run. Line numbers in \
-them are lines of `paper.tex`. Correct the cause of each error in the part where it lies, which need not be the part in \
-which TeX noticed it.''',
+    'machine': '''Check each problem in `findings.json` against the plan and the manuscript. Correct any errors in \
+the manuscript parts. A broken reference in the title may point to a label missing from a \
+section. Restore a missing label only if the plan assigns it to the intended statement or shared formula. \
+If the title itself is wrong, this repair cannot change it. If no permitted edit would fix the problem, leave \
+the parts unchanged even though the command will reject the submission.''',
+    'typeset': '''TeX could not typeset the manuscript. Use the errors in `findings.json` to find the affected \
+lines of `paper.tex`. Trace each error to its cause, which can lie in an earlier part. Correct errors in \
+the parts you can edit. If the cause lies entirely in material supplied by the command, such as a title \
+or the bibliography, leave unrelated text alone even if typesetting will fail again.''',
     'reading': READ_WHOLE + '''
 
 Compare the reader's understanding with `root.md`, the outline and the records of the main theorem and its \
 direct dependencies. Repair any remaining failure to convey the result or argument, even if no individual finding \
 mentions it. If the text already makes the point clear, a reader's mistake alone need not prompt a rewrite.
 
-Answer each assigned finding. Keep the text and explain why when the reader misread a clear passage or requests \
-something the method excludes. Otherwise correct the problem. Limit the response array to the supplied findings \
-even if you also corrected a misunderstanding elsewhere.''',
+If "section_notes" is present, each entry gives a finding and the section editor’s reason for leaving the \
+text unchanged. Check whether the cause lies elsewhere in the manuscript. Use the notes to guide this check \
+and judge the current text for yourself. Respond only to the entries in "findings". If that list is \
+empty, still check the reader’s understanding and return [] in `output/response.json`.
+
+If a section edit already resolved a finding, point to the correction and report "kept". Also keep the text \
+if the reader misread a clear passage or asked for something the method excludes. If a fix requires a \
+change to the plan, such as a new title, report "kept" and explain the constraint. Otherwise correct the problem.''',
     'likeness': LIKE_WHOLE + '''
 
-Address the departures across the affected parts. ''' + LIKE_KEPT}
+Address the departures across the affected parts. If the only remedy would change the plan, for example by \
+changing the title, keep the text and explain the constraint. ''' + LIKE_KEPT}
 
 # What a narrow repair is told in the place of the second half, the same for a section and for the whole. It is the
 # last repair that its findings receive: no reading of the whole manuscript is made for what it leaves, only a reading
 # of the passages it changed, so it changes the passages that its findings name and nothing else.
 NARROW = '''Keep this repair narrow. Change only the passages named in the findings and what is necessary to \
 make those changes work, such as introducing a term before its first use. If a general complaint gives examples, \
-fix those places and note that the rest remain unchanged. If the only solution requires a broader rewrite or a \
+limit any corrections to those passages and note that the rest remain unchanged. If the only solution requires a broader rewrite or a \
 change to the plan, keep the text and say what would be needed.
 
-Identify every passage you changed for each finding in your note. A reader will check the changed passages in \
-context and judge separately whether each change is sound and whether the edits answer the finding. A change \
-judged unsound can undo all changes linked to the same finding. Leave unrelated passages untouched.'''
+Identify every passage you changed for each finding in your note. The command requests a reading of the changes in \
+context to judge separately whether each change is sound and whether the edits answer the finding. If the reader finds an edit unsound, \
+the command can undo all edits linked to it through the findings. Leave unrelated passages untouched.'''
 NARROW_AGAIN = '''
 
 Where "open_because" appears, it explains why the finding remains open. Judge the current text afresh. A prior \
 edit may have been kept, reversed or found insufficient. Some findings have had no repair yet.'''
-NARROW_READ = ''' In every other case revise the passage that the finding names, so that a reader of the paper does not \
-meet the same difficulty there.'''
-NARROW_LIKE = '''At each of these places change the passage that the finding quotes, or add what the finding misses at the \
-place it names, so that the manuscript does there what the papers do, in the manner that the passages under "evidence" \
-show. '''
+NARROW_READ = ''' Otherwise revise the passage named in the finding so the next reader can follow it.'''
+NARROW_LIKE = '''For a departure that still applies, change the passage that the finding quotes or supply the \
+missing material where the reader needed it. Choose wording suited to this argument. '''
 NARROW_TITLE = ''' For a finding about the title, keep it unchanged and explain that the plan fixes it.'''
 NARROW_SECTION_KINDS = {
     'reading': READ_SECTION.format(compared='') + '\n\n' + READ_DECIDE + READ_ELSEWHERE + NARROW_READ + '\n\n' + NARROW,
     'comparison': COMPARED_SECTION + '\n\n' + NARROW,  # like 'coverage': its findings come from no reading of the whole manuscript
     'likeness': LIKE_SECTION + '\n\n' + NARROW_LIKE + LIKE_KEPT + '\n\n' + NARROW,
-    'coverage': COVERED_FINDINGS + '\n\n' + COVERED_DECIDE + '\n\n' + NARROW}
+    'coverage': COVERED_FINDINGS + '\n\n{guidance}\n\n' + NARROW}
 NARROW_WHOLE_KINDS = {
     'reading': READ_WHOLE + '\n\n' + READ_DECIDE + NARROW_READ + NARROW_TITLE + '\n\n' + NARROW,
     'likeness': LIKE_WHOLE + '\n\n' + NARROW_LIKE + LIKE_KEPT + NARROW_TITLE + '\n\n' + NARROW}
 
-SECTION_REPAIR_PROMPT = CONTEXT + '''
+SECTION_REPAIR_PROMPT = '''Repair only "{title}" (section `{id}`).{also} Other sections may be under repair at \
+the same time. Keep the plan fixed. Use the current manuscript to check what readers already know and how \
+later passages depend on your section.
 
-Repair only "{title}" (section `{id}`).{also} Other sections may be under repair at the same time.
+''' + CONTEXT + '''
 
 ''' + METHOD_BEFORE_CHECKS + '''
-''' + BRIEF_FILE + ''' A repair keeps the plan: the same numbered statements, kinds, labels and \
-order, the same notation.
-''' + RESEARCH_FILES + '''
-- `paper.tex` is the manuscript, which the script assembled from the parts as they stand. {spans} The rest of it is there \
-to be read, for what the reader has met before this section and for how the other sections use what this one states.
-- `parts/` holds what this session may change, as it stands: {held}.
-- `findings.json` holds what was found in this section.{papers}
+- `paper.tex` shows the assembled manuscript. {spans}
+- Limit your edits to the contents of {held}.
+- `findings.json` gives the problems assigned to you.
 
 {kind}
 
-For each part you change, write its complete replacement using the matching output path. The available paths \
-are {outputs}. Omit unchanged parts.{response} Use the plan's references to sections, numbered statements and \
-shared displays. Start new labels with `eq:{id}-` or `subsec:{id}-`. Use only the supplied files.
+## Use the plan and records to make the repair
+
+''' + BRIEF_FILE + ''' Keep the plan’s list of numbered statements, their kinds, labels and order, and the shared notation. \
+For references to other sections, use only the plan's sections, numbered statements and shared displays. Start \
+new labels with `eq:{id}-` or `subsec:{id}-`.
+''' + RESEARCH_FILES + '''{papers}
+
+Write the full text of each changed part to its corresponding file ({outputs}). Omit unchanged parts.{response}
 '''
 SECTION_PAPERS_FILES = '\n' + STUDY_FILE + '''
-- The {count} articles for this section are {papers}. Read the study and both articles in full before rewriting \
-prose. For a purely typographical correction, consult the relevant examples of typesetting.'''
+- The model articles for this section are {papers}. Read the study and both articles in full before rewriting prose. \
+For a purely typographical correction, consult the relevant examples of typesetting.'''
 
-REPAIR_PROMPT = CONTEXT + '''
+REPAIR_PROMPT = '''Review the manuscript as a whole and address the problems assigned to you. You may edit \
+any affected part. Keep the plan fixed.
 
-Address the findings that concern the manuscript as a whole. You may edit any affected part. Keep the plan fixed.
+''' + CONTEXT + '''
 
 ''' + METHOD_BEFORE_CHECKS + '''
-- `plan.json` is the plan of the paper. A repair keeps it: the same numbered statements, kinds, labels and order, the \
-same notation.
-''' + RESEARCH_FILES + '''
-- `parts/` holds the parts of the manuscript as they stand: `abstract.tex` and one file per section.
-- `paper.tex` is the manuscript the script assembled from them. {spans}
-- `findings.json` holds what was found.{papers}
+- `paper.tex` shows the manuscript as it stands after any section repairs. {spans}
+- `parts/` contains `abstract.tex` and one file per section.
+- `findings.json` gives your assignment.
 
 {kind}
 
-For every part you change, write its complete new text as `output/<name>.tex`, with the file name it has in `parts/`. \
-Leave unchanged parts out.{response} The script then assembles the manuscript again and repeats its checks. Use no source \
-other than the files in this folder.
+## Use the plan and records to make the repair
+
+- Follow `plan.json` for the numbered statements, their kinds, labels, order and proof locations, and the notation.
+''' + RESEARCH_FILES + '''{papers}
+
+For every part you change, write its complete new text as `output/<name>.tex` using its file name in `parts/`. \
+Omit unchanged parts.{response}
 '''
 REPAIR_PAPERS = '\n' + STUDY_FILE + '''
-- `exemplars/` holds the papers that the plan names for its sections, each as the LaTeX source that its authors wrote. \
-For each section they are: {papers}.
+- The plan assigns two articles to each existing section.
+{papers}
 
-Read the study and both assigned articles in full for each section whose prose you rewrite. For a purely \
+Read the study and both assigned articles in full for each section whose prose you rewrite. For the abstract, use the two articles assigned to the introduction. For a purely \
 typographical correction, consult the relevant examples of typesetting.'''
 
 SECTION_FIELD = '''Set "section" to the label immediately after the relevant section heading, for example \
 "sec:proof". Use "abstract" for the abstract. Use the empty string for a {finding} about the title, multiple \
 sections or the paper as a whole.'''
 
-READ_PROMPT = '''Read the entire mathematical paper in `paper.tex`, with its bibliography `references.bib`. Use \
-only these two files as evidence. Do not search elsewhere. Report what you understood and where the manuscript \
-failed to make its case. Read from the perspective described in this excerpt from the writing instructions.
+READ_PROMPT = '''Read the whole article in `paper.tex` and its bibliography, `references.bib`. Report what you \
+understood about the result and its proof, and where you had difficulty following the argument. Take the \
+perspective of the intended reader described below.
 
 {reader}
+
+Use only these two files as evidence. Do not search elsewhere. A reader of the published article could look up \
+a citation. Your task is to judge whether the article makes clear what the citation supplies and why it applies. \
+You cannot verify the cited work from a bibliography entry. Consider only entries the manuscript cites.
+
+If a step is missing, explain where you lost the argument. Distinguish what you could recover from the text \
+from what you would have to supply yourself. This helps an editor identify what the reader still needs.
+
+Report every place where a step does not follow, a proof misses a case, a definition comes too late or a term \
+or symbol changes meaning. Flag broken references and forward references that require unavailable information. \
+Include material out of place in a research article, such as an account of how the manuscript was produced. \
+Distinguish a difficulty for this reader from personal taste. Continue through the whole paper.
 
 Write one JSON object to `output/reading.json`.
 
@@ -2469,15 +2611,11 @@ including hypotheses and conclusion. Trace the argument and identify the idea th
 location, quote the manuscript exactly and explain the difficulty and what you needed there. For missing material \
 quote the surrounding passage. ''' + SECTION_FIELD.format(finding='finding') + '''
 
-Report every place where a step does not follow, a proof misses a case, a definition comes too late or a term \
-or symbol changes meaning. Flag broken references and forward references that require unavailable information. \
-Include material out of place in a research article, such as an account of how the manuscript was produced. \
-Distinguish a difficulty for this reader from personal taste. Continue through the whole paper. Use [] if you \
-have no findings.
+Use [] only after reading the whole article and finding no problems.
 '''
 
-LIKENESS_PROMPT = '''Compare `paper.tex` and its bibliography `references.bib` with the following \
-''' + str(LIKENESS_PAPERS) + ''' articles in LaTeX. Use only these files as evidence.
+LIKENESS_PROMPT = '''Read `paper.tex` and its bibliography `references.bib` alongside the following \
+''' + str(LIKENESS_PAPERS) + ''' articles in LaTeX.
 
 {papers}
 
@@ -2487,188 +2625,227 @@ Do not search elsewhere or use other files to judge the manuscript.
 
 Write `output/likeness.json`, a JSON object with two keys.
 
-- "likeness": a few sentences saying in what the manuscript is like the papers.
-- "departures": an array, empty when you find no departure. Each is {{"where": "...", "section": "...", "quote": "...", \
-"evidence": [...], "difference": "..."}}. "where" is the place in the manuscript: the part, the section or the numbered \
-statement, or, when something is missing, the place where it would stand. ''' + SECTION_FIELD.format(finding='departure') + ''' \
-"quote" is the passage of the manuscript, copied exactly from \
-`paper.tex`, or the empty string when the departure is that something is missing. "evidence" is an array of \
-{{"exemplar": "<the name of the paper's file without .tex>", "quote": "..."}}: the passages, copied exactly from the \
-papers, that show the practice from which the manuscript departs, as the text above asks for them. "difference" says \
-what differs and what a paper written like these would have at that place.
+- In "likeness", describe in a few sentences what the manuscript has in common with the articles.
+- In "departures", give one object per departure. Use [] only if you completed the comparison and found none.
+
+Each departure has the form {{"where": "...", "section": "...", "quote": "...", "evidence": [...], "difference": "..."}}.
+
+- In "where", identify the passage by part, section or numbered statement. For an omission say where the \
+missing material belongs. ''' + SECTION_FIELD.format(finding='departure') + '''
+- In "quote", copy the passage exactly from `paper.tex`. Use the empty string for an omission.
+- In "evidence", give an array of {{"exemplar": "<file name without .tex>", "quote": "..."}}. Copy each passage \
+exactly from its article. Include evidence from at least two articles for each departure.
+- In "difference", explain how the manuscript departs from that practice and what a reader would expect there.
 '''
 
-COMPARE_PROMPT = CONTEXT + '''
+COMPARISON_SCOPE = '''Use the method to judge whether a change of notation or an equivalent definition preserves the claim. \
+An absorbed element appears within another statement, proof or passage without a number of its own. \
+Limit your verdict to the assigned claims. Leave questions of placement, proof acceptance and eligibility \
+outside this comparison.'''
 
-Compare the numbered statements assigned to you in "{title}" against their elements. Read only the following \
-sources for this judgment.
+COMPARE_PROMPT = '''Compare the numbered statements assigned to you in "{title}" against their elements. Decide whether each one \
+expresses exactly the claim in its Lean declaration and carries any required direct citation.
+
+''' + CONTEXT + '''
 
 - `statements.json` lists {listed}. Work through the entries in order.
 - `paper.tex` gives the definitions, notation and context. {spans}
-- `paper-method.md` gives the criteria for replacing equivalent definitions and translating statements.
+- `paper-method.md` explains how to compare equivalent definitions and translate statements.
 - `records.md` gives full records for the assigned elements and summaries of what their statements mention. \
 Use `elements.md` to locate full records under `elements/` when you need another definition or explanation.
 
-For each entry decide whether the statement of the manuscript says exactly what the statement of the element says: the \
-same objects, the same hypotheses, the same quantifiers and ranges, the same conclusion, neither stronger nor weaker, \
-read with the definitions and the notation of the manuscript. A difference the method permits is no difference as long \
-as the mathematical content is the same. Where a convention changed, for example an index that now starts at one, check \
-that the statement was carried over correctly, case by case at the boundary. Where the statement in words and the Lean \
-statement of an element disagree with each other, the Lean statement is the one that was proved. Give the verdict by \
-it, and report the disagreement in "record_disagreement", because it lies in the element's record, which no repair of \
-the manuscript can change.
+''' + COMPARISON_SCOPE + '''
 
-A statement that the paper takes from the literature carries its citation in the brackets that follow the opening of \
-its environment, which give the work and the place in it where the result stands. The record of its element names the work in \
-its header and the place in its part "Literature". Hold the citation to the record as well. When the manuscript names \
-another work, or another place in the work, such as another theorem number or a remark where the record has a \
-theorem, the verdict is "differs", and "difference" says what the record gives.
+Read each statement with the manuscript's definitions and notation. Compare it with the Lean declaration, \
+including the defining expression for a definition. Translate the objects, hypotheses, quantifiers and \
+conclusion in both directions. The two statements must express the same claim under the stated conventions. \
+A weaker theorem can be true and still differ. For a change of indexing, check \
+that corresponding indices give the same terms over the full range, including the endpoints. \
+You have no independent copy of the original question for this check.
 
-Write `output/comparison.json`: an array with one object for each entry, {{"label": "...", "verdict": "same" or \
-"differs", "difference": "<what differs, exactly; empty when the verdict is same>", "record_disagreement": "<where the \
-statement in words and the Lean statement of the element disagree, exactly; empty when they agree>"}}. Use no source \
-other than the files in this folder.
+If the record gives a different statement in words, describe the discrepancy in "record_disagreement" even \
+when the manuscript agrees with Lean. An absent statement in words does not count as a disagreement. A \
+manuscript repair cannot change the record.
+
+When the element identifies the result as taken from the literature, check the citation in the opening \
+brackets of the statement against the supplied bibliography key and the location in "Literature". Report \
+a missing or different citation as "differs" and give the expected details. A theorem cited inside a proof \
+to derive the particular result serves a different purpose. This comparison cannot verify the source itself.
+
+Write `output/comparison.json` as an array with one object per entry in the order supplied.
+
+`{{"label": "...", "verdict": "same" or "differs", "difference": "...", "record_disagreement": "..."}}`
+
+Give the exact difference for "differs" and an empty "difference" for "same". Leave "record_disagreement" \
+empty when there is no disagreement to report.
 '''
 
 CHANGES_PROMPT = '''Judge the changes in `changes.json` against the current manuscript `paper.tex` and its \
-bibliography `references.bib`. Read each changed passage in context. You have the earlier wording in the file of \
-changes. Decide separately whether each change is sound and whether the changes together answer each finding.
+bibliography `references.bib`. Read each changed passage in context. Each entry includes the earlier wording. Decide separately whether each change is sound and whether the changes together answer each finding.
 
-The command uses your verdicts to undo unsound edits and related changes. A change can improve the wording \
-while losing a necessary step. Conversely, you might prefer the old wording even when the new passage is sound.
+An edit can improve the wording while losing a necessary step. A sound change can still leave the reported \
+problem unresolved. The command uses your verdicts to decide which edits to undo and which problems remain open.
 
 Use this description of the article's audience from the writing instructions.
 
 {reader}
 
-`changes.json` is a JSON object with two keys.
+## Read the changes and the original reports
 
-- "findings": the findings for which the repair sessions changed the manuscript, each {{"finding": <its number>, \
-"check": <what reported it>, "reported": <the finding as it was reported>, "repair": <what the repair session says it \
-changed>}}. The array is empty when the only changes are corrections of the LaTeX. What a finding gives under \
-"reported" depends on the check that reported it:
-  - A finding of a reading of the manuscript by itself gives a place where a reader could not follow, missed something \
-or found an error ("where", "quote", "problem").
-  - A finding of a reading beside real papers gives a place where the manuscript is written otherwise than research \
-articles are, with passages from such articles that show what they do there ("where", "quote", "evidence", \
-"difference").
-  - A finding of the comparison comes from a session that compared each numbered statement of the manuscript with the \
-result of the research which it states. It gives a statement, by its label, that was found to say something else, and \
-the difference ("label", "difference"). You do not have the research, and the difference as it is reported is what \
-such a finding asks to be corrected.
-  - A finding about the running text gives the passage ("quote") and what the evidence failed to support ("difference"). \
-This check includes displays used outside their proofs. For a mathematical claim, "nearest" names the closest \
-result in the research library. For an attribution, "source" gives a bibliography key and "nearest" is empty. \
-The comparison checked claims about what the work contains against quotations and claims about what it \
-omits against observations in the records. You have only the report of that comparison. Judge whether the \
-edit addresses the reported problem without inferring how much of the work anyone read. Judge each finding \
-separately, even when several quote the same words.
-    An edit can remove or narrow the claim. A cut is sound only if nothing left in the paper depends on what \
-was cut. A derivation can also move unchanged into the only proof that uses it. Link both the removal and the \
-insertion to the mathematical finding. Moving a passage does not resolve an unsupported attribution.
-- "changes": the changed passages in the order of the manuscript, each {{"change": <its number>, "part": <"abstract", or \
-the id of the section, which follows `sec:` in the label after its heading>, "lines": <the lines of `paper.tex` at which \
-the new text stands, or the line after which text was taken out>, "before": <the passage as it was read>, "after": <the \
-passage as it stands now, empty when text was taken out>, "findings": <the numbers of the findings whose repair session \
-changed this part, so that the change can have been made for any of them>}}. A passage is a run of whole lines of the source, so "before" and "after" may begin or end inside a \
-sentence. The sentence is whole in `paper.tex`. A change whose "findings" is empty was made by a session that corrected \
-the LaTeX after the script's checks or the typesetting, for example by breaking a formula over two lines.
+`changes.json` has two arrays. Start with "changes" to see the passages in manuscript order. Each entry gives \
+a "change" number, the "part" ("abstract" or the section id after `sec:`), and the "lines" in `paper.tex`. For \
+a deletion, "lines" identifies the line after which the text disappeared. Compare "before" and "after" in \
+context. These are whole lines of source, so they can start or end mid-sentence. An empty "after" indicates \
+a deletion.
 
-Read the manuscript far enough to know its notation and how its proof goes. Then, for each change, read `paper.tex` \
-around the lines given, as far as the passage reaches into its surroundings: the whole proof when the change lies in a \
-proof, the statement and the places that use it when the change lies in a statement or a definition, the paragraphs \
-around it otherwise. Compare the new text with "before". The change is sound when all of this holds of the new text in \
-its place:
+The "findings" array within each change lists possible links to reported problems. It gives the numbers of \
+findings that editors who changed this part marked as revised. A LaTeX correction may have no such links.
 
-- No step of an argument is lost. Preserve the reasoning and all cases except where a finding requires a correction or removal. A bound that was shown for every value of a parameter is not now shown at one value, and a case \
-that the old argument covered is still covered by the new one, whether or not it has a sentence of its own.
-- Every statement says what it said: the hypotheses, the quantifiers, the ranges and the conclusion of a numbered \
-statement, a definition, a formula. The one exception is a correction that a finding asked for, which changes what the \
-finding says is wrong and nothing else.
-- The notation and the references agree with the rest of the manuscript. A symbol or a term of the new text is defined \
-before it is used and means what it means elsewhere. A symbol or a term that the old text introduced, and that later \
-text uses, is still introduced. Every `\\ref`, `\\eqref` and `\\cite` of the new text points to something that the \
-manuscript has, and a label that the old text defined, and that other text refers to, is still defined.
-- The new text is correct mathematics and correct LaTeX, as far as reading it shows.
+The top-level "findings" array pairs each reported revision with its original finding. Each entry gives its \
+"finding" number, the "check" that raised it, the original report under "reported" and the editor's note under \
+"repair". The array can be empty when the only changes correct LaTeX.
 
-Judge the effect of the edit in context, leaving personal preferences about style aside. Read unchanged \
-passages to see whether the edit works with them.
+Use the type of check to interpret the evidence.
 
-The finding numbers listed for a change are possible links. Compare the change with each report and repair \
-note. List every finding the edit was meant to address, even if the attempt failed. Sharing a line with a \
-reported problem is not enough. If the edit addresses none of the listed findings, give an empty array.
+- A reader of the article alone reports a difficulty or error at a particular passage ("where", "quote", "problem").
+- A reader comparing the article with published papers reports a departure from their practice and gives \
+passages for comparison ("where", "quote", "evidence", "difference").
+- A comparison of a numbered statement identifies its "label" and the "difference" from the underlying \
+mathematical result. You have the report of the discrepancy but no independent copy of the research.
+- A comparison of the running text identifies a passage ("quote") and a claim the evidence failed to support \
+("difference"). This includes displays used outside their proofs. For a mathematical claim, "nearest" names \
+the closest result in the research library. For an attribution, "source" gives a bibliography key and "nearest" \
+is empty. The comparison checked positive attributions against quotations and claims of omission against \
+observations in the records. You have only the report. Judge whether the edit addresses that problem without \
+inferring how much of the work anyone read.
+
+## Judge each change
+
+Read enough of the manuscript to understand the notation and argument. For each change, compare "before" with \
+the current text at the indicated lines. Read the surrounding paragraphs and follow the effects of the edit \
+as far as they reach. Read the whole proof for a change within it. For a changed statement or definition, \
+check its uses too. Judge soundness on all the following grounds.
+
+- The argument still establishes every case it claims. A shorter proof can cover several cases at once. Check \
+that none has silently dropped out, especially after a deletion or a change in the range of a parameter.
+- Changes to statements, definitions and formulas preserve their meaning except where the finding calls for \
+a correction. Check hypotheses, quantifiers, ranges and conclusions. An edit may restore a missing case or \
+narrow an unsupported claim. Check that the argument still works with the corrected claim.
+- Terms and symbols retain their meanings and are defined before use. Check for lost definitions and labels \
+even when the reference to them is unchanged. Follow each new `\\ref`, `\\eqref` and `\\cite` to its target.
+- The mathematics and LaTeX are correct as far as you can tell by reading. Leave personal preferences about \
+style aside.
+
+The numbers attached to a change suggest which findings it might address. Check the change against the \
+reports and repair notes in the top-level array. List every finding the edit was meant to address, even if the attempt failed. Sharing a line \
+with a reported problem is not enough. If the edit addresses none of the findings in the top-level array, give an empty array.
 
 The command undoes an unsound change and all changes linked to it through one or more findings. Judge each \
 change on its own merits even if another edit in the group would cause the command to undo it.
+
+## Judge the response to each finding
 
 For each finding, read the manuscript with all the edits in place. Do the changes together resolve the \
 reported problem at the place the finding names? A sound change can leave a finding unanswered. Explain \
 what remains wrong even if you expect the command to undo the change.
 
+Judge each finding separately even when several quote the same words. After a cut, check that nothing left \
+depends on the missing passage. A derivation can move unchanged into the only proof that uses it. Link both \
+the removal and the insertion to the mathematical finding. Moving a passage does not resolve an unsupported attribution.
+
 Base your judgments only on the three listed files. Do not search elsewhere.
 
 Write `output/verdicts.json`, a JSON object with two keys.
 
-- "changes": an array with one object for each change of `changes.json`, in their order: {{"change": <its number>, \
-"sound": true or false, "findings": [<the numbers of the findings it was made for>], "reason": "..."}}. For a change that \
-is not sound, "reason" says exactly what is lost, altered or inconsistent, with the words of the manuscript. For a sound \
-change it says in a sentence what you read to judge it.
-- "findings": an array with one object for each finding of `changes.json`, in their order: {{"finding": <its number>, \
-"answered": true or false, "reason": "..."}}. For a finding that is not answered, "reason" says what the manuscript \
-still has at that place. Otherwise it may be empty.
+Use the order and numbers in `changes.json` for both arrays.
+
+- "changes" has one entry per change, {{"change": <number>, "sound": true or false, "findings": [<numbers>], \
+"reason": "..."}}. List the findings the edit addresses or attempts to address. For an unsound change, use \
+the manuscript's words to show what was lost, altered or made inconsistent. For a sound change, identify in \
+one sentence what you checked.
+- "findings" has one entry per finding, {{"finding": <number>, "answered": true or false, "reason": "..."}}. \
+Explain what remains wrong for each unanswered finding. Otherwise "reason" may be empty.
 '''
 
-SKETCH_PROMPT = CONTEXT + '''
+SKETCH_PROMPT = '''Sketch "{title}" (section `{id}`).{also} Work out what this section will need to establish. \
+Give the proposed statements and formulas and identify any gaps in the library. Leave the prose for the writer.
 
-Sketch "{title}" (section `{id}`).{also} Decide how the argument will go while a package can still request \
-changes to the library. Give the proposed statements and formulas and identify any gaps. Leave the prose for the writer.
+**Plan for the finished section**
 
-{content}
+> {content}
+
+''' + CONTEXT + '''
 
 ''' + METHOD_BEFORE_CHECKS + '''
-''' + BRIEF_FILE + '''
+''' + BRIEF_FILE + ''' The assignments in the brief describe what the writer will eventually put in the section. \
+Use them to decide what to sketch.
 ''' + RESEARCH_FILES + '''
 ''' + STUDY_FILE + '''
 - Read the study and both assigned examples, {papers}, in full.
 
-Work through the proofs and the passages between them far enough to see what this section must assert. Check \
-the records for steps another section also needs. A writer working from the final library will have to omit \
-unsupported claims. This draft gives the package team a chance to establish them first.
+Work through the proofs and the passages between them far enough to see what this section must assert. \
+Before requesting a result, check the plan and records, including those for other sections. Start with \
+the names and formulations you know from the canon. A result in another form may also supply what you need.
 
-Write `output/sketch.json` with three arrays, using [] for an empty array. Use the plan's notation and LaTeX, \
-doubling each backslash in JSON.
+Sessions sketch their sections independently. Use the order in the plan to decide which section \
+should request a shared result. A standalone draft stops after the sketch comparisons. \
+When preparing a publication package, the team can try to prove missing results before writing the article.
 
-- "statements" contains one object per numbered statement assigned here, in order. Use \
+## What to include in `output/sketch.json`
+
+Return one object with three arrays. List the numbered statements under "statements", displays used as results \
+under "formulas" and requests for other missing claims under "assertions". Give [] for an empty array. Use the \
+plan's notation and LaTeX, doubling each backslash in JSON.
+
+For each gap, use the canon’s terminology to state what the paper needs and how it differs from the available result.
+
+- In "wanted", give the exact claim in enough detail for a researcher who has the library but no sketch to formalise it.
+- In "has", say what the closest element establishes.
+- In "reason", explain how the paper would use the requested form.
+
+A sharper bound or a different range may matter to a later proof. \
+Even a weaker claim can require a new declaration if a numbered statement needs just some of the \
+conclusions of a longer result. Request only what the exposition needs.
+
+### Numbered statements
+
+"statements" contains one object per numbered statement assigned here, in order. Use \
 {{"label": "...", "text": "...", "gap": null}}. Put the plan's label in "label". In "text" give the complete \
 statement with every hypothesis, without the environment or label. Start from the record and follow the method's \
-section "Every numbered statement says what its element says". Keep "gap" null for exact agreement. A paper \
-might need a strict bound where only a weak one is available, a different parameter range or only \
-those parts of a result that the paper uses where the element states several parts together. Then write the text as \
-the paper should state it, and give under "gap" an object {{"wanted": "...", "has": "...", "reason": "..."}}. "wanted" \
-is the mathematical statement that the library would have to contain for the text to be covered, complete enough that a \
-session which has the library and not this sketch can formalise it. "has" is what the element states instead. \
-"reason" says why a paper would state it in the wanted form.
-- "formulas": the displayed formulas that the section will use as results, each {{"label": "...", "host": ..., "text": \
-"...", "element": ..., "gap": null}}. A formula belongs here when text outside the argument in which it stands will \
-refer to it. Such a formula is displayed in one proof and referred to by a later proof or the running text, or it is \
-displayed in the running text and used by a proof. A formula that is a line of one computation and is \
-referred to only inside that proof is not listed. "label" is the label the formula will carry: `eq:{id}-` followed by \
-lowercase letters, digits and hyphens. For a shared formula already in the plan, use its exact label and sketch it \
-only in the section that displays it. For a newly requested formula, choose a local label. Other writers can \
-refer to it across sections only if the final plan lists it as shared. "host" is the label of the numbered statement in whose proof the formula stands, \
-or null when it stands in \
-the running text. "text" is the formula as it will be displayed, without its environment. "element" is the name of the \
-element that states exactly this formula, which may be a step that the plan absorbs at that place, or null when no \
-element states it. In the first case "gap" is null. In the second, "gap" is {{"element": "...", "wanted": "...", "has": \
-"...", "reason": "..."}}, with "element" the name of the element whose statement comes nearest and the other three as \
-for a statement.
-- "assertions": whatever else the section will assert about the objects of the paper that no element states, each \
+section "Matching a numbered statement to its declaration". Keep "gap" null for exact agreement. \
+If the paper needs a different statement, give the proposed text and set "gap" to \
+{{"wanted": "...", "has": "...", "reason": "..."}}.
+
+### Displays used as results
+
+Include a display if the paper refers to it outside the argument where it appears. A display in a proof \
+qualifies if another proof or the running text refers to it. A display in running text used by a proof also \
+qualifies. Omit lines of a calculation used only within one proof.
+
+For each entry in "formulas" use {{"label": "...", "host": ..., "text": "...", "element": ..., "gap": null}}.
+
+- Use the planned label for a shared formula. Sketch it only in the section that displays it. For a new formula \
+use `eq:{id}-` followed by lowercase letters, digits and hyphens. Other sections can refer to it only if the final \
+plan lists it as shared.
+- Give the formula without its environment under "text". If a proof in this section contains the display, set \
+"host" to the label of the numbered statement being proved. For a display in running text use null.
+- If an element states the formula exactly, give its name in the formula's "element" field and set "gap" to \
+null. An absorbed step can supply the formula.
+- If no element states the formula exactly, set the formula's "element" to null. Under "gap" give \
+{{"element": "...", "wanted": "...", "has": "...", "reason": "..."}}. Here "element" names the closest result \
+so the editor can see what is missing. Use the other three fields as for a statement.
+
+### Other missing claims
+
+For other claims that the section needs but the library cannot support, give each request in "assertions" as \
 {{"host": ..., "element": "...", "wanted": "...", "has": "...", "reason": "..."}}, with "host" as for a formula and \
 "element" the element that comes nearest. The method's section "What the running text asserts" says what the paper may \
 assert outside its numbered statements. A claim in prose needs no gap if one element covers it, even as a special \
 case or a weaker consequence. Check claims of sharpness and consequences that draw on several elements. Exclude \
 textbook facts, explanations of what the section does and intermediate steps used within a single proof. Give [] \
 if there are no assertions to request.
+
+### A step shared by two proofs
 
 Check the records for a nontrivial step that two proofs need but no element states. Ask for it once, in the \
 section containing the first derivation in manuscript order. Put a displayed result under "formulas" with a gap, \
@@ -2677,78 +2854,84 @@ whose proof first derives it under "host", and identify both proofs in "reason".
 the result, the writers will have to derive it separately in each proof. A reference from one proof to a \
 display in the other would use the display as a result without the necessary support.
 
-A gap that is declared is no fault of the sketch, and what harms the paper is one that is not declared. The method's \
-section "The draft that comes before the paper" says what becomes of each. Declare a gap only where a paper would in \
-fact state the result in that form. A statement is not strengthened because a stronger one looks attainable.
+The method's section "Drafting the statements and formulas" explains how the requests are handled.
 
-Write no part of the paper itself. Use only the assigned files as evidence.
+Leave the exposition and proofs to the section writers. Use only the assigned files as evidence.
 '''
 
-DRAFT_COMPARE_PROMPT = CONTEXT + '''
+DRAFT_COMPARE_PROMPT = '''Compare the proposed statements and formulas for "{title}" with their elements. At this stage \
+there is only a draft. A difference can be a mistake in the sketch or a deliberate request for a \
+result the library lacks. In a publication package the team can try to prove that result before writing begins. \
+Your task is to judge what the supplied elements say now.
 
-Compare the proposed statements and formulas for "{title}" with their elements. Only the draft exists at \
-this stage. A difference may be an intentional request for the library or a mistake in the sketch.
+''' + CONTEXT + '''
 
 - Read `paper-method.md` for the conventions, the standard of exact agreement and the purpose of a gap.
 - `statements.json` gives the label and kind of each entry, its element, the record and Lean statements, the \
 proposed text ("draft_statement") and the sketcher's request ("declared_gap", null if none).
 - `records.md` gives full records for the assigned elements and summaries of other elements mentioned in their \
 statements. Use `elements.md` to find individual files in `elements/` when you need more detail.
-- Read the proposed text in the notation of `plan.json`. There is no manuscript yet.
+- Use `plan.json` for the agreed notation.
+
+''' + COMPARISON_SCOPE + '''
 
 Compare "draft_statement" with the statement of the element, even when the sketcher expects a difference. Check \
 the objects, hypotheses, order of quantifiers, ranges and conclusion. A change of notation or convention must \
 preserve meaning, including at the endpoints. Use the Lean declaration when the record lacks a statement or the \
 two disagree. Report a disagreement in "record_disagreement" whatever your verdict on the sketch.
 
-Give "same" for exact mathematical agreement. This drops any declared gap. For "differs", identify the \
-difference and distinguish these cases.
+Give "same" for exact mathematical agreement. This drops any declared gap. Leave "difference" and "text" \
+empty and set "partial" to false.
 
-- If the sketch declares a gap, the request stands. Supply no replacement text.
-- Without a declared gap, if the sketch gives only some parts of a composite result and preserves each of them \
-exactly, set "partial" to true. Identify the retained and omitted parts. Leave "text" empty so the sketch can \
-be kept as a request for those parts alone.
-- For any other undeclared difference, supply the complete corrected statement or formula under "text" in the \
-plan's notation. This includes altering a retained part, specialising a parameter or narrowing a range. Check \
-your correction carefully. It can reach the writer without another comparison.
+Otherwise give "differs" and describe each discrepancy precisely in "difference". Check "declared_gap" for that entry.
 
-Write `output/comparison.json`: an array with one object for each entry, in their order, {{"label": "...", "verdict": \
-"same" or "differs", "difference": "<what differs, exactly; empty when the verdict is same>", "text": "<for an entry \
-without a declared gap that differs, unless it is partial: the statement as the element says it; otherwise empty>", \
-"partial": <true when an entry without a declared gap differs only by leaving out parts of its element, as \
-described above; otherwise false>, "record_disagreement": \
-"<where the statement in words and the Lean statement of the element disagree, exactly; empty when they agree>"}}. Use \
-only the assigned files as evidence.
+If "declared_gap" contains a request, include any discrepancies the request leaves out. Leave "text" empty \
+and set "partial" to false. The draft keeps the proposed text and the request unchanged.
+
+If "declared_gap" is null, distinguish two cases.
+
+- If the only mathematical difference is that the sketch omits some conclusions of a composite result, \
+set "partial" to true. \
+Identify the retained and omitted conclusions in "difference". Leave "text" empty so the draft can request a \
+declaration of just the retained conclusions.
+- Otherwise set "partial" to false and supply the complete corrected statement or formula under "text" in the \
+plan's notation. A correction is needed if the sketch changes a retained conclusion, specialises a parameter \
+or narrows a range. Check your correction carefully. It can reach the writer without another comparison.
+
+Write `output/comparison.json` as an array with one object per entry in the order supplied.
+
+`{{"label": "...", "verdict": "same" or "differs", "difference": "...", "text": "...", "partial": true or false, \
+"record_disagreement": "..."}}`
+
+Leave "record_disagreement" empty when there is no disagreement to report.
 '''
 # Why a drafted text that states only some of the parts of its element is a gap, in the words of the gap (Paper.draft).
-PARTIAL = ('The paper uses only these parts of what the element states. A statement of the paper says exactly what one '
-           'declaration states, so the paper can state these parts alone only when a declaration states them alone. '
-           'Such a declaration follows from the element at once.')
+PARTIAL = ('The paper needs only some conclusions of this result. To match one declaration exactly, the paper '
+           'needs a declaration stating just those conclusions. Derive it from the full result.')
 
-PLAN_REPAIR_PROMPT = CONTEXT + '''
+PLAN_REPAIR_PROMPT = '''Repair the draft plan so the writers can use it with the current library.{title_rule} \
+Keep the original argument and selection of model articles. Preserve the choices behind the sketches \
+wherever the reported problems allow.
 
-Repair the draft plan so the section writers can use it with the current library.{title_rule} Preserve the choices \
-behind the sketches wherever the reported problems allow. Do not plan the paper again.
+''' + CONTEXT + '''
 
-In this folder:
 ''' + METHOD_BEFORE_CHECKS + '''
-- `plan.json` is the plan as the script carried it over, and `carried.md` says what the script changed in it.
-- `problems.md` lists what the check of the plan found. These are the reasons the script cannot write the paper from \
-`plan.json`.
-- `draft.json` holds the drafted statements, under "statements", and the drafted formulas, under "formulas", by their \
-labels, with their intended elements. Ignore entries marked "cut" and check the rest against the current materials. \
-Optional "instances" describe specialisations and "attributions" preserve source evidence. Neither substitutes for \
-a source in the current record.
-- `materials-digest.md` is a digest of the materials from the current library: everything the proof of the root \
-rests on, with what the main result rests on when that is another theorem, and the declarations that closed a gap of \
-the draft with what they rest on. The digest marks as added for the draft the elements that are there for such a \
-declaration alone. `elements/` holds the full record of every element, one file each, and the digest names the file at \
-each element.
-- `study.md` is the account that the planning session wrote of how the papers it chose are written. The papers \
-themselves are not in this folder and are not read again. The plan keeps its "exemplars" as they are, and so does every \
-section. A section that you add names ''' + str(SECTION_PAPERS) + ''' of the plan's papers.
+- `plan.json` shows how the command adapted the draft plan. Read `carried.md` for the changes it made.
+- `problems.md` explains why the adapted plan failed its checks. Address every problem listed there.
+- In `draft.json`, "statements" and "formulas" give the proposed texts, labels and corresponding elements. \
+Ignore entries marked "cut" and check the rest against the current materials. \
+The optional "instances" array describes how to specialise general theorems. The optional "attributions" array \
+pairs record sentences with quotations. Neither field substitutes for a source in the current record.
+- Read `materials-digest.md` to see which elements are available now. It marks any elements included solely \
+for a draft request. For a theorem credited to a source, the materials follow the dependencies of its \
+statement alone. Open the files named in `elements/` to check any change of claim, \
+source or proof location.
+- `study.md` describes the articles chosen for the draft. The articles themselves are absent. Copy the top-level \
+"exemplars" array from the supplied `plan.json` exactly, including its order. Keep the assignments for existing \
+sections. For a new section choose ''' + str(SECTION_PAPERS) + ''' of the plan's articles from the study.
 
-Correct the reported problems and preserve the rest. Keep labels tied to their drafted texts. If an element \
+Keep labels tied to their drafted texts. Check what a \
+change to a proof or a shared display would mean for the sections that use it. If an element \
 has no valid placement, consider its weight and its use in the argument, following the method's section \
 "Which elements receive a number". For a replacement, specify the element that takes its place.
 
@@ -2757,7 +2940,7 @@ elements still present whose records still lack a source.
 
 {plan_keys}
 
-Use only the assigned files as evidence. Write no part of the paper itself.
+Leave the writing to the section writers.
 '''
 
 # What the resolving session is told of the title of the paper. In a run by itself it may change the title, as it
@@ -2765,39 +2948,40 @@ Use only the assigned files as evidence. Write no part of the paper itself.
 # titles of the sections alone among what the session may change, and says among what stays that the title of the
 # paper does, why, and how a finding about it is answered.
 RESOLVE_TITLES = {False: 'the title of the paper or of a section', True: 'the title of a section'}
-RESOLVE_TITLE_KEPT = ''' The title of the paper stays too, because it was fixed before the manuscript was written, and files \
-that are published with the paper already carry it and can no longer be changed. A plan that you write therefore has \
-the "title" of `plan.json`, and a finding that asks for another title is one at which you keep the text, with this as \
-your reason.'''
+RESOLVE_TITLE_KEPT = ''' Keep the paper's "title" exactly as given in `plan.json`. The frozen project metadata \
+already carries that title. Answer a request for a different paper title with "kept" and explain this constraint.'''
 
-RESOLVE_PROMPT = CONTEXT + '''
-
-Resolve the remaining findings from readings of the article. Earlier repairs had to keep the plan. You can \
+RESOLVE_PROMPT = '''Resolve the remaining findings from readings of the article. Earlier repairs had to keep the plan. You can \
 reorganise the paper when a local correction would leave the difficulty in place. Each finding needs a change or \
 a reason the user can assess without seeing this folder.
 
-''' + METHOD_BEFORE_CHECKS + '''
-- `plan.json` is the plan of the paper as the manuscript now follows it.
-''' + RESEARCH_FILES + '''
-- `parts/` holds the parts of the manuscript as they stand: `abstract.tex` and one file per section.
-- `paper.tex` is the manuscript the script assembled from them. {spans}
-- `findings.json` holds, under "findings", the open findings, each {{"finding": <its number>, "check": <the reading that \
-reported it>, "reported": <the finding as it was reported>}}. A finding of a reading of the manuscript by itself gives a \
-place where a reader could not follow, missed something or found an error ("where", "quote", "problem"). A finding of a \
-reading beside real papers gives a place where the manuscript is written otherwise than research articles are, with \
-passages from such articles that show what they do there ("where", "quote", "evidence", "difference"). Where a finding \
-carries "open_because", it explains why the finding remains open. A repair may have kept the text and given \
-its reason. Its change may have been undone, because the session that read it found it unsound or because the \
-manuscript failed its machine checks or its typesetting with the changes of that repair. It may have reported a change \
-that the manuscript does not show. Its change may have stayed and been found not to answer the finding. Or the finding \
-was repaired and too few readings followed to confirm the repair. Under "understanding" the file holds what the \
-last reader of the manuscript took the paper to prove and how, or null.{papers}
+''' + CONTEXT + '''
 
-What you may change. You may rewrite a passage, a proof or a whole part. You may also change the structure of the \
-paper. You may move a numbered statement to another place or another section, change its kind, take away its number and \
-write its content into the running text or into the proof that uses it, give a number to an element that the plan \
-absorbed, join two sections or divide one, change {titles}, and change an entry of the notation. Which of these a finding calls for is \
-yours to judge, by the method and by what the papers in `exemplars/` do.
+''' + METHOD_BEFORE_CHECKS + '''
+- `plan.json` is the current plan. Check the effect of any proposed change on the other sections.
+''' + RESEARCH_FILES + '''
+- `parts/` contains `abstract.tex` and one file per section.
+- `paper.tex` shows the assembled manuscript. {spans}
+- `findings.json` contains the remaining problems under "findings". Its "understanding" field gives the most \
+recent reader’s account of the result and proof, or null when none is available.{papers}
+
+## Decide what still needs work
+
+Each entry in "findings" gives a "finding" number, the "check" that raised it and the original report under "reported". \
+A reader working from the article alone describes an error or difficulty ("where", "quote", "problem"). A \
+reader comparing it with published articles gives passages that illustrate a difference in practice ("where", \
+"quote", "evidence", "difference").
+
+Where a finding carries "open_because", read why it remains open. An earlier editor may have kept the text \
+or reported an edit that left the passage unchanged. The command can also undo edits after a failed check. \
+Even a sound revision can leave the reader's difficulty unresolved. For a comparison with published papers, \
+the series may simply have ended before enough readers could confirm the repair.
+
+Read the current manuscript before deciding what still needs work. Earlier findings and the reader's account \
+can predate later changes. Trace the problem to its cause and check every passage that depends on it. You may \
+rewrite a passage, a proof or a whole part. You can also reorganise sections, change {titles}, adjust shared \
+notation or reconsider which elements need numbers and where they belong. Keep the main result and the \
+settling statement numbered. Let the method and the needs of this argument guide the choice.
 
 Preserve what every statement says. Each numbered statement must still express exactly one element. Check \
 the running text and displays used outside their proofs against the method's section "What the running text \
@@ -2805,77 +2989,77 @@ asserts". The exceptions for textbook facts and intermediate steps within a proo
 fixed. Cite only works in `references.bib`. Keep all references to formal verification out of the article. Follow \
 the method even where an example does otherwise.{title_kept}
 
-Decide for each finding whether the manuscript has to change. A reader can misread, and a finding can ask for \
-something that the method excludes or that would change the mathematics. In that case keep the text and say why, in \
-words that the person who receives the paper can judge without this folder. In every other case change the manuscript \
-so that a reader no longer meets what the finding reports, at the place the finding names and wherever else the same \
-thing stands. The papers show manner, and no sentence of theirs is copied or paraphrased into the manuscript.
+Keep the text if the reader misread a clear passage or the requested change would violate the method or \
+alter the mathematics. If another edit has already addressed the problem, identify the passage that answers \
+it and report "kept". Otherwise fix the problem everywhere it occurs. Use the published articles to understand \
+the convention at issue. Do not copy or paraphrase their sentences.
 
-What you write:
+## Return the revised article and your decisions
 
-- For every part you change, its complete new text as `output/<name>.tex`, with the file name it has in `parts/`. The \
-part of a section that you create is `output/<id>.tex`, with the id you give that section in the plan. Leave unchanged \
-parts out.
-- Whenever the manuscript requires a change to the plan, write the complete updated plan as `output/plan.json`. \
-This includes reordering statements within a section, changing a kind, label, proof location, title or notation, \
-and adding, combining or removing sections. If you remove a number, move the entry from "statements" to "others" \
-with the appropriate treatment and location. Use "absorbed" for a step incorporated into a proof and "cited" for \
-a result cited in running text. Omit removed sections and their parts. Keep the plan's chosen papers and select \
-''' + str(SECTION_PAPERS) + ''' of them for each new section. If nothing in the plan changes, omit this file.
-- `output/response.json`: an array with one object for each finding of `findings.json`, in their order, {{"finding": \
-<its number>, "action": "revised" or "kept", "note": "..."}}. For a finding that you revise, the note says what you \
-changed and where. For a finding that you keep, the note is your reason, complete in itself, since it is what the \
-person who receives the paper reads about that finding.
-
-The keys of a plan, as the session that planned the paper was told them:
+- For every part you change, write the complete new text as `output/<name>.tex` using the name in `parts/`. \
+For a new section use `output/<id>.tex` with its new id. Omit unchanged parts.
+- If the plan changes, write the complete revised plan to `output/plan.json`. Otherwise omit this file.
+  - Update the plan for any change to statement order, kind, label, proof location or notation, for any permitted \
+change to {titles}, and for any new, combined or removed sections. Omit removed sections and their parts.
+  - If you remove a number, move the entry from "statements" to "others" with the appropriate treatment and \
+location. Use "absorbed" for a step incorporated into a proof and "cited" for a result cited in running text.
+  - Copy the top-level "exemplars" array from the supplied `plan.json` exactly, including its order. Choose \
+''' + str(SECTION_PAPERS) + ''' of those papers for each new section. Use `study.md` to judge the fit of any \
+article you did not receive in full.
+- Write `output/response.json` as an array in the order of `findings.json`. Give one object for each finding, \
+{{"finding": <number>, "action": "revised" or "kept", "note": "..."}}. For "revised", say what changed and \
+where. For "kept", give the user a reason they can assess without the session files.
 
 {plan_keys}
 
-Check the updated plan against these requirements before returning it.
-
-Check any rewritten proof against its record step by step. The command checks the resulting plan and manuscript \
-and requests another reading if a part changes. Statement comparisons and checks on running text cannot establish \
+Check any rewritten proof against its record step by step. If the revised manuscript passes the command’s checks \
+and a part has changed, another reader will assess the article. Statement comparisons and checks on running text cannot establish \
 the validity of the written proof. Use only the supplied files.
 '''
 
-COVER_PROMPT = CONTEXT + '''
-
-Check the running text of "{title}"{scope} for unsupported claims. Make your own assessment using only the \
+COVER_PROMPT = '''Check the running text of "{title}"{scope} for unsupported claims. Make your own assessment using only the \
 supplied evidence. Another assignment covers the numbered statements. A repair session may use your report \
 to cut, reword or move a passage.
 
+''' + CONTEXT + '''
+
 - Read `paper-method.md` for the reader's background, the rule for assertions in running text and the treatment \
 of work from the literature.
-- `text.json` lists what this session compares, each entry with its number ("entry"), its kind, the part it stands in \
-("part", the id of this section{abstract}), the lines of `paper.tex` it occupies and its text. An entry of the kind \
-"running text" is a passage of the section outside the numbered statements and outside the proofs. An entry of the \
-other kind is a displayed formula inside a proof to which text outside that proof refers, by one of the labels under \
-"labels". The manuscript uses such a formula as a result, so it is held to the elements as the running text is.
-- `records.md` gives the full records for this section and summarises any remaining elements by their \
-statements. It tells you how the plan uses each element and gives the agreed symbol or name where one exists.
+- `text.json` lists the passages to check. Each has an "entry" number, a "kind", a "part" (the section id{abstract}), \
+line numbers in `paper.tex` and the text. The entries cover running text outside proofs and numbered statements, \
+plus displays inside proofs that other passages refer to. For those displays, follow the references to the \
+listed "labels" to see how the paper uses each formula as a result.
+- `records.md` gives full records for this section and summaries of the other elements. It includes the \
+plan’s instructions to the writers. Use them to locate possible support, then check the claim as it appears \
+in the manuscript.
 - `elements/` holds the full record of every element, one file each, and `elements.md` lists the elements with their \
 files. Open one when the statement in `records.md` does not settle whether an element covers an assertion.
-{attributions}- `paper.tex` is the manuscript, for the definitions and the notation in which its text is read, and for the place of \
-each entry. {spans}
+{attributions}- Use `paper.tex` to read each passage in context and check the definitions and notation. {spans}
 
-Read each entry in context in `paper.tex`. Identify every mathematical assertion about the objects of the \
+For each entry, identify every mathematical assertion about the objects of the \
 paper, including claims that something exists, fails or cannot be improved. Use the method’s section "What the running text asserts" to \
 distinguish mathematical claims that need support from explanations and textbook facts that need none. \
 Leave questions of style aside.
 
 For each claim that needs support, look for one element that states the claim or a stronger result. Read both \
-in the notation of the manuscript. If the record and the Lean statement disagree, use the Lean statement. \
-Check boundary cases. A result for $n \\ge 1$ does not cover $n = 0$. Check claims of sharpness too.
+in the notation of the manuscript. Check that the element applies in every case the passage claims, including \
+the endpoints, and that its conclusion suffices. If the record and the Lean statement disagree, use the Lean \
+statement. A proof of a bound alone need not show that the bound is sharp.
 
-Report every such claim that no single element covers, even if it follows easily from two results together.{main}
+Report every such claim that no single element covers, even if it follows easily from two results together. \
+Separate distinct claims even when they share a sentence. Quote enough of the entry to locate the claim again. \
+Later editors use that quotation to find the text, and a phrase repeated elsewhere can be hard to distinguish.{main}
 
 {literature}
 
-Write `output/coverage.json`: an array, empty when an element covers every assertion{sourced}. Each object is {{"entry": <the \
-number of the entry>, "quote": "<the sentence or the formula, copied exactly from the entry>", "asserts": "<what it \
-asserts, in a sentence>", "nearest": "<the name of the element whose statement comes nearest to it>", "difference": \
-"<what the passage asserts that this element does not state, exactly>"}}.{source} Use no source other than the files in this \
-folder.
+Write `output/coverage.json` as an array with one object per unsupported claim. Return [] if each claim \
+that needs support is covered by a single element{sourced}.
+
+`{{"entry": <number>, "quote": "...", "asserts": "...", "nearest": "...", "difference": "..."}}`
+
+Copy the sentence or formula exactly from the entry into "quote". In "asserts" state the claim in a sentence. \
+For a mathematical finding, give the closest element's name in "nearest". Explain precisely what the passage \
+claims beyond that element in "difference".{source}
 '''
 # Only a nonempty list of paired quotations and record sentences enables the attribution check.
 COVER_LITERATURE = ('No source passages are supplied for this comparison. Do not judge attributions to the '
@@ -2886,121 +3070,129 @@ record ("sentence"), the location in the source ("place") and the quoted passage
 entries as the available evidence. They do not tell you how much of each work anyone read.
 
 Review the assigned entries for claims about a cited work, including its terminology, results, tables and \
-numbering. A bare citation attributes nothing by itself. Check a positive attribution against a quotation from \
+numbering. Read each citation in context to see what the authors attribute to the work. A bibliography key alone \
+cannot tell you that. Check a positive attribution against a quotation from \
 the specified location, or from anywhere in that work when no location is specified. For a claim that the work \
 omits something, require the same observation in a supplied record sentence for that work.
 
 Report every unsupported attribution, including one about a work with no evidence in the file. If the sentence \
 also asserts mathematics, check that assertion independently against the elements. Give separate findings when \
 both checks fail.'''
-COVER_SOURCE = (' For an unsupported attribution, the object has "source": "<the key of the work in the bibliography>" '
-                'in the place of "nearest". In "asserts" identify the specific attribution. In "difference" explain '
-                'what the supplied evidence fails to support. For a claim about an omission, give the limits of '
-                'the observation in the record or say that no such observation was supplied.')
+COVER_SOURCE = (' For an unsupported attribution, replace "nearest" with "source" and give the work’s key from '
+                'references.bib. In "asserts", identify the specific attribution. In "difference", explain what the '
+                'supplied evidence fails to support. For a claim about an omission, give the limits of the '
+                'observation in the record or say that no such observation was supplied.')
 
 # What the session that covers the first section is told about the abstract, which states the main result.
 COVER_ABSTRACT = '''
 
-The abstract is among the entries, and it states the main result of the paper. A reader meets the abstract without \
-the paper, so nothing in the paper can supply a restriction that the abstract leaves out. Hold what the abstract says \
-of the main result to the element of the main result, `{name}`, as a numbered statement is held to its element. The \
-abstract may say the result in words, and it need not repeat everything that the theorem says. But what it says has \
-to hold in every case that it speaks of. Where it drops a restriction of a range or a hypothesis, so that its \
-sentence claims cases which the element does not state, it asserts more than was proved. An abstract that says "for \
-every $n$" where the theorem has $n \\ge 1$ is such a case. Report it like every other assertion that no element \
-covers, with that element under "nearest". Every other assertion of the abstract is treated as the running text of \
-the section is.'''
+The abstract is among the entries. Check its account of the main result against `{name}`. The abstract may \
+state only part of the theorem in words. Every case it claims must be covered by that element. A reader who sees \
+only the abstract cannot supply a missing restriction from the body of the paper. If the theorem starts at \
+$n \\ge 1$, a claim for every nonnegative integer would also include zero. Report any such overstatement with \
+`{name}` under "nearest". Check the other assertions in the abstract as you would any other running text.'''
 
-PLACE_PROMPT = CONTEXT + '''
-
-Locate the unnumbered material listed in `placed.json`. The command will put your observations beside the \
-planned locations in `correspondence.json` so that a reader can find the mathematics after revisions. Report \
+PLACE_PROMPT = '''Locate the unnumbered material listed in `placed.json`. The command will put your observations alongside \
+the planned locations in `correspondence.json` so that a reader can find the mathematics after revisions. Report \
 what remains in the manuscript, even if it differs from the plan.
 
-In this folder:
-- `paper.tex` is the manuscript, in LaTeX. {spans}
-- `placed.json` holds the entries of that list. Each entry has the name of the element ("element"), its statement in \
-words, or in Lean where its record has none in words ("statement"), what the plan did with it ("treatment": "absorbed" \
-or "cited"), and the places that the plan gave it ("planned"). For an absorbed element these are the label of each \
-numbered statement into whose statement or proof it was written, and the label of each section, such as \
-`sec:tools`, into whose running text it was written. For a cited element it is the label of the section whose \
-running text cites the result.
-- `elements/` holds the full record of every element, one file each, and `elements.md` lists the elements with their \
-files. Open the record of an element when its statement does not tell you what to look for in the text, as with a \
-definition that the paper gives only as a notation, or a step that is one line of a computation.
+''' + CONTEXT + '''
 
-The manuscript names no element, so an element is found by its content. An absorbed element has no numbered \
-statement of its own in the paper. Its content is a definition given in a sentence, a step carried out inside a \
-proof, or a fact used in a clause. The manuscript has it when, at some place, it says or carries out what the \
-element states, in the notation of the paper. Include each occurrence of the same content, even in equivalent notation or with the sides of an equality exchanged. A cited element is in the \
-manuscript when the text cites the result from its source and says what the result is. The manuscript does not have \
-an element when no place has anything of its content, as when the sentence that gave a definition was cut or a proof \
-now reaches its conclusion without the step. Where the content is there only in part, in a weaker or a stronger \
-form, or otherwise than the plan had it, as with a result that is now proved where the plan had it cited, the \
-element counts as found, and the note says what differs.
+Read `paper.tex` for the actual text. {spans}
 
-Write `output/placement.json`: an array with one object for each entry of `placed.json`, in their order: \
-{{"element": "<its name>", "found": true or false, "where": "<each place that has its content now, in the order of \
-the manuscript, with a semicolon between two places; a place is the label of the section, or the word abstract, \
-followed by a comma and the label of the numbered statement when the place is that statement or its proof, as in \
-sec:tools, lem:step; an empty text when found is false>", "note": "<what differs, when a place is not one that the \
-plan gave or the content is not there as the element states it; when found is false, what stands now at the place \
-that the plan gave; otherwise an empty text>"}}. Change nothing in the manuscript. Use only the assigned files as evidence.
+Each entry in `placed.json` gives the "element" name, its "statement" in words or, if unavailable, in Lean, \
+and its "treatment". Use "planned" as a starting point.
+
+- For "absorbed", the plan lists the labels of numbered statements whose text or proofs incorporate the \
+element, or section labels such as `sec:tools` for appearances in running text.
+- For "cited", the plan gives the label of the section that cites the result in running text.
+
+Use `elements.md` to locate full records in `elements/` whenever the statement alone leaves doubt about what \
+to look for.
+
+Look throughout the manuscript for the mathematical content of each element. An absorbed step can appear \
+as a line of calculation and a definition can appear in the notation. Report every occurrence, even when \
+the authors have reversed the sides of an equality. Two passages can state the same result without using \
+the same proof. For a citation, look for the result itself and its attribution. A reference to the same \
+work for another purpose does not locate the result.
+
+Use "found": true even for a partial match. Explain exactly what survives if the text states only part of \
+the result, gives a stronger or weaker form, uses it elsewhere or proves it instead of citing it. Use \
+"found": false only when you found none of the content anywhere. In that case describe what now appears \
+at the planned location. These observations go to the reader without a further repair.
+
+Write `output/placement.json` as an array with one object for each entry of `placed.json` in the same order.
+
+`{{"element": "...", "found": true or false, "where": "...", "note": "..."}}`
+
+- For "where", list all locations in manuscript order, separated by semicolons. Give the section label or \
+`abstract`. For a numbered statement or its proof, append a comma and the statement label, as in \
+`sec:tools, lem:step`. Leave "where" empty if "found" is false.
+- In "note", explain any change in location or mathematical content. For a missing element, say what now \
+appears at the planned location. Leave the note empty only for a complete match in the planned locations.
+
+Leave the manuscript unchanged.
 '''
 
-REMOVE_PROMPT = CONTEXT + '''
+REMOVE_PROMPT = '''Remove the unsupported claims identified in `removals.json`. This pass only deletes material. \
+Check that the remaining argument holds together, since the revised prose gets no routine reading afterwards.
 
-Remove the unsupported claims identified in `removals.json`. The library is fixed. This pass only deletes material. \
-No routine reading of the resulting prose follows, so check that the argument still holds together.
-
-Read the assembled manuscript in `paper.tex`. {spans}
+Read the assembled manuscript in `paper.tex`. Locate the passages to cut in the files under `parts/`. {spans}
 
 Each numbered entry in `removals.json` is a finding. Use "part", "where" and "quote" to locate the passage. \
-Read the claim under "asserts" alongside the quoted text. "nearest" names the element that came closest to \
-stating the claim. It is empty for an attribution to a cited work.
+Read the claim under "asserts" alongside the quoted text. "nearest" names the closest result in the research \
+library. It is empty for an attribution to a cited work. Base the cut on the findings and the manuscript.
 
-Several findings can concern one sentence. One cut can address them all. The same words can also appear in \
-different places, so check every listed location. Read across parts to find any uses that depend on the claim.
+Several findings can concern one sentence. One cut can address them all. The command checks each quotation \
+against the entire text selected for comparison, ignoring differences in whitespace. Look for repeated words \
+across parts. Remove every unsupported occurrence and check what depends on it. The same words elsewhere \
+can still cause a rejection. Do not delete unrelated mathematics to clear that check.
 
-- For a quotation from the abstract or the text outside proofs and numbered statements, delete the quoted passage.
+- In the abstract and other text outside proofs and numbered statements, remove the unsupported claim. \
+If the quotation includes a separate, supported claim, preserve it when you can do so by deletion alone.
 - For a displayed formula inside a proof, keep the formula in that proof. The program includes the formula \
 itself in the comparison as long as it finds a reference to it outside that proof. Delete all such references, \
 including any in other proofs or sections, and the sentences that depend on them.
 
-Remove any sentence that only refers back to what you cut. Trim stray connectives such as "equivalently" and \
-make sure each sentence still reads naturally. Do not rephrase the claim or add an explanation of the cut. \
-Leave every numbered statement and all unrelated text unchanged.
+Remove any sentence that only refers back to what you cut. Trim stray connectives and check that each sentence \
+still reads naturally. Do not rephrase the claim or add an explanation of the cut. Leave every numbered statement \
+and all unrelated text unchanged. If you cannot remove the claim without leaving a gap in a proof, \
+preserve the necessary steps even if the command rejects the submission.
 
 Check that each edited passage is shorter and that no listed formula in a proof still has an outside reference. \
 For each part you change, write the complete revised text to `output/<name>.tex` using its file name from `parts/`. \
 Omit unchanged parts. Use only the supplied files.
 '''
 
-RESTATE_PROMPT = CONTEXT + '''
+RESTATE_PROMPT = '''Restate only the numbered statements in `statements.json`. Their last comparison found differences from the \
+elements they represent. Adjust the corresponding proofs where necessary. The next comparison covers the revised statements. \
+Check the proofs yourself.
 
-Restate only the numbered statements in `statements.json`. Their last comparison found differences from the \
-elements they represent. Correct their proofs to match. A comparison follows this pass, but it cannot check a \
-rewritten proof for you.
+''' + CONTEXT + '''
 
-- Read `paper-method.md` for the criteria and conventions that apply to this correction.
-- `statements.json` lists the statements. Each has its "label" and "number", the name of its "element", \
-"record_statement", the statement of the element in words, "lean_statement", the same in Lean, "paper_statement", the \
-statement as the manuscript has it, and "difference", what the comparison found.
-- `records.md` holds the records of these elements in full. `elements/` holds the record of every element, one file \
-each, and `elements.md` lists them.
-- `parts/` holds the parts of the manuscript, one file each. `paper.tex` is the manuscript assembled from them. {spans}
+- Read `paper-method.md` for the criteria and conventions that apply to this correction. Use `paper.tex` \
+for the existing labels, notation and proof locations. You have no separate plan or original problem statement.
+- `statements.json` identifies each statement by "label" and "number" and names its "element". Compare \
+"paper_statement" with the written "record_statement" and the declaration in "lean_statement". Read \
+"difference" for the discrepancy reported in the last comparison.
+- `records.md` gives the assigned records in full. Use `elements.md` to locate other records under `elements/`.
+- Each file in `parts/` corresponds to a range of lines in `paper.tex`. {spans}
 
 For each entry restore the exact objects, hypotheses, quantifiers, ranges and conclusion of the element. \
 Start from "record_statement". Use "lean_statement" when the words are absent or disagree with the declaration. \
-Keep the manuscript's notation, environment and label. Correct the citation if the reported difference concerns \
-the work or location.
+Keep the manuscript's notation, environment and label.
 
-Check the proof against the corrected statement. Change it only as needed to establish that exact statement. \
-Leave other proofs, unlisted statements and all running text unchanged.
+You have no separate bibliography. For a direct citation, check the work and location against the record in \
+`records.md`. Correct any reported discrepancy using the bibliography key in the record and the location \
+given under "Literature", if supplied.
 
-Write the complete new text of each part you change as `output/<name>.tex`, with the file name it has in `parts/`. The \
-script accepts the output when each listed statement has another text than before, every other numbered statement has \
-the text it had, and the text outside the statements and the proofs is unchanged. Use only the supplied files.
+Check each proof against the corrected statement, including a proof deferred to another section. Change the \
+proof only as needed to establish that exact statement. Leave other proofs, unlisted statements and all running \
+text unchanged.
+
+Write the complete new text of each part you change as `output/<name>.tex`, with the file name it has in `parts/`. \
+Omit unchanged parts. The command compares statement text after removing labels and comments and normalising \
+whitespace. Every listed statement must change. Other numbered statements and running prose must retain their text.
 '''
 
 
@@ -3021,7 +3213,7 @@ def changed_materials(stored, fresh):
     found = [f'"{key}"' for key in ('root', 'main', 'settles', 'further', 'axioms', 'allowed_axioms')
              if stored.get(key) != fresh.get(key)]
     old, new = ({element['name']: element for element in materials['elements']} for materials in (stored, fresh))
-    for words, names in (('elements that are no longer among them', [name for name in old if name not in new]),
+    for words, names in (('elements no longer in the materials', [name for name in old if name not in new]),
                          ('new elements', [name for name in new if name not in old]),
                          ('elements whose record or standing changed', [name for name in old if name in new and old[name] != new[name]])):
         if names:
@@ -3037,9 +3229,8 @@ def same_canon(out, stored, fresh, lost):
     `lost` says, as a clause of the message, what cannot be done for that reason."""
     differing = changed_materials(stored, fresh)
     if differing:
-        raise Stop(f'the materials that the canon gives now are not those that {out / "materials.json"} holds, so the '
-                   f'canon has changed since the run began, and {lost}; start a new run in a new folder. They differ in '
-                   + '; '.join(differing))
+        raise Stop(f'The current materials differ from {out / "materials.json"}, so {lost}. '
+                   'Start a new run in a new folder. Differences: ' + '; '.join(differing))
 
 
 def part_lines(text):
@@ -3047,11 +3238,15 @@ def part_lines(text):
     return text.strip('\n').split('\n')
 
 
+def line_range(first, last):
+    return f'line {first}' if first == last else f'lines {first} to {last}'
+
+
 def part_spans(spans, names=None):
-    """The sentence that tells a session which lines of paper.tex are which file of `parts/`: for the parts among
-    `names`, or without it for every part."""
-    return 'Its ' + ', '.join(f'lines {a} to {b} are `parts/{name}.tex`' for name, a, b in spans
-                              if names is None or name in names) + '.'
+    """Map the supplied part files to lines in paper.tex. Omit `names` to list every part."""
+    return 'Use these line numbers to locate each part.\n' + '\n'.join(
+        f'  - `parts/{name}.tex` — {line_range(a, b)}'
+        for name, a, b in spans if names is None or name in names)
 
 
 def written_parts(folder, names):
@@ -3125,7 +3320,7 @@ def read_draft(folder):
     folder = Path(folder)
     missing = [name for name in ('plan.json', 'study.md', 'draft.json') if not (folder / name).is_file()]
     if missing:
-        raise Stop(f'{folder} holds no draft of this command to write the paper from: it has no ' + ', '.join(missing))
+        raise Stop(f'{folder} is missing the following draft files: ' + ', '.join(missing))
     try:
         plan, draft = (json.loads(read_file(folder / name)) for name in ('plan.json', 'draft.json'))
     except ValueError as exc:
@@ -3135,9 +3330,9 @@ def read_draft(folder):
         isinstance(holder.get(key), list) and all(isinstance(entry, dict) for entry in holder[key]) for key in keys)
     if not lists(plan, ('sections', 'statements', 'others')) or not lists(draft, ('statements', 'formulas', 'gaps')) \
             or not study.strip():
-        raise Stop(f'the draft in {folder} does not have the form of a draft of this command: plan.json with "sections", '
-                   '"statements" and "others", draft.json with "statements", "formulas" and "gaps", each an array of '
-                   'objects, and a study.md that is not empty')
+        raise Stop(f'Invalid draft in {folder}. Check plan.json for "sections", '
+                   '"statements" and "others" and draft.json for "statements", "formulas" and "gaps". Use arrays of '
+                   'objects for all six fields. Include a nonempty study.md.')
     # Two lists that whoever brought the draft to the library may have added: the results that are an instance of
     # a cited general theorem (instance_lines), and what the cited works say at the places the records cite
     # (Paper.cover_section). Each is optional, and each has a fixed form.
@@ -3146,8 +3341,8 @@ def read_draft(folder):
         if not isinstance(draft.get(key) or [], list) or not all(
                 isinstance(entry, dict) and all(is_text(entry.get(field)) for field in fields)
                 for entry in draft.get(key) or []):
-            raise Stop(f'the draft in {folder}: "{key}" in draft.json, when it is there, is an array of objects, each with '
-                       + ', '.join(f'"{field}"' for field in fields) + ' as texts that are not empty')
+            raise Stop(f'In {folder / "draft.json"}, use an array of objects for the optional "{key}" field. '
+                       'Each object needs a nonempty string for each of these fields: ' + ', '.join(f'"{field}"' for field in fields))
     return plan, study, draft
 
 
@@ -3166,8 +3361,8 @@ def carried_plan(materials, plan, draft):
     an assertion is absorbed where the gap stood: into the numbered statement in whose proof the gap
     stood when that statement's element rests on the declaration, and otherwise into the running text
     of the gap's section. A statement whose element now has a source is cited, and one whose element
-    lost its source is proved again. The materials of such a paper hold the declarations that closed
-    a gap also where the proof of the root does not use them (extract). Whatever this leaves wrong,
+    lost its source is proved again. The materials can also include declarations reached only
+    through draft requests (extract). Whatever this leaves wrong,
     such as an element that the library gained and the plan does not mention, the check of the plan
     reports."""
     elements = {element['name']: element for element in materials['elements']}
@@ -3179,25 +3374,25 @@ def carried_plan(materials, plan, draft):
         label, before = item.get('label'), item.get('element')
         entry = drafted.get(label, {})
         if entry.get('cut'):
-            notes.append(f'the statement `{label}` was cut from the draft and is no numbered statement any more')
+            notes.append(f'The draft cut `{label}`. The plan drops its numbered statement.')
             continue
         name = gaps.get(entry.get('gap'), {}).get('closed_by') or entry.get('element') or before
         if name not in elements:
-            notes.append(f'the statement `{label}` left the plan: its element `{name}` is not among the materials')
+            notes.append(f'The plan omits `{label}` because `{name}` is missing from the current materials.')
             continue
         if name != before:
             renamed[before] = name
-            notes.append(f'the statement `{label}` states `{name}`, where the draft had `{before}`')
+            notes.append(f'The label `{label}` now refers to `{name}` in place of `{before}`.')
             item['element'] = name
         if elements[name]['kind'] == 'statement':
             if elements[name]['source'] and item.get('proof') != 'cited':
                 item['proof'] = 'cited'
-                notes.append(f"the statement `{label}` is cited and not proved: the record of `{name}` names the source "
-                             f"`{elements[name]['source']}`")
+                notes.append(f"The record for `{name}` now gives `{elements[name]['source']}` as its source. "
+                             f"The plan calls for a citation in place of a proof of `{label}`.")
             elif not elements[name]['source'] and item.get('proof') == 'cited':
                 del item['proof']
-                notes.append(f'the statement `{label}` is proved where it is stated: the record of `{name}` names no '
-                             'source any more')
+                notes.append(f"The record for `{name}` no longer gives a source. The plan now puts the proof "
+                             f"immediately after `{label}`.")
         statements.append(item)
     placed = {item['element'] for item in statements}
     ids = [section.get('id') for section in plan['sections']]
@@ -3205,7 +3400,7 @@ def carried_plan(materials, plan, draft):
     for item in plan['others']:
         name = item.get('element')
         if name not in elements:
-            notes.append(f'`{name}` left the plan: it is not among the materials')
+            notes.append(f'The plan omits `{name}` because it is missing from the current materials.')
             continue
         if name in placed:
             continue
@@ -3221,22 +3416,23 @@ def carried_plan(materials, plan, draft):
             continue
         if stands_in(elements[before], elements[name], elements):
             others.append({'element': before, 'treatment': 'not_stated', 'by': name,
-                           'reason': 'The paper states this result in the form of the element under "by", which the '
-                                     'library gained after the draft; this element is the form it had before.'})
-            notes.append(f'`{before}` is not stated: `{name}` stands in its place')
+                           'reason': 'The element named in "by" now has the numbered statement that the draft '
+                                     'assigned to this element.'})
+            notes.append(f'The plan replaces `{before}` with `{name}`.')
         else:
-            # The proof of the old form does not name the new one, so the new one cannot stand for it in the plan.
+            # The materials give no basis for treating the new form as a replacement for the old one.
             users = [item['element'] for item in statements
                      if before in elements[item['element']]['uses'] + elements[item['element']]['mentions']]
             if not users:
-                notes.append(f'`{before}` has no place in the plan: `{name}` is stated where it was, its own proof does '
-                             f'not name `{name}`, and no numbered statement names it')
+                notes.append(f'`{before}` has no place in the plan. The adapted plan now assigns its label to `{name}`. '
+                             f'The materials show no direct use of `{name}` in the proof of `{before}` and no direct use '
+                             f'of `{before}` by a numbered element.')
                 continue
             others.append({'element': before, 'treatment': 'absorbed', 'into': users,
-                           'reason': 'The paper states, under the label this element had, the form that the library '
-                                     'gained after the draft; this form is written where a proof uses it.'})
-            notes.append(f'`{before}` is absorbed into ' + ', '.join(f'`{user}`' for user in users)
-                         + f': `{name}` is stated where it was')
+                           'reason': 'The plan now assigns the original label to another element. '
+                                     'Include this element where the argument still needs it.'})
+            notes.append(f'`{name}` now has the number planned for `{before}`. The plan incorporates `{before}` into '
+                         + ', '.join(f'`{user}`' for user in users) + '.')
         placed.add(before)
     hosts = {item['label']: item['element'] for item in statements}
     for gap in draft['gaps']:
@@ -3248,12 +3444,12 @@ def carried_plan(materials, plan, draft):
         host = hosts.get(gap.get('host'))
         target = host if host and name in reached(elements, host) else gap.get('section') if gap.get('section') in ids else None
         if target is None:
-            notes.append(f"`{name}`, which closed the gap {gap.get('id')}, has no place in the plan: the section of the "
-                         'gap is gone')
+            notes.append(f"`{name}`, which closed the gap {gap.get('id')}, has no place in the plan: the original "
+                         'section is missing')
             continue
         others.append({'element': name, 'treatment': 'absorbed', 'into': [target],
-                       'reason': 'It states what the draft of the paper needed at this place and the library did not '
-                                 'yet contain.'})
+                       'reason': 'The draft identifies this element as supplying the result '
+                                 'requested here.'})
         placed.add(name)
         notes.append(f"`{name}`, which closed the gap {gap.get('id')}, is absorbed into `{target}`")
     plan['statements'], plan['others'] = statements, others
@@ -3403,8 +3599,8 @@ class Paper(Sessions):
         papers = {section['id']: self.section_papers(section) for section in self.plan['sections']}
         files['study.md'] = self.study
         files.update({f'exemplars/{key}.tex': self.papers[key] for keys in papers.values() for key in keys})
-        return files, REPAIR_PAPERS.format(papers='; '.join(
-            f"section `{sid}`, " + ' and '.join(f'`exemplars/{key}.tex`' for key in keys) for sid, keys in papers.items()))
+        return files, REPAIR_PAPERS.format(papers='\n'.join(
+            f"  - section `{sid}`, " + ' and '.join(f'`exemplars/{key}.tex`' for key in keys) for sid, keys in papers.items()))
 
     def research_note(self, section=None):
         """What the prompt says of root.md and of elements/, for the session of one section or of the whole."""
@@ -3423,25 +3619,30 @@ class Paper(Sessions):
         return [entry['key'] for entry in self.collection]
 
     def make_plan(self, draft):
-        """The planning session. For a draft it is also asked for the results the paper would cite (PLAN_CITATIONS)."""
+        """The planning session. For a draft it also requests a list of source searches (PLAN_CITATIONS)."""
         def read(output):
             plan = self.load(output / 'plan.json')
             problems = check_plan(self.materials, plan, self.keys())
             if draft and not isinstance(plan.get('citations'), list):
-                problems.append('"citations" is an array, empty when the paper would cite no result whose record names '
-                                'no source')
+                problems.append('"citations" is an array of requests to look for sources. Use [] if there are none.')
             # The account is passed on as it is; that it exists and is not empty is all the script checks.
             study = read_file(output / 'study.md') if (output / 'study.md').is_file() else ''
             if not study.strip():
-                problems.append('output/study.md, the account of how the chosen papers are written, was not written '
-                                'or is empty')
+                problems.append('output/study.md is missing or empty. Explain how the selected articles present '
+                                'their results and proofs.')
             if problems:
                 raise Unusable(problems)
             return plan, study
 
-        # Only the plan of a draft is asked for the results to cite, and the note on the main result is empty when the
+        # Only the plan of a draft is asked for source searches, and the note on the main result is empty when the
         # declaration that settles the root is the main result.
-        prompt = (PLAN_OPENING + PLAN_KEYS + (PLAN_CITATIONS if draft else '') + PLAN_ACCEPTS
+        next_step = ('As the draft planner, include any requests for source searches in your plan. Other sessions '
+                     'use the briefs to sketch the statements and formulas for comparison with the library. '
+                     'This run ends with the draft.' if draft else
+                     'The briefs go directly to the writers, with no draft stage or source search. '
+                     'Once the introduction and abstract are ready, the writers can work on the '
+                     'remaining sections in parallel. The command then assembles the manuscript.')
+        prompt = (PLAN_OPENING.format(next_step=next_step) + PLAN_KEYS + (PLAN_CITATIONS if draft else '') + PLAN_ACCEPTS
                   + main_note(self.materials) + PLAN_CLOSING)
         self.take_plan(*self.session('plan', prompt, self.planning_kit(), read,
                                      self.writer, attempts=PLAN_ATTEMPTS))
@@ -3467,15 +3668,15 @@ class Paper(Sessions):
         plan, study, draft = read_draft(folder)
         draft = self.sketched or draft  # the draft as the run recorded it when it began, from which its materials were taken
         carried, notes = carried_plan(self.materials, plan, draft)
-        problems = check_plan(self.materials, carried, self.keys())
+        problems = check_plan(self.materials, carried, self.keys(), prior=plan)
         self.event('check', check='the plan of the draft, brought to the materials', changes=notes, problems=problems)
         if problems:
             def read(output):
                 repaired = self.load(output / 'plan.json')
-                found = check_plan(self.materials, repaired, self.keys())
+                found = check_plan(self.materials, repaired, self.keys(), prior=plan)
                 if not found and (repaired.get('exemplars') != carried['exemplars']):
-                    found.append('"exemplars" stays as plan.json has it: the papers were chosen and read for the draft, '
-                                 'and study.md is the account of those papers')
+                    found.append('Copy "exemplars" from plan.json in the original order. The draft and study.md '
+                                 'use that selection.')
                 if self.keep_title and repaired.get('title') != carried.get('title'):
                     found.append(TITLE_KEPT)
                 if found:
@@ -3485,12 +3686,12 @@ class Paper(Sessions):
             files = {'paper-method.md': method_before_checks(), 'materials-digest.md': render_digest(self.materials),
                      **{name: text for name, text in self.records().items() if name.startswith('elements/')},
                      'plan.json': json.dumps(carried, ensure_ascii=False, indent=2) + '\n', 'study.md': study,
-                     'carried.md': '\n'.join(['# What the script changed in the plan of the draft', '',
-                                              *(['- ' + note for note in notes] or ['Nothing.'])]) + '\n',
-                     'problems.md': '\n'.join(['# What the check of the plan found', '',
+                     'carried.md': '\n'.join(['# Changes to the draft plan', '',
+                                              *(['- ' + note for note in notes] or ['The command made no changes to the draft plan.'])]) + '\n',
+                     'problems.md': '\n'.join(['# Problems with the adapted plan', '',
                                                *('- ' + problem for problem in problems)]) + '\n',
                      'draft.json': json.dumps(draft, ensure_ascii=False, indent=2) + '\n'}
-            prompt = PLAN_REPAIR_PROMPT.format(plan_keys=PLAN_KEYS + PLAN_ACCEPTS + main_note(self.materials),
+            prompt = PLAN_REPAIR_PROMPT.format(plan_keys=plan_revision_instructions(carried, self.materials),
                                                title_rule=(' Keep the title exactly as given in `plan.json`. '
                                                            'The frozen project already uses it.' if self.keep_title else ''))
             carried = self.session('plan', prompt, files, read, self.writer, 'from-draft', attempts=PLAN_ATTEMPTS)
@@ -3510,13 +3711,13 @@ class Paper(Sessions):
         stated = [item for item in self.plan['statements'] if item['section'] == sid]
         # A formula or an assertion of this section stands in its running text or in a proof that this section writes.
         # A statement that it states and another section proves, as the main theorem can be, has no proof here.
-        hosts = {item['label'] for item in self.plan['statements'] if self.layout.proof_of(item) == sid}
+        hosts = {item['label'] for item in self.plan['statements'] if proof_section(self.layout.proof_of(item)) == sid}
 
         def gap_problems(where, gap, nearest):
             if not isinstance(gap, dict) or not all(is_text(gap.get(key)) for key in ('wanted', 'has', 'reason')):
-                return [f'{where}: a gap is an object with "wanted", "has" and "reason", each a text that is not empty']
+                return [f'{where}: give "wanted", "has" and "reason" as nonempty strings in the gap object.']
             if nearest and gap.get('element') not in elements:
-                return [f'{where}: "element" of the gap is the name of the element of the materials that comes nearest']
+                return [f'{where}: set "element" in the gap to the name of the closest available result.']
             return []
 
         def read(output):
@@ -3525,14 +3726,14 @@ class Paper(Sessions):
             statements, formulas, assertions = (sketch.get(key) for key in ('statements', 'formulas', 'assertions'))
             for key, value in (('statements', statements), ('formulas', formulas), ('assertions', assertions)):
                 if not isinstance(value, list) or not all(isinstance(entry, dict) for entry in value):
-                    raise Unusable([f'output/sketch.json: "{key}" is an array of objects, empty when there is none'])
+                    raise Unusable([f'output/sketch.json: use an array of objects for "{key}". Use [] if there are no entries.'])
             if [entry.get('label') for entry in statements] != [item['label'] for item in stated]:
-                problems.append('"statements" has one object for each numbered statement that the plan has this section '
-                                'state, in the order of the plan: ' + (', '.join(item['label'] for item in stated) or 'none'))
+                problems.append('In "statements", give one object per numbered statement assigned to this section. '
+                                'Use these labels in order: ' + (', '.join(item['label'] for item in stated) or 'none (use [])'))
             for entry in statements:
                 where = f"statement {entry.get('label')}"
                 if not is_text(entry.get('text')):
-                    problems.append(f'{where}: "text" is the statement as the paper will have it')
+                    problems.append(f'{where}: give the complete proposed statement in "text".')
                 if entry.get('gap') is not None:
                     problems += gap_problems(where, entry['gap'], False)
             labels = set()
@@ -3541,26 +3742,26 @@ class Paper(Sessions):
                 where = f'formula {label}'
                 if not (isinstance(label, str) and LABEL_FORM.fullmatch(label) and label.startswith(f'eq:{sid}-')
                         and label not in labels):
-                    problems.append(f'{where}: "label" is eq:{sid}- followed by lowercase letters, digits and hyphens, '
-                                    'and is used once')
+                    problems.append(f'{where}: give the formula a unique "label" beginning with eq:{sid}- '
+                                    'followed by lowercase letters, digits and hyphens.')
                 labels.add(label)
                 if not is_text(entry.get('text')):
-                    problems.append(f'{where}: "text" is the formula as it will be displayed')
+                    problems.append(f'{where}: give the formula to display in "text".')
                 if entry.get('host') is not None and entry['host'] not in hosts:
-                    problems.append(f'{where}: "host" is null or the label of a numbered statement whose proof this '
-                                    'section writes')
+                    problems.append(f'{where}: "host" must be null or the label of a numbered statement '
+                                    'proved in this section.')
                 if (entry.get('element') is None) == (entry.get('gap') is None):
-                    problems.append(f'{where}: either "element" names the element that states the formula and "gap" is '
-                                    'null, or "element" is null and "gap" says what is wanted')
+                    problems.append(f'{where}: if an element states the formula, give its name in "element" and set '
+                                    '"gap" to null. Otherwise set "element" to null and describe the request in "gap".')
                 elif entry.get('element') is not None and entry['element'] not in elements:
-                    problems.append(f"{where}: {entry['element']!r} is not an element of the materials")
+                    problems.append(f"{where}: {entry['element']!r} is not in the supplied materials")
                 elif entry.get('gap') is not None:
                     problems += gap_problems(where, entry['gap'], True)
             for number, entry in enumerate(assertions, 1):
                 where = f'assertion {number}'
                 if entry.get('host') is not None and entry['host'] not in hosts:
-                    problems.append(f'{where}: "host" is null or the label of a numbered statement whose proof this '
-                                    'section writes')
+                    problems.append(f'{where}: "host" must be null or the label of a numbered statement '
+                                    'proved in this section.')
                 problems += gap_problems(where, entry, True)
             if problems:
                 raise Unusable(['output/sketch.json: ' + problem for problem in problems])
@@ -3574,7 +3775,7 @@ class Paper(Sessions):
         first = section is self.plan['sections'][0]
         prompt = SKETCH_PROMPT.format(
             id=sid, title=section['title'], content=section['content'],
-            also=' As the first section it is the introduction. The abstract is not sketched.' if first else '',
+            also=' For this introduction, leave out the abstract.' if first else '',
             papers=' and '.join(f'`exemplars/{key}.tex`' for key in papers), **self.research_note(section))
         files = self.kit(section)
         sketch = self.session('sketch', prompt, files, read, self.writer, sid)
@@ -3608,19 +3809,19 @@ class Paper(Sessions):
                 if not judged_in_order(found, labels) \
                         or not all(is_text(v.get('text')) for v in found
                                    if v['verdict'] == 'differs' and v['label'] in slips and v.get('partial') is not True):
-                    raise Unusable(['output/comparison.json has one object for each entry of statements.json, in their '
-                                    'order, with its "label", a "verdict" of "same" or "differs", for "differs" the '
-                                    '"difference", and for an entry without a declared gap that differs, unless it is '
-                                    'partial, the "text": the statement as the element says it'])
+                    raise Unusable(['output/comparison.json needs one object per entry in statements.json, in order. '
+                                    'Include its "label" and a "verdict" of "same" or "differs". For "differs", '
+                                    'explain the "difference". Supply the corrected "text" unless the sketch '
+                                    'declares a gap or the difference is a partial match.'])
                 return [{'label': v['label'], 'verdict': v['verdict'], 'difference': v.get('difference') or '',
                          'text': v['text'].strip() if is_text(v.get('text')) else '',
                          'partial': v['verdict'] == 'differs' and v['label'] in slips and v.get('partial') is True,
                          'record_disagreement': v['record_disagreement'] if is_text(v.get('record_disagreement')) else ''}
                         for v in found]
 
-            files = {'paper-method.md': method_sections('What of the canon the paper leaves out',
-                                                        'Every numbered statement says what its element says',
-                                                        'The draft that comes before the paper'),
+            files = {'paper-method.md': method_sections('When one element can replace another',
+                                                        'Matching a numbered statement to its declaration',
+                                                        'Drafting the statements and formulas'),
                      'plan.json': self.plan_text(),
                      'statements.json': json.dumps(rows, ensure_ascii=False, indent=2) + '\n',
                      'records.md': render_records(self.materials, {row['element'] for row in rows}, self.layout),
@@ -3705,12 +3906,12 @@ class Paper(Sessions):
                    partial=trimmed, record_disagreements=disagreements)
         self.event('end', status='draft', open=[], kept=[], **({'not_done': list(self.undone)} if self.undone else {}))
         # As in Paper.finish: the folder and the name of an element are printed with depmap.say.
-        depmap.say(f'The draft is {self.out / "draft.json"}, beside the plan and the account of the papers (plan.json, '
-                   f'study.md); the log is {self.out / "log.json"}.')
+        depmap.say(f'The draft is in {self.out / "draft.json"}. See plan.json and study.md in the same folder. '
+                   f'The log is in {self.out / "log.json"}.')
         for line in not_done_lines(self.undone):
             depmap.say(line)
-        print(f"{counted(len(draft['statements']), 'statement')} and {counted(len(draft['formulas']), 'formula')} were drafted; "
-              f"{counted(len(draft['gaps']), 'gap')} and {counted(len(draft['citations']), 'result')} to cite are listed.")
+        print(f"The draft contains {counted(len(draft['statements']), 'statement')}, {counted(len(draft['formulas']), 'formula')}, "
+              f"{counted(len(draft['gaps']), 'gap')} and {counted(len(draft['citations']), 'request')} to look for sources.")
         return 0
 
     def written(self, section):
@@ -3752,12 +3953,12 @@ class Paper(Sessions):
         papers = self.section_papers(section)
         prompt = WRITE_PROMPT.format(
             id=section['id'], title=section['title'], content=section['content'],
-            also=' As the first section it is the introduction, and this session also writes the abstract.' if first else '',
+            also=' and the abstract' if first else '',
             order=(ORDER_AGAIN if finished else ORDER_FIRST) if first else ORDER_LATER, **self.research_note(section),
             drafted=DRAFTED if self.sketched and drafted_lines(self.plan, section, self.sketched) else '',
             parts=PARTS.format(held=', '.join(held), others=PARTS_OTHERS if others else '') if finished else NO_PARTS,
             papers=' and '.join(f'`exemplars/{key}.tex`' for key in papers),
-            abstract=(' Write also `output/abstract.tex`, the text of the abstract, without the abstract '
+            abstract=(' Put the abstract in `output/abstract.tex` without the abstract '
                       'environment.') if first else '')
         files = {**self.kit(section), **{f'parts/{name}.tex': text for name, text in finished.items()}}
         self.keep(self.session('write', prompt, files, read, self.writer, section['id']))
@@ -3945,6 +4146,14 @@ class Paper(Sessions):
         number = lambda n: numbers[n] if numbers else n + 1
         results = self.side_by_side([lambda section=section, places=places: one(section, places, tex, spans)
                                      for section, places in groups])
+        if kind == 'reading' and not narrow:
+            # Section editors may trace a problem to another part. The whole-paper
+            # editor sees their reasons without taking on duplicate response items.
+            notes = [{'section': section['id'], 'reported': items[n], 'note': answer['note']}
+                     for (section, positions), (_, answers) in zip(groups, results)
+                     for n, answer in zip(positions, answers) if answer['action'] == 'kept']
+            if notes:
+                findings = {**findings, 'section_notes': notes}
         if rest or (kind == 'reading' and not narrow):
             if any(changed for changed, _ in results):
                 tex, spans, _ = self.assemble()
@@ -3969,9 +4178,10 @@ class Paper(Sessions):
         first = section is sections[0]
         names = list(self.parts) if section is None else [section['id']] + (['abstract'] if first else [])
         answers = kind in NARROW_KINDS.values()  # the kinds whose session answers each finding: revised, or kept and why
-        # A finding about the running text has a third answer: its passage was moved into the proof that uses it.
+        # Coverage accepts the same response format throughout. Offer a move only for a mathematical derivation.
         actions = ('revised', 'moved', 'kept') if kind == 'coverage' else ('revised', 'kept')
-        told_response = RESPONSE_MOVED if kind == 'coverage' else RESPONSE
+        can_move = kind == 'coverage' and any('source' not in item for item in items)
+        told_response = RESPONSE_MOVED if can_move else RESPONSE
 
         def read(output):
             changed = {name: text for name, text in written_parts(output, names).items() if text != self.parts[name]}
@@ -3979,8 +4189,11 @@ class Paper(Sessions):
             if answers:
                 response = self.load(output / 'response.json', list)
                 if not answered_each(response, len(items), actions):
-                    raise Unusable([f'output/response.json has one object for each finding, {len(items)} in all, with an '
-                                    '"action" of ' + ' or '.join(f'"{action}"' for action in actions) + ' and a "note"'])
+                    advice = (' Use "moved" only for a mathematical derivation transferred intact into the '
+                              'proof that uses it.' if can_move else '')
+                    raise Unusable([f'In output/response.json, give one object per assigned finding in order '
+                                    f'(expected {len(items)}). Include a nonempty "note". Use "revised" for a '
+                                    'correction or "kept" if you left the passage unchanged.' + advice])
                 faults = [fault for item, r in zip(items, response) if r['action'] == 'moved'
                           for fault in self.move_faults(item, {**self.parts, **changed}, spans)]
                 if faults:
@@ -3988,11 +4201,21 @@ class Paper(Sessions):
                 # A move is a change like every other from here on: it is settled and read with the others.
                 response = [{**r, 'action': 'revised', 'moved': True} if r['action'] == 'moved' else r for r in response]
             if not changed and (not answers or any(r['action'] == 'revised' for r in response)):
-                raise Unusable(['no part was changed: write the complete new text of each part you change as '
-                                'output/<name>.tex, with the file name it has in parts/'])
+                if answers:
+                    raise Unusable(['The earlier response reported a revision, but no part was changed. '
+                                    'Write each revised part in full to `output/<name>.tex` using its name in `parts/`. '
+                                    'If you make no change for a finding, mark it "kept" in '
+                                    '`output/response.json` and explain why in "note".'])
+                raise Unusable(['The command rejected the previous submission because no part was changed. '
+                                'If you can correct a reported problem within your assignment, write each revised '
+                                'part in full to `output/<name>.tex` using its name in `parts/`. If you cannot correct '
+                                'any of the reported problems, leave the parts unchanged even though the command '
+                                'will reject the submission again.'])
             return changed, response
 
         found = {'understanding': report['understanding'], 'findings': items} if kind == 'reading' else items
+        if kind == 'reading' and section is None and not narrow and 'section_notes' in report:
+            found['section_notes'] = report['section_notes']
         given = {'paper.tex': tex, 'findings.json': json.dumps(found, ensure_ascii=False, indent=2) + '\n',
                  **{f'parts/{name}.tex': self.parts[name] for name in names}}
         if kind == 'coverage' and any('source' in item for item in items):
@@ -4003,6 +4226,15 @@ class Paper(Sessions):
         told = ((NARROW_WHOLE_KINDS if section is None else NARROW_SECTION_KINDS)[kind]
                 + (NARROW_AGAIN if any('open_because' in item for item in items) else '')) if narrow \
             else (WHOLE_KINDS if section is None else SECTION_KINDS)[kind]
+        if kind == 'coverage':
+            guidance = []
+            if any('source' not in item for item in items):
+                if any(item.get('section') == 'abstract' and 'source' not in item for item in items):
+                    guidance.append(COVERED_ABSTRACT)
+                guidance.append(COVERED_DECIDE)
+            if 'attributions.json' in given:
+                guidance.append(COVERED_ATTRIBUTION)
+            told = told.format(guidance='\n\n'.join(guidance))
         if section is None:
             files, papers = self.whole_kit()
             files.update(given)
@@ -4013,10 +4245,10 @@ class Paper(Sessions):
             files = {**self.kit(section), **given}
             prompt = SECTION_REPAIR_PROMPT.format(
                 id=section['id'], title=section['title'], kind=told, response=told_response if answers else '',
-                also=' As the first section it is the introduction, and this session repairs the abstract with it.' if first else '',
+                also=' This assignment includes the abstract.' if first else '',
                 spans=lines, held=' and '.join(f'`parts/{name}.tex`' for name in names),
                 outputs=' and '.join(f'`output/{name}.tex`' for name in names),
-                papers=SECTION_PAPERS_FILES.format(count=len(papers), papers=' and '.join(
+                papers=SECTION_PAPERS_FILES.format(papers=' and '.join(
                     f'`exemplars/{key}.tex`' for key in papers)) if self.collection is not None else '',
                 **self.research_note(section))
         changed, response = self.session('repair', prompt, files, read, self.writer,
@@ -4044,11 +4276,11 @@ class Paper(Sessions):
                                       for entry in entries))
         said = shortened(quote, 160)
         if quote not in inside:
-            faults.append(f'the passage "{said}" was answered with "moved", and it does not stand inside a proof '
-                          'unchanged: move it as it is, or answer with "revised" when you reworded it')
+            faults.append(f'You marked "{said}" as "moved", but it does not appear unchanged inside a proof. '
+                          'Move the passage intact or use "revised" if you reworded it.')
         if quote in compared:
-            faults.append(f'the passage "{said}" was answered with "moved", and it still stands outside the proofs, or '
-                          'text outside its proof still refers to its formula')
+            faults.append(f'You marked "{said}" as "moved", but the text still appears outside a proof '
+                          'or an outside reference still points to its formula.')
         order = ['abstract'] + [section['id'] for section in self.plan['sections']]
         whole = '\n'.join(uncommented(parts[name]) for name in order)
         for label in LABEL.findall(finding['quote']):
@@ -4056,8 +4288,12 @@ class Paper(Sessions):
             early = [match for match in REF.finditer(whole) if label in [target.strip() for target in match[1].split(',')]
                      and match.start() < at]
             if at >= 0 and early:
-                faults.append(f'the formula with \\label{{{label}}} now stands after a place that refers to it; put the '
-                              'derivation before its first use')
+                faults.append(f'The first reference to \\label{{{label}}} now precedes the formula. '
+                              'Put the derivation before its first use.')
+        if faults and 'source' in finding:
+            return [f'The finding about "{said}" concerns an attribution. Moving the passage cannot correct it. '
+                    'Check the attribution against attributions.json. Use "revised" if you corrected or removed '
+                    'it, or "kept" if you left it unchanged. Explain your decision in "note".']
         return faults
 
     def read_and_repair(self):
@@ -4065,9 +4301,8 @@ class Paper(Sessions):
 
         The repair after every reading but the last may rewrite, and the next reading reads what it
         left. The repair after the last reading is narrow, and a session reads the passages it changed
-        (narrow_run). So the manuscript these readings leave consists of text that the last reader read
-        and of changes that were found sound, and what stays open is what that repair kept, what was
-        undone, or what a sound change did not answer. A reading speaks for the manuscript as it then stands, so it replaces what an earlier
+        (narrow_run). A skipped reading can leave an edit without a judgment. A completed reading
+        speaks for the manuscript as it then stands, so it replaces what an earlier
         reading left open. A run that was stopped inside the narrow repair or the reading of its changes
         is continued there, and its readings are not made again."""
         if self.narrowing(READING):
@@ -4079,8 +4314,8 @@ class Paper(Sessions):
             findings = report.get('findings')
             if not report.get('understanding') or not isinstance(findings, list) \
                     or not all(isinstance(f, dict) and is_text(f.get('where')) and is_text(f.get('problem')) for f in findings):
-                raise Unusable(['output/reading.json has "understanding" and "findings", an array whose entries have a '
-                                '"where" and a "problem"'])
+                raise Unusable(['output/reading.json needs "understanding" and a "findings" array. '
+                                'Give a location in "where" and describe the "problem" for each finding.'])
             return report
 
         for number in range(1, READING_ROUNDS + 1):
@@ -4088,8 +4323,7 @@ class Paper(Sessions):
             self.save()
             files = {'paper.tex': read_file(self.out / 'paper.tex'), 'references.bib': self.materials['bibliography']}
             report = self.session('read', READ_PROMPT.format(reader=reader), files, read, self.assessor,
-                                  check={None: 'the reading of the manuscript as it then stood by a session that has the '
-                                               'manuscript and nothing else'})
+                                  check={None: 'the independent reading of the manuscript with its bibliography and intended readership'})
             if report is None:
                 # The reading was not made (session). The same manuscript would be given to the next one, so the
                 # readings end here, and what an earlier reading left open stays as it is.
@@ -4112,11 +4346,7 @@ class Paper(Sessions):
         return self.read_through()
 
     def read_through(self):
-        """Record that the manuscript as it stands has been read by itself.
-
-        This is recorded only at the end of the readings: a run that is stopped before this point makes
-        them again. A narrow repair leaves the record as it is: every passage it changed was read
-        where it stands and found sound, or put back as the last reader read it."""
+        """End this series even when a check was skipped. A later rewrite can trigger a new series."""
         self.rewritten = False
         self.save()
         return True
@@ -4262,9 +4492,8 @@ class Paper(Sessions):
         and returned."""
         home = {item['label']: item['section'] for item in self.plan['statements']}
         groups = [(section, [row for row in rows if home[row['label']] == section['id']]) for section in self.plan['sections']]
-        listed = ('those numbered statements of this section whose present text has not been compared with '
-                  'their elements, because a repair changed it, because the notation in which it is read was changed, '
-                  'or because the comparison did not reach it')
+        listed = ('only statements in this section without a current comparison. A repair may have changed '
+                  'the text or notation, or an earlier comparison may have missed the statement')
         results = self.side_by_side([lambda section=section, stated=stated:
                                      self.compare_section(section, stated, tex, spans, listed)
                                      for section, stated in groups if stated])
@@ -4295,13 +4524,13 @@ class Paper(Sessions):
 
         entries = [{key: row[key] for key in ('label', 'number', 'element', 'record_statement', 'lean_statement',
                                               'paper_statement')} for row in rows]
-        files = {'paper-method.md': method_sections('What of the canon the paper leaves out',
-                                                    'Every numbered statement says what its element says'),
+        files = {'paper-method.md': method_sections('When one element can replace another',
+                                                    'Matching a numbered statement to its declaration'),
                  'paper.tex': tex,
                  'statements.json': json.dumps(entries, ensure_ascii=False, indent=2) + '\n',
                  'records.md': render_records(self.materials, {row['element'] for row in rows}, self.layout),
                  **{name: text for name, text in self.records().items() if name.startswith('elements')}}
-        lines = next(f'Its lines {a} to {b} are this section.' for name, a, b in spans if name == section['id'])
+        lines = next(f'This section occupies {line_range(a, b)}.' for name, a, b in spans if name == section['id'])
         return self.session('compare', COMPARE_PROMPT.format(title=section['title'], spans=lines, listed=listed), files,
                             read, self.assessor, section['id'],
                             check={row['label']: f"the comparison of {row['number']} (\\label{{{row['label']}}}) with "
@@ -4481,15 +4710,15 @@ class Paper(Sessions):
         def read(output):
             response = self.load(output / 'response.json', list)
             if not answered_each(response, len(findings)):
-                raise Unusable([f'output/response.json has one object for each finding, {len(findings)} in all, in their '
-                                'order, with an "action" of "revised" or "kept" and a "note"'])
+                raise Unusable([f'In output/response.json, give one object per finding in order (expected {len(findings)}). '
+                                'Include a nonempty "note" and set "action" to "revised" or "kept".'])
             plan, problems = self.plan, []
             if (output / 'plan.json').is_file():
                 plan = self.load(output / 'plan.json')
-                problems = check_plan(self.materials, plan, self.keys())
+                problems = check_plan(self.materials, plan, self.keys(), prior=self.plan)
                 if not problems and plan.get('exemplars') != self.plan['exemplars']:
-                    problems = ['"exemplars" stays as plan.json has it: the papers were chosen and read when the paper '
-                                'was planned, and study.md is the account of those papers']
+                    problems = ['Copy "exemplars" from plan.json in the original order. The plan and study.md '
+                                'use that selection.']
                 if self.keep_title and plan.get('title') != self.plan['title']:
                     problems.append(TITLE_KEPT)
                 if problems:
@@ -4498,14 +4727,14 @@ class Paper(Sessions):
             written = written_parts(output, names)
             parts = {name: written.get(name, self.parts.get(name)) for name in names
                      if name in written or name in self.parts}
-            problems += [f'output/plan.json has the section `{name}`, and its part output/{name}.tex was not written'
+            problems += [f'Write the full text of section `{name}` from output/plan.json to output/{name}.tex.'
                          for name in names if name not in parts]
             if problems:
                 raise Unusable(problems)
             if plan == self.plan and parts == self.parts and any(r['action'] == 'revised' for r in response):
-                raise Unusable(['no part and no plan was changed, and output/response.json says that findings were '
-                                'revised: write the complete new text of each part you change as output/<name>.tex, with '
-                                'the file name it has in parts/'])
+                raise Unusable(['output/response.json reports a revision, but neither the plan nor the parts changed. '
+                                'Return the complete revised plan in output/plan.json if you changed it. Return each '
+                                'revised part in output/<name>.tex using its filename from parts/.'])
             return plan, parts, [{'finding': number, 'action': r['action'], 'note': r['note'].strip()}
                                  for number, r in enumerate(response, 1)]
 
@@ -4517,7 +4746,7 @@ class Paper(Sessions):
         prompt = RESOLVE_PROMPT.format(
             spans=part_spans(spans),
             papers=papers, titles=RESOLVE_TITLES[self.keep_title], title_kept=RESOLVE_TITLE_KEPT if self.keep_title else '',
-            plan_keys=PLAN_KEYS + PLAN_ACCEPTS + main_note(self.materials), **self.research_note())
+            plan_keys=plan_revision_instructions(self.plan, self.materials), **self.research_note())
         return self.session('resolve', prompt, files, read, self.writer)
 
     # -- the running text -----------------------------------------------------------------------------------
@@ -4631,11 +4860,11 @@ class Paper(Sessions):
                  **{name: text for name, text in self.records().items() if name.startswith('elements')},
                  **({'attributions.json': json.dumps(store, ensure_ascii=False, indent=2) + '\n',
                      'references.bib': self.materials['bibliography']} if store else {})}
-        lines = ' '.join(f"Its lines {a} to {b} are {'the abstract' if name == 'abstract' else 'this section'}."
+        lines = ' '.join(f"{'The abstract' if name == 'abstract' else 'This section'} occupies {line_range(a, b)}."
                          for name, a, b in spans if name == section['id'] or (first and name == 'abstract'))
         prompt = COVER_PROMPT.format(
             title=section['title'], spans=lines, scope=' and the abstract' if first else '',
-            abstract=', or "abstract" for the abstract, which is compared with this section' if first else '',
+            abstract=' or "abstract"' if first else '',
             main=COVER_ABSTRACT.format(name=self.materials['main']) if first else '',
             attributions=('- `attributions.json` pairs record sentences with quotations from the cited works. '
                           '`references.bib` lists the works by key.\n')
@@ -4723,7 +4952,7 @@ class Paper(Sessions):
         found = []
         for entry in (self.sketched or {}).get('instances') or []:
             item = self.layout.numbered.get(entry.get('element'))
-            proof = self.layout.proof_of(item) if item else None
+            proof = proof_section(self.layout.proof_of(item)) if item else None
             if proof in self.layout.ids and entry.get('key') in self.materials['bibliography_keys']:
                 found.append({'label': item['label'], 'proof': proof, **{key: entry[key] for key in
                                                                         ('element', 'key', 'where', 'states', 'specialisation')}})
@@ -4775,11 +5004,10 @@ class Paper(Sessions):
 
         files = {'paper.tex': tex, 'placed.json': json.dumps(listed, ensure_ascii=False, indent=2) + '\n',
                  **{name: text for name, text in self.records().items() if name.startswith('elements')}}
-        lines = ' '.join(f"Its lines {a} to {b} are {'the abstract' if name == 'abstract' else 'the section sec:' + name}."
+        lines = ' '.join(f"{'The abstract' if name == 'abstract' else 'Section sec:' + name} occupies {line_range(a, b)}."
                          for name, a, b in spans)
         found = self.session('place', PLACE_PROMPT.format(spans=lines), files, read, self.assessor,
-                             check={None: 'the check of where the manuscript has the content of the elements that have '
-                                          'no numbered statement'})
+                             check={None: 'the check of where the manuscript incorporates or cites unnumbered elements'})
         self.placed = {'digest': digest, 'found': found}
         self.save()
         if found is not None:
@@ -4837,7 +5065,9 @@ class Paper(Sessions):
                    **({'not_done': list(self.undone)} if self.undone else {}))
         # The folder of the run and the name of an element can hold a character that the encoding of redirected
         # output lacks. It is printed as an escape (depmap.say), so that it does not end a finished run with an error.
-        depmap.say(f'The manuscript is {self.out / "paper.tex"}; the log is {self.out / "log.json"}.')
+        depmap.say(f'The manuscript is {self.out / "paper.tex"}. The log is {self.out / "log.json"}.')
+        print('Review correspondence.json for statement comparisons and placement notes. Check the whole log '
+              'for "not done" events, including earlier skips that no longer appear in the final summary.')
         for line in not_done_lines(self.undone):
             depmap.say(line)
         if self.closed:
@@ -4861,19 +5091,30 @@ class Paper(Sessions):
                 if number:
                     print(f'- {words}: {number}')
         if self.kept:
-            print(f'The final end event in log.json lists {len(self.kept)} reading findings under "kept". '
+            print(f'The final end event in log.json lists {counted(len(self.kept), "reading finding")} under "kept". '
                   'Review the reasons for keeping the text.')
         if self.open:
-            print('The following findings remain open. See the final end event in log.json.')
+            print('This paper pass ended with status open_findings. See the final end event in log.json.')
             for item in self.open:
                 print(f"- {item['check']}: {len(item['problems'])} open")
-            if not any(item['check'] in (MACHINE, TYPESETTING) for item in self.open):
+            if self.gate is not None:
+                # finalize shares its session limit with these calls and owns recovery.
+                print('The package command handles follow-up work. Check its final result before acting.')
+            elif any(item['check'] in (MACHINE, TYPESETTING) for item in self.open):
+                if left_failing(written_end(self.log)):
+                    print('The original writing run exhausted its repairs before all stages finished. '
+                          'It cannot be resumed. Check the errors and '
+                          'start a new run in a new folder. The follow-up options cannot finish this manuscript.')
+                else:
+                    print('A later pass failed on a finished manuscript. Check the errors and retry with '
+                          '--typeset-only using the same instance and --out before acting on findings.')
+            else:
                 print('Use the same instance and --out with --open-findings --dry-run to list the findings. '
                       'Omit --dry-run to act on all of them or give numbers from that list after --open-findings.')
         if not self.recipe:
             print('No TeX command was available (none of ' + ', '.join(ENGINES) + ' is on PATH, and --tex was not given), '
                   'so there is no paper.pdf.')
-            if not any(item['check'] == MACHINE for item in self.open):
+            if self.gate is None and not any(item['check'] == MACHINE for item in self.open):
                 print('When TeX is available, use --typeset-only with the same instance and --out. '
                       'Omit --resume, --open-findings, --main and --from-draft.')
         elif (self.out / 'paper.pdf').is_file():
@@ -4918,8 +5159,7 @@ class Paper(Sessions):
     def narrow_run(self):
         """The last repair of findings, and the reading of what it changed; False only when the manuscript is left failing.
 
-        What has to hold at the end: every passage of the manuscript is text that the reading which
-        reported the findings read, or a change that the reading of the changed passages found sound.
+        If the reading of changes is skipped, the edits remain without a verdict.
         The steps, each recorded in the state when it is complete, so that a run that is stopped is
         continued at the step it was in:
 
@@ -5079,15 +5319,15 @@ class Paper(Sessions):
                     or not all(isinstance(v.get('sound'), bool) and isinstance(v.get('reason'), str)
                                and (v['sound'] or v['reason'].strip()) and isinstance(v.get('findings'), list)
                                and all(number in numbers for number in v['findings']) for v in judged):
-                problems.append('output/verdicts.json: "changes" has one object for each change of changes.json, in their '
-                                'order, with its "change", "sound" as true or false, "findings" as an array of numbers of '
-                                'findings of changes.json, and a "reason", which is not empty when the change is not sound')
+                problems.append('output/verdicts.json: provide one object per change in "changes", in input order. '
+                                'Give its "change" number, "sound" as true or false, "findings" as an array of '
+                                'finding numbers from changes.json and "reason" as a string. Explain any unsound edit.')
             if not isinstance(answered, list) or [v.get('finding') if isinstance(v, dict) else None for v in answered] \
                     != numbers or not all(isinstance(v.get('answered'), bool) and isinstance(v.get('reason', ''), str)
                                           and (v['answered'] or v.get('reason', '').strip()) for v in answered):
-                problems.append('output/verdicts.json: "findings" has one object for each finding of changes.json, in their '
-                                'order, with its "finding", "answered" as true or false, and a "reason", which is not empty '
-                                'when the finding is not answered')
+                problems.append('output/verdicts.json: provide one object per finding in "findings", in input order. '
+                                'Give its "finding" number and "answered" as true or false. If false, explain '
+                                'what remains wrong in "reason".')
             if problems:
                 raise Unusable(problems)
             return {'changes': [{'change': v['change'], 'sound': v['sound'], 'findings': sorted(set(v['findings'])),
@@ -5101,11 +5341,11 @@ class Paper(Sessions):
         about = 'changes ' + str(1 + sum(event['event'] in ('changes', 'not done') for event in self.log))
         # A pass that only corrects the LaTeX, as one over lines that are too wide, changes passages for no finding.
         made_for = ('for findings of the ' + ' and of the '.join(sorted({entry['check'] for entry in findings}))
-                    if findings else 'to correct the LaTeX, for no finding')
+                    if findings else 'solely to correct the LaTeX')
         return self.session('changes', CHANGES_PROMPT.format(reader=method_part(READER_SECTION)), files, read,
                             self.assessor,
-                            check={about: f"the reading of the {counted(len(changes), 'passage')} that the last repair changed "
-                                          f'{made_for}; the changes stay in the paper as the repair left them'})
+                            check={about: f"review of {counted(len(changes), 'passage')} changed "
+                                          f'{made_for}. The edits remain in the paper without a verdict'})
 
     def narrow_end(self, covered=None):
         """Leave in the open list, of the findings that the repair took up, those that stay open, each with the reason.
@@ -5119,7 +5359,7 @@ class Paper(Sessions):
         taken = {(entry['check'], entry['position']): entry['number'] for entry in narrow['findings']}
         if narrow['step'] != 'done':
             # The manuscript was left failing, which the open list says by itself; the findings stay as they were.
-            left = {number: left.get(number, 'the repair did not come to its end') for number in taken.values()}
+            left = {number: left.get(number, 'the repair did not finish') for number in taken.values()}
         coverage = next((item for item in self.open if item['check'] == COVERAGE), None)
         previous = coverage['problems'] if coverage else []
         for item in self.open:
@@ -5192,7 +5432,7 @@ class Paper(Sessions):
                     part = named_part(self.plan, problem.get('section'))
                     say(f"  {number:3d}. {collapsed(str(problem.get('where', '')))}"
                         f" [{'part ' + part if part else 'no single section'}]")
-                for key in ('quote', 'problem', 'nearest', 'source', 'difference', 'open_because'):
+                for key in ('quote', 'asserts', 'problem', 'nearest', 'source', 'difference', 'open_because'):
                     if is_text(problem.get(key)):
                         say(f"       {key.replace('_', ' ')}: {collapsed(problem[key])}")
         return lines
@@ -5353,15 +5593,15 @@ class Paper(Sessions):
             parts = written_parts(output, self.parts)
             new = {**self.parts, **parts}
             now = stated(new)
-            problems = [f'the statement with \\label{{{label}}} has the text it had; restate it as its element says it'
+            problems = [f'The statement with \\label{{{label}}} is unchanged. Restate it to match its declaration.'
                         for label in labels if now.get(label) == old.get(label)]
-            problems += [f'the statement with \\label{{{label}}} is gone, or is no numbered statement any more'
+            problems += [f'Restore the missing numbered statement with \\label{{{label}}}.'
                          for label in old if label not in now]
-            problems += [f'the statement with \\label{{{label}}} was changed, and statements.json does not list it'
+            problems += [f'The statement with \\label{{{label}}} changed. Restore it because statements.json does not list it.'
                          for label in old if label not in labels and label in now and now[label] != old[label]]
             if running(new) != text:
-                problems.append('text outside the numbered statements and the proofs was changed; change the listed '
-                                'statements and their proofs, and nothing else')
+                problems.append('Restore the text outside numbered statements and proofs. Change only the listed '
+                                'statements and their proofs.')
             if problems:
                 raise Unusable(problems)
             return {name: content for name, content in parts.items() if content != self.parts[name]}
@@ -5369,10 +5609,10 @@ class Paper(Sessions):
         entries = [{**{key: row[key] for key in ('label', 'number', 'element', 'record_statement', 'lean_statement',
                                                  'paper_statement')}, 'difference': row['comparison']['difference']}
                    for row in rows]
-        files = {'paper-method.md': method_sections('The reader', 'What of the canon the paper leaves out',
-                                                    'Every numbered statement says what its element says',
-                                                    'Results from the literature', 'The implementation does not show',
-                                                    'The manner of writing', 'The LaTeX of a part'),
+        files = {'paper-method.md': method_sections('The reader', 'When one element can replace another',
+                                                    'Matching a numbered statement to its declaration',
+                                                    'Results from the literature', 'Presenting the mathematics without the software',
+                                                    'Explaining the argument', 'Writing a section or abstract in LaTeX'),
                  'paper.tex': tex,
                  'statements.json': json.dumps(entries, ensure_ascii=False, indent=2) + '\n',
                  'records.md': render_records(self.materials, {row['element'] for row in rows}, self.layout),
@@ -5426,7 +5666,7 @@ class Paper(Sessions):
                           for number, problem in enumerate(present, 1)
                           if collapsed(problem['quote']) in found]
                 if stated(new) != old:
-                    faults.append('a numbered statement was changed, moved or removed; leave every numbered statement '
+                    faults.append('A numbered statement changed, moved or disappeared. Leave every numbered statement '
                                   'exactly as it is')
                 for name in parts:
                     was, has = part_lines(self.parts[name]), part_lines(new[name])
@@ -5436,8 +5676,8 @@ class Paper(Sessions):
                             faults.append(f'A changed passage in parts/{name}.tex is not shorter than it was '
                                           'after normalizing whitespace. Check this passage: ' + shortened(later, 200))
                 if not parts:
-                    faults.append('no part was changed: write the complete new text of each part you change as '
-                                  'output/<name>.tex, with the file name it has in parts/')
+                    faults.append('The task requires an edit, but no part was changed. Write each revised part in full to '
+                                  'output/<name>.tex using the same name as in parts/.')
                 if faults:
                     raise Unusable(faults)
                 return parts
@@ -5470,7 +5710,7 @@ class Paper(Sessions):
         return read_json(path) if begun.get('from_draft') and path.is_file() else None
 
     def further(self, model):
-        """The declarations that the materials of this run hold beside what the proof of the root rests on."""
+        """The declarations named as closing draft requests, for consideration by extract."""
         return closing(self.sketched, model) if self.sketched else []
 
     def take_up(self):
@@ -5486,15 +5726,15 @@ class Paper(Sessions):
         study = read_file(out / 'study.md') if (out / 'study.md').is_file() else ''
         if (out / 'plan.json').is_file() and study.strip():
             plan = read_json(out / 'plan.json')
-            problems = check_plan(self.materials, plan, self.keys())
+            problems = check_plan(self.materials, plan, self.keys(), prior=plan)
             if not problems:
                 self.take_plan(plan, study)
             elif held:
-                raise Stop(f'{out / "plan.json"} does not pass the check of the plan, and parts were written from it, so '
-                           'the run cannot be continued; start a new one in a new folder. The check found: ' + '; '.join(problems))
+                raise Stop(f'{out / "plan.json"} failed validation. Some parts already use this plan, so the run '
+                           'cannot resume. Start in a new folder. Problems: ' + '; '.join(problems))
         elif held:
-            raise Stop(f'{out} holds parts and no plan with its account (plan.json, study.md) from which they were '
-                       'written, so the run cannot be continued; start a new one in a new folder')
+            raise Stop(f'{out} contains manuscript parts without a usable plan.json and study.md. '
+                       'This run cannot resume. Start in a new folder.')
         if self.plan is None:
             return
         sections = self.plan['sections']
@@ -5524,12 +5764,13 @@ class Paper(Sessions):
                     ('materials-digest.md, which it reads in full', lambda name: name == 'materials-digest.md'),
                     ('paper-method.md', lambda name: name == 'paper-method.md'),
                     ('exemplars.md, the list of the collection', lambda name: name == 'exemplars.md'),
-                    (f"exemplars/, {sum(map(under('exemplars/'), files))} papers in total. The planner reads {CHOSEN_PAPERS} in full",
+                    (f"exemplars/, total size of available copies in the collection of "
+                     f"{sum(map(under('exemplars/'), files))} papers. The planner reads {CHOSEN_PAPERS} in full",
                      under('exemplars/')),
-                    (f"elements/, {counted(sum(map(under('elements/'), files)), 'record')}, which it opens as a decision needs them",
+                    (f"elements/, {counted(sum(map(under('elements/'), files)), 'record')}, available for the planner to consult",
                      under('elements/'))):
                 say(f'  {size(files, wanted):9d}  {words}')
-            say(f"The sections are {'sketched' if draft else 'written'} after the plan, and their briefs are made from it.")
+            say(f"The plan supplies a brief for each section. The next step is {'sketching' if draft else 'writing'} the sections.")
         else:
             sections = self.plan['sections']
             say(f"The plan passes the structural checks: {counted(len(sections), 'section')}, "
@@ -5541,15 +5782,15 @@ class Paper(Sessions):
                 todo = [section['id'] for section in sections
                         if not (self.out / 'sketch' / (section['id'] + '.json')).is_file()]
                 if not todo:
-                    say('Every section is sketched. The sketches that have not been compared with their elements would '
-                        'be compared, and the run would end with draft.json.')
+                    say('Every section is sketched. The command would finish any outstanding comparisons '
+                        'with the library and write draft.json.')
                     return lines
                 say(f'Sections that are still to be sketched, up to {self.parallel} at a time: ' + ', '.join(todo) + '.')
             else:
                 todo = [section['id'] for section in sections if not self.written(section)]
                 say('Parts that are written: ' + (', '.join(name for name in self.parts) or 'none') + '.')
                 if todo:
-                    say('Sections that are still to be written, ' + ('the introduction first and the others '
+                    say('Sections still to write, ' + ('starting with the introduction, then '
                                                                      if todo[0] == sections[0]['id'] and len(todo) > 1 else '')
                         + f'up to {self.parallel} at a time: ' + ', '.join(todo) + '.')
                 elif self.narrow is not None:
@@ -5559,27 +5800,29 @@ class Paper(Sessions):
                     step = self.narrow['step']
                     at = (f'at the step "{step}"' if step != 'done' else 'at the step "compare"' if compares
                           else 'after the step "undo"')
-                    say('Every section is written. The run was stopped in the last repair of '
-                        f"{counted(len(self.narrow['findings']), 'finding')}, {at} of repair, settle, read, undo"
-                        + (' and compare' if compares else '')
-                        + ('; it would be continued there, and then end.' if self.narrow.get('pass')
-                           else '; it would be continued there, and the stages after it would run.'))
+                    say('Every section is written. The run paused during a narrow repair of '
+                        f"{counted(len(self.narrow['findings']), 'finding')}, {at}. "
+                        + ('Resuming finishes this pass.' if self.narrow.get('pass')
+                           else 'Resuming finishes the repair and continues with the remaining stages.'))
                 elif self.resolving is not None:
                     step = self.resolving['step']
-                    say('Every section is written. The run was stopped in the stage `resolve` after its session had left '
-                        f'its output, at the step "{step}" of place, settle, read, undo; it would be continued there '
-                        'without that session being launched again, and the stages after it would run.')
+                    say(f'Every section is written. The resolution editor returned the revisions. The run paused '
+                        f'at step "{step}" of resolve. Resuming continues from there without repeating the editorial '
+                        'session, then runs the remaining stages.')
                 else:
                     done = [name for name, _ in STAGES if name in self.done]
-                    say('Every section is written. The manuscript would be settled, and then the stages after the writing would '
-                        'run' + (', of which these are complete: ' + ', '.join(done) if done else '') + '.')
+                    say('Every section is written. The command would assemble and check the manuscript, typeset it '
+                        'if TeX is available, then run the remaining stages.'
+                        + (' Stages already complete: ' + ', '.join(done) + '.' if done else ''))
             say(f"Inputs for {'sketching' if draft else 'writing or repairing'} each section, excluding prompts, "
                 'session metadata, finished parts, the manuscript and findings.')
-            say('The brief gives one section its plan and mathematical records. Full and summaries count records '
-                'in that brief. Other columns give bytes. Add read and beside for the total. Each file counts once.')
-            say('Read already includes the brief and papers columns, plus the method, study and, for the introduction, '
-                'root.md. Beside counts plan.json, references.bib, elements.md and elements/ for consultation. '
-                'For later sections it includes all of root.md because only the proposition in words is required reading.')
+            say('Each brief gives the writer a section plan and the mathematical records for that section. '
+                'The full and summaries columns count complete and abbreviated records in the brief. '
+                'The other size columns show bytes. For total input size, add read and beside.')
+            say('The read column already includes brief and papers. It also counts the method, the study and, '
+                'for the introduction, root.md. The beside column counts plan.json, references.bib, elements.md '
+                'and elements/ for consultation. Later writers must read the proposition in root.md, but only '
+                'that passage is required. For those sections the table counts root.md once, in full, under beside.')
             say(f"  {'section':14s} {'brief':>8s} {'full':>8s} {'summaries':>12s} {'papers':>8s} {'read':>8s} {'beside':>8s}")
             for number, section in enumerate(sections):
                 if draft and section['id'] not in todo:
@@ -5635,7 +5878,7 @@ def produce(instance, out, tex=None, choice=None, parallel=PARALLEL, resume=Fals
     command line starts, those sessions may change the title."""
     out = Path(out)
     if draft and from_draft:
-        raise Stop('--draft makes the draft of a paper and --from-draft writes the paper from one; a run is one of the two')
+        raise Stop('Choose one mode. Use --draft to prepare a draft or --from-draft to write the paper from one.')
     if resume:
         if not (out / 'materials.json').is_file():
             raise Stop(f'{out} holds no run of this command to continue: it has no materials.json')
@@ -5666,30 +5909,30 @@ def produce(instance, out, tex=None, choice=None, parallel=PARALLEL, resume=Fals
         stored = read_json(out / 'materials.json') if resume else {}
         recorded = (stored['main'] if 'settles' in stored else None) if resume else run.sketched.get('main')
         if main is not None and chosen != recorded:
-            raise Stop((f'the run in {out}' if resume else f'the draft in {from_draft}') + ' was made with '
-                       + (f'the main result {recorded}' if recorded else 'the declaration that settles the root as its '
-                          'main result') + f', and this run was given --main {main}; give the same main result, or none')
+            raise Stop((f'The run in {out}' if resume else f'The draft in {from_draft}') + ' used '
+                       + (f'{recorded}' if recorded else 'the declaration that settles the root')
+                       + f' as its main result. The option --main {main} conflicts with that choice. Omit --main or specify the same result.')
         chosen = recorded
     materials = extract(instance, model, run.further(model), chosen)
     said = ['Dry run: no session is launched and nothing is written.'] if dry else []
     if dry and wrong:
         said.append('The byte counts exclude the contents of missing or mismatched articles.')
-        said.append('Papers of the collection that are missing or differ from its manifest, which a run would fetch: '
+        said.append('Production would fetch these missing or mismatched articles: '
                     + ', '.join(wrong) + '.')
     if resume:
         ended = last_end(run.log)
         if ended is not None:
-            raise Stop(f"the run in {out} came to its end ({ended['status']}); there is nothing to continue. "
-                       + ('Its draft is draft.json, beside plan.json and study.md' if ended['status'] == 'draft'
-                          else 'Its manuscript failed the machine checks or the typesetting after their repairs, and '
-                               'no option takes such a manuscript up; a run into a new folder writes the paper anew'
+            raise Stop(f"The run in {out} finished ({ended['status']}). There is nothing to resume. "
+                       + ('The folder contains draft.json, plan.json and study.md.' if ended['status'] == 'draft'
+                          else 'The original manuscript failed machine checks or typesetting after repairs. '
+                               'No follow-up option can complete it. Start a new run in a new folder.'
                           if left_failing(written_end(run.log))
-                          else 'A pass over its finished manuscript left the machine checks or the typesetting open '
-                               'after their repairs; --typeset-only makes them again, with their repairs'
+                          else 'A later pass failed machine checks or typesetting after repairs. Retry with '
+                               '--typeset-only before acting on any remaining findings.'
                           if left_failing(ended)
-                          else '--open-findings acts on what it left open, and --typeset-only typesets the manuscript '
-                               'it holds' if ended['status'] == 'open_findings'
-                          else '--typeset-only typesets the manuscript it holds'))
+                          else 'Use --open-findings to address the outstanding findings or --typeset-only to '
+                               'typeset the manuscript.' if ended['status'] == 'open_findings'
+                          else 'Use --typeset-only to typeset the manuscript.'))
         # The run is continued as what it was begun as, which its first event says.
         begun = next((event for event in run.log if event['event'] == 'materials'), {})
         if (draft and not begun.get('draft')) or (from_draft and not begun.get('from_draft')):
@@ -5735,13 +5978,13 @@ def produce(instance, out, tex=None, choice=None, parallel=PARALLEL, resume=Fals
         write_json(run.out / 'materials.json', run.materials)
     if dry:
         if draft:
-            said.append('This run makes the draft of the paper: after the plan, each section is sketched and the '
-                        'sketched statements are compared with their elements, and the run ends with draft.json.')
+            said.append('Omit --dry-run to produce the draft. The command compares each proposed statement and '
+                        'each formula tied to an element with the library, then writes draft.json.')
         if from_draft and run.plan is None:
             said.append(f'Checking the plan from {from_draft} against the current materials.')
             plan, study, _ = given or read_draft(from_draft)
             carried, _ = carried_plan(run.materials, plan, run.sketched)
-            problems = check_plan(run.materials, carried, run.keys())
+            problems = check_plan(run.materials, carried, run.keys(), prior=plan)
             if problems:
                 said.append('The next session would repair the adapted plan using the draft, the study, the '
                             'digest and records, the method and the following problems. It receives no articles from the exemplar collection.')
@@ -5780,25 +6023,22 @@ def ended_run(instance, out, tex, choice, parallel, dry, gate):
     when the canon is no longer what the run began with."""
     out = Path(out)
     if not all((out / name).is_file() for name in ('materials.json', 'plan.json', 'state.json', 'log.json')):
-        raise Stop(f'{out} holds no run of this command that came to its end (materials.json, plan.json, state.json, log.json)')
+        raise Stop(f'{out} lacks files required for a finished run. Check materials.json, plan.json, state.json and log.json.')
     run = Paper(instance, out, tex, choice or {}, parallel, dry, gate)
     ended = last_end(run.log)
     if ended is None:
-        raise Stop(f'the run in {out} has not come to its end, so it has no list of open findings to act on: the last '
-                   'event of its log.json is not an `end` event, or is an `end` whose status is `failed`. A run that is '
-                   'going comes to its end by itself; a run that was stopped or that failed is continued with --resume')
+        raise Stop(f'The last pass in {out} has no final list of findings. Its log.json must end with an end '
+                   'event whose status differs from failed. Wait for a running command to finish. For an interrupted '
+                   'or failed run, address the cause and continue with --resume.')
     left = json.loads(json.dumps(ended['open']))
     if left_failing(ended) and left_failing(written_end(run.log)):
-        raise Stop(f'the run in {out} ended before its readings and its comparison were made, because the machine checks '
-                   'or the typesetting stayed open; --open-findings acts on what the comparisons of a run that came to '
-                   'its end left open')
+        raise Stop(f'The original manuscript in {out} failed machine checks or typesetting after repairs. '
+                   'The readings and comparisons did not finish. Start a new run in a new folder.')
     if left_failing(ended):
-        raise Stop(f'a pass over the finished manuscript in {out} left the machine checks or the typesetting open after '
-                   'their repairs; --typeset-only makes them again, with their repairs, and --open-findings then acts '
-                   'on what the comparisons left open')
+        raise Stop(f'A later pass on the finished manuscript in {out} failed machine checks or typesetting '
+                   'after repairs. Retry with --typeset-only before using --open-findings.')
     if not left:
-        raise Stop(f"the run in {out} came to its end with no finding left open ({ended['status']}); there is nothing "
-                   'to act on')
+        raise Stop(f"The run in {out} finished ({ended['status']}) with no open findings.")
     model = replay(instance)
     settling_proof(model)
     run.collection, run.papers, _ = unfetched_collection() if dry else load_collection()
@@ -5831,9 +6071,9 @@ def act_on_open(instance, out, tex=None, choice=None, parallel=PARALLEL, numbers
         # A character that encoding lacks is printed as an escape instead of ending the command (depmap.say).
         depmap.say('\n'.join(run.listing([
             'Dry run: no session is launched and nothing is written.',
-            f"The run in {out} came to its end ({ended['status']}) with {counted(len(listed), 'finding')} left open. --open-findings "
-            'acts on all of them; followed by numbers of this list, as in --open-findings 2,5-7, it acts on those, and '
-            'other findings can change when the command checks revised sections or typesets the manuscript.'])))
+            f"The run in {out} finished ({ended['status']}) with {counted(len(listed), 'open finding')}. "
+            'Use --open-findings to address them all or select numbers from this list, as in --open-findings 2,5-7. '
+            'Checking revised sections or typesetting the manuscript can affect other findings too.'])))
         return 0
     chosen = set(chosen_numbers(numbers, len(listed)))
     run.event('open findings', chosen=sorted(chosen), listed=len(listed), parallel=run.parallel)
@@ -5943,8 +6183,8 @@ def typeset_only(instance, out, tex=None, choice=None, parallel=PARALLEL, title_
     # here, and the readings and the comparisons are not.
     produced = written_end(run.log) or {}
     if produced.get('status') not in ('complete', 'no_tex', 'open_findings') or left_failing(produced):
-        raise Stop(f'{out} holds a manuscript whose reading and comparison did not run to their end; --typeset-only '
-                   'typesets only a manuscript that an earlier run finished apart from the typesetting')
+        raise Stop(f'The original run in {out} did not finish the readings and comparisons. '
+                   '--typeset-only requires a finished manuscript.')
     # What is open now is what the last end that is not a failure lists: --open-findings may have acted on what the
     # run left. The machine checks and the typesetting are made again here, so what they left before is not kept.
     last = max(number for number, event in enumerate(run.log) if event['event'] == 'end' and event.get('status') != 'failed')
@@ -5953,8 +6193,8 @@ def typeset_only(instance, out, tex=None, choice=None, parallel=PARALLEL, title_
     # that end, the pass was stopped: the parts and state.json are as the pass left them, while that end lists
     # what was open before it. Only --resume brings the pass to its end.
     if any(event['event'] in ('open findings', 'closing') for event in run.log[last + 1:]):
-        raise Stop(f'a pass over what the run in {out} left open was stopped before the run ended anew; continue it '
-                   'with --resume before the manuscript is typeset')
+        raise Stop(f'A pass on open findings in {out} was interrupted. Use --resume to finish that pass '
+                   'before running --typeset-only.')
     run.open = [item for item in latest.get('open', []) if item['check'] not in (MACHINE, TYPESETTING)]
     run.kept = list(latest['kept'])
     run.closed = list(latest.get('closed', []))
@@ -5980,16 +6220,18 @@ def main(argv=None):
     parser.add_argument('instance', type=Path, help='folder of the formally settled research instance')
     parser.add_argument('--out', type=Path, required=True,
                         help='new or empty folder for production, existing run folder for follow-up')
-    parser.add_argument('--resume', action='store_true', help='continue the run that --out holds, from what it has on disk')
+    parser.add_argument('--resume', action='store_true', help='continue an interrupted run from --out. Repeat any '
+                        'model, effort, parallelism and TeX options you want to keep')
     parser.add_argument('--parallel', type=int, default=PARALLEL, metavar='N',
                         help=f'allow up to N concurrent sessions (default {PARALLEL})')
     parser.add_argument('--dry-run', action='store_true',
-                        help='preview the next work or list open findings without launching sessions or writing files')
+                        help='preview the next step or list open findings without launching sessions or writing files')
     parser.add_argument('--model', help='use PROVIDER/MODEL for every session. By default the first configured '
                                         'model writes and the first review model checks')
     parser.add_argument('--effort', help='set model reasoning effort for writing, planning and repair. With --model '
                                          'this also sets the effort for checks')
-    parser.add_argument('--typeset-only', action='store_true', help='repeat machine checks and typesetting on a finished manuscript, with repairs if needed')
+    parser.add_argument('--typeset-only', action='store_true', help='repeat machine checks and typesetting on a '
+                        'finished manuscript. Repairs can change text without a new reading or mathematical comparison')
     parser.add_argument('--open-findings', nargs='?', const='all', metavar='NUMBERS',
                         help='act on all open findings of a finished paper or select numbers such as 2,5-7. '
                              'Use with --dry-run to list them first')
@@ -5997,14 +6239,21 @@ def main(argv=None):
                         help='produce plan.json, study.md and draft.json with proposed statements, formulas and gaps. '
                              'Stop before writing the article')
     parser.add_argument('--from-draft', type=Path, metavar='FOLDER',
-                        help='use plan.json, study.md and draft.json prepared for the current library. '
-                             'Match surviving claims to current declarations before use. The command adapts the plan and can repair its structure')
+                        help='use plan.json, study.md and draft.json. Before running, the operator checks each '
+                             'statement and formula in draft.json against its current declaration, excluding '
+                             'entries marked "cut": true. A draft gap can name a declaration in closed_by. To add '
+                             'a theorem this way, the command applies the same proof check as for --main. '
+                             'The command adapts the plan and can repair its structure')
     parser.add_argument('--title-page', type=Path, metavar='FILE',
                         help='JSON with an authors array and optional msc2020 codes. Each author needs a name '
-                             'and can include address and email. Omit to retain existing details or start without authors')
+                             'and can include address and email. Replaces both authors and classification. '
+                             'Omit the option to retain existing details or start without authors')
     parser.add_argument('--main', metavar='DECLARATION',
-                        help='choose another settled formal theorem as the main result. The paper also numbers the '
-                             'statement that settles the root, including its negation for a refutation')
+                        help='choose another theorem whose own proof is marked settled and formal. The command '
+                             'accepts that choice even if opposing proofs prevent the statement from settling '
+                             'other statements. Check the same revision with canon_tool.py view INSTANCE DECLARATION '
+                             'for the warning "neither side can settle another statement". The paper also numbers '
+                             'the result that settles the root in Lean. For a refutation that result is the negation of the root')
     parser.add_argument('--tex', nargs=argparse.REMAINDER, help='put the TeX command last. It consumes all remaining arguments')
     args = parser.parse_args(argv)
     try:
@@ -6013,26 +6262,27 @@ def main(argv=None):
         if args.tex is not None and (not args.tex or options & set(args.tex)):
             raise Stop('--tex takes the rest of the command line: name a command after it, and put it last')
         if args.parallel < 1:
-            raise Stop('--parallel is the number of sessions that run side by side, at least 1')
+            raise Stop('--parallel requires a positive number of concurrent sessions.')
         if args.typeset_only and (args.resume or args.dry_run):
-            raise Stop('--typeset-only typesets a finished manuscript; it goes with neither --resume nor --dry-run')
+            raise Stop('Use --typeset-only on a finished manuscript without --resume or --dry-run.')
         if args.open_findings is not None and (args.typeset_only or args.resume):
-            raise Stop('--open-findings takes up a run that came to its end; it goes with neither --typeset-only nor '
-                       '--resume. A pass over open findings that was stopped is continued with --resume alone')
+            raise Stop('Use --open-findings without --typeset-only or --resume. '
+                       'To continue an interrupted pass on findings, use --resume alone.')
         if (args.draft or args.from_draft or args.main) and (args.typeset_only or args.open_findings is not None):
-            raise Stop('--draft, --from-draft and --main belong to a run that is begun or continued; they go with '
-                       'neither --typeset-only nor --open-findings, which keep the main result of the run they take up')
+            raise Stop('Omit --draft, --from-draft and --main with --typeset-only or --open-findings. '
+                       'These follow-up commands keep the original choice of main result.')
         if args.title_page and args.open_findings is not None:
-            raise Stop('--title-page goes with a run and with --typeset-only; --open-findings keeps the author line that '
-                       'the folder holds')
+            raise Stop('--open-findings keeps the saved title page. Use --title-page during production or '
+                       'with --typeset-only.')
         if args.title_page:
             # A title page that the command line names is refused for a character that the script cannot write for
             # TeX, before the run begins (unwritable). A file that cannot be read stops the command here as well.
             strange = unwritable(read_title_page(args.title_page))
             if strange:
-                raise Stop(f'the title page {args.title_page} has characters for which the command has no TeX '
-                           'command: ' + ', '.join(strange) + UNWRITABLE)
+                raise Stop(f'Unsupported characters in {args.title_page}: ' + ', '.join(strange) + UNWRITABLE)
         choice = {'model': args.model, 'effort': args.effort}
+        # Check before creating the output lock. Typesetting alone uses saved materials and skips replay.
+        require_current_instance(args.instance)
         # A dry run writes nothing, so it may be given beside a command that is at work in the folder; no other may.
         with nullcontext() if args.dry_run else alone(args.out):
             if args.open_findings is not None:

@@ -295,27 +295,22 @@ class SettingsTests(unittest.TestCase):
     def test_defaults_fill_in_and_derive_from_the_host(self):
         settings = self.load()
         self.assertEqual({k: settings["lean"][k] for k in runtime_support.LEAN_DEFAULTS}, runtime_support.LEAN_DEFAULTS)
-        derive = lambda settings, state=None: runtime_support.lean_config(  # as the broker derives it (reload_settings)
-            settings["lean"], runtime_support.allowed_sessions(settings, state))
+
+        def derive(settings):
+            return runtime_support.lean_config(settings["lean"], settings["max_sessions"])
+
         with patch.object(runtime_support, "memory_status", return_value=(32 * 1024 ** 3, 8 * 1024 ** 3)), \
                 patch.object(runtime_support.os, "cpu_count", return_value=8):
             fixed = derive(settings)
             self.assertEqual((fixed["memory_budget_mb"], fixed["cpu_threads_budget"]), (10240, 4))
             config = derive(self.load(memory_budget_mb=None, cpu_threads_budget=None))
-            # Three main slots and two reserved subinstances with two sessions apiece.
-        self.assertEqual(config["memory_budget_mb"], 32 * 1024 - 2048 - 512 * (3 + 2 * 2))
+        self.assertEqual(config["memory_budget_mb"], 32 * 1024 - 2048 - 512 * 3)
         self.assertEqual(config["cpu_threads_budget"], 16)
         self.assertEqual(config["derived"]["logical_cores"], 8)
         explicit = derive(self.load(memory_budget_mb=4096, cpu_threads_budget=3))
         self.assertEqual((explicit["memory_budget_mb"], explicit["cpu_threads_budget"]), (4096, 3))
         with patch.object(runtime_support, "memory_status", return_value=(1024 ** 3, 0)):
             self.assertEqual(derive(self.load(memory_budget_mb=None))["memory_budget_mb"], 1024)
-        # A subinstance that runs counts with the sessions the operator gave it, a waiting one not yet, and a place
-        # that `subinstances.max` leaves free with `subinstances.sessions` (runner.Runner.room).
-        settings["subinstances"] = {"max": 2, "sessions": 1}
-        state = {"subinstances": {"Small.goal": {"status": "running", "sessions": 4},
-                                  "Small.next": {"status": "queued", "sessions": 6}}}
-        self.assertEqual(runtime_support.allowed_sessions(settings, state), 3 + 4 + 1)
 
     def test_invalid_values_are_rejected(self):
         for bad in ({"memory_budget_mb": 0}, {"memory_budget_mb": "8192"}, {"confidence": -1},
@@ -1146,33 +1141,17 @@ class BrokerTests(BrokerFixture):
             lean_broker.Broker(self.instance, log_path=self.paths.log).start()
         self.assertIn("settings.json", lean_broker.broker_status(self.paths)["config_error"])
 
-    def test_a_derived_budget_follows_the_subinstances_that_the_runner_runs(self):
-        # The operator gives a subinstance a number of sessions of its own through the runner, whose state then holds
-        # it. settings.json stays as it was, and the broker reserves the memory of those sessions all the same.
+    def test_a_derived_budget_tracks_the_session_limit_on_reload(self):
         self.write_settings(memory_budget_mb=None)
         with patch.object(runtime_support, "memory_status", return_value=(32 * 1024 ** 3, 8 * 1024 ** 3)):
             self.start_broker()
-            self.assertEqual(self.broker.config["memory_budget_mb"], 32 * 1024 - 512 * (2 + 2 * 2))
-            runtime_support.write_json(self.instance / "runner/state.json", {
-                "sessions": {}, "finished": False,
-                "subinstances": {"Small.goal": {"status": "running", "sessions": 4}}})
+            self.assertEqual(self.broker.config["memory_budget_mb"], 32 * 1024 - 512 * 2)
+            time.sleep(0.02)
+            self.settings["max_sessions"] = 5
+            self.write_settings()
             self.broker.tick()
-        # The other subinstance retains its two reserved slots.
-        self.assertEqual(self.broker.config["memory_budget_mb"], 32 * 1024 - 512 * (2 + 4 + 2))
-        self.assertEqual((self.broker.sessions, self.broker.state["config"]["derived"]["max_sessions"]), (8, 8))
-        # While an edit of settings.json is rejected, the runner goes on under its last valid settings and runs the
-        # sessions the operator gives a subinstance all the same (runner.Runner.reload_settings), so the budget
-        # follows them under the broker's last valid settings as well.
-        time.sleep(0.02)
-        (self.instance / "settings.json").write_text("{not json", encoding="utf-8")
-        with patch.object(runtime_support, "memory_status", return_value=(32 * 1024 ** 3, 8 * 1024 ** 3)):
-            self.broker.tick()
-            runtime_support.write_json(self.instance / "runner/state.json", {
-                "sessions": {}, "finished": False,
-                "subinstances": {"Small.goal": {"status": "running", "sessions": 6}}})
-            self.broker.tick()
-        self.assertTrue(self.broker.config_error)
-        self.assertEqual(self.broker.config["memory_budget_mb"], 32 * 1024 - 512 * (2 + 6 + 2))
+        self.assertEqual(self.broker.config["memory_budget_mb"], 32 * 1024 - 512 * 5)
+        self.assertEqual(self.broker.state["config"]["derived"]["max_sessions"], 5)
 
     def test_environment_change_fails_queued_jobs_and_calibrates_the_new_environment_anew(self):
         # An environment change reaches the broker through settings.json. A job queued under the earlier
@@ -1763,9 +1742,10 @@ class BuildTests(BrokerFixture):
                                                         "Target": ("failed", None)})
         module = record["modules"]["Target"]
         self.assertEqual((module["job"], module["key"]), (None, None))
-        self.assertIn("the cached files of Basis could not be put into the build's lib: ", module["reason"])
+        self.assertIn("could not restore the cached files for Basis to the build's lib folder: ", module["reason"])
         self.assertEqual(record["status"], "failed")
-        self.assertIn("module Target failed: the cached files of Basis could not be put into", record["reason"])
+        self.assertIn("module Target failed: could not restore the cached files for Basis to the build's lib folder",
+                      record["reason"])
         self.assertEqual(set(self.broker.state["jobs"]), jobs_before)  # nothing was compiled, Basis least of all
         self.assertEqual(self.restore_failures(), [(refused, "Basis")])
 
@@ -1783,7 +1763,7 @@ class BuildTests(BrokerFixture):
                                                         "Side": ("cached", 0), "Target": ("failed", None)})
         module = record["modules"]["Target"]
         self.assertEqual((module["job"], module["key"]), (None, None))
-        self.assertIn("the cached files of Side could not be put into the build's lib: "
+        self.assertIn("could not restore the cached files for Side to the build's lib folder: "
                       "the cache holds no complete entry under the key " + side["key"], module["reason"])
         self.assertEqual(record["status"], "failed")
         self.assertEqual(self.restore_failures(), [(refused, "Basis"), (lost, "Side")])
@@ -2364,6 +2344,7 @@ class ClientAndLifecycleTests(BrokerFixture):
         self.assertEqual(summary["measured"].get("baseline_mb"), table.baseline(record["closure"]))
         status = json.loads(self.cli("status", str(self.instance)).stdout)
         self.assertTrue(status["broker_alive"])
+        self.assertIs(status["state_request_answered"], True)
         self.assertEqual(status["config"]["memory_budget_mb"], self.budget)
         self.assertIn("4.0.0-fake", json.loads(self.cli("version", str(self.instance)).stdout)["version"])
         self.assertIn("4.0.0-fake", status["version"])
@@ -2417,7 +2398,7 @@ class ClientAndLifecycleTests(BrokerFixture):
         self.assertTrue(first)
         second = self.cli("serve", str(self.instance), timeout=30)
         self.assertNotEqual(second.returncode, 0)
-        self.assertIn("already has a running Lean broker", second.stderr)
+        self.assertIn("The Lean broker lock is already held.", second.stderr)
         self.assertTrue(runtime_support.alive(first["process"]))
         self.cli("version", str(self.instance))  # finds the live broker; launches nothing
         self.assertEqual(lean_broker.broker_alive(self.paths)["process"], first["process"])

@@ -48,7 +48,7 @@ def command(executable, model, effort, folder, system):
     the operator's profile, would hold a copy of every part it read. The `[1m]` that a worker's model
     carries is taken off: a part and what the session may write fit in 200,000 tokens (OUTPUT_TOKENS)."""
     if provider_for_model(model) != 'claude':
-        raise ValueError(f'a light session runs on the Claude CLI and takes a model claude/<model>; got {model!r}')
+        raise ValueError(f'The primary reader requires a Claude model. Use claude/<model> instead of {model!r}.')
     base = worker_command(executable, model, effort, folder)
     argv = list(base.argv)
     place = argv.index('--model') + 1
@@ -179,7 +179,7 @@ def codex_turn(folder, system, text, executable, model, effort, retry_seconds):
     except OSError as exc:
         error = f'the Codex CLI could not be started: {exc}'
     except subprocess.TimeoutExpired:
-        error = f'the light session had not answered after {LIMIT_SECONDS} seconds and was ended'
+        error = f'the reader timed out after {LIMIT_SECONDS} seconds without answering'
     denied = refusal(folder, 'codex', model, started, retry_seconds)
     answer, report = None, {}
     for event in events(stdout):
@@ -189,7 +189,7 @@ def codex_turn(folder, system, text, executable, model, effort, retry_seconds):
         if event.get('type') == 'turn.completed':
             report = event
     if not denied and not error and (code != 0 or not report or not (isinstance(answer, str) and answer.strip())):
-        error = f'the Codex CLI ended with exit code {code} without a completed answer; see {folder}'
+        error = f'the Codex CLI returned no complete answer (exit code {code}). See {folder}'
     tokens, cost = report_totals(report, 'codex')
     usage = {'tokens': tokens, 'cost_usd': cost, 'seconds': round(time.time() - started, 1)}
     return [{'text': None if denied or error else answer, 'refused': denied, 'error': error}], usage, code
@@ -274,9 +274,8 @@ def run_turns(folder, system, requests, *, executable, model, effort, retry_seco
                         ended = unwritten = True
                     if sent != [True]:
                         answered.append({'text': None, 'refused': None, 'error': (
-                            f'the light session had not taken the request after {LIMIT_SECONDS} seconds and was '
-                            'ended' if time.monotonic() >= deadline else
-                            'the light session ended before it took the request')})
+                            f'the request could not be written to the reader within {LIMIT_SECONDS} s' if time.monotonic() >= deadline else
+                            'the input stream failed before the request could be delivered to the reader')})
                         break
                     while (len(results(folder)) <= len(answered) and process.poll() is None
                            and time.monotonic() < deadline):
@@ -285,9 +284,9 @@ def run_turns(folder, system, requests, *, executable, model, effort, retry_seco
                     if len(found) <= len(answered):
                         ended = process.poll() is None
                         answered.append({'text': None, 'refused': None, 'error': (
-                            f'the light session had not answered after {LIMIT_SECONDS} seconds and was ended'
-                            if ended else f'the Claude CLI ended with exit code {process.poll()} and gave this '
-                            f'request no answer; what it wrote is in {folder}')})
+                            f'the reader timed out after {LIMIT_SECONDS} seconds without answering'
+                            if ended else f'the Claude CLI exited with code {process.poll()} before answering '
+                            f'this request. See {folder}')})
                         break
                     event = found[len(answered)]
                     reply = event.get('result') if event.get('is_error') is not True else None
@@ -295,7 +294,7 @@ def run_turns(folder, system, requests, *, executable, model, effort, retry_seco
                         answered.append({'text': None, 'refused': None, 'error': (
                             f'the Claude CLI ended the turn with an error: {error_said(event)}'
                             if event.get('is_error') is True else
-                            'the light session ended the turn without an answer')})
+                            'the reader finished the turn without answering')})
                         break
                     answered.append({'text': reply, 'refused': None, 'error': None})
                     held += (len(text) + len(reply)) / CHARS_PER_TOKEN

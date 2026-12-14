@@ -220,17 +220,16 @@ class InstanceLockTests(unittest.TestCase):
                 with patch('runtime_support.time.sleep', side_effect=let_go), support.InstanceLock(path, wait=30.0):
                     self.assertEqual(len(pauses), 1)
                     # The one that waited holds the lock now: a request without a wait is refused at once.
-                    with self.assertRaisesRegex(RuntimeError, 'already has a running runner'):
+                    with self.assertRaisesRegex(RuntimeError, r'^The runner lock is already held\.$'):
                         support.InstanceLock(path).__enter__()
             finally:
                 if not pauses:
                     holder.__exit__(None, None, None)
 
     def test_an_error_of_the_lock_call_that_names_no_holder_is_raised_and_not_waited_on(self):
-        # The system answers a lock that another holder has with EACCES (msvcrt.locking) or EAGAIN (flock), and
-        # only that is waited on or told as a refusal. A volume that keeps no locks answers with another error.
-        # Taken for a holder, it would be waited on without an end where the wait has none (append_lines), and a
-        # command would report a running process that does not exist. Only the system's lock call is stood in for.
+        # Only a busy lock (EACCES or EAGAIN) warrants a retry or a refusal. If a volume
+        # doesn't support locks, a retry in append_lines would wait indefinitely and an
+        # immediate refusal would wrongly say the lock was held. Only the lock call is simulated.
         call = 'msvcrt.locking' if os.name == 'nt' else 'fcntl.flock'
         refused = OSError(errno.ENOLCK, 'injected: the volume keeps no locks')
         with tempfile.TemporaryDirectory() as temp:

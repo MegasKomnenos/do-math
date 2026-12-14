@@ -249,17 +249,20 @@ class AvailabilityTests(ScenarioCase):
         value = read_json(folder / 'output/outcome.json')
         # The report as updates gave it passes. Each refusal changes one thing of it, and the check names that thing.
         self.assertEqual(check_session(folder), [])
-        for message, changed in (('unknown availability status; the one status is no_nonduplicative_work, and '
-                                  'an outcome that does not report it leaves "availability" out',
+        for message, changed in (('availability.status "no_nonduplicative_work"',
                                   {'status': 'some_work_is_free'}),
-                                 ('availability needs exactly the fields status and snapshot, and no others',
+                                 ('exactly two fields, status and snapshot',
                                   {'note': 'Nothing else was looked at.'})):
             with self.subTest(message=message):
                 write_json(folder / 'output/outcome.json', {**value, 'availability': {**value['availability'], **changed}})
-                self.assertEqual(check_session(folder), [message])
+                error, = check_session(folder)
+                self.assertIn(message, error)
         value['availability']['snapshot'] = '../not-a-token'
         write_json(folder / 'output/outcome.json', value)
-        self.assertEqual(check_session(folder), ['availability.snapshot must be a token returned by commands.updates'])
+        error, = check_session(folder)
+        self.assertIn('availability_snapshot token from the commands.updates result you assessed in this session', error)
+        self.assertIn('cannot pause new attempts', error)
+        self.assertIn('can still close the task without a peer', error)
         self.runner.finish(sid, session)
         self.assertEqual(job['status'], 'done')
         self.assertEqual(session['availability_report']['status'], 'invalid')
@@ -342,10 +345,10 @@ class AvailabilityTests(ScenarioCase):
         earlier, sid, session, job = self.continuing_attempt()
         folder = self.runner.session_dir(sid)
         (earlier / 'output/report.md').write_text('# Current work\n\nThe argument in hand.\n', encoding='utf-8')
-        refusal = ('no_research is not open to a session that continues a task on which an earlier session left a '
-                   'report; write the report of the task as a whole in output/report.md and omit the disposition '
-                   'from the outcome, as a session that undertook research does')
-        self.assertEqual(check_session(folder), [refusal])
+        refusal, = check_session(folder)
+        self.assertIn('task.continues left output/report.md', refusal)
+        self.assertIn('close the task without a peer', refusal)
+        self.assertIn('omit disposition and availability', refusal)
         # The session ends with the outcome as it was, at the limit of its resumptions. The runner does not
         # take the opt-out either, and what the task holds goes to a peer.
         authorize(folder, {'maximum': 0, 'resumptions': 0, 'request': None}, 'runner', 'resumption_limit',
@@ -368,7 +371,7 @@ class AvailabilityTests(ScenarioCase):
         self.assertFalse(self.runner.attempt_dispatch_ready())
         # A finding withdraws that proof. The root is work that remains again, which is a new opportunity
         # although the same work is still described on it.
-        self.event('v1', 'review', comprehensive([finding('The step fails at zero.', invalidates=['Small.root'])]))
+        self.event('v1', 'review', comprehensive([finding('The step fails at zero.', version=1, invalidates=['Small.root'])]))
         self.runner.model = replay(self.instance)
         self.assertEqual(self.runner.model['remaining'], ['Small.root'])
         self.assertTrue(self.runner.attempt_dispatch_ready())
@@ -483,7 +486,7 @@ class AvailabilityTests(ScenarioCase):
                 write_json(folder / 'output/outcome.json', value)
                 code, report = check()
                 self.assertEqual((code, report['ok']), (1, False))
-                self.assertIn('token returned by commands.updates', report['errors'][0])
+                self.assertIn('availability_snapshot token from the commands.updates result you assessed in this session', report['errors'][0])
 
 
 class OpeningTests(unittest.TestCase):

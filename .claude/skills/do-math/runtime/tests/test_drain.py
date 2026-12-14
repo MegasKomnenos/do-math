@@ -1,8 +1,8 @@
 """What holds new research and peers back besides the slots: the pause of new research while peers and reviews wait,
 the peer of a task that waits for the task's submission, and the drain that ends a run once its work is processed.
 
-- While a peer or a review waits to be launched in a pool, the runner launches no new attempt or exploration in that
-  pool, also where the waiting job cannot launch for want of a model or waits out the delay of a failure
+- While a peer or review waits to launch, the runner starts no new attempt or exploration. This includes
+  jobs waiting for a model to become available or for a retry delay to expire
   (runner.backlog, Runner.held, Runner.schedule). A task that goes on in a further session is not held back.
 - The peer of a producing task's work waits, without a slot, until each submission of the task has come to its end
   with what descends from it (runner.awaited_submissions), and its assignment then names them (Runner.dispatch).
@@ -24,7 +24,6 @@ from runner import Runner, awaited_submissions, backlog, main, status
 from runtime_support import read_json
 from support import ScenarioCase
 
-ZERO = 'Small.sumZero'  # an open statement beneath the root (ScenarioCase.split), the goal of a subinstance below
 PEER_MODEL = 'claude/opus'
 
 
@@ -57,10 +56,10 @@ class ScheduleCase(ScenarioCase):
         (folder / 'output/report.md').write_text('# Work\n\nAn argument.\n', encoding='utf-8')
         return folder
 
-    def waiting_peer(self, engine, role='attempt', subinstance=None):
+    def waiting_peer(self, engine, role='attempt'):
         """A producing task whose session has ended, with its work waiting for a peer, as Runner.finish leaves it:
         the ID of its pipeline. Its peer job is `<pipeline>:peer`."""
-        key = engine.producer(role, subinstance=subinstance)
+        key = engine.producer(role)
         pid = engine.state['jobs'][key]['pipeline']
         sid = 's' + pid[1:]
         folder = self.producing_folder(engine, sid)
@@ -70,9 +69,9 @@ class ScheduleCase(ScenarioCase):
                                 'question': None}, pid, pid + ':peer')
         return pid
 
-    def continuing(self, engine, role='attempt', subinstance=None):
+    def continuing(self, engine, role='attempt'):
         """A producing task whose session handed it over, waiting for the session that continues it: its job."""
-        key = engine.producer(role, subinstance=subinstance)
+        key = engine.producer(role)
         job = engine.state['jobs'][key]
         job['task']['continues'] = [str(self.producing_folder(engine, 's' + key[1:].split(':')[0]))]
         engine.save()
@@ -90,8 +89,8 @@ class ScheduleCase(ScenarioCase):
         engine.take_submission(name, engine.submission_source(name, folder, submission), submission, pid)
         return pid
 
-    def roles(self, engine, pool=None):
-        return sorted(s['role'] for _, s in engine.active() if s['pool'] == pool)
+    def roles(self, engine):
+        return sorted(s['role'] for _, s in engine.active())
 
 
 class PauseTests(ScheduleCase):
@@ -108,7 +107,7 @@ class PauseTests(ScheduleCase):
         self.assertEqual((fresh['status'], engine.held(fresh)), ('pending', 'backlog'))
         self.assertEqual(backlog(engine.state), [pid + ':peer'])
         shown = status(self.instance)
-        self.assertEqual(shown['research_paused'], [{'subinstance': None, 'waiting': [pid + ':peer']}])
+        self.assertEqual(shown['research_paused'], [pid + ':peer'])
         self.assertEqual(shown['deferred_peers'], [])
         # The block ends: the peer is launched first, and with it the pause.
         engine.state['blocks'].clear()
@@ -148,37 +147,6 @@ class PauseTests(ScheduleCase):
         self.block(engine)
         engine.schedule()
         self.assertIn('attempt', self.roles(engine))
-
-
-class PoolTests(ScheduleCase):
-    def launched(self):
-        def build():
-            self.split()
-            self.organize(subinstances=[{'goal': ZERO, 'reason': f'Every line of work stops at {ZERO}.'}])
-
-        self.scenario('launched ' + ZERO, build)
-        engine = self.runner(peer_blocked=True)
-        engine.oversee()
-        self.assertEqual(engine.state['subinstances'][ZERO]['status'], 'running')
-        self.hosts(engine)
-        return engine
-
-    def test_a_peer_waiting_in_a_subinstance_pauses_that_subinstance_alone(self):
-        engine = self.launched()
-        pid = self.waiting_peer(engine, subinstance=ZERO)
-        self.assertEqual((backlog(engine.state), backlog(engine.state, ZERO)), ([], [pid + ':peer']))
-        engine.schedule()
-        self.assertEqual(self.roles(engine, ZERO), [])
-        self.assertTrue(self.roles(engine))
-        self.assertEqual(status(self.instance)['research_paused'],
-                         [{'subinstance': ZERO, 'waiting': [pid + ':peer']}])
-
-    def test_a_peer_waiting_in_the_research_pauses_the_research_alone(self):
-        engine = self.launched()
-        self.waiting_peer(engine)
-        engine.schedule()
-        self.assertEqual(self.roles(engine), [])
-        self.assertTrue(self.roles(engine, ZERO))
 
 
 class ParentTests(ScheduleCase):

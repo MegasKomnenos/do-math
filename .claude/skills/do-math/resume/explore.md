@@ -1,9 +1,29 @@
-## Pick up the thread of your exploration
+## Return to your exploration
 
-Check which question your exploration holds on the live board. You keep a question taken earlier on this task, even if it was never listed in your assignment. If it has merged with another, read the current question and coordinate with anyone else exploring it.
+Find your pipeline on the live board in `commands.updates`. If neither your assignment nor the live board names a question, go to “If you’re still choosing a question” below.
 
-If you haven’t taken a question yet, finish choosing one as your role guide describes. If you take none and the whole task has gone no further than assessing what’s available, use the `no_research` outcome in `context/reference/retained-work.md` in place of an end decision. That option closes once you hold a question, any session on this task has begun research, or a predecessor has left a report.
+Stay with the question your task already holds, whether the runner assigned it, you chose it or you inherited it. The board’s `question` field gives the current ID even after a merge.
 
-What still interests you about the idea you were following? Give yourself time to play with it. A case you didn’t expect, or a resemblance you can’t yet explain, might be worth following even if you have no idea how it could help solve the root.
+Read the question and any account of it. Check for changes since your last turn. If the organizer merged questions, read the earlier accounts too, even if your ID stayed the same. Coordinate with the other explorers where that would help.
 
-Decide what more you’d like to understand and what you’re ready to share. Explain what became clearer, what led you there and what still puzzles you. A worthwhile exploration can be complete while the question remains open for someone else.
+For `q0`, check the change log for discoveries since the latest account. If there’s no account or you can’t tell which changes it covers, start at the beginning of the log. Include discoveries published through a submission after a conflict.
+
+Return to what caught your interest. Give the idea time to develop, even if you can’t yet see how it might help solve the root. Consider what’s become clearer and what you’d still like to explore. Once you can share how your understanding changed, what led you there and what still puzzles you, you can finish with `task_completed` even if the question remains open.
+
+### If research has begun
+
+If you or a predecessor submitted a part, check what reached the canon and what’s still pending. If you resume research, update `output/report.md` as you pick up the investigation.
+
+An interruption while you’re reconsidering whether to finish can send the work straight to a peer. This can happen if you wrote a final outcome during your last turn and that turn ended successfully with the report in place.
+
+The runner checks whether `output/` or anything in it has a modification time later than the request. If nothing does, the earlier `output/outcome.json` can stand. Changes under `work/` alone won’t show up in that check. Once the runner issues a warning about space, this exception no longer applies.
+
+### If you’re still choosing a question
+
+Follow “Choosing a question” in your role guide. Once you take a question, return to “Find your starting point” there. If you decide against taking a question, release any unused lease or place in the queue.
+
+If you take no question, you can use `no_research` only if the whole task has gone no further than assessing what’s available and no predecessor left a report. If research began, preserve the work for a peer even if you never took a question.
+
+If you choose `no_research`, follow “Ending before research starts” in `context/reference/retained-work.md` and skip the decision procedure below. End without a decision file, even if you’ve received a warning about space.
+
+If you continue or hand over instead, first remove any `output/outcome.json` declaring `no_research`. When a turn ends normally, the host can close the task on that outcome before it reads your decision.

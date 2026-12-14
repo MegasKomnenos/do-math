@@ -1,16 +1,16 @@
-"""The hook a worker session's CLI runs after its tool calls: it hands the session the messages that wait for it.
+"""Deliver queued messages after the main session's tool calls.
 
-A session that receives messages has the folder WAITING in its session folder. launch.py makes that folder,
-names this file in the worker's configuration and writes the messages. A message waits as one JSON file with
-the keys `from` and `text`, under a name that sorts by the time it was sent, and is moved to DELIVERED
-when it is handed over. The CLI's stream does not show what a hook returned, so while a session runs that
-folder is the record of what it was told. The CLI's own transcript holds the text as well, and from there it
-enters the readable conversation of a session that has ended (retention.conversation).
+launch.py sets up WAITING and writes one JSON file per message with the sender in
+`from` and the message in `text`. DELIVERED records which files the hook picked up.
+The hook moves a file before returning the text to the CLI. That move alone tells
+the operator neither how much reached the session nor whether it acted on it.
+The CLI stream can omit hook results. retention.conversation includes messages
+from supported events when the native transcript is available.
 
-The Claude CLI starts this file after every batch of tool calls of every such session, and the Codex CLI
-after every tool call, so it imports nothing of the runtime. It ends with exit code 2 on no path: at these
-events a CLI takes that code as an order of the hook, the Claude CLI to end the turn, which it then reports
-as a success, and the Codex CLI to put what the hook wrote in the place of the tool's result.
+Claude runs the hook after each batch of tool calls and Codex after each call.
+Load the instance check only when there is work to do. Avoid exit code 2.
+Claude would end the turn and report success. Codex would replace the tool
+result with the hook's output.
 
 The Codex CLI starts it at one more event, before it would put a summary in the place of the conversation
 (hold). The conversation of a session that receives messages is not shortened, so the hook ends the turn
@@ -30,7 +30,7 @@ DELIVERED = 'delivered'  # a folder inside WAITING
 WHOLE = 10_000
 # A message as a session is handed it: its text under a line that names its sender. The operator's `message`
 # command measures this text against WHOLE (runner.main).
-HANDED = 'Message from the %s of this research:\n%s'
+HANDED = 'Message from the %s for this session:\n%s'
 # The events at which a CLI starts this file to hand messages over, as each names itself to the hook: the
 # Claude CLI after a batch of tool calls, the Codex CLI after one tool call.
 HANDING = ('PostToolBatch', 'PostToolUse')
@@ -38,6 +38,15 @@ HANDING = ('PostToolBatch', 'PostToolUse')
 # of the running turn when it has ended the turn there (retention.context_limit reads it).
 COMPACTING = 'PreCompact'
 HELD = 'context-limit.json'
+
+
+def check_instance(session):
+    """A running CLI can invoke a newly installed hook through its original path."""
+    parent = os.path.dirname(os.path.abspath(session))
+    instance = os.path.dirname(parent)
+    if os.path.basename(parent) == 'sessions' or os.path.isfile(os.path.join(instance, 'instance.json')):
+        from runtime_support import require_current_instance
+        require_current_instance(instance)
 
 
 def deliver(session):
@@ -53,9 +62,11 @@ def deliver(session):
     them has moved is gone for the other, which stops there, so each message is handed over once."""
     waiting = os.path.join(session, WAITING)
     texts = []
-    for name in sorted(os.listdir(waiting)):
-        if not name.endswith('.json'):
-            continue  # the folder DELIVERED, or a message that is still being written
+    names = sorted(name for name in os.listdir(waiting) if name.endswith('.json'))
+    if not names:
+        return None
+    check_instance(session)
+    for name in names:
         path = os.path.join(waiting, name)
         try:
             with open(path, encoding='utf-8') as stream:
@@ -87,6 +98,7 @@ def hold(session, event):
     The file left in the turn's folder is what tells the session host why the turn ended: the CLI ends such
     a turn with an error code and writes nothing about it to its stream. The file is written first, so the
     turn is not ended without it."""
+    check_instance(session)
     path = os.path.join(turn_folder(session), HELD)
     with open(path + '.part', 'w', encoding='utf-8') as stream:
         json.dump({'at': time.time(), 'trigger': event.get('trigger')}, stream)
@@ -122,4 +134,9 @@ def main():
 
 
 if __name__ == '__main__':
+    # The isolated interpreter runs HOOK_STARTER with the absolute hook path
+    # immediately before the session path. Only add the installed runtime.
+    if len(sys.argv) < 2:
+        sys.exit(1)
+    sys.path.insert(0, os.path.dirname(os.path.abspath(sys.argv[-2])))
     main()

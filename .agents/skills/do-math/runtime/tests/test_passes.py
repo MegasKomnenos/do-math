@@ -72,7 +72,7 @@ class StudyTests(InstanceCase):
         self.assertEqual(lines[0], 'Organized at revision 3 · One route')
         self.assertEqual(lines[1], '  Both come down to one lemma.')
         self.assertEqual([line.split(' ')[0] for line in lines[3:5]], [one, two])
-        self.assertEqual(lines[6], 'No organizer has written of these changes yet')
+        self.assertEqual(lines[6], 'Changes not yet grouped under an organizer’s published decision')
         self.assertTrue(lines[8].startswith(three + ' · revision 4'))
         self.assertNotIn('Review:', shown)
         # One change whole, and all of them.

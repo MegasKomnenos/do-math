@@ -1,152 +1,292 @@
-# Bringing the user's instructions and work into a run
+# Giving researchers instructions and material
 
-A **condition** tells researchers how the user wants the work conducted. A mathematical suggestion remains a suggestion. A proof or a proposed correction needs a peer and review. You can place questions and publish index descriptions directly, so you are responsible for their quality.
+The user can set conditions on the research and contribute mathematics of their own. A single message can contain both. Pass each condition on to the sessions it governs. If the user wants an argument developed and reviewed, send it to a peer with the supporting evidence.
 
-Use the paths and request checks in [Operations](../reference/operations.md). Write the files in English, in UTF-8. Keep preparation files outside the instance. A change to the proposition requires [a new instance](start.md).
+| What the user wants | How it reaches researchers |
+|---|---|
+| Set or change a condition | [Save it for future sessions](#reach-the-right-sessions) and message affected sessions already under way. |
+| Lift a condition | [Decide whether later readers need its history](#lift-a-condition) and notify affected sessions. |
+| Reach one current researcher | [Send a message](#message-a-current-session) to that session. |
+| Check a published argument | [Request a comprehensive review](../reference/operations.md#follow-a-request-to-its-effect) of the affected declarations. Submit any proposed correction separately with its evidence. |
+| Have mathematics developed and reviewed | [Submit it to a peer](#submit-mathematics-for-review). Use [ordered intake](#bring-in-a-development-in-order) when research should wait. |
+| Invite exploration or make existing work easier to find | Publish [questions](#place-a-question-for-explorers) or [index descriptions](#publish-index-descriptions) directly. Neither route gives a verdict on a claim. |
+
+Use [Operations](../reference/operations.md) to set the paths and check what happened to each request. Prepare files outside the instance in English and UTF-8. Changing the root requires [a new instance](start.md).
 
 ## Reach the right sessions
 
-For a standing instruction, including a limit on computation or resources, write a separate text file and run
+The runner gives each new research session a first prompt called its **pack**. Use `input` for a standing instruction. The runner adds it to every research pack it assembles while the instruction is in force, so say which work it governs. If the user meant it for just one conversation, [message that session](#message-a-current-session) instead.
+
+An existing conversation keeps its original pack even when it resumes. When a new condition applies to both current and future sessions, save it with `input` first. Then check which current sessions need a message.
+
+You can ask researchers to limit computation or resource use this way. The instruction itself imposes no technical limit on execution or spending.
+
+### Preserve what the user meant
+
+Read earlier instructions on the same subject. Quote the user’s English exactly. For another language, translate faithfully into English and identify the passage as a translation of the user’s words. Keep the original with your preparation materials outside the instance and omit its path from the input. If choosing a translation would change the requirement, ask the user to clarify.
+
+Include the user’s reasons and say when they gave none. If the missing reason affects how to apply the condition, ask the user. Clearly label any context, examples or interpretations you add yourself.
+
+Leave room for the judgment the user entrusted to researchers. For example, interpreting a request for a simpler proof as a request for fewer dependencies could lead reviewers to count lemmas instead of reading the argument.
+
+When correcting an input, including a mistranslation, name the earlier input. Explain what changes, what still applies and which of your own explanations you retract.
+
+When referring to evidence, tell researchers which texts you read and which you haven’t read. Point them to the originals and ask them to check the evidence themselves. If a decision turns on an ambiguity only the user can resolve, show the user the relevant texts and ask about that case. Record the answer without extending it to other cases on your own.
+
+### Set a standing instruction
+
+Before the first launch, supply all conditions that should apply throughout the run. Save the text in a nonempty file and set `$condition` to its path.
 
 ```powershell
 python $runner input $instance --file $condition
 ```
 
-Check the returned `input` path and contents under `control/inputs/`. At each new launch the runner reads the `.txt` files there in filename order. Later conditions override earlier ones on the same matter. Check that order against the intended changes. Before the first start, give all conditions that should apply throughout the run. An input instructs researchers. It cannot enforce a spending or execution limit.
+Open the `input` path the command returns under `control/inputs/` and check the text. The runner reads the `.txt` files there in filename order at each launch. Later instructions take precedence on the same matter, so check that the order matches the intended changes.
 
-During a run, give the standing input first. Then check `status` for existing sessions, including any starting during the change. In `sessions/<id>/input.json`, `user_inputs` shows what each received at launch. A resumed turn keeps that snapshot. For each running session missing the new condition, send the same text with a short introduction explaining that this standing input came after its launch. Recheck sessions that were still starting. For an instruction confined to one current session, use just the message.
+During a run, use `status` to find sessions already under way. For each session, check `user_inputs` in `sessions/<id>/input.json` and compare the ID and text with `pack.md`. The runner can assemble a pack before the session appears in `status`. Check again for launches in progress, including sessions that were still starting.
+
+### Message a current session
+
+[Find the current session](../reference/operations.md#find-the-current-session) by job and role. If you’re passing on a new condition, message each affected session that missed it at launch. Say which work the condition governs and when it took effect. For a standing instruction, include the same text you saved with `input`. Identify earlier inputs by their filenames in the pack.
+
+Set `$sessionId` to the session ID and `$message` to the path of a nonempty file. For Claude, keep each message within 9,900 characters to leave room for the sender line under the 10,000-character limit. If you split a longer instruction, number the parts and say how many to expect.
 
 ```powershell
 python $runner message $instance $sessionId --file $message
 ```
 
-Keep the returned `message` path. The live host can accept a message even while the session waits for another turn. The hook picks it up after a tool call or batch by the main session. It can wait through a long calculation or an entire turn. A session that ends without another call may never receive it. Subagents and separate paper and package sessions do not receive it.
+The command returns a `message` path. Keep it so you can track delivery. A live host can accept a message even between turns. If the command reports that the session is no longer running, check whether it’s still starting or has already ended. Check the launch snapshot and the job’s current session before trying again.
 
-* Still in `messages/` means waiting. The same file under `messages/delivered/` means the hook picked it up. That does not establish that the session read every word or acted on it.
-* Keep each message within 9,900 characters. Claude's 10,000-character allowance includes the sender line. If the result says `shortened`, the session gets the beginning and a path to the full text, even though the delivered file holds everything. Send what was missed in short, clearly ordered messages. Codex is configured for full delivery. Further messages can wait for later calls on either CLI.
-* Check the subsequent response or work when the effect matters. Report sessions you could not reach. A new condition governs remaining work. It does not by itself redo completed work or revise published judgments.
+After a tool call or batch of calls, a hook picks up waiting messages for the main conversation. A long calculation can delay delivery, and a session that ends without another call can miss the message entirely.
 
-### Preserve what the user meant
+Subagents and separate paper and package sessions do not receive these messages. The publication notices and coordination messages in `commands.updates` use a different inbox.
 
-Read earlier inputs on the same matter. Quote English instructions as the user gave them. For other languages, label the faithful English translation as the user’s words in translation. Keep the non-English original outside the instance with your preparation materials and omit its path from the input. Ask when translation would change the requirement.
+Check delivery in the session folder.
 
-Mark your own explanations as yours, including context, the operational consequence you infer and any example you supply. Give only reasons the user gave. Say when none was given. If applying the condition requires a reason you lack, ask. For instance, explaining a request for a simpler proof in terms of dependency count can lead a reviewer to count lemmas instead of reading the argument. Leave the application to the researchers where the user has left it to their judgment.
+* A file directly under `messages/` is waiting. When the hook picks it up, the file moves to `messages/delivered/`. Both locations preserve the full text.
+* If the command reported `shortened`, the message Claude sees starts with an excerpt and gives the path to the full text. Send any missing instructions in short messages with a clear order. Codex is configured for full delivery. On either client, additional messages may wait for later tool calls.
+* Check the response or subsequent work for evidence that the researcher read and acted on the instruction. Report any sessions you couldn’t reach. A new condition governs the work ahead. It doesn’t automatically redo completed work or revise published judgments.
 
-Name any earlier input you are correcting, including a mistranslation. Say what changes, what stands and which of your own explanations you retract. When referring to evidence, identify the texts you read and those you did not, and ask researchers to check the originals. If an actual decision exposes an ambiguity the user needs to resolve, show them the relevant texts and ask about that case. Record the answer without extending it to other cases on your own.
+### Check how far the condition reached
+
+A new session taking over the task receives the standing instructions then in force. Check its own pack. If you sent a message only to its predecessor, determine whether the instruction also applies to the successor before forwarding it.
+
+If an examination or sub-review is under way, tell the commissioning session which instruction changed and when. Check the briefing that the independent reader actually received.
+
+* For a peer or organizer, `commands.examine` gives the examiner the user’s conditions as they appeared at the commissioning session’s launch. The peer or organizer must include any relevant later changes in the briefing. The organizer’s examiner studies the research independently first. Only in the second stage does it receive the proposal and briefing.
+* For each of the two official sub-reviews, the reviewer must include the conditions in the briefing.
+
+For an examination in a separate CLI, look under `work/examinations/<number>/` in the commissioning session. For an external sub-review, use the folder the reviewer chose. Compare the condition with `brief.md` where supplied and with each attempt’s `turns/<turn>/prompt.txt`. A resumed advisory examination reuses its original briefing. For a native sub-review, look for the briefing in the retained conversation. See [Recovery](recovery.md#recover-the-underlying-evidence) for archived files.
+
+Check the resulting assessment before attributing any effect to the instruction. If all you can verify is the message or briefing, say so.
 
 ### Lift a condition
 
-Check published review reasons and later inputs before choosing how to lift it.
+When the user lifts a condition, decide whether future sessions will still need to understand why it once applied. Read the reasons for published judgments and the later inputs that refer to it.
 
-1. For a partial change, or where published judgments rely on the condition, keep the history visible. Give a new input naming the earlier file and specifying exactly what the user lifted. Do the same if removing a file would leave a dangling reference in another instruction that must stay.
-2. Otherwise move the entire input and any inputs that only correct it to `control/inputs-removed/`. Create that directory if necessary. In its `README.md` record what you moved, when and why. To restore the original position in the sequence, move the file back under its original name and check later overrides.
-3. In either case, tell current sessions that still have the old instruction what the user changed, using `message`. Verify future launch snapshots separately. A move changes only what future sessions receive.
+* **Keep the original visible** if only part of it changes, published judgments rely on it or removing it would leave a dangling reference in an instruction that must stay. Use `input` to name the earlier file and specify exactly what the user lifted.
+* **Otherwise**, move the whole file and any inputs that only correct it to `control/inputs-removed/`. Create that directory if necessary. Record what you moved, when and why in its `README.md`. If the user later restores the condition, check how later instructions affect it before returning the files under their original names. If the new decision supersedes those instructions, record it in a new `input` so researchers see it in the right order.
+
+In either case, [message current sessions](#message-a-current-session) that still have the old instruction. Verify future launch snapshots separately.
+
+## Coordinate work on a publication
+
+Before preparing a submission, question or index description, look at the relevant mathematics in the canon and find out who is working on related changes. Revisit the board, jobs and recent publications as you work and once more before submitting.
+
+When another researcher could help resolve a conflict or use evidence you have, [message that session](#message-a-current-session) while it can still act. Identify the affected passage or declaration, the version you read and where to check the evidence. Leave the reviewer and sub-reviewers free to judge independently.
+
+After submission, check the request and any intervening changes. A message cannot amend a submitted copy, reopen a frozen candidate or change a queued publication. If the recipient has finished, look for a successor or the peer reconciling the work. A conflict can still arise after the last exchange. Before reporting the result, [trace a reviewed change](results.md#trace-a-change-and-any-later-correction) or [confirm a direct publication](#confirm-a-direct-publication).
 
 ## Submit mathematics for review
 
-Use `submit` for material one peer can develop and one review can assess in a single change. Examples include mathematics supplied by the user and a result in an earlier notebook that no pipeline is carrying into the canon. A standing input pointing at a separate collection would leave it outside the searchable library.
+Use `submit` for work that one peer can develop and one reviewer can assess as a single change. This can include the user’s own mathematics or a result in a notebook that no pipeline is carrying into the canon. A standing instruction can point researchers to such material, but it won’t add the result to the searchable library.
 
-Put a nonempty `report.md` at the top of a folder with the Lean files, evidence and other material it needs. Include no symlinks or junctions. Write for a peer who has no conversation with you. State the contribution, its provenance, the relevant declarations or questions and the exact sources to check. Explain what was established, where work stopped and whether anything shows that the approach must stop there. For a correction give the current passage, the contrary evidence and both locations. Make your own reading limits clear.
+Separate submissions can proceed in parallel. Group material that needs to be assessed together. If one part relies on a result from another, consider [ordered intake](#bring-in-a-development-in-order).
+
+### Prepare the material for a peer
+
+Set `$folder` to a folder with a nonempty `report.md` at the top level. Include any Lean files, evidence and other material the peer needs. Leave out symlinks and junctions.
+
+The peer won’t have your conversation. In `report.md`, explain what the contribution adds, where it came from, which declarations or questions it concerns and where the peer can check it. Distinguish what was established, where work stopped and any evidence that the approach cannot go further. For a correction, give the current passage and the contrary evidence with the location of each. Explain any limits on your own reading.
 
 ```powershell
 python $runner submit $instance --folder $folder --reason "Recover the unreported boundary case in the producer's notebook"
 ```
 
-Use a nonempty reason that explains your actual submission. The command copies the folder and prints a request path and file count. Later edits to the original do not reach the peer. The peer checks and develops the material and can propose all, some or none of it.
+Supply a nonempty reason that describes the actual submission. The command copies the folder and prints the request path and file count. Later edits to the original won’t reach the peer. The peer can develop and propose all, some or none of the material.
 
-1. After collection, match the request filename to `sessions/<id>/submission.json` and find the `state.pipelines` entry whose `producer` is that ID and whose role is `submission`. The ID names a copy of the material, with no live producer session. A folder alone can survive a failed copy or interrupted save. A seen submission with no matching pipeline was refused. Check `state.last_error` and correct the cause before resubmitting.
-2. Follow `<pipeline>:peer` in `state.jobs` and the pipeline's review. If the review excluded its candidate, read `contribution` in the review session's `output/assessment.json`. Check for a requested repair even after exclusion.
-3. For each pipeline with a `record`, inspect `knowledge/changes/<record>/`, especially `provenance.json`, `assessment.json` and `applied.json`. Even when a pipeline has no `record`, find every child pipeline whose `submission.task` equals this pipeline’s `id` in `state.pipelines`. Repeat for each child. Concurrent changes can leave some or all of a candidate for a new peer to reconcile. [Results](results.md) explains how to verify what entered and what it establishes.
+### Track the submission through review
 
-Divide unrelated work into separate submissions to reduce conflicts over replaced texts. If one part needs what another part establishes, consider ordered intake.
+The request identifies the copy you submitted. Once the runner assigns that copy to a peer, the pipeline ID lets you follow it through review and publication.
+
+1. Check [whether the runner collected the request](../reference/operations.md#follow-a-request-to-its-effect). Look for the request filename in `state.seen_requests`, then match it to `request` in `sessions/<id>/submission.json`. For your submission, `by` is `operator` and `role` is null. The folder holds the peer’s copy under `output/`. No session ran there.
+2. In `state.pipelines`, find the entry whose `producer` is that folder’s `<id>` and whose `role` is `submission`. An interrupted save can leave a folder with no pipeline, so check all copies matching the request. If the runner collected the request but no pipeline matches, it refused the submission. Check `state.last_error` and correct the cause before resubmitting.
+3. Find the peer’s job in `state.jobs`. The initial job’s key is the pipeline’s `id` followed by `:peer`. If a publication fails, the runner can give a replacement peer a different job on the same pipeline. Follow the pipeline through the latest peer work and review. If the reviewer excluded the candidate, read `contribution` in the review session’s `output/assessment.json`. Check for requested repairs even after exclusion.
+4. If the pipeline has a `record`, inspect `knowledge/changes/<record>/`, especially `provenance.json`, `assessment.json` and `applied.json`.
+5. Whether or not anything was published, look in `state.pipelines` for every child whose `submission.task` equals this pipeline’s `id`. Follow each child through review and publication in turn. A peer may still be reconciling conflicts or making repairs. [Results](results.md#trace-a-change-and-any-later-correction) explains how to verify what entered and what it establishes.
 
 ## Bring in a development in order
 
-Use `intake` when new research should wait for a development. For a new instance, submit it after `init` and before `start`. Use one folder for a small development or one per part in dependency order. Each follows the submission layout. A peer receives only its part of this delivery. Give its position, sources and the exact declarations it needs from earlier parts. Write one reason that makes sense to every peer.
+Use `intake` to have peers work through a submission in order while new attempts, explorations and formalizations wait. The runner assigns one part at a time. Once review and any follow-up work on that part are complete, the next part can go ahead even if nothing was published.
+
+Establish what the user needs before new research begins. Is it enough for the parts to go through review, or must specific results enter the canon first? That choice determines how to release the initial pause.
+
+For a new instance, submit the intake after `init`. Obtain [confirmation of the proposition and permission for unattended operation](start.md#have-the-user-confirm-the-problem-and-authorize-the-run) before launching the runner. If processing or publication must come first, issue `stop` **before** launching with `start` or `run`. Otherwise the runner can refuse the intake and start research in the same pass.
+
+For a live run, the hold begins only when the runner accepts the intake. If the user wants to pause launches while you prepare the submission, [set and verify a stop](../reference/operations.md#verify-a-pause-or-a-drain) first. A stop also pauses conversations between turns. A turn already under way can continue.
+
+Prepare one folder for a small development or one per part in dependency order. Use the [submission layout](#prepare-the-material-for-a-peer) for each folder. A peer receives only its own part. Explain where the part fits, give its sources and name the exact declarations it needs from earlier parts. Write one reason that makes sense to every peer.
 
 ```powershell
 python $runner intake $instance --folder $part1 --folder $part2 --reason "Bring in the user's construction before research begins"
 ```
 
-The command checks every folder, copies the parts and returns `request` and a list of file counts under `parts`. The runner checks the copies at collection. Match the request filename to `intake.intakes[].request` in `status`. Until collection, `intake` can be null. A seen intake without a matching entry was refused. Investigate before sending again. Repeated requests can submit the same development twice.
+The command checks and copies each folder. It returns `request` and the file count for each part under `parts`. The runner checks the copies again when it collects the request. For a new instance, follow [Starting a run](start.md#launch-and-hand-over) to launch the runner under the agreed controls.
 
-While `intake.held` is true, the runner launches no attempts, explorations or formalizers in any pool, **including new sessions continuing existing tasks**. Current sessions keep working across turns. Peers, reviews, organizers and publications can proceed. A stop still blocks session launches, though the runner can assign a part to a pending peer. A drain permits intake processing. Neither a drain nor formal settlement finishes the run while intake remains open.
+Look for the filename including `.json` in `state.seen_requests` and match it to `intake.intakes[].request` in `status`. Before collection, `intake` can be null. If the filename is in `state.seen_requests` but no intake matches it, the runner refused the request. Investigate before sending it again to avoid submitting the development twice.
 
-Read `parts` in order. A `waiting` part has no pipeline. An `in_progress` part has been assigned, even if its peer has yet to launch. Its `pipelines` include repairs and reconciliation. The submission file identifies the part by the intake request filename followed by `:` and its one-based number.
+### Check the hold and the results
 
-**A part becomes `done` when all those pipelines finish, even if nothing was published.** The runner can assign the next part immediately, without the declarations it needs. Check the actual changes and any rejection reasons for each part. Tell the user about missing prerequisites promptly. `ended_at` records the end of that intake. Later intakes wait their turn under the same hold. Check `held` before saying that research is free to resume.
+For a controlled launch, confirm that the runner accepted this intake and that `intake.held` is true while the stop is in force. The runner can already assign the first part, but the peer cannot start until you lift the stop. Follow [Launch and hand over](start.md#launch-and-hand-over) to choose `resume` if processing suffices or `drain` if you need time to verify publication before fresh research begins.
+
+While an intake is open, the runner starts no new producer sessions, **even to take over existing tasks**. Once you lift the stop, current sessions can continue across turns. Peers, reviewers and organizers can start, and publication can proceed. As long as any intake remains open, the runner cannot finish even during a drain or after formal settlement.
+
+Read `parts` in order. A `waiting` part has no pipeline. An `in_progress` part already has one, even if its peer has yet to launch. The `pipelines` field maps each pipeline ID to its current stage. It includes the original pipeline and any created for repairs or reconciliation. In `submission.json`, `request` identifies the part by the intake request filename followed by `:` and its one-based number.
+
+A part becomes `done` once all of its pipelines have finished, even if none published anything. Look up each ID in `state.pipelines` and [check the published changes and any rejection reasons](#track-the-submission-through-review). The runner can assign the next part immediately, even without the declarations it needs. Tell the user promptly about missing prerequisites and [alert the peer](#message-a-current-session) working on any affected part.
+
+`ended_at` records the end of that intake. Later intakes wait their turn under the same hold. Check `held` and any other dispatch controls before saying research is free to resume.
 
 ### Withdraw unassigned parts
 
-When the user wants to withdraw the remainder, use the original request filename including `.json`. Give neither folders nor a reason with this option.
+Withdrawal affects only parts the runner hasn’t assigned when it processes the request. Even under `stop`, the runner can assign another part to a peer. The stop keeps that peer from launching.
+
+If you’re replacing parts, first decide whether research must wait between intakes. An intake blocks new producer sessions. A stop also pauses other launches and further turns, but a turn already under way can continue.
+
+* If research can proceed, withdraw first and replace only the parts you confirm were withdrawn.
+* If research must wait and you can pause all new sessions and further turns, [set and verify a stop](../reference/operations.md#verify-a-pause-or-a-drain) before withdrawing. Once you know which parts were withdrawn, submit their replacements. Verify that the runner accepted the new intake before [releasing the stop](start.md#release-a-controlled-launch) in line with the user’s instructions.
+* If the user wants to minimize the gap without pausing other work, submit the replacement first. Leave out parts already assigned. Verify that the runner accepted the new intake and that `intake.held` is true before withdrawing the original. The runner can assign another part of the original intake or even finish it before accepting the replacement. A later `held: true` cannot show that the hold was continuous. Check both intakes for duplicate assignments.
+
+If the user requires an uninterrupted hold and won’t allow a pause, explain the risk and resolve that choice before changing the intakes.
+
+To withdraw the remainder, set `$intakeRequest` to the original intake request filename including `.json`. Give neither folders nor a reason with this option.
 
 ```powershell
 python $runner intake $instance --withdraw $intakeRequest
 ```
 
-If replacing parts while preserving the hold, send the corrected development as a new intake **before** withdrawing the old one. Otherwise the old hold can lapse first. Avoid duplicate copies of parts already assigned. When timing matters, check the current assignments again. A later part can be assigned while you prepare the replacement.
+Use the two filenames for different checks.
 
-The withdrawal has its own `request`. Verify its collection and then check **the original intake**. Only parts marked `withdrawn` were removed. Assigned parts continue through their repairs and reconciliation. A wholly withdrawn intake can wait its turn before it ends. If the original request was refused or already finished, the withdrawal has nothing to remove. If eligible parts still show `waiting` after collection, check request order and the original intake's `withdrawn` flag in `state.intakes`. Reissue the withdrawal for that collected intake if still needed. Report any part that went ahead.
+1. Find the withdrawal’s own `request` filename in `state.seen_requests` to verify collection.
+2. Find the **original intake filename** in the `request` field of an entry in `state.intakes`. Its `withdrawn` flag records the instruction. If the original intake was refused, no entry exists. If it had ended already, the withdrawal changes no part.
+3. Find the original intake in `intake.intakes` and check the part statuses. Only `withdrawn` parts were removed. Assigned parts continue through repairs and reconciliation. Even if all its parts were withdrawn, the intake can wait its turn before it ends.
+
+If unassigned parts still show `waiting` after collection, check the flag and any refusals before trying again. Tell the user which parts went ahead.
+
+For a replacement, compare both sets of assignments and address any overlap before lifting a stop. [Contact the peers involved](#message-a-current-session) if they need to know which version is current.
 
 ## Place a question for explorers
 
-An operator question goes directly to publication. Read existing questions and their grounds first. Choose a substantial area of the problem where understanding more would matter. Several approaches failing in the same place might lead you to ask what happens there. State which objects and regime you mean, using canon names where available. If a related model suggested the question, identify what you want understood about the original objects.
+A question gives explorers a starting point. Leave room for them to follow an unexpected connection even when the question asks for a definite answer. An exploration can yield a useful insight and leave the question open.
 
-Give explorers room to follow an idea. An exact question can be useful without a list of results to deliver. Explain in `grounds` why the subject matters and what prompted the question. The frontier shows the statement to incoming sessions. Readers open the question for its grounds. Avoid duplicating `q0`, which already covers the problem as a whole. You cannot withdraw a published question. A later change can resolve one whose premise no longer holds.
+Publishing a question neither assigns an explorer nor directs an attempt to follow that route. Check the wording carefully. There is no command to withdraw a published question.
 
-Write UTF-8 JSON with exactly these keys and nonempty values. Replace the illustrative text with your own.
+Start with the open questions on the frontier. `q0` already covers the whole problem. Use [the canon commands](results.md#look-up-a-result-or-follow-its-dependencies) to check earlier accounts, merged questions, `questions --resolved` and `questions --proposals`. Read the grounds and review reasons. If a similar question already exists, check what it covers before adding another.
+
+The frontier lists the `statement`. Researchers open the question to see the `grounds`. Make the statement understandable on its own. Identify the objects, the setting and what the user would like to understand. In `grounds`, explain what prompted the question and why it matters. Distinguish an analogy or suggested direction from a result already established. The top-level `reason` explains why you’re publishing this set.
+
+Set `$file` to the path of a UTF-8 JSON file with exactly these keys and nonempty values. Replace the illustrative text with your own.
 
 ```json
 {
-  "reason": "Two estimates for the number of edges become equal at density one half.",
+  "reason": "One question about the whole family lets explorers compare counts across graphs.",
   "questions": [
-    {"id": "op-boundary", "statement": "What do graphs of edge density close to one half that nearly attain both bounds have in common?", "grounds": "The degree bound and the cut bound both leave room for equality near one half. Understanding when they can be sharp together could explain why neither estimate has resolved that case."}
+    {
+      "id": "op-cycles",
+      "statement": "For finite connected simple graphs with exactly one cycle, how does the shape of the graph affect the number of spanning trees?",
+      "grounds": "Graphs with the same cycle can have very different trees attached to it. Do those differences affect the count?"
+    }
   ]
 }
 ```
 
-Use a nonempty array. Each ID must match `[A-Za-z0-9][A-Za-z0-9_-]*`, be distinct in the file and avoid `q0`, existing questions and aliases. Use a prefix such as `op-`. Avoid `goal-`, which the runner uses for subinstance questions.
+Use a nonempty array. Each ID must match `[A-Za-z0-9][A-Za-z0-9_-]*`, be distinct in the file and avoid `q0`, existing questions and aliases.
 
 ```powershell
 python $runner questions $instance --file $file
 ```
 
-A competing publication can take an ID and cause refusal of the whole request. Check the publication as described below. Publication makes the question available under the ordinary scheduling rules. It promises no exploration, particularly after formal settlement.
+A competing publication can take an ID and cause the runner to refuse the whole request. [Check what appeared](#confirm-a-direct-publication). Whether anyone takes up a published question depends on scheduling and availability. Formal settlement stops fresh explorations.
 
 ## Publish index descriptions
 
-For each module, tell readers what they can find there and under which hypotheses. For a folder, characterize the mathematics across its modules, including material a reader might miss and distinctions from neighboring folders. A useful description lets someone recognize where to look before knowing the library's names. Read [the guidance on descriptions and tests](../reference/records.md) and, for folders, [the organizer's guidance on boundaries and growth](../reference/organizer-output.md).
+A researcher browsing the index needs to decide which folder or module to open. Describe the mathematics inside each one, then test whether a reader looking for a particular result chooses the right place. Keep the evidence of those tests. The runner can publish descriptions without checking the test results.
 
-Read `index` and `index --due` with [the canon commands](results.md). Record the revision shown by `index` when you read the material. If the two listings span a publication, refresh them and check what changed before using a later revision. In `index --due` find the reports from readers who missed an element because of a description you plan to replace or confirm. Check each reported purpose against the proposed text. Using a later revision could clear reports you never considered.
+Read `index` and `index --due` with [the canon commands](results.md#look-up-a-result-or-follow-its-dependencies). Record the revision shown by `index`. If a publication intervenes, refresh both listings and check what changed before using a later revision.
 
-Prepare a folder outside the instance with paths like these.
+In `index --due`, look for reports from readers who missed an element because of a description you plan to replace or confirm. Check what each reader was looking for and where they could find it now. Using a later revision without checking for new reports can clear reports you never considered.
+
+### Write and test the descriptions
+
+For each module, tell readers what they can find there and under which hypotheses. For a folder, characterize the mathematics across its modules, including material a reader might miss and distinctions from neighboring folders. Read [the guidance on descriptions and tests](../reference/records.md) and, for folders, [the organizer's guidance on boundaries and growth](../reference/organizer-output.md).
+
+Prepare the files outside the instance. In [the odd-sum example](start.md), the definition is in the module `OddSum.Defs`. The layout below also shows where to put a folder description if the library later acquires a folder called `OddSum.Bounds`.
 
 ```text
-descriptions/modules/Lib/A/B.md
-descriptions/folders/Lib/A.md
+descriptions/modules/OddSum/Defs.md
+descriptions/folders/OddSum/Bounds.md
 descriptions/purposes.json
 ```
 
-Write plain paragraphs without headings or code fences. Write the entire description of a module as one paragraph. A folder may have several. Reserve a final paragraph beginning `Boundary:` for an actual departure from a natural division, explaining where the misplaced material belongs.
+Use plain paragraphs without headings or code fences. A module description takes one paragraph. A folder description can take several. If a folder contains material that belongs elsewhere, describe what readers will actually find there. Add a final paragraph beginning `Boundary:` to explain what’s out of place and where it belongs.
 
-Put an array of objects such as `{"target":"Lib.A.B","purpose":"Find the sharp bound for a column of height two."}` in `purposes.json`. Use at least one purpose per module and three distinct purposes per folder. Draw them from the contents, including reported misses and less obvious uses. Ask as a reader would before knowing the answer. Avoid giving away the name or mimicking the description.
+The **blind descent test** shows a reader one level of the proposed index. For each search question you supply, the reader chooses which folders or modules to open. The test keeps the intended destination hidden.
+
+In `descriptions/purposes.json`, put the search question in `purpose` and the expected folder or module in `target`. When writing a new search question, use the canon’s terms, names and formulations for the mathematics the researcher already knows. Explain what they need to find without naming the destination or copying its description.
+
+For each reported miss, preserve what the reader sought and the terms they used at the time. Adding a name they learned only after finding the result can make the description seem more useful than it is. If the result has moved, test the description that should lead to it now.
+
+Include every applicable purpose from the reports and cover less obvious uses too. Supply at least one purpose per module and three distinct purposes per folder. Put the entries in a single array. Here’s a complete example for the module alone.
+
+```json
+[{"target":"OddSum.Defs","purpose":"How does OddSum.oddSum handle the empty sum?"}]
+```
+
+When a name denotes both a folder and a module, specify which one the reader should open, for instance `OddSum.Bounds (folder)` or `OddSum.Bounds (module)`.
+
+Set `$folder` to the directory containing `descriptions/`. The test uses model calls. Check the [account and output options](results.md#search-by-meaning) before starting. The operator's `--model`, `--effort` and `--out` options work as for search.
 
 ```powershell
 python "$skill/runtime/search.py" $instance --descent-test $folder
 ```
 
-A model sees the neighboring names and descriptions at one level. A purpose passes if the reader chooses to open the target for that purpose. It can take minutes. The operator's `--model`, `--effort` and `--out` options work as for [search](results.md). If interrupted, repeat the command to check for its result. Inspect the output and `descriptions/tests.json`. Exit 1 can indicate a failed purpose or an error. Exit 0 can include **untested** levels. Retry untested levels and address misses before publishing. Look at what the reader chose instead and test the revised descriptions again. Success speaks only to the purposes tested.
+The test passes for a purpose if the reader chooses to open the target. A reader who chooses a module inside a folder might still miss that folder in the listing one level up. Test the folder separately to check the earlier choice.
+
+The test can take minutes. If interrupted, repeat the command to retrieve the result. Exit 1 can indicate that a reader missed the target or that the command failed. Check the output for a new receipt before relying on `descriptions/tests.json`. Even on exit 0, look for **untested** levels. Retry them when the reader is available.
+
+Read the choices for each purpose. A vague description can attract readers looking for unrelated results and still pass every test aimed at that item. To check whether it draws readers away from a neighboring item, give the neighbor a purpose of its own and check the choices for that purpose too.
+
+For each miss, compare the description with the ones the reader chose. If the purpose misstated the need or asked for something absent, correct it. Otherwise revise the description. Test again before publishing. Success applies only to the purposes tested.
+
+### Submit the descriptions
+
+Set `$revision` to the publication number you read in `index`. Omitting it uses the current revision.
 
 ```powershell
-python $runner describe $instance --folder $folder --reason "Clarify where to find column bounds" --revision $revision
+python $runner describe $instance --folder $folder --reason "Point readers to the definition of oddSum" --revision $revision
 ```
 
-Give the revision you read. Omitting it uses the current revision. The command checks names and form and copies the texts. It does not check the test receipt `descriptions/tests.json`. The canon treats operator descriptions as tested, so check them yourself before submitting.
+The command checks names and format and copies the texts. It leaves `descriptions/tests.json` out of the publication. The canon marks operator descriptions as tested even without a receipt, so later readers cannot tell which purposes passed. Keep the purposes, descriptions and `tests.json` together outside the instance, even when you used `--out` for working files.
 
-### Confirm a direct publication
+## Confirm a direct publication
 
-Follow the request filename in `state.publish_queue`. In `state.publication`, a direct publication has a null `session`. Match the question set and reason or the copied `descriptions.folder`. Record the event ID when visible. A seen request can still be waiting or publishing.
+For both questions and descriptions, verify what the runner installed and whether it is still current.
 
-After processing, match the actual content and reason under `knowledge/questions/<event-ID>/questions.json` or `knowledge/descriptions/<event-ID>/descriptions.json` to the request. Check the event and corresponding `Publish <id>` commit. For questions verify the frontier. For descriptions inspect `skipped` for names that disappeared, then check the current index. Description publication builds no Lean and sends no change notice. Already running sessions can see the new text on their next listing.
+A request in `state.seen_requests` can still be waiting or in progress. While it’s queued, look for the request filename in `state.publish_queue`. During publication, look under `state.publication` for a null `session`. Match the question set and reason or the path in `descriptions.folder`. Record the event ID if you see it.
+
+After processing, find the event in `knowledge/events/<event-ID>.json` and its `Publish <event-ID>` commit in the instance repository. Check the contents of that commit if another publication has since changed the files.
+
+* For questions, compare the reason and all proposed entries with `knowledge/questions/<event-ID>/questions.json`. Read the frontier and open the question by ID to verify the wording and grounds.
+* For descriptions, `knowledge/descriptions/<event-ID>/descriptions.json` gives the reason, revision, names and any targets `skipped` because they disappeared. The lists contain names only. Compare the actual text under `canon/descriptions/` at that commit with the request copy, then check the current index and `index --due`. Publishing descriptions requires no Lean build and sends no change notice. Running sessions can see the new text the next time they open a listing.
 
 If the request is seen and no longer pending but there is no matching publication, check for refusal. A matching question ID alone could belong to a competing request. If two identical requests cannot be distinguished, report the content you verified and leave the attribution uncertain.

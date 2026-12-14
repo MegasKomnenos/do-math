@@ -142,7 +142,7 @@ class SubmissionTests(SubmissionCase):
         submission = {'by': 'operator', 'role': None, 'task': None, 'reason': reason}
         self.assertEqual(pipeline, {'id': pid, 'role': 'submission', 'stage': 'peer', 'producer': sid, 'peer': None,
                                     'review': None, 'record': None, 'element': None, 'previous_peers': [],
-                                    'subinstance': None, 'submission': submission})
+                                    'submission': submission})
         self.assertEqual(engine.state['jobs'][pid + ':producer'],
                          {'id': pid + ':producer', 'role': 'submission', 'task': {}, 'pipeline': pid,
                           'status': 'done', 'session': None, 'retries': 0, 'not_before': 0})
@@ -197,7 +197,7 @@ class SubmissionTests(SubmissionCase):
         # A second submission of the task is refused while the runner has not collected the first.
         code, answer = self.coordination('submit', producer, '--folder', established)
         self.assertEqual(code, 1)
-        self.assertIn('your task already has a submission that the runner has not collected yet', answer['error'])
+        self.assertIn('The runner has yet to collect your earlier submission request', answer['error'])
         engine.ingest_inputs()
         pid, = self.submissions(engine)
         self.assertEqual(engine.state['pipelines'][pid]['submission'],
@@ -212,7 +212,7 @@ class SubmissionTests(SubmissionCase):
             engine.save()
             code, answer = self.coordination('submit', producer, '--folder', established)
             self.assertEqual(code, 1)
-            self.assertIn(f'your task already has a submission in process, the pipeline {pid}, at the stage {stage}',
+            self.assertIn(f'Your submission is at the {stage} stage of pipeline {pid}',
                           answer['error'])
         # A refused submission leaves no copy behind.
         self.assertEqual([name for name in self.requests() if name.endswith('-submission')],
@@ -239,16 +239,15 @@ class SubmissionTests(SubmissionCase):
         outside = self.work(self.root / 'outside')
         cases = [
             (peer, self.work(peer / 'work/part'),
-             'only an attempt, an exploration or a formalizer submits work to a peer while its task goes on; '
-             'a peer session hands its work on as its role guide says'),
+             'Only attempts, explorers and formalizers can submit a part'),
             (ended, self.work(ended / 'work/part'),
-             "session sended is not running by the runner's state, and only a running session submits work"),
+             "The runner does not show session sended as active"),
             (producer, outside, f'{outside.resolve()} is not a folder inside your session folder {producer.resolve()}'),
             (producer, producer, f'{producer.resolve()} is not a folder inside your session folder'),
-            (producer, producer / 'work/missing', 'work' + os.sep + 'missing is not a folder; name the folder'),
-            (producer, producer / 'work/empty', 'holds no report.md at its top with text in it'),
-            (producer, producer / 'work/none', 'holds no report.md at its top with text in it'),
-            (producer, linked, 'elsewhere is a filesystem link; a submission holds files and folders only'),
+            (producer, producer / 'work/missing', 'work' + os.sep + 'missing is not a folder. Give the path'),
+            (producer, producer / 'work/empty', 'needs a nonempty report.md at the top level'),
+            (producer, producer / 'work/none', 'needs a nonempty report.md at the top level'),
+            (producer, linked, 'elsewhere is a filesystem link. Include a copy'),
         ]
         for session, folder, expected in cases:
             with self.subTest(folder=str(folder)):
@@ -268,8 +267,8 @@ class SubmissionTests(SubmissionCase):
             (['--folder', good], 'submit needs --folder and --reason'),
             (['--folder', good, '--reason', '  '], 'submit needs a nonempty --reason'),
             (['--folder', self.root / 'missing', '--reason', 'R.'], 'missing is not a folder'),
-            (['--folder', none, '--reason', 'R.'], 'holds no report.md at its top with text in it'),
-            (['--folder', empty, '--reason', 'R.'], 'holds no report.md at its top with text in it'),
+            (['--folder', none, '--reason', 'R.'], 'needs a nonempty report.md at the top level'),
+            (['--folder', empty, '--reason', 'R.'], 'needs a nonempty report.md at the top level'),
             (['--folder', linked, '--reason', 'R.'], 'elsewhere is a filesystem link'),
         ]
         for arguments, expected in cases:
@@ -286,7 +285,7 @@ class SubmissionTests(SubmissionCase):
         cases = [
             ('the folder is gone', None, lambda request: shutil.rmtree(request['folder']), 'is not a folder'),
             ('the report is gone', None, lambda request: (Path(request['folder']) / 'report.md').unlink(),
-             'holds no report.md'),
+             'needs a nonempty report.md'),
             ('the copy fails', patch('runner.shutil.copytree', side_effect=copy_cut_off), None,
              'There is not enough space on the disk'),
             ('the report is held', patch('coordination.read_bytes', side_effect=held), None,
@@ -361,7 +360,7 @@ class SubmissionTests(SubmissionCase):
         with patch('coordination.copy_submission', wraps=coordination.copy_submission) as copied:
             code, answer = self.coordination('submit', producer, '--folder', part)
         self.assertEqual(code, 1)
-        self.assertIn('has not collected yet', answer['error'])
+        self.assertIn('has yet to collect', answer['error'])
         self.assertFalse(copied.called)
 
     def test_a_message_to_the_folder_of_a_submission_reaches_its_peer(self):
@@ -381,14 +380,14 @@ class SubmissionTests(SubmissionCase):
         absent = self.root / 'absent.md'
         code, answer = self.coordination('message', sender, source.name, '--file', absent)
         self.assertEqual(code, 1, answer)
-        self.assertIn(f'{absent.resolve()} is not a file; write the message in a file', answer['error'])
+        self.assertIn(f'{absent.resolve()} is not a file. Use --file', answer['error'])
         self.assertEqual(len(list((source / 'inbox').iterdir())), 1)
         # So is a file that is not UTF-8, where the decoder's own sentence names no file.
         latin = self.root / 'latin.md'
         latin.write_bytes('La borne est établie.'.encode('latin-1'))
         code, answer = self.coordination('message', sender, source.name, '--file', latin)
         self.assertEqual((code, answer),
-                         (1, {'error': f'{latin.resolve()} is not UTF-8; write the message as UTF-8 text'}))
+                         (1, {'error': f'{latin.resolve()} is not UTF-8. Save the message as UTF-8 text and send it again.'}))
         self.assertEqual(len(list((source / 'inbox').iterdir())), 1)
         # Once the pipeline is done, and for any other ID that names no session, the message is refused.
         engine.state['pipelines'][pid]['stage'] = 'done'
@@ -396,7 +395,9 @@ class SubmissionTests(SubmissionCase):
         for target in (source.name, 'snobody'):
             with self.subTest(target=target):
                 code, answer = self.coordination('message', sender, target, '--file', note)
-                self.assertEqual((code, answer), (1, {'error': 'unknown recipient session'}))
+                self.assertEqual(code, 1)
+                self.assertIn('unknown recipient session', answer['error'])
+                self.assertIn('session field of a submission that is still with a peer or in review', answer['error'])
 
     def test_the_peer_of_a_submission_is_launched_and_reads_the_inboxes_of_its_pipeline_through_updates(self):
         engine = Runner(self.instance, self.skill)
@@ -410,6 +411,8 @@ class SubmissionTests(SubmissionCase):
         write_json(source / 'inbox/m1.json', {'id': 'm1', 'from': 'sother', 'at': 1, 'text': 'For the submitted work.'})
         answer = updates(peer)
         self.assertEqual([(m['to'], m['text']) for m in answer['messages']], [(source.name, 'For the submitted work.')])
+        self.assertEqual(answer['sessions'], [
+            {'session': peer.name, 'role': 'peer', 'pipeline': pid, 'status': 'running'}])
         row, = [row for row in answer['board'] if row['pipeline'] == pid]
         self.assertEqual((row['session'], row['role'], row['stage'], row['work'], row['question']),
                          (source.name, 'submission', 'peer', None, None))
@@ -625,7 +628,7 @@ class RepairTests(SubmissionCase):
     def test_the_transport_check_refuses_a_folder_of_repairs_without_a_report(self):
         _, _, review = self.review(repairs='  \n')
         fault, = check_session(review)
-        self.assertIn('holds no report.md at its top with text in it', fault)
+        self.assertIn('needs a nonempty report.md at the top level', fault)
 
 
 if __name__ == '__main__':

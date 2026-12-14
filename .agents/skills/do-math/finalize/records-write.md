@@ -1,74 +1,101 @@
 # Write records for the selected proof
 
-For every declaration in `todo.json`, explain the mathematics to someone who has not read the Lean source. These records will sit beside the library in the package. The paper's writers also rely on them. They can see the public statements, but they cannot recover a missing argument from the Lean proof or open a record for a private helper.
+Write a record for each declaration in `todo.json`. Explain the statement and argument so a mathematician can follow them without opening the Lean source. The paper’s writers receive the public statements and records, but they don’t see the Lean proofs.
 
-Start from the current Lean. Even when the statement is unchanged, the proof may have taken a different route. An earlier record can help explain why a definition has its form or why a lemma matters. Check that explanation against the present argument before carrying it over. Give the reader the idea that makes a difficult step work and enough detail to check it.
+The package presents a proof of `{{root}}` with `{{main}}` as its main theorem. These names may refer to the same declaration. Base your account on the current Lean files. An earlier record may explain why a lemma matters, but the proof may have changed even if the statement reads exactly as before.
 
-If you find a problem in the library, describe the declaration as it stands and report the problem separately in `findings.json`. Do not edit the library. There is one opportunity to act on findings before the freeze. The program records later findings for the user.
+If you find a problem in the library, describe the declaration as it stands and report the problem separately in `findings.json`. Do not write or compile Lean.
 
-## What you are given
+## Find the declaration and its earlier record
 
-- `todo.json`: the declarations whose records you write, in this form.
+Read `todo.json` for your assignments. The example below shows a row for a declaration that already has a record.
 
 ```json
 [{"declaration": "Lib.count_le", "file": "Lib/Count/Basic.lean", "why": "changed", "record": "records/Lib/count_le.md"}]
 ```
 
-`file` is the declaration's file under `lean/`. `record` is the path of the record as it stands, or `null` when there is none. `why` says why the record is to be written:
+In each row, `file` gives the path to the module under `lean/`. The `record` field gives the path to the earlier record or `null` if you’re writing a new one.
 
-  - `new`: the declaration has no record.
-  - `changed`: its Lean text differs from the one its record was written for.
-  - `names a declaration that is gone`: its record mentions a declaration that the library no longer has, between backticks or in its header under `proves` or `refutes`.
-  - `claims what Lean did not confirm`: the header of its record says, under `proves` or `refutes`, that the declaration states what another declaration states, or the negation of it, and Lean did not confirm this for the library as it now stands, for instance because that other declaration was renamed. The new record leaves that key out.
+Read each assigned module in full, including private helpers and their proofs. Follow dependencies into the rest of `lean/` as needed. Other sessions may be rewriting records at the same time, so check anything you take from `records/` against the current Lean.
 
-One further value of `why` concerns a record whose declaration did not change: `its statement in words says something that its Lean statement does not`. A session that compared the draft of the paper with the library found this, and the entry carries what it found under `disagreement`. An entry of another kind can carry `disagreement` as well. The usual case is a true remark that stands inside `## Statement`, such as a value at a boundary, the observation that both sides vanish in a degenerate case, or a consequence of the statement. The paper states what `## Statement` states, so such a sentence becomes part of a numbered statement that Lean did not prove in that form. For such an entry, write the record as for any other, from the Lean, and see in particular that `## Statement` says what the Lean statement says and nothing beside it. Where the remark is true, which you check on the Lean, and worth keeping, it goes into `## Explanation`. Otherwise it is dropped.
+Read both sections of `records-format.md` for the format and the distinction between units and steps. If the shared guide and these instructions differ, follow the package instructions here. In particular, a separate reader checks the cited works and handles changes to citations.
 
-A special assignment follows the source check. If `why` is `the source that its header named was taken out`, the source reader has removed `source`. The old proof may have been just a reference. Write the mathematical proof from Lean. Preserve the source reader's remaining citations exactly or omit an inapplicable sentence. No further source check is scheduled for this rewrite.
+### Why this record needs attention
 
-- `lean/`: the whole library. Read in full the modules of your declarations, proofs included, with their private declarations. You write no Lean and compile nothing.
-- `records/`: all records as they stand. Some belong to declarations on a list like yours and are being rewritten by another session. For those, trust the Lean statement and not the record.
-- `bibliography.bib`: the sources the records may cite, by key.
-- `records-format.md` contains “The record” and “Weight: units and steps”. Read both in full. Use them for the format and the mathematical role of each declaration. The instructions below govern this package where research practice differs.
+The `why` field gives one reason for the assignment. More than one can apply, so read any `disagreement` in the row even if `why` gives a different reason. In every case write the whole record.
+
+- `new` means there is no existing record. For `changed`, the earlier library lacks a matching declaration under this name with the same source text.
+- `names a declaration that is gone` points to a reference between backticks or in the header. Check which result, if any, now does that work.
+- `claims what Lean did not confirm` concerns an old `proves` or `refutes` relation. Leave that key out.
+- `its statement in words says something that its Lean statement does not` flags a possible overstatement in the record. Check the draft reader’s report against the declaration.
+- `the source that its header named was taken out` means the source reader has already removed `source`. The earlier proof may have consisted entirely of that reference. Supply the mathematical proof from Lean. Preserve remaining citations exactly or omit an inapplicable sentence. No further source check is scheduled for this rewrite.
 
 ## Writing a record
 
-Write one file for each entry of `todo.json`, whatever its `why`.
+Use the notation of the surrounding records, especially the definitions. Write formulas in LaTeX between dollar signs. Readers may open a record on its own, so define each symbol or name the record that defines it.
 
-**The header.** Choose `weight` for the role the declaration plays in the proof through `{{main}}` to `{{root}}`. Keep the old weight unless that role changed. A `unit` normally receives a number in the paper. A `step` normally appears within another proof. The planner can make exceptions with a reason. Supply a brief mathematical name in `short` for the dependency map.
+### Choose the header fields
+
+Choose `weight` for the declaration’s role in the selected proof. Keep the old weight unless that role changed. A `unit` normally receives a number in the paper. A `step` normally appears within another proof. The planner can make exceptions with a reason. Supply a brief mathematical name in `short` for the dependency map.
 
 Both `proves` and `refutes` are optional. Never use both. When the earlier header has one, `confirmed` in `todo.json` tells you whether Lean confirmed the same statement (`proves`) or its negation (`refutes`). Retain that key only for a surviving target with `confirmed` true. Do not introduce a new relation.
 
-In an ordinary assignment, the source check follows your work. Preserve the supplied `source`, `## Literature` and attributions to cited works. Add no source. Write out the proof even if the header names a work, because the source reader may remove that key without another rewrite.
+### Preserve citations
 
-**`## Description`.** Give a short, accurate identification of the result that someone can recognize in a list. Preserve qualifications needed to keep the claim true. The full statement belongs in the next section.
+Preserve any `source` key, `## Literature` section and attributions you received. If the source reader has already removed the header citation, follow the exception above. Add no sources.
 
-**`## Statement`.** The statement in ordinary mathematical language and notation, complete. It gives every hypothesis, every range with its end points, every quantifier in its order, and every constant digit for digit, and it is strict where the Lean is strict. For a definition, it gives the definition. It says exactly what the Lean statement says and nothing beside it, in every record and not only in one whose entry carries `disagreement`. The Lean form may use a convention of the proof assistant, such as subtraction of natural numbers that stops at zero, division that is defined at zero, a cast, or an index that starts at zero. Where stating the mathematics in the ordinary convention changes nothing, do so and put the correspondence into the explanation. Where carrying the convention over would change what is said, keep the Lean form's convention and say so.
+Separate claims attributed to a work from what the current Lean proof establishes. If the two appear to differ, state the declaration exactly as it stands and leave verification of the attribution to the source reader.
 
-**`## Explanation`.** What `records-format.md` lists for this part. The paper's writers find here the reasons that a proof alone does not give. Every remark of fact in it, such as where a hypothesis is needed or what would fail without a condition, is one that you checked on the Lean, also where the old record makes it. The declaration may have changed since, and the session that compares your record takes out a remark that nothing in the library settles. What a sentence attributes to a work that it cites in brackets is exempt from this, because the session that checks the cited sources holds it against the work.
+A paper writer may be able to cite a work in place of a proof. Your record must still explain the Lean proof in full. The writer may need that account if the source reader removes the citation.
 
-You can explain a particular use elsewhere, such as how `Lib.tail_bound` applies an estimate to the tail. Avoid counting or claiming to exhaust those uses. Other proofs may change without triggering a rewrite of this record. You can still describe exactly where this proof itself uses a hypothesis or how many times it applies a lemma. If a result or conclusion appears unused, report it under `conclusion` in `findings.json`.
+### State the result
 
-**`## Proof`**, for a theorem. The proof in words, as the Lean proof goes, complete enough that a mathematician can check it from this record and the statements of the declarations it names. Name each public declaration the argument uses by its Lean name between backticks, and say what it contributes at that point. Tell the content of each private lemma in the place where it is used, in mathematical language and without its Lean name, with its argument. Where a step is a routine calculation, say what is calculated and that it is routine. Where a step is the one at which the argument could fail, give it the room it needs. Where a statement is established by Lean evaluating a finite check, the proof is the account of that computation. It says what is computed, over which range, in which arithmetic, and which statement turns the result into the mathematical fact.
+In `## Description`, use the library’s terms to identify the objects and say what the result establishes. Give readers enough information to recognize it in a list. Preserve qualifications needed to keep the claim true. The full statement belongs in the next section.
 
-Write formulas in LaTeX between dollar signs. Use the notation of the records that already stand, above all the records of the definitions, so that the records of all groups read as one. A record is read by itself and out of order, so it defines every symbol it uses or points by name to the record that does. Length follows content. A step that records the positivity of a quantity needs a few lines in all, while a result on which the argument turns needs its proof told properly. Text that repeats in one record what another record says costs the paper's writers attention, so name the other record instead.
+In `## Statement`, match the Lean proposition or definition exactly. Give all hypotheses, ranges, endpoints and constants. Preserve the order of quantifiers and the distinction between strict and non-strict bounds. Check any change of convention under the stated hypotheses. For instance, if $a<b$, natural-number subtraction gives $a-b=0$ where ordinary subtraction gives a negative number. If such inputs are possible, state the convention the library uses.
 
-Do not write a proof you have not followed in the Lean. Where you cannot follow a step, tell the proof up to there, and say plainly in the record which step is established by which tactic or lemma in the Lean without an account in words. Then report the declaration in `findings.json` with the kind `other`.
+Even a true claim about a boundary case can change the theorem if you include it in `## Statement`. Put useful observations you can verify in `## Explanation`.
 
-## What you write
+### Explain the formulation
 
-- `output/records/<path>.md` for every entry of `todo.json`. When `record` gives a path, put `output/` before that exact path, for example `output/records/Lib/count_le.md`. Otherwise it follows the declaration's name by the convention of the common text. A component that Windows cannot hold as a file name is encoded. Use the parser's `canon.name_path` for unusual Lean names. For example, a reserved component such as `Aux` gets a trailing `%`, and a literal `%` becomes `%25`.
-- `output/findings.json`, in this form:
+In `## Explanation`, help the reader understand the formulation and why the result matters. If you changed the notation or conventions, explain why the two formulations agree. Check each factual remark against the current Lean, including any claim about why a hypothesis is needed. The separate source reader handles attributions to cited works.
+
+When another proof illustrates why the result matters, explain how that proof uses it. Avoid counts of uses and claims that you have listed them all. Other proofs may change without triggering a rewrite of this record. You can still describe exactly where this proof itself uses a hypothesis or how many times it applies a lemma.
+
+### Reconstruct the proof
+
+For a theorem, use `## Proof` to reconstruct the argument that the Lean proof actually uses. A mathematician should be able to check it from this record and the statements of the public results it names. Give each public declaration’s Lean name in backticks where you use it and say what follows from it. Where a private lemma does some of the work, include its claim and argument at that point without using its private name.
+
+Explain how the proof overcomes the main difficulty in enough detail for a reader to check the step. For a routine calculation, the result and method may suffice. When a finite check establishes the result, describe what is computed, the range and arithmetic, and why the outcome implies the claim.
+
+If you cannot follow part of the Lean proof, explain the argument as far as you can. Identify the step you could not explain and the tactic or lemma that establishes it in Lean. Disclose the gap in the record and report the declaration under `other` in `findings.json`.
+
+## Report problems in the library
+
+Before the last round of Lean edits, your findings can reach the editors responsible for the affected modules. The fixed definition modules cannot change. After the last round, the program records new findings in `decisions.md` for the user.
+
+Write one entry per finding in `output/findings.json`. Return `[]` if you found no problems. The example below shows the format for a finding about a hypothesis.
 
 ```json
 [{"declaration": "Lib.count_le", "kind": "hypothesis", "detail": "..."}]
 ```
 
-`declaration` names a public declaration of the library, and the program refuses a finding that names anything else. For what you saw in a private declaration, name the public declaration whose proof uses it, or a public declaration of its module where no proof uses it, and say in `detail` which private declaration is meant. `kind` is one of four values. `hypothesis` is a hypothesis stronger than the proof needs, or one that no proof uses. `conclusion` is a conclusion, or a whole declaration, that nothing uses. `comment` is a comment that uses a symbol it does not define, misstates its declaration, or speaks of something other than the mathematics. `other` is anything else. `detail` says what you saw and where, exactly enough that a session with the library and this line can act on it, for example which hypothesis, at which step the proof would go through without it, and what the weaker form would be. Report what you verified in the Lean.
+Name a public declaration in `declaration`. For a private helper, use a public declaration that relies on it or, if none does, one from the same module. Identify the helper in `detail`.
 
-Run this parser check on the record files you wrote.
+Choose `kind` according to what you found. Use `hypothesis` for an unnecessary or overly strong assumption, `conclusion` for an unused conclusion or result, `comment` for a problem with a comment and `other` for anything else.
+
+In `detail`, identify where the problem occurs and give enough evidence for a reader to assess it. If you think a hypothesis can be weakened, explain which step appears to require it and why the weaker form would suffice. Distinguish what you established from what you could not follow.
+
+When assessing whether a result is unused, consider its role in the argument. The root or main theorem can be a result in its own right even if no other proof calls it. A theorem with many callers may still have a conclusion none of them uses. Report an apparently unused result or conclusion under `conclusion`. A lack of callers alone is no reason to request removal. Explain where you looked for uses and any role the result still plays in compilation or in understanding the argument.
+
+## Return and check the records
+
+For an existing record, prefix the exact `record` path with `output/`, as in `output/records/Lib/count_le.md`. For a new record, use `'output/records/' + canon.name_path(full_name) + '.md'`. The function converts the declaration name to a path, including any encoding needed for file names. For example, `Aux` becomes `Aux%` and a literal `%` becomes `%25`.
+
+Run the following command on the record files you wrote. Replace `<record.md>...` with their paths. In PowerShell, put `&` before the quoted Python path. The command also shows how to import `canon` if you need `canon.name_path`.
 
 ```text
 "{{python}}" -B -c "import sys, pathlib; sys.path.insert(0, sys.argv[1]); import canon; [canon.parse_record(pathlib.Path(p).read_text(encoding='utf-8'), p) for p in sys.argv[2:]]; print('all parse')" "{{skill}}/runtime" <record.md>...
 ```
 
-Check that you returned exactly the records listed in `todo.json`, that their source keys exist in `bibliography.bib` and that you supplied `findings.json`. Use `[]` if you found no problems. Then read each record once from its description, as a reader who has that record alone.
+Check that you returned exactly the assigned records and that their source keys exist in `bibliography.bib`. Read each record on its own. Check that the reader can tell what the declaration says, how the argument works and which results it uses.

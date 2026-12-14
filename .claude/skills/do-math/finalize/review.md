@@ -1,53 +1,46 @@
 # Plan the simplification of the whole proof
 
-Read the entire reduced library and divide it among editors who will work in parallel. You have the opportunity to see where two parts of the proof duplicate each other or could share a better argument. Assign each improvement that crosses a boundary to one owner. You do not edit files in the library or compile them.
+Study the entire proof of `{{root}}` and decide where a change would make the argument easier to follow. Divide the reduced library into parts that editors can simplify in parallel. Your task is to read and plan. Do not change or compile Lean files.
 
-The editors work from the same starting point and cannot see one another's changes. Each can modify only its own modules and must preserve declarations that other parts use. The editor who receives the merged library can then update the other parts and retire the old forms.
+All editors start with the same library. Each works within one part and must preserve everything the others rely on. When an improvement spans parts, assign it to one editor and explain the division of work in each affected part’s instructions. After the program merges the edits, a single editor can update uses throughout the library and remove obsolete declarations.
 
-## What simpler means
+## Study the whole argument
 
-The user asked the editors to
+Read `rests-on.md` in full. Its first line identifies the fixed definition modules. These are the local modules imported directly or indirectly by the module that originally stated the root. The rest of the file shows which declarations in the reduced library depend on one another, according to the index made after selection.
 
-> iteratively read through it to find rooms to make the lean proof more simple, remove redundancies, combine similar parts, remove unnecessary dependencies, reduce the number of logical steps, simplify the steps taken, reduce the amount of arithmetic computation, etc etc anything to make it be more elegant and digestible
+Then read all of `lean/`, including the proofs. Check how each result is used. The list cannot tell you how often a proof uses a result and may miss uses in notation or attributes.
 
-Think about what a mathematician must understand to follow the proof. An intermediate bound may obscure a direct application of monotonicity. Two definitions and a lemma connecting them may express a single idea. If every use of a statement begins with the same conversion, a better formulation could remove that work throughout the argument.
+Consult `records/` to understand the purpose of a step. These records come from the research. The selector may have replaced the proof of `{{root}}` while the record still explains the earlier argument. Base the plan on the current Lean.
 
-Look both for pieces that add little and for ideas worth making explicit. A one-use lemma may fit naturally inside a proof, or the imported library may already supply it. Repeated arguments may deserve a common lemma. A shorter automation call helps little if it hides the reason a difficult step works. Consider unused assumptions, redundant cases, excessive generality and comments about the research that a reader of this proof cannot use.
+## What makes this proof easier to follow?
 
-## What you are given
+Trace the proof of `{{root}}`. If the main theorem `{{main}}` is a separate result, examine how the proof uses it. Locate the ideas that explain why the argument works and the steps that make those ideas hard to see. Look across the whole library as you read. A conversion that seems harmless in one proof can recur wherever a lemma is used. Changing the lemma might simplify all those proofs at once.
 
-- `lean/`: the whole library. Read it in full, proofs included. The finding that matters most to this step, the same fact proved in two places, is found only by a reader who has seen both places.
-- `records/`: records retained from the research. If selection changed the proof of `{{root}}`, its old record can describe a different argument. Trust the current Lean. Open a record where the Lean shows how a step is verified and not what the argument is for.
-- `rests-on.md`: for each element of the library, the elements that its statement names and the elements that its proof names, from the index after selection, restricted to retained elements. Read it in full. Use it to locate callers and dependencies across modules. Check the actual Lean to see how often a caller uses a result and to find uses outside proof terms.
+Look for ways to make the argument simpler and more elegant. Judge each opportunity by what a reader would have to understand before and after the change. Removing redundant steps and unnecessary computation can help. So can giving an important idea its own lemma. A shorter call to automation can leave a reader with more to reconstruct.
 
-## The parts
+The editors must preserve the names and statements of the root and main theorem. To identify the definitions they must also preserve verbatim, start at both statements. Follow each referenced declaration through its statement and, for a definition, through its body as well.
 
-A part is a set of modules that one session will simplify. Every module of the library outside the definition modules lies in exactly one part. The definition modules, which the first line of `rests-on.md` names, lie in none, because nobody changes them. The module of the root lies in a part like any other. The root `{{root}}` and the main theorem `{{main}}` keep their names and their statements, whichever part holds them, and definitions underlying either statement keep their exact text. Follow references through the bodies of those definitions too.
+## Divide the work
 
-Cut the library where the mathematics cuts. A part should be one portion of the argument, such that the session that takes it can read all of it, proofs included, more than once, and can understand what it proves without the rest. As a sense of scale and not a rule, that is a few thousand lines of Lean.
+Assign every module outside the fixed definition modules to exactly one part, including the root module. Leave the definition modules out of all parts.
 
-Count what crosses a cut. Every declaration that another part uses is frozen in name and statement for the session that owns it. So a cut through the middle of one argument freezes much of what most needs improving, while a cut between two arguments that meet in a few stated results freezes only those. Where two modules hold duplicates of each other, putting them into one part lets one session resolve the duplication without assigning a cross-part improvement.
+Group modules by the argument an editor needs to understand. Keep each part small enough for one editor to work through repeatedly, with the results it needs from other parts clearly identifiable. Splitting a tightly connected argument can prevent either editor from changing the formulations most in need of improvement. Keeping duplicate arguments together lets a single editor resolve them.
 
-For each part, write what is worth simplifying inside it. The session of that part reads your text as the starting point of its work, and it knows nothing of your reading. Name declarations and modules, say what you saw and what would be simpler, and say where a proposal is something you read and did not try, since you compile nothing. That session will read its part for itself and find more. You need not be exhaustive, and you should not withhold a finding because it is small. If you read a part and found nothing worth changing, say that in those words, so that silence is not taken for a part that was not read.
+For each part, use `inside` to explain the opportunities you found there. Name the modules and declarations, explain what makes the argument harder to follow than necessary and suggest ways to improve it. Make clear which ideas remain untested. Editors will investigate further. If you see no way to improve a part, say so and describe what you examined.
 
-## What crosses parts
+## Improvements that span several parts
 
-Some improvements require changes in more than one part. For example, look for the following opportunities.
+Assign each improvement that spans several parts to a single owner. Choose the part where the shared result belongs, checking that the other parts can import it without creating a cycle. Only the owner receives the item. The program sends that editor just `id` and `what` alongside the part’s assignment and the reduced Lean library.
 
-- A lemma that two parts each prove.
-- A lemma that several parts would use and that does not exist yet.
-- A statement in one part that the proofs of another convert each time they apply it.
-- Two definitions in different parts that denote one object.
+Make `what` usable on its own. Name the result, explain the improvement, identify the affected uses and specify what the owner can do without anyone else’s changes. Where a new formulation would break another part, tell the owner to introduce it under a separate name and derive the old declaration from it. Put the other affected part IDs in `touches` so the editor of the merged library can finish the work there.
 
-Each item has one owner, which is a part. The owner is the part in whose modules the form that is to remain stands or will stand. Choose it so that the parts that will use the result can import the owner's module without an import cycle.
+In `inside` for each other affected part, explain what the owner will try and which changes must wait for the merge. Otherwise two editors might independently introduce the same lemma, or one might rely on a change the other never makes.
 
-Write under `what` the task of the owner, in a form the owner can carry out alone. Say which declaration it adds or restates, under which name the new form enters where a statement used by others would have to change, and that the old declaration stays under its name, derived from the new one. Under `touches`, name the other parts whose modules use what the item changes. The session that arranges the library after the merge reads this to finish the item there.
-
-If an item cannot be given to one part in a way that part can carry out alone, change the cut so that the modules concerned lie in one part, or leave the item out.
+If no editor could begin the improvement independently, consider grouping the affected modules together. If you keep them separate, leave the item out of `cross`. You can suggest it in `inside` as work to defer until after the merge.
 
 ## What you write
 
-`output/review.json`, in this form:
+Write `output/review.json` in this form.
 
 ```json
 {"parts": [{"id": "counting", "title": "...", "modules": ["Lib.Count.Basic"], "inside": "..."},
@@ -55,7 +48,8 @@ If an item cannot be given to one part in a way that part can carry out alone, c
  "cross": [{"id": "x1", "owner": "counting", "what": "...", "touches": ["series"]}]}
 ```
 
-- `parts`: for each part an `id` (a short lowercase word, of letters, digits and hyphens, beginning with a letter, which names folders), a `title` that says which portion of the mathematics the part is, its `modules` by module name, and `inside`, the text described above.
-- `cross`: for each item an `id`, the `owner` (the id of a part), `what`, and `touches` (ids of parts). An empty array when you found none.
+Give each part a short, unique `id` for its folder. Start with a lowercase letter and use only lowercase letters, digits and hyphens. Identify the subject in `title`, list the module names in `modules` and give the editor your assessment in `inside`.
 
-The program accepts the review when the partition is exact and when every cross-part item has one owner that is a part. The partition is exact when every module outside the definition modules is in exactly one part and no other module appears in a part. Check both before you end, with a short script if the library is large.
+Give each `cross` item a unique `id`. Name the responsible part by ID in `owner`, describe the work in `what` and list the other affected part IDs in `touches`. Use `cross: []` if no improvement spans parts.
+
+Before submitting, check the partition against `lean/` and the fixed modules in `rests-on.md`. Check that each owner exists and can carry out the proposed work with the other parts unchanged.

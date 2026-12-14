@@ -1,8 +1,9 @@
-"""What a session runs to read the canon and to prepare a change to it. See ../reference/canon.md.
+"""Read the published canon or prepare a change.
 
-Reading is deterministic traversal: a command names a starting point and a rule, and returns
-everything the rule selects, in an order fixed by the Lean structure, with the count. No command
-here starts Lean to read. `prepare` and `verify` build through the instance's Lean broker.
+For a reading command, give the session folder just after the command name.
+Operators can use the instance folder instead. Use index to browse, list
+to follow dependencies and view to check a particular result. These commands
+read the stored index and judgments without starting Lean.
 """
 import argparse
 import json
@@ -17,24 +18,46 @@ from canon import (BESIDE_CANDIDATE, EXTRACTION, PREPARED, Canon, CanonError, ap
                    required_pairs, sha256_text, split_review, start_build, text_bases, tree_hash, update_index,
                    wait_build, with_importers, with_review, written_base)
 from coordination import board
-from knowledge import (REMAINS, canonical_question, question_aliases, frontier_lines, frontier_notes, is_statement, line_standing,
-                       look_from, question_lines, question_outcome, question_proposal_lines, replay,
-                       resolved_question_lines, root_words, status_parts)
-from runtime_support import LEAN_DEFAULTS, read_json, write_json
+from knowledge import (REMAINS, canonical_question, event_names, frontier_lines, frontier_notes, is_statement,
+                       line_standing, proof_version, question_aliases, question_lines, question_outcome,
+                       question_proposal_lines, replay, resolved_question_lines, root_words, status_parts)
+from runtime_support import LEAN_DEFAULTS, read_json, require_current_instance, write_json
 from settings import allowed_axioms
 
 
 def context(session):
     given, session = session, Path(session).resolve()
     if (session / 'instance.json').is_file():
+        require_current_instance(session)
         # The operator reads the canon with the same commands and gives the instance folder itself.
         return session, {'instance': str(session), 'role': 'operator', 'session': 'operator'}, session
     if not (session / 'input.json').is_file():
         # Another argument stands where the session folder belongs: it was left out, or it does not come first.
-        raise CanonError(f'{given} is not a session folder: it holds no input.json. The session folder comes '
-                         'directly after the name of the command, and the arguments of the command follow it')
+        raise CanonError(f'{given} is not a session folder. It has no input.json. Put the session folder '
+                         'immediately after the command name, before any other arguments.')
     inp = read_json(session / 'input.json')
-    return session, inp, Path(inp['instance'])
+    instance = Path(inp['instance'])
+    require_current_instance(instance)
+    return session, inp, instance
+
+
+def publication_under_way(instance):
+    """What the runner's state says of the publication under way, with the number of publications recorded:
+    (the state, a stamp of the two, whether a publication is being put in place).
+
+    The runner writes an event before installing the new records, Lean files and index. Until it
+    saves installed=True those files can come from different revisions. Read event names first so
+    that a publication beginning during the check still changes the count on the next check.
+    A candidate waiting for its build has no event yet and need not delay a read.
+    """
+    published = event_names(instance)
+    state = read_json(instance / 'runner' / 'state.json')
+    publication = state.get('publication')
+    if not publication:
+        return state, (len(published), None, None), False
+    installed = bool(publication.get('installed'))
+    recorded = publication['event']['id'] + '.json' in published
+    return state, (len(published), publication['event']['id'], installed), recorded and not installed
 
 
 def head(element):
@@ -85,9 +108,9 @@ def lean_text(canon, entry):
     except (FileNotFoundError, IndexError):  # the file is gone, or it ends before the place
         found = None
     if found is None or sha256_text(found) != entry['source_sha']:
-        raise CanonError(f"the Lean text of {entry['name']} is not where the index places it in "
-                         f"canon/lean/{entry['file']}: the modules of a publication are in the canon and its "
-                         'index is not yet; run the command again')
+        raise CanonError(f"The source of {entry['name']} in canon/lean/{entry['file']} does not match the index. "
+                         'A publication may be in progress. After it finishes, run the command again. '
+                         'Report a persistent mismatch to the operator.')
     return found
 
 
@@ -103,7 +126,7 @@ def approach_texts(canon, name, keys):
         text = (canon.approaches / name_path(name) / (key + '.md')).read_text(encoding='utf-8')
         body, review = split_review(text)
         if review and review in first:
-            text = with_review(body, f"Review's assessment is the one printed above under approach {first[review]}.")
+            text = with_review(body, f"See the same review comments above under approach {first[review]}.")
         elif review:
             first[review] = key
         texts.append(f'### Approach {key}\n\n' + text)
@@ -122,8 +145,8 @@ def tried_on_statement(canon, element):
     if statement in (None, element['name']):
         return None
     tried = len(read_approaches(canon, statement))
-    return (f"{tried} approach{'' if tried == 1 else 'es'} tried on {statement}, the statement this declaration is "
-            f'another proof of: view {statement}') if tried else None
+    return (f"{tried} approach{'' if tried == 1 else 'es'} recorded under the statement’s own name. "
+            f"Use view {statement} --part approaches to read {'it' if tried == 1 else 'them'}.") if tried else None
 
 
 def no_such_element(model, name):
@@ -136,9 +159,9 @@ def no_such_element(model, name):
     name the proof was put, and the history of that statement, which holds the record the declaration had."""
     into = next((statement for statement, names in model['retired'].items() if name in names), None)
     return CanonError(f'no such element: {name}' + (
-        f'. An organizer retired that declaration into {into}, the statement it was another proof of: its proof '
-        f'was put under the name {into} (view {into}), and the record it had is in the history of that statement '
-        f'(view {into} --part history)' if into else ''))
+        f'. An organizer moved this proof to {into} and retired the old name. '
+        f'Check the current proof and verdict (view {into}) and the retired record '
+        f'(view {into} --part history).' if into else ''))
 
 
 def view(instance, model, name, part=None, full=False, loaded_index=None, approach=None):
@@ -173,8 +196,8 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
         for alternative in model['retired'].get(name, []):
             held = [p.read_text(encoding='utf-8') for p in history_files(canon, alternative)]
             if held:
-                texts += [f'# {alternative}: a proof of this statement that an organizer retired into it. Its '
-                          'record and the earlier texts of that declaration follow.', *held]
+                texts += [f'# Former proof name: {alternative}\n\nAn organizer moved the proof to {name}. '
+                          'The record and earlier versions under the old name follow.', *held]
         return '\n\n'.join(texts) or 'No history.'
     if part == 'approaches':
         entries = read_approaches(canon, name)
@@ -184,12 +207,12 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
         return approach_texts(canon, name, entries)
     if part:
         title = part.capitalize()
-        return sections.get(title) or f'The record has no "{title}" part.'
+        return sections.get(title) or f'The record has no text under "{title}".'
     statements = [u for u in element['uses'] if u in model['elements'] and is_statement(model['elements'][u])]
     objects = sorted({u for u in element['uses'] + element['statement_uses']
                       if u in model['elements'] and not is_statement(model['elements'][u])})
     span = index['span']
-    lines = [head(element), '',
+    lines = [head(element), '', f"revision      {model['sequence']} (research)",
              f"Lean          {element['statement']}",
              f"source        canon/lean/{index['file']}, lines {span[0]}-{span[2]}"]
     if element['short']:
@@ -200,19 +223,38 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
         statement = model['elements'][element['statement_of']]
         stands = '; '.join(status_parts(statement, True, ''))
         lines.append('statement     ' + (stands if statement is element else f"{statement['name']}: {stands}"))
+        lines.append(f"proof version {proof_version(model, name)}")
         lines.append('this proof    ' + '; '.join(status_parts(element, False, '')))
-        form = ('complete in Lean; ' + ('formally verified, with everything it rests on, from the allowed axioms'
-                                        if element['formal'] else 'not formally verified, since something it rests '
-                                        'on is not, or it uses an axiom outside those the instance allows')
+        form = ('complete in Lean; ' + ('formally verified using only the allowed axioms throughout'
+                                        if element['formal'] else 'not formally verified. This proof or a '
+                                        'dependency uses an axiom outside the allowed set')
                 if element['lean_proof'] == 'complete' else
-                'written in the record; its Lean proof ends in sorry' if element['written_proof'] else 'none')
+                'written in the record; the Lean proof is incomplete' if element['written_proof'] else 'none')
         lines.append(f'proof form    {form}')
-        # A premise is named as the proof names it, with where its statement stands.
-        lines.append('rests on      ' + ('; '.join(
-            f"{used} ({line_standing(model['elements'][model['elements'][used]['statement_of']])})"
-            for used in statements) or '(none)'))
-        if len(element['proofs']) > 1:
-            lines.append(f"proofs        {with_standing(model, element['proofs'], proof_words)}")
+        # Show the standing of the premise beside the declaration this proof actually uses.
+        premises, pointers = [], []
+        for used in statements:
+            dependency = model['elements'][used]
+            claim = model['elements'][dependency['statement_of']]
+            premises.append(f"{used} ({line_standing(claim, declaration=dependency)})")
+            if claim['statement_formal'] and not dependency['formal']:
+                route = next(n for n in claim['proofs'] if model['elements'][n]['settled'] and model['elements'][n]['formal'])
+                pointers.append(f"              The status above applies to the statement. The declaration {used} "
+                                f"itself is not formal. See view {route} for a formal proof that settles it.")
+            elif claim['statement_settled'] and not dependency['settled']:
+                pointers.append(f"              Another proof settles the premise named by {used}. See view {claim['name']}.")
+        lines.append('rests on      ' + ('; '.join(premises) or '(none)'))
+        lines.extend(pointers)
+        if len(statement['proofs']) > 1:
+            lines.append(f"proofs        {with_standing(model, statement['proofs'], proof_words)}")
+            if statement['statement_settled'] and not statement['statement_formal']:
+                for proof in statement['proofs']:
+                    candidate = model['elements'][proof]
+                    if candidate['formal']:
+                        reason = {'held': 'review held it for improvement',
+                                  'not_confirmed': 'it lacks confirmation'}.get(
+                                      candidate['standing'], 'at least one premise is unsettled')
+                        lines.append(f"              {proof} is formal but does not settle the statement because {reason}.")
     else:
         # The body of a definition is what the definition says, so its view carries the Lean text.
         lines += ['', '```lean', lean_text(canon, index), '```', '']
@@ -260,6 +302,10 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
                     if question['canonical'] == qid and mentions(canon, question, name))
     if asking:
         lines.append(f"questions     {', '.join(asking)} (their text names this element)")
+    if element['concerns'] or element['findings']:
+        lines.append('review notes  In a concern or later review, confirmed refers to a defect. '
+                     'Check the current verdict and proof version. The verdict ID identifies the source of the '
+                     'judgment. A concern ID identifies the issue.')
     for cid in element['concerns']:
         concern = model['concerns'][cid]
         # The proof the element has now came in after the concern (knowledge.proof_changed).
@@ -267,16 +313,20 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
         lines.append(f"concern       {cid} ({concern['status']}{earlier}): {concern['reason']}")
     for number in element['findings']:
         finding = model['findings'][number]
-        # The proof the element has now came in after the finding (knowledge.proof_changed).
-        earlier = ', about an earlier proof' if name in finding['earlier'] else ''
-        lines.append(f"later review  {finding['source']} ({finding['status']}{earlier}): {finding['reason']}")
+        if name in finding.get('unapplied', []):
+            note = ', about an uninstalled proposal'
+        elif name in finding['earlier']:
+            note = ', about an earlier proof'
+        else:
+            note = ''
+        lines.append(f"later review  {finding['source']} ({finding['status']}{note}): {finding['reason']}")
     # Work that names this element, or a declaration of the statement it carries, bears on it.
     statement = element['statement_of'] or name
     for row in board(instance, model=model):
         if any((model['elements'][n]['statement_of'] or n) == statement or n == name for n in row['elements']):
             # The objective whole, as the board shows it; the investigation is on the board.
             aim = (' '.join(row['work']['objective'].split()) if row['work'] else
-                   'formalizing it' if row['element'] else 'no description yet')
+                   f"Assigned to formalize the statement {row['element']}." if row['element'] else 'no description yet')
             lines.append(f"under way     {row['session'] or row['pipeline']} ({row['role']}, {row['stage']}): {aim}")
     approaches = read_approaches(canon, name)
     for key, entry in approaches.items():
@@ -296,7 +346,10 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
             lines += ['', approach_texts(canon, name, approaches)]
     else:
         # The parts are named as --part takes them, so that a name read off this line can be given to the option.
-        parts = ', '.join([title.lower() for title in available] + (['approaches'] if approaches else [])) or 'none'
+        if not available and not approaches:
+            lines += ['', 'record parts  No further sections to display. Use --part source for the Lean declaration.']
+            return '\n'.join(lines)
+        parts = ', '.join([title.lower() for title in available] + (['approaches'] if approaches else []))
         one = '; --approach <key> prints one approach entry' if approaches else ''
         lines += ['', f'record parts  {parts} (read one with --part, all with --full; --part source prints the Lean '
                       f'text{one})']
@@ -358,10 +411,14 @@ def question_view(instance, model, qid, history=False):
         if canonical_question(model, item['into']) == qid:
             lines += [f"Question {item['from']} was merged into this one by {item['organization']}: "
                       f"{item['reason'].strip()}", '']
+    aliases = question_aliases(model, qid)
+    if question['resolutions'] and aliases:
+        lines += ['A resolution may refer to an account filed under an earlier ID. Compare the current '
+                  'account with the reviewer’s reason and check the evidence behind the answer.', '']
     # A merge moves only the account, leaving earlier files under the former IDs. In a chain processed
     # in reverse order an account can even remain under an alias. It is no longer the current account.
     earlier = []
-    for key in [qid, *question_aliases(model, qid)]:
+    for key in [qid, *aliases]:
         folder = canon.history / 'questions' / key
         earlier.extend(folder.glob('*.md'))
         if key != qid and (path := canon.questions / (key + '.md')).is_file():
@@ -371,24 +428,26 @@ def question_view(instance, model, qid, history=False):
                  for path in sorted(earlier, key=lambda path: path.name)]
         lines += ['## Earlier texts', '', '\n\n'.join(texts) or 'None.', '']
     elif earlier:
-        lines += [canon_index.plural(len(earlier), 'earlier text') + ' of this understanding '
-                  'can be read with --history.', '']
+        lines += ['Use --history to read ' + canon_index.plural(len(earlier), 'earlier text') + ' for this question.', '']
     return '\n'.join(lines)
 
 
 def whole_change(change):
     withheld = change.get('withheld')
+    # The record can change even when the proof keeps its version.
+    other_records = sorted(set(change['records']) - set(change['added']) - set(change['replaced']))
     return [f"{change['id']} · revision {change['sequence']} · {change['role']} · {change['title']}",
             *([f"  Question explored: {change['question']}"] if change['question'] else []),
             f"  {change['description']}", f"  Review: {change['contribution']}",
             f"  Added: {', '.join(change['added']) or '(none)'}; proofs replaced: "
             f"{', '.join(change['replaced']) or '(none)'}",
+            *([f"  Records supplied without replacing a proof: {', '.join(other_records)}"] if other_records else []),
             # What the publication held back because the canon had changed there since the candidate was prepared;
             # the description above is that of the whole candidate.
-            *([f"  Not published with this change, because other publications had changed the canon there: "
+            *([f"  Deferred because of conflicting publications: "
                + ', '.join([*(f'the new proof of {name}' for name in withheld['replace']), *withheld['texts'],
                             *(f'the resolution {rid}' for rid in withheld['resolutions'])])
-               + f"; pipeline {withheld['pipeline']} reconciles it"] if withheld else []), '']
+               + f". See pipeline {withheld['pipeline']} for reconciliation."] if withheld else []), '']
 
 
 def log(model, last, full=False, name=None):
@@ -420,7 +479,7 @@ def log(model, last, full=False, name=None):
             if lines and lines[-1]:
                 lines.append('')
             lines += ([f"Organized at revision {one['sequence']} · {one['title']}", f"  {one['description']}", '']
-                      if one else ['No organizer has written of these changes yet', ''])
+                      if one else ['Changes not yet grouped under an organizer’s published decision', ''])
             shown = one
         if one is not row:
             lines += whole_change(row) if full else [whole_change(row)[0]]
@@ -476,19 +535,19 @@ def description_errors(candidate, change, index, role, organization, instance, s
     created, modules = set(added), modules_after(candidate, index['modules'], organization.get('delete', []))
     if role == 'organizer':
         created |= set(module_names(candidate / 'rewrite/lean')) - set(index['modules'])
-    errors = [f"the module {name} has no line; write {path('module', name)}, one paragraph that says what the "
-              'module holds, and take the blind descent test on it'
+    errors = [f"Module {name} needs a description. Write one paragraph in {path('module', name)} "
+              'and run descent-test.'
               for name in sorted(created) if name not in described['modules']]
     if role == 'organizer':
         existing = {'module': modules, 'folder': set(canon_index.folders_of(modules))}
-        errors += [f'{path(kind, name)} names no {kind} of the canon as it is after this change'
+        errors += [f'{path(kind, name)} describes a {kind} that would not exist after this change.'
                    for kind, key in canon_index.KINDS.items() for name in sorted(described[key])
                    if name not in existing[kind]]
     else:
-        errors += [f"{path('module', name)} is the line of a module this candidate does not add; a peer writes the "
-                   'line of each module it adds, and the lines of the other modules are the organizer\'s to write'
+        errors += [f"Remove {path('module', name)}. A peer describes only the modules the candidate adds. "
+                   'The organizer maintains descriptions of existing modules.'
                    for name in sorted(set(described['modules']) - set(added))]
-        errors += [f"{path('folder', name)}: the description of a folder is the organizer's to write; remove the file"
+        errors += [f"Remove {path('folder', name)}. Only the organizer writes folder descriptions."
                    for name in sorted(described['folders'])]
     known = set(index['modules']) | set(canon_index.folders_of(index['modules']))
     # The reports of the file descriptions/reports.json (canon_index.candidate_reports).
@@ -504,23 +563,22 @@ def description_errors(candidate, change, index, role, organization, instance, s
     for kind, key in canon_index.KINDS.items():
         required = canon_index.TESTS_REQUIRED[kind]
         for name, text in sorted(described[key].items()):
-            label = ('the line of the module ' if kind == 'module' else 'the description of the folder ') + name
+            label = path(kind, name)
             taken = canon_index.results_for(results, kind, name, text)
             # Different purposes: one purpose written three times asks the reader one thing.
             purposes = len({result.get('purpose') for result in taken})
             if purposes < required:
-                errors.append(f'{label} has taken the blind descent test on '
-                              f'{canon_index.plural(purposes, "different purpose")} with the text it has now and needs at least '
-                              f'{required}; give it {"a purpose" if required == 1 else str(required) + " different purposes"} '
-                              'in descriptions/purposes.json, each as {"target": "' + name + '", "purpose": "..."}, '
-                              'and run the canon command descent-test')
+                example = json.dumps({'target': f'{name} ({kind})', 'purpose': '...'}, ensure_ascii=False)
+                errors.append(f'{label} needs at least {required} distinct '
+                              f'{"purpose" if required == 1 else "purposes"} for the blind descent test. '
+                              f'The receipt covers {purposes} for the current text. In descriptions/purposes.json, '
+                              f'give each purpose as {example}. Run descent-test.')
             for result in taken:
                 if result.get('passed') is not True and not result.get('unavailable'):
                     opened = ', '.join(str(item) for item in result.get('opened') or []) or 'nothing'
-                    errors.append(f'{label} did not pass the blind descent test for the purpose '
-                                  f'"{result.get("purpose")}": the reader opened {opened}. Rewrite the description '
-                                  f'so that it leads a reader with that purpose there, or the purpose if the {kind} '
-                                  'does not hold what it asks for, and run descent-test again')
+                    errors.append(f'{label} failed the blind descent test for "{result.get("purpose")}". '
+                                  f'The reader chose {opened}. If the {kind} lacks what the purpose asks for, '
+                                  'correct the purpose. Otherwise revise the description. Run descent-test again.')
     return errors
 
 
@@ -552,8 +610,8 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
         # Said in words: reading the missing file would answer the session with the system's error text and a path.
         # And said before change.json is read: without this file beside it, load_change takes the change for a
         # peer's and asks change.json for the title and the description, which an organizer gives in this file.
-        raise CanonError('organization.json is not in the output folder yet; write it before you prepare the '
-                         'change, since its "delete" is part of the change and the receipt is bound to the file')
+        raise CanonError('Write output/organization.json before running prepare. Its "delete" field affects the '
+                         'proposed change, and the receipt covers the file.')
     try:
         change = load_change(candidate)
     except (CanonError, OSError, ValueError) as exc:
@@ -565,7 +623,7 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
         result['errors'] = [f'organization.json is not JSON ({exc})']
         return result
     if not isinstance(organization, dict):
-        result['errors'] = ['organization.json is an object']
+        result['errors'] = ['organization.json must contain a JSON object.']
         return result
     records = candidate_records(candidate, change)
     model = None  # the research, read once where a part of the change asks for it
@@ -724,7 +782,7 @@ def report(result):
     its declaration. A result that ended before its check holds no such places, and an empty list would then
     read as a candidate that replaces no text, so the key is there only with `ok`."""
     if result is None:
-        print(json.dumps({'waiting': True, 'hint': 'the build continues; run the same command again'}))
+        print(json.dumps({'waiting': True, 'hint': 'The build continues. Repeat the same candidate command to collect the result.'}))
         return 124
     summary = {key: result[key] for key in ('ok', 'build', 'added', 'replaced', 'records', 'errors')}
     summary['axioms'] = {name: info['axioms'] for name, info in result['entries'].items() if info['kind'] == 'theorem'}
@@ -746,8 +804,8 @@ def prepare(session, expect_mb, timeout):
     candidate's own files and the candidate is frozen without it."""
     session, inp, instance = context(session)
     if inp['role'] not in ('peer', 'organizer'):
-        raise CanonError('prepare is for the session that writes a change: a peer or an organizer; '
-                         'a producing session builds its working Lean files through commands.lean')
+        raise CanonError('Only a peer or organizer can run prepare. Producers build their own Lean files with '
+                         'commands.lean.')
     remove_derived(session / 'output')
     result = build_candidate(instance, inp['session'], session / 'output', session / 'work/prepare',
                              expect_mb, timeout, inp['role'], descriptions=True)
@@ -760,7 +818,7 @@ def verify(session, expect_mb, timeout):
     """Review's own compile of the frozen candidate on the current canon: work/verify/outcome.json."""
     session, inp, instance = context(session)
     if inp['role'] != 'review' or inp['task'].get('kind') != 'candidate':
-        raise CanonError('verify is for the review of a candidate')
+        raise CanonError('verify is for the review of a candidate. Run it from the assigned reviewer’s session.')
     result = build_candidate(instance, inp['session'], inp['task']['candidate'], session / 'work/verify',
                              expect_mb, timeout, 'peer', fresh=True)
     if result is not None:
@@ -776,9 +834,9 @@ def checkout(session, target):
     target = Path(target)
     target = target if target.is_absolute() else session / target
     if not target.resolve().is_relative_to(session):
-        raise CanonError('check the canon out inside your session folder')
+        raise CanonError('Choose a destination inside your session folder. A relative path starts there.')
     if target.exists() and any(target.iterdir()):
-        raise CanonError(f'{target} is not empty; choose a new folder, so that your own files are not overwritten')
+        raise CanonError(f'{target} is not empty. Choose a new folder to avoid overwriting your files.')
     revision = Canon(instance).load_index()['revision']
     copy_canon(instance, target, revision)
     return {'checked_out': str(target), 'revision': revision}
@@ -787,57 +845,75 @@ def checkout(session, target):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest='command', required=True)
-    for name in ('frontier', 'view', 'list', 'index', 'question', 'questions', 'log', 'checkout', 'prepare', 'verify',
-                 'descent-test'):
-        p = sub.add_parser(name)
-        p.add_argument('session', type=Path)
+    commands = {
+        'frontier': 'see which premises the proposed proofs of the root still need',
+        'view': 'inspect a declaration and see which proofs support its statement',
+        'list': 'list public elements by module, dependency or remaining work on the frontier',
+        'index': 'browse the library or find index descriptions that need attention',
+        'question': 'see why researchers asked a question and what they’ve learned so far',
+        'questions': 'list resolved questions or proposals that reviewers returned or declined',
+        'log': 'inspect published changes and the organizer’s summaries',
+        'checkout': 'copy the Lean sources into your session folder',
+        'prepare': 'check your proposed change and save the receipt',
+        'verify': 'check a frozen candidate in the reviewing session',
+        'descent-test': 'check whether readers can find the mathematics from your proposed descriptions',
+    }
+    for name, description in commands.items():
+        building = name in ('prepare', 'verify')
+        note = ('Repeating this command can reuse a previous build even after the Lean environment changes. '
+                'Check the build ID and compare its environment_key with broker status.') if building else None
+        p = sub.add_parser(name, help=description, description=description[0].upper() + description[1:] + '.', epilog=note)
+        reading = not building and name not in ('checkout', 'descent-test')
+        p.add_argument('session', type=Path, help='your session folder' + (' or the instance folder for an operator'
+                                                                        if reading else ''))
         if name == 'index':
             # The descent through the index of the canon, one level for each command (canon_index).
-            p.add_argument('name', nargs='?', help='a folder or a module; without it, the folder level')
+            p.add_argument('name', nargs='?', help='folder or module name. Omit it to see the top level of the index.')
             p.add_argument('--due', action='store_true',
-                           help='what the index lacks and what has been reported about it')
+                           help='show missing, outdated or untested descriptions and reported problems')
         if name == 'view':
-            p.add_argument('element')
+            p.add_argument('element', help='full Lean name of the declaration')
             p.add_argument('--part', choices=('statement', 'explanation', 'proof', 'literature', 'approaches',
                                               'history', 'source'),
-                           help='print just one part. Use source for Lean and proof for the written argument.')
-            p.add_argument('--full', action='store_true', help='include the record sections and approach entries')
+                           help='print one section. Use --part source for Lean and --part proof for the written argument.')
+            p.add_argument('--full', action='store_true', help='include the written sections and approaches under this name. Use --part source separately for the Lean declaration.')
             p.add_argument('--approach', action='append', metavar='KEY',
-                           help='one approach entry of the statement, whole, by its key; may be given several times')
+                           help='print the full approach entry for this key. Repeat to read several entries.')
         if name == 'list':
             group = p.add_mutually_exclusive_group()
-            group.add_argument('--module', help='every element of a module, or of the modules under a prefix')
+            group.add_argument('--module', help='include the named module and all modules below it')
             group.add_argument('--uses', metavar='ELEMENT', help='declarations used in this proof or definition body')
             group.add_argument('--used-by', metavar='ELEMENT', help='proofs and definition bodies using this declaration')
-            group.add_argument('--about', metavar='ELEMENT', help='direct references in statements, types, proofs or bodies')
-            group.add_argument('--remaining', action='store_true', help='the work that remains for the root')
-            p.add_argument('--deep', action='store_true', help='follow --uses or --used-by all the way')
-            p.add_argument('--units', action='store_true', help='only the units of the proof')
+            group.add_argument('--about', metavar='ELEMENT', help='declarations that refer directly to ELEMENT in a statement, type, proof or body')
+            group.add_argument('--remaining', action='store_true', help='frontier declarations whose own proofs need attention. An empty list alone cannot establish settlement.')
+            p.add_argument('--deep', action='store_true', help='follow --uses or --used-by recursively, using the declarations named in each body')
+            p.add_argument('--units', action='store_true', help='show only units. A deep traversal still follows dependencies through steps.')
         if name == 'question':
-            p.add_argument('question')
-            p.add_argument('--history', action='store_true', help='also print the texts this understanding replaced')
+            p.add_argument('question', help='current question ID or an earlier ID from a merge')
+            p.add_argument('--history', action='store_true', help='show earlier versions and changes, even under former question IDs')
         if name == 'questions':
             # What the list of questions that every session is given leaves out (knowledge.question_lines).
             group = p.add_mutually_exclusive_group(required=True)
-            group.add_argument('--resolved', action='store_true', help='the resolved questions with their statements')
+            group.add_argument('--resolved', action='store_true', help='list resolved questions with their statements')
             group.add_argument('--proposals', action='store_true',
-                               help='the proposals review did not admit, with its reasons')
+                               help='show returned and declined proposals with the reviewer’s reasons')
         if name == 'log':
             # The log of a research that has run for days is longer than a session can read at once, so the most
             # recent changes are printed and the output says how many came before them (log). The number twenty
             # is a choice and rests on no measurement; a reader that needs more gives `--last`.
-            p.add_argument('change', nargs='?', help='the ID of a change, to print that change whole')
-            p.add_argument('--last', type=int, default=20)
+            p.add_argument('change', nargs='?', help='print the full entry for this change ID')
+            p.add_argument('--last', type=int, default=20, help='how many recent changes to show (at least one)')
             p.add_argument('--full', action='store_true', help='show details of each selected change (default selection is the last 20)')
         if name == 'checkout':
-            p.add_argument('target', type=Path)
+            p.add_argument('target', type=Path, help='new or empty destination inside your session folder. '
+                                                       'Relative paths start in the session folder.')
         if name in ('prepare', 'verify'):
             p.add_argument('--expect-mb', type=int, default=None,
-                           help='your probable peak private memory of one module compile in MiB (context/reference/lean.md)')
+                           help='estimated peak private memory in MiB for the largest single compile (see context/reference/lean.md)')
             # Without it the command waits until the build has ended, as a search waits for its answer
             # (reference/change-format.md, "Preparing the candidate").
             p.add_argument('--timeout', type=float, default=None,
-                           help='seconds after which the command returns with exit code 124 while the build goes on')
+                           help='stop waiting after this many seconds. Exit 124 means the build continues. Repeat the command to collect the result.')
     args = parser.parse_args(argv)
     try:
         if args.command in ('prepare', 'verify', 'checkout') and (args.session / 'instance.json').is_file():
@@ -861,23 +937,35 @@ def main(argv=None):
         if args.command == 'checkout':
             print(json.dumps(checkout(args.session, args.target)))
             return 0
-        _, inp, instance = context(args.session)
+        _, _, instance = context(args.session)
+        # During installation a new record can appear beside the old index, or the new index
+        # beside the old record summary. Never print a proof version with mixed evidence.
+        if args.command == 'view':
+            if (instance / 'runner/state.json').is_file():
+                _, stamp, busy = publication_under_way(instance)
+                if busy:
+                    raise CanonError('A publication is being installed. Run view again after it finishes.')
+                before = stamp[0]
+            else:
+                # The command can read an individual section from a copy without runner state.
+                before = len(event_names(instance))
         # Read once: the model is made from the index, and `view` takes an element's place in the source from it.
         index = Canon(instance).load_index()
         model = replay(instance, index)
-        if goal := inp.get('task', {}).get('goal'):
-            look_from(model, goal)  # a session of a subinstance
         if args.command == 'frontier':
             text = '\n'.join([f"Root: {model['root']} · state: {root_words(model, '')} · revision {model['sequence']}", '']
                              + frontier_lines(model, board(instance, model=model)) + frontier_notes(model)
-                             + ['', f"Elements of this view that are work that remains: {len(model['remaining'])}. "
-                                    f'Each is a line {REMAINS}.']
+                             + ['', f"Declarations in list --remaining: {len(model['remaining'])}. "
+                                    f'This counts each unresolved declaration {REMAINS}.']
                              + question_lines(model))
         elif args.command == 'view':
             if args.approach and (args.part or args.full):
-                raise CanonError('view takes --approach <key>, which prints approach entries alone, or --part or '
-                                 '--full, and not both')
+                raise CanonError('view takes --approach <key>, which prints approach entries alone. '
+                                 'Remove --part and --full, or omit --approach to read the record.')
             text = view(instance, model, args.element, args.part, args.full, index, args.approach)
+            # One event per revision. Replay skips an event whose index is still pending.
+            if before != model['sequence'] or len(event_names(instance)) != before:
+                raise CanonError('The canon changed during this read. Run view again after publication finishes.')
         elif args.command == 'list':
             for name in (args.uses, args.used_by, args.about):
                 if name and name not in model['elements']:

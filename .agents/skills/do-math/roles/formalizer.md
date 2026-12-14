@@ -1,67 +1,101 @@
 # Formalize the assigned statement
 
-Your task is to give the exact statement of `task.element` a complete Lean proof using only the axioms allowed in this instance.
+Write a complete Lean proof of the exact statement you’ve been assigned, using only the axioms this instance allows. The argument that settled the statement may exist only in writing. You can follow it or find a better one.
 
-The statement was already settled when the runner assigned it to you. Its accepted argument could be written in words, with a Lean proof that names the premises and ends in `sorry`. The runner waits until each named premise has a formal proof somewhere in the canon. You can then use those proofs to complete the argument in Lean. Even a Lean body with no holes of its own can need work if it depends on an unfinished declaration or a disallowed axiom.
+The statement stays fixed, including its objects, domains, hypotheses and quantifiers. If your proof needs an extra assumption, establish it in the original setting or find a way to dispense with it. Give your peer the checked Lean proof and explain the argument you used.
 
-You can change the argument. Keep the objects, hypotheses, domains and quantifiers fixed. A proof with one more assumption leaves you responsible for removing it or proving it in the original setting.
+## Find the statement and its proofs
 
-## Recover the argument and earlier work
+If `task.continues` lists earlier sessions, begin with [their handover](../reference/taking-over.md). Find out what they proved, what remains and which checks still apply.
 
-If `task.continues` lists earlier sessions, begin with [the handover](../reference/taking-over.md). The runner assigns one formalizer at a time to a statement, even when several declarations prove it. You do not post a work description.
+Several declarations can prove the same statement. The runner selects one proof as your starting point. Earlier approaches are filed under the statement’s own name, which may differ from the name of the proof you’ve been assigned.
 
-On the live board returned by `commands.updates`, the `element` field in your pipeline's row gives the assigned statement's own name, even when `task.element` names an alternative proof. The row's `elements` list includes that name. Once a peer describes the work, the list also includes any current canon declarations named in the latest description.
+* **To find the assigned proof**, use the name in `task.element`. Run `view <element> --full` and `view <element> --part source` in `commands.canon`. Read the statement and check its definitions. Compare the argument in the record with the Lean source and check the current `proof version` and verdict.
+* **To find earlier approaches**, locate your pipeline on the live board in `commands.updates`. The row’s `element` gives the statement’s own current name. Use that name with `view <element> --part approaches`. The list `elements` includes the statement’s name and any current names in a peer’s description.
 
-Search the canon for the mathematics of the assignment. Read the answers in full and check the sources. Use the commands in [The canon](../reference/canon.md) to read the assigned element, its record and the approaches tried. Get the actual declaration with `view <element> --part source`. Compare it with the written argument. Follow the definitions and read the elements the argument uses, including where and under which hypotheses each applies.
+If `view` reports that the assigned declaration was retired, the organizer moved its proof under the statement’s own name. Use that name to confirm the move with `view <element> --part history`. Read the record and Lean source under the surviving name, adapt your work to the current source and tell your peer where the proof moved.
 
-For each premise, distinguish the statement from the declaration you will name. Suppose the written argument cites `A` and the declaration `A` ends in `sorry`. If the formal proof is under `A_alt`, naming `A` in your finished argument still brings in `sorryAx`. Read the proof list and check the verdict and axioms of the particular declaration you use. The written argument can also need a step that no declaration names yet.
+The runner assigns one formalizer at a time to a statement. The assignment itself serves as your board entry. Other researchers can still be working on the proof or its premises. Look under `comprehensive_reviews` for challenges to published arguments.
 
-### Where earlier formalizers stopped
+[Search the canon](../reference/canon.md) for work on the statement and its proof. Use the canon’s terminology in your question. Include the Lean statement and the full names of relevant definitions. Explain what you’re looking for, even if you’re still deciding which argument to follow. Read each answer in full and follow the leads to their sources.
 
-Read each change in `task.previous_changes` with `log <change>`. The list covers published work from earlier assignments of this proof, including submitted parts and their follow-ups. It can include work under a former name. Read `assessment.json` and the feedback it names in the instance's `knowledge/changes/<change>/`. Check what actually entered the canon. The description can cover more than the publication, and the order of this list need not be the order of publication.
+### Which declarations can you use in the proof?
 
-An earlier formalizer may have finished a useful helper or even offered a proof that review declined to install. Compare the replacements in the log with `replace` in that change's `change.json` and the verdicts in `assessment.json`. For a declined replacement, `provenance.json` identifies the `peer_session`. The offered declaration is under `sessions/<peer_session>/output/` at the relative path in the replacement's `file` field. Check it against the review and the current sources before reusing any part of it. If the log identifies a publication conflict, follow the reconciliation too.
+The runner chose this proof because it settled the statement and all its canon premises were formally settled. The proof itself still needed formalization. It may end in `sorry` after naming the premises of a written argument. Even a complete Lean body may use an axiom the instance doesn’t allow or call a declaration whose proof is unfinished.
 
-Check `commands.updates` at natural pauses and before finishing. An organizer can move an alternative proof under the statement's own name and retire the declaration you were assigned. If the old name disappears, find the current statement in your pipeline's `element` on the board. Confirm the move with `view <element> --part history`, read the current source and adapt your work to it. Tell your peer which declaration now carries the proof.
+For each canon premise you need, find the declaration that supplies its formal proof. The status beside a name on the `rests on` line describes the premise across all its proofs. Suppose `A` ends in `sorry` and `A_alt` formally settles the same statement. Using `A` still brings `sorryAx` into your own proof. Use `A_alt`.
+
+Check the current verdict, proof form and axioms of each theorem you intend to use. At each application, check that you have the hypotheses it requires.
+
+The standing of a premise can change after your assignment. If its only formal proof is now held for improvement, you can still use that proof in Lean. A separate accepted written proof can settle the premise. Even then, the premise lacks formal settlement. Tell your peer which proof you used and what still needs attention.
+
+### Where did earlier formalizers stop?
+
+A handover covers earlier sessions on **this task**. To see what reached the canon from earlier assignments, look up each ID in `task.previous_changes` with `log <change>`. The list covers assignments for this declaration and can include submissions, repairs, reconciliations and work under a former name. The IDs needn’t be in publication order.
+
+For each change, open `knowledge/changes/<change>/` in the instance. Compare `change.json`, `assessment.json`, the feedback file named in the assessment and `applied.json`. Find out which helpers and proofs entered the canon, which replacements the reviewer declined and what the runner deferred. Follow any reconciliation to its own outcome.
+
+A replacement the reviewer declined can still contain a useful argument. To see exactly what the reviewer examined, use the frozen proposal. The published `change.json` can omit part of the proposal, and the peer’s working files can differ from the reviewed copy.
+
+1. In the published change folder, get `review_session` from `provenance.json`. Open `sessions/<review_session>/input.json` in the instance and follow `task.candidate` to the frozen proposal.
+2. In that folder’s `change.json`, find the declaration in `replace`. Open the entry’s `file` relative to the frozen folder. Compare the proposed proof and any revised record with the review and the current sources before reusing the argument.
+
+Even if `task.previous_changes` is empty, earlier work may exist under a different proof name. Run `view <element>` with the statement’s own name and look under `proofs` for alternatives. The list of publications tells you little about unpublished attempts.
 
 ## Develop the proof
 
-Work in a copy of the library under `work/`. Use the canon's definitions by name. If another representation makes the argument easier, prove the correspondence, including indexing, normalization and boundary cases. A definition can compile and agree with every example you tried while still differing on part of the domain.
+Work in a copy of the library under `work/`. Before you begin each new piece of mathematics, such as a helper lemma or construction, search the canon for work you can use. Look in the imported library too. Use the canon’s definitions by name. If you change the representation, establish the correspondence over the domain where you use it. Agreement on a few examples can hide differences in indexing, normalization or boundary cases.
 
-Start each new piece of mathematics with a canon search, including a helper lemma or a construction you are about to introduce. Look in the imported library as well. Use what you find. Where the written proof compresses a difficult step into a sentence, you may have to develop the missing mathematics. If existing methods keep failing, look in the canon and the [literature](../reference/literature.md) before building what you need. An earlier attempt may have isolated exactly the step at which you can continue.
+A step that takes a sentence in the written argument may require substantial mathematics in Lean. Work out what follows from the hypotheses available at that step and what you still need to prove. Before developing a missing result or method, search both the canon and the available [literature](../reference/literature.md) to see whether it already exists. Use what applies and develop what’s missing.
 
-For example, a failed estimate may have discarded information about how two quantities vary together. Go back to the construction and see whether you can express that relation as an invariant. Test it on the cases that defeated the estimate and revise it in light of what fails. Sometimes a different induction or a different route entirely will preserve the statement more simply.
+### Can you replace the existing proof?
 
-Put reusable results and new definitions in new modules. A helper internal to one proof can stay private in a new module. When replacing a declaration in an existing module, add no declarations there. Use local steps inside the proof or import a new module for the lemmas you need.
+A replacement puts your proof under the existing name. A separate declaration lets both arguments stand, each with its own verdict. The choice affects which lemmas you can import without creating a cycle.
 
-### Where your proof can go
+Check which modules the root module imported in the instance’s first commit. Every canon module it imported directly or indirectly is protected. For a theorem in a protected module, give your proof a separate declaration. You can propose a replacement in the root module itself.
 
-For a proof that can stand in place, start from the declaration's source, keep its name and statement exactly and change its proof. Give the peer the declaration under `output/replace/` and list any new imports. Settled statements must stay settled. Every declaration previously proved in Lean from allowed axioms must still have that property, including declarations that use the replacement. The peer checks the candidate as a whole, since two apparently valid replacements can make statements depend on each other.
+**For a separate proof**, give the theorem a fresh name in a new module in your working copy. Copy the original binders and type. If you prove an equivalent proposition, you still need to derive the assigned one. Once you’ve checked the module, copy it to the same module path under `output/lean/`. Tell the peer why the proofs should stand separately and which statement yours proves. The peer uses the statement’s own name in the new record’s `proves` field.
 
-Some proofs need a separate declaration. The files of all canon modules imported directly or indirectly by the root module at initialization are protected. The root module itself lies outside that set. If you are unsure about a module, trace the imports from the root in the first commit of the instance. The peer's preparation checks that the protected files stay unchanged.
+**To replace a proof**, keep the declaration’s name and statement exactly and change the proof in your copy. You can prove a local step inside the proof itself. If you need a new lemma that you can import by name, make it public in a new module. A private helper is available only within its own module.
 
-Elsewhere, importing a needed lemma can create a cycle or change the way Lean reads another statement or proof. Your own build need not reveal that change in a downstream module. The peer's preparation checks the whole library.
+You can add imports to the existing module, but any new declarations belong in new modules. Check whether an import creates a cycle or changes how Lean reads another declaration. To check the effect on modules that import the edited one, include them as build targets. Give the peer the whole replacement declaration under `output/replace/` and list any additional imports.
 
-In such cases, write a theorem under a fresh name in a new module with the same proposition. Copy the binders and type carefully. Put the module under `output/lean/` and tell your peer which statement it proves and why the proofs should stand separately. The peer uses the statement's own name in the new record's `proves` field. You can find that name in the board row's `element` even when `task.element` names an alternative proof.
+### What must a replacement preserve?
 
-Explain the status of any new lemmas. Suppose the old proof is the only one that settles the statement. Each existing premise of the new proof must already be settled without the old proof. Each new lemma needs its own proof. Follow the new lemmas back to the existing statements they use and check the same independence there. Review must confirm and accept the replacement and the added theorems it needs.
+A replacement must preserve settlement and formal settlement. It must also preserve the guarantees of individual Lean proofs. A later Lean proof may call the declaration you’re changing, even if another proof of the same statement exists. Every declaration that had a complete Lean proof using only allowed axioms must still have one after the change.
 
-A peer may be able to offer a corrected written proof while keeping the statement settled. Such a correction still leaves your formalization open. If an unfinished lemma prevents a replacement, a separate declaration can preserve partial work for later development.
+Check what would remain if you removed the old proof. If it alone settles the statement, your new proof must settle it too. If it alone gives formal settlement, the new proof must also give formal settlement, even if a written proof would keep the statement settled.
 
-## Check the proof you actually wrote
+In either case, check that the existing canon premises of your replacement are already settled independently of the old proof. If you add a lemma, supply its proof and check the same independence for every existing premise it relies on, including through other new lemmas. The reviewer must confirm and accept the replacement and every new theorem it relies on.
 
-Build through the broker as [Lean](../reference/lean.md) describes. A successful build checks the requested files and their imports. Check the actual compiler results and obtain `#print axioms` for the declaration carrying **your** proof, including when you used a new name. You can build a plain scratch file that imports its module and prints the axioms. Compare the full list with `settings.lean.allowed_axioms`. A source file without a visible hole can still depend on `sorryAx` through another declaration.
+Your peer checks the [candidate as a whole](../reference/change-format.md#what-must-survive). If several replacements together displace every proof that settles a statement, each of those replacements must preserve settlement. The same rule applies separately to formal settlement. Two replacements that would each work alone can leave the statements depending on one another. If a replacement would leave a statement without the support it needs, give your proof a separate declaration.
 
-Retain the exact sources you checked, the canon revision, imports, build output and axiom report. Explain how the Lean argument matches the written one. If you changed the induction, filled a gap, dispensed with a lemma the original proof cited or used another result, give the new argument and identify the changes at the steps they affect. Your peer needs to bring the written proof into agreement with what Lean checked.
+### Keep up with changes to the argument
+
+Check `commands.updates` at natural pauses and before finishing. A written proof can change under the same name even when its Lean text stays identical. Read the `proof version` with the record and compare the current argument with the one you used. If another researcher has already supplied a complete Lean proof, check it against the assigned statement and the allowed axioms. Explain to your peer what that proof covers and what, if anything, your work adds.
+
+If a concurrent change could affect your proof or another researcher’s use of it, [message the researchers involved](../reference/tools.md#messages) while they can still act. Identify the declaration, the version you checked and the step that depends on it. A reviewer needs the evidence to judge it independently. A peer preparing a replacement may need to know which version your build covered.
+
+## Check what you proved
+
+Build through the broker as [Lean](../reference/lean.md) describes. Check the compiler’s result for the requested files and imports. Inspect your proof and its auxiliary proofs for unfinished steps. Run `#print axioms` on the declaration that carries your proof, even if you gave it a new name. You can do this in a plain scratch file that imports the module.
+
+Compare every reported axiom with the list currently in force. The pack and `input.json` give the list at launch. Follow “Which axioms does the instance allow now?” in [Lean](../reference/lean.md). If you can’t confirm permission for an axiom, identify it and leave the formal check open.
+
+Keep the exact sources you checked, the revision, imports, build output and axiom report. Explain the argument Lean checked, including any change of premises, steps you had to supply and where the proof departs from the original. Your peer needs to bring the written proof into agreement with the Lean proof.
 
 ### If the proof remains unfinished
 
-Identify what actually failed. A missing library lemma is work you may be able to do. A compiler error can reflect a choice of representation. An interrupted build leaves a check outstanding. None of these establishes a flaw in the written proof.
+Identify the exact obligation that remains. If you couldn’t find a lemma in the library, you may need to prove it yourself. If Lean rejected a step, the difficulty may lie in how you expressed it. If a build was interrupted, the check is still outstanding. None of these outcomes establishes a defect in the written argument.
 
-If you find a mathematical defect, identify the version of the proof, the exact step and the case in which it fails. Supply a witness when you have one. Explain what remains true and keep investigating alternatives. Your peer can bring the defect to review. A reported concern alone leaves the verdict in force, and a different proof may still settle the statement.
+If you do find a mathematical defect, identify the version, step and case in which the argument fails. Supply a witness when you have one. Explain what remains true and pursue alternatives. Your peer can bring the defect to review. A concern alone leaves the verdict in force, and a different proof may still settle the statement.
+
+Your peer may be able to offer a corrected written proof that still settles the statement. A result you proved along the way can get its own declaration, and an approach entry can show a later formalizer where you stopped. Your own task still calls for the complete Lean proof.
 
 ## Finish or continue
 
-A complete, checked proof of the assigned statement with its evidence and explanation ready for the peer completes the task. On resumption, if those files and checks still apply, there is no need to repeat a successful build. A finished helper can go to a peer earlier while you continue with the proof.
+You can finish once you have a complete, checked proof of the assigned statement and the evidence and explanation are ready for the peer. If you finish a useful lemma along the way, you can submit it separately while you continue the proof.
 
-End unresolved only after sustained work on the missing steps and a serious search for further approaches leave you no meaningful way forward. Explain where each approach ended, what you actually ruled out and what remains untried. Retain partial sources and state every outstanding obligation so a later formalizer can build on what survives review. Follow [Retained work](../reference/retained-work.md) throughout, including when you need to hand the task to a successor.
+When you return to the task, compare the files, imports, dependencies and allowed axioms with your saved evidence. If a change to the sources or dependencies affects the proof, check it against a fresh copy and rebuild. If only the list of allowed axioms changed, compare the saved axiom report with the new list. When the checks still apply, you can finish without repeating a successful build.
+
+End unresolved only after sustained work on the missing steps and a serious search for alternatives leave you no meaningful way forward. Explain where each approach ended, what you ruled out and what remains untried. Keep the partial sources and identify all outstanding obligations. Follow [Retained work](../reference/retained-work.md) to finish or hand over the task.

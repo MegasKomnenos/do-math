@@ -1,39 +1,71 @@
 # Writing mathematics another researcher can use
 
-A researcher may first meet your work in a single line of the index. A colleague who takes over your task may have your files but none of the conversation that gave a formula its meaning. Write so that each reader can tell what you found, follow the argument and decide how far to rely on it. Your role and output guides specify where that information belongs.
+Write for a researcher who knows the problem but hasn’t followed your work. Explain what you learned, how you reached your conclusions and what remains uncertain. Even when a question is still open, the reader should be able to tell what they can build on.
 
-## Start with what the reader needs to know
+## What does the reader need first?
 
-Decide what the passage should help someone do. A researcher choosing whether to open a lemma needs to recognize the objects, the conclusion and any restriction that matters for its use. A reader checking a proof needs to see how the lemma applies. Give the result its Lean name and say what it supplies at that point in the argument.
+Consider what the reader already knows and what they’re trying to decide. Someone browsing the index may see only a brief description of a theorem. To recognize a useful result, they need to know which objects it concerns, what it says about them and which assumptions limit its use. Once they open the proof, they may want to see exactly where one of those assumptions enters the argument.
 
-Introduce an object before reasoning about its properties. Use ordinary mathematical language, define unfamiliar terms and keep names and notation consistent. When a passage could be read on its own, give it enough context to work there. A reviewer's reason for withholding acceptance, for example, should identify the step and explain the proposed improvement even to someone who has never seen the rest of the review.
+Give the most space to what changes the reader’s understanding. A researcher deciding whether to return to an unfinished argument needs to know where it stopped and why. If several approaches stalled because they all rely on the same unproved claim, a list of attempts can obscure the connection. Show where each argument needs the claim. If you only suspect a connection, explain what suggests it and what you’d still need to check.
 
-Let the structure show what matters. If several methods fail for the same reason, explain that reason where readers can see the methods together. A list of the methods in the order you tried them can hide the connection. Give each paragraph one point and develop it in natural sentences. Say how each step leads to the next. When examples illustrate a broader idea, explain what they show and leave room for other possibilities.
+## Show how the argument works
 
-## Explain the step on which the argument depends
+Before going into the details of a long proof, explain the main idea and how the parts fit together. As you develop each part, make clear what it contributes to the argument.
 
-You can often state a familiar theorem briefly and cite it. The difficult part may be showing that its hypotheses hold here. Give that step room. Explain what the difficulty is, what suggests the idea that addresses it, and why the idea works. Write out the inference even when it occupies only a small part of a longer argument.
+Introduce objects and notation before you use them. Keep names consistent and explain any special meaning a familiar term has here. If you use different notation from the canon, give the reader the corresponding names and definitions so they can follow the argument back to its sources.
 
-Suppose you want to show that every term of a real sequence is positive. You prove that for each $n$ there is a bound $b_n$ with $0 < b_n \le a_n$. This proves positivity. If the next step needs one positive lower bound for the whole sequence, the words “so the terms are bounded away from zero” conceal a new obligation.
+At a difficult step, explain what you’ve established so far and why it falls short of what you need. Show how the idea behind the next step addresses that difficulty. Then work through the inference in enough detail for the reader to check it. If you have only an outline, identify the missing steps and what it would take to complete them.
 
-For example, the sequence $a_n = 1/(n+1)$ for natural numbers $n$ has a positive lower bound for each term taken separately. Yet for any proposed common bound $b > 0$, choosing $n+1 > 1/b$ gives $a_n < b$. The distinction is whether the bound may depend on $n$. It matters in the Lean statement, in the proof and in a sentence describing the result to someone looking for a uniform estimate.
+You may need only a sentence and a citation to state a familiar theorem. Showing that it applies here can be the hardest part of the proof. Identify the result you use, giving its Lean name when available. Explain why its hypotheses hold and what its conclusion gives you at this step. If the theorem represents the objects differently, show how the two representations correspond and over what range. Even a shift in the starting index can leave the first case unproved.
 
-If the argument reaches only the first conclusion, state that conclusion precisely. Identify the stronger estimate as a remaining step if the proof needs it. A proof outline is useful when readers can see which steps are missing. For a conjecture, give the observations or reasoning that suggest it and explain what is still uncertain.
+### When a summary makes a stronger claim
 
-## Preserve what the evidence shows
+Suppose you’ve proved that every term of a real sequence $(a_n)_{n\ge 0}$ is positive. You can now take the reciprocal of each term, but the next step in your argument needs a single upper bound on all the reciprocals $1/a_n$.
 
-When translating between Lean and ordinary mathematics, compare the domains, boundary conventions, hypotheses and quantifiers. If a recurrence represents an object defined another way, identify the result connecting the two and the range on which it applies. When a proof changes, check that the explanation follows the argument now in use.
+If you describe the terms as “positive and bounded away from zero,” that step looks straightforward. Your description promises a single number $b>0$ such that $a_n\ge b$ for every $n$. Then $1/a_n\le 1/b$ for every $n$.
 
-When reporting a computation, describe the inputs, range and arithmetic. Preserve the code and actual output where a reader can reproduce the result. Say what the calculation establishes over that range and what the data merely suggest. If the range is the last case of a proof, show how the other cases cover the rest. In a problem about all $n$, extending a table alone leaves the general difficulty open. The same table might reveal where a bound is nearly sharp. A reader can develop that observation if you describe which cases come close, what they share and how far you checked the pattern.
+Positivity alone doesn’t guarantee that one positive lower bound works for every $n$. The terms $a_n=1/(n+1)$ are all positive, yet they approach zero and their reciprocals $n+1$ grow without bound.
 
-When using a published theorem, locate it precisely, say what you checked in the source and show how its definitions and assumptions correspond to yours. Distinguish a source that poses the problem from one that proves a premise. Limit claims of novelty to what the search supports.
+What would justify the stronger claim? It would suffice to find a constant $c>0$ and an index $N$ such that $a_n\ge c$ for all $n\ge N$. Only finitely many terms come before $N$, and each is positive. Taking the minimum of $c$ and those earlier terms gives a positive lower bound $b$ for the whole sequence.
 
-Describe a failure just as precisely as a success. A counterexample to a stronger claim can leave the original one open. Check that the example meets the hypotheses of the claim it refutes. If an approach stopped because nobody tried the next step, say which step. If a check failed to run or its output was lost, say what remains unchecked. A later researcher deciding where to begin needs to know which possibilities are still open.
+Compare the summary and the Lean statement with the proof. Preserve the order of the quantifiers, the hypotheses, the domain and the conventions at its boundaries. If a later step needs more than you’ve proved, identify the gap where the stronger claim is used.
 
-## Read the finished text from its entry point
+## What does the evidence establish?
 
-Start where the reader will start and use only the information available there. Can you recover the claim, the evidence for it and the limits of the conclusion? Follow the references. Make sure they reach the right version of the argument and that the reader can access the files you name.
+An observation can be worth sharing even when you see no way to use it in a proof. Explain what it helped you understand and what still puzzles you. If it suggests a conjecture, say why and distinguish the conjecture from what you’ve verified.
 
-When revising or reporting someone else's work, compare in both directions. For each claim you make, find its support and distinguish your additions and judgments from the original findings. Then look back at the source for anything the reader still needs. A lost hypothesis can strengthen a statement. If you omit the reason an approach failed, another session may have to repeat the investigation.
+### Calculations
 
-If the text is hard to follow, try changing the order of the explanation before shortening the sentences. Cut repetition and details that serve no purpose for this reader. Keep the conditions, exceptions and reasoning that make the conclusion true.
+Explain what you calculated, which inputs you covered and what kind of arithmetic you used. If you ran a program, keep the code, inputs and actual output where the reader can find them. Include the commands and any details of the setup needed to reproduce the calculation.
+
+An exact table of values can complete a proof if it establishes the claim in every case left open by another argument. Show how the two parts of the proof cover all the possibilities. If any cases remain, state the range you checked and identify what’s still open.
+
+The same table can suggest an explanation. If only objects with a particular feature came close to attaining a bound, describe the feature, how close the values came and which cases you compared. A reader can then judge what the pattern suggests about cases beyond the table.
+
+### Results from the literature
+
+Explain what you learned from a source and how you used it. A paper may pose the problem, prove a result you need or supply an idea for your own argument. Identify the version and passage you read, say what you checked and explain how the definitions and assumptions match yours. Limit any claim of novelty to what your search supports.
+
+### Unfinished work and negative results
+
+For a counterexample, state the claim it refutes. Show how the example meets the hypotheses and violates the conclusion. If the intended application needs the claim only in a narrower range, explain whether the example falls within that range.
+
+If you found a gap in a proof, identify the inference that lacks support and explain why the argument falls short. A gap alone doesn’t tell you whether the claim is true. If a calculation missed a required case, for instance, identify the case and say what evidence you have about it. Another argument may already cover it.
+
+If you couldn’t finish a check, explain what prevented you and what remains unverified. Without the output of a calculation, you may be unable to tell whether it covered every case.
+
+If you stopped before trying the next step, give the argument up to that point and say what you left untried. In a handover, distinguish what the assignment still requires from your suggestions about how to proceed. Explain why a lead seems promising and how far you investigated it. Leave the next researcher to judge which approach to pursue.
+
+## Read what the next researcher will see
+
+Read the finished text with only the information available to its intended reader. A reviewer’s reason for a verdict can appear beside a proof without the rest of the assessment. Can the reader identify the step in question and understand the judgment?
+
+For a handover, start with the report and open the files it names. Can your successor recover the argument up to the last step you justified and see what remains to be done?
+
+A reader of a published record may have no access to your session files. Follow the references in the record and check that the reader can reach the evidence. A declaration can keep its name when the proof changes, so check that the references lead to the version you describe.
+
+The runner can publish an account of a question while deferring a replacement proof the account describes. If a conclusion depends on a proposed change, explain that dependence where you state the conclusion. Say what the change would supply and what would remain open without it. Before crediting a publication with a result, check what actually entered the canon.
+
+When revising or reporting another researcher’s work, trace each claim back to its evidence. Distinguish what the earlier researcher found from what you added or inferred. Then reread the original for anything the next reader still needs. Dropping a hypothesis can turn a true statement into a false one. Omitting the reason for abandoning an approach can lead someone to repeat the same unsuccessful work.
+
+Finally, read the whole account in order. If the proof changed, does the explanation still follow it? If the reader has to guess why one step follows from another, supply the missing reasoning or move it to where the reader needs it. Keep each paragraph focused on one point and develop it in natural sentences. Cut repetition without losing the conditions, exceptions or reasoning that make the conclusion true.

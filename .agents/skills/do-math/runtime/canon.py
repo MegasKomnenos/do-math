@@ -1,6 +1,6 @@
-"""The canon of an instance: one Lean library with a written record beside each declaration.
+"""The canon of an instance keeps one Lean library and its written records.
 
-An element is a declaration of that library together with its record. This module holds what
+An element consists of a public declaration and its record. This module holds what
 every part of the runtime needs to know about the canon's files: where a record lives, how a
 record, an approach entry and a candidate change are written, how a candidate is applied to
 the library, and how the structural index is extracted from the compiled library by Lean.
@@ -9,7 +9,7 @@ It judges no mathematics. For the formats as a session uses them, see ../referen
 
 Layout under <instance>/canon/:
     lean/                  the module root of the library; every module is a `module` file
-    records/<Name>.md      one record per declaration, at a path that follows its name
+    records/<Name>.md      one record per element, at a path that follows its declaration name
     approaches/<Name>/     the approaches tried on a statement, kept whether or not the statement is settled
     questions/<id>.md      the understanding so far of a question
     evidence/<Name>/       files a record refers to (computations, data)
@@ -188,7 +188,7 @@ def parse_sectioned(text, keys, sections, what, review=False):
     runner's own Review section is accepted and returned under its name."""
     lines = text.replace('\r\n', '\n').split('\n')
     if not lines or lines[0].strip() != '---':
-        raise CanonError(f'{what}: the file begins with a line "---" and a header of "key: value" lines')
+        raise CanonError(f'{what}: check that the file begins with a line "---" and a header of "key: value" lines')
     meta, index = {}, 1
     while index < len(lines) and lines[index].strip() != '---':
         line = lines[index]
@@ -198,7 +198,7 @@ def parse_sectioned(text, keys, sections, what, review=False):
         key, separator, value = line.partition(':')
         key = key.strip()
         if not separator or key not in keys:
-            raise CanonError(f'{what}: unknown header line {line!r}; the keys are {", ".join(keys)}')
+            raise CanonError(f'{what}: unknown header line {line!r}. Choose a key from this list — {", ".join(keys)}')
         if key in meta:
             raise CanonError(f'{what}: header key {key} appears twice')
         meta[key] = value.strip()
@@ -213,7 +213,7 @@ def parse_sectioned(text, keys, sections, what, review=False):
         if line.startswith('## ') and not fenced:
             title = line[3:].strip()
             if title not in allowed:
-                raise CanonError(f'{what}: unknown section "## {title}"; the sections are {", ".join(sections)}')
+                raise CanonError(f'{what}: unknown section "## {title}". Choose a heading from this list — {", ".join(sections)}')
             if title in parts:
                 raise CanonError(f'{what}: section "## {title}" appears twice')
             current = title
@@ -221,7 +221,7 @@ def parse_sectioned(text, keys, sections, what, review=False):
             continue
         if current is None:
             if line.strip():
-                raise CanonError(f'{what}: text before the first section; begin with "## {sections[0]}"')
+                raise CanonError(f'{what}: text before the first section. Begin with "## {sections[0]}"')
             continue
         parts[current].append(line)
     return {'meta': meta, 'sections': {name: '\n'.join(body).strip() for name, body in parts.items()}}
@@ -241,7 +241,7 @@ def parse_record(text, what='record'):
             except CanonError as error:
                 raise CanonError(f'{what}: header key {key}: {error}') from None
     if 'proves' in meta and 'refutes' in meta:
-        raise CanonError(f'{what}: a declaration is another proof of a statement or a refutation of one, not both')
+        raise CanonError(f'{what}: use either "proves" or "refutes" in the header, not both')
     return record
 
 
@@ -432,19 +432,19 @@ def load_change(candidate):
     candidate = Path(candidate)
     if not (candidate / 'change.json').is_file():
         # Said in words: reading the missing file would answer the session with the system's error text and a path.
-        raise CanonError('the output folder holds no change.json; every change has this file, and is prepared and '
-                         'checked from it')
+        raise CanonError('Missing file in output/ — change.json. Supply a manifest for every change, '
+                         'even one that edits only text. See context/reference/change-format.md')
     try:
         data = read_json(candidate / 'change.json')
     except ValueError as exc:
         raise CanonError(f'change.json is not JSON ({exc})') from None
     if not isinstance(data, dict):
-        raise CanonError('change.json is an object')
+        raise CanonError('Make sure change.json is an object. See context/reference/change-format.md for the fields.')
     unknown = sorted(set(data) - CHANGE_KEYS)
     if unknown:
         raise CanonError('unknown key in change.json: ' + ', '.join(unknown) + (
-            f'. A report that a description did not lead to an element is written in the file {REPORTS} of the '
-            'candidate, as an array of {"description", "element", "purpose"}, and in no key of change.json'
+            f'. Put index reports in {REPORTS}. Use an array of objects with the keys '
+            '"description", "element" and "purpose". Omit "index_reports" from change.json.'
             if 'index_reports' in unknown else ''))
     # An organizer gives both in organization.json, for its work as a whole (check.organization_check).
     for key in () if (candidate / 'organization.json').is_file() else ('title', 'description'):
@@ -456,18 +456,18 @@ def load_change(candidate):
     seen = set()
     for item in replace:
         if not isinstance(item, dict) or set(item) - {'declaration', 'file', 'imports'}:
-            raise CanonError('a replacement has "declaration", "file" and optionally "imports"')
+            raise CanonError('a replacement has "declaration", "file" and optionally "imports". Remove any other keys')
         name = item.get('declaration')
         if not isinstance(name, str):
             raise CanonError('a replacement needs "declaration", the full name of the declaration whose proof it replaces')
         if name in seen:
-            raise CanonError(f'"replace" lists {name} twice; the proof of a declaration is replaced once in a candidate')
+            raise CanonError(f'"replace" lists {name} twice. Propose just one replacement per declaration.')
         seen.add(name)
         name_parts(name)
         relative_file(candidate, item.get('file'), f'"file" of the replacement of {name}')
         imports = item.setdefault('imports', [])
         if not isinstance(imports, list) or not all(isinstance(i, str) and i for i in imports):
-            raise CanonError('"imports" lists module names')
+            raise CanonError('"imports" lists module names. Use an array of nonempty strings')
     for key in ('questions', 'resolutions', 'retire'):
         if not isinstance(data.setdefault(key, []), list):
             raise CanonError(f'change.json "{key}" is an array')
@@ -490,13 +490,15 @@ def load_change(candidate):
         # A line `## Review` inside a code block is no section of the entry, and publication still cuts the entry
         # at that line (with_review), so it is refused here like the section.
         if REVIEW_SECTION in entry['sections'] or split_review(text)[1] is not None:
-            raise CanonError(f'approaches/{relative}: the "## {REVIEW_SECTION}" section is written at publication, from review')
+            raise CanonError(f'approaches/{relative}: the "## {REVIEW_SECTION}" section is written at publication using the reviewer’s comments, if any. '
+                             'Omit that heading from the candidate, even in a code block')
     for relative in data['understanding']:
         text = (candidate / 'questions' / relative).read_text(encoding='utf-8-sig')
         if not text.strip():
             raise CanonError(f'questions/{relative} is empty')
         if split_review(text)[1] is not None:
-            raise CanonError(f'questions/{relative}: the "## {REVIEW_SECTION}" section is written at publication, from review')
+            raise CanonError(f'questions/{relative}: the "## {REVIEW_SECTION}" section is written at publication using the reviewer’s comments, if any. '
+                             'Omit that heading from the candidate, even in a code block')
     described = candidate_descriptions(candidate)
     data['module_lines'], data['folder_descriptions'] = sorted(described['modules']), sorted(described['folders'])
     data['index_reports'] = candidate_reports(candidate)
@@ -513,7 +515,7 @@ def relative_file(root, name, key):
         raise CanonError(f'{key}: a file reference is a relative path written with "/" and without "..": {name}')
     actual = (Path(root) / name).resolve()
     if not actual.is_relative_to(Path(root).resolve()) or not actual.is_file():
-        raise CanonError(name + ' is not a file inside the folder of the file that names it')
+        raise CanonError(name + ' is not a file inside the folder containing the JSON file. Give the path relative to that folder.')
     return actual
 
 
@@ -578,10 +580,11 @@ def apply_lean(lean_root, candidate, change, index, bases=None, library=None):
     for relative in change['modules']:
         target = lean_root / relative
         if library and PurePosixPath(relative).with_suffix('').parts[0] != library:
-            raise CanonError(f'module {relative} is outside the library; the modules of this canon are '
-                             f'{library}.lean and the files under {library}/')
+            raise CanonError(f'module {relative} is outside the library. Put Lean code in '
+                             f'{library}.lean or in files under {library}/')
         if target.exists():
-            raise CanonError(f'module {relative} already exists in the canon; a new module needs a new name')
+            raise CanonError(f'module {relative} already exists in the canon. Check what it contains before '
+                             'choosing a new name for any module you still need to add.')
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(candidate / 'lean' / relative, target)
         changed.append('.'.join(PurePosixPath(relative).with_suffix('').parts))
@@ -589,7 +592,10 @@ def apply_lean(lean_root, candidate, change, index, bases=None, library=None):
     for item in change['replace']:
         entry = index['entries'].get(item['declaration'])
         if entry is None:
-            raise CanonError(f'{item["declaration"]} is not a declaration of the canon; a new declaration goes in a new module')
+            raise CanonError(f'{item["declaration"]} is missing from the canon. Check the name and use '
+                             '`view <element>` to see whether the proof moved. If it did, inspect the surviving '
+                             'declaration and its record before proposing a replacement there. Add new declarations '
+                             'in a new module.')
         by_file.setdefault(entry['file'], []).append((entry, item))
     for relative, items in by_file.items():
         path = lean_root / relative
@@ -599,7 +605,7 @@ def apply_lean(lean_root, candidate, change, index, bases=None, library=None):
         for entry, item in sorted(items, key=lambda pair: pair[0]['span'], reverse=True):
             current = declaration_text(text, entry['span'])
             if sha256_text(current) != entry['source_sha']:
-                raise CanonError(f'the source of {entry["name"]} does not match the index; the index is stale')
+                raise CanonError(f'the source of {entry["name"]} does not match the index. Check for an intervening publication and try again.')
             if bases.get(entry['name'], entry['source_sha']) != entry['source_sha']:
                 raise replaced_since(entry['name'])
             replacement = (candidate / item['file']).read_text(encoding='utf-8-sig').replace('\r\n', '\n')
@@ -617,8 +623,9 @@ def apply_lean(lean_root, candidate, change, index, bases=None, library=None):
 
 
 def replaced_since(name):
-    return CanonError(f'the proof of {name} was replaced by another publication after this '
-                      'candidate was written; the candidate has to be made again on the current canon')
+    return CanonError(f'Another publication replaced the proof of {name} after this '
+                      'candidate was prepared. Compare the current proof and record with the proposal '
+                      'before preparing a revised candidate.')
 
 
 def definition_modules(instance):
@@ -662,11 +669,10 @@ def check_definition_modules(instance, lean_root, modules):
     locked = sorted(set(changed) & set(definition_modules(instance))) if changed else []
     if locked:
         raise CanonError(
-            'the candidate changes the file of ' + ', '.join(locked) + ". The modules that the root's module "
-            'imported when the instance was created hold the definitions the root was posed with, and their files '
-            'do not change. A new proof of a statement that stands in such a module enters as a separate '
-            'declaration in a new module, with "proves" in its record, and a rearrangement leaves such a module as '
-            'it is')
+            'The candidate changes protected modules — ' + ', '.join(locked) + ". The modules that the root's module "
+            'imported when the instance began are protected, including indirect imports. Leave these files unchanged, '
+            'including during a rearrangement. A peer can offer a new proof in a new module under a separate '
+            'name, with "proves" in its record')
 
 
 def written_base(canon, name):
@@ -742,7 +748,7 @@ def publication_conflicts(canon, change, records, receipt, index, question_id=la
         name = item['alternative']
         written = receipt.get('written_bases')
         if not isinstance(written, dict) or not isinstance(written.get(name), str):
-            return [{'declaration': name, 'reason': f'the preparation receipt does not identify the written '
+            return [{'declaration': name, 'reason': f'The preparation receipt does not identify the written '
                      f'proof of {name} for retirement'}]
         if name not in index['entries']:
             found.append({'declaration': name, 'reason': f'{name} is no longer available for retirement'})
@@ -765,13 +771,15 @@ def publication_conflicts(canon, change, records, receipt, index, question_id=la
         name = item['declaration']
         entry = index['entries'].get(name)
         if entry is None:
-            found.append({'declaration': name, 'reason': f'{name} is no longer a declaration of the canon: another '
-                          'publication removed it, or moved its proof under another name, after this candidate was '
-                          'prepared'})
+            found.append({'declaration': name, 'reason': f'{name} is no longer in the canon. A publication '
+                          'removed the declaration or moved its proof to another name after preparation. '
+                          'Check the history before reusing the argument'})
         elif (receipt['bases'].get(name, entry['source_sha']) != entry['source_sha']
               or receipt['written_bases'].get(name, written_base(canon, name)) != written_base(canon, name)):
             found.append({'declaration': name, 'reason': f'the proof of {name} was replaced by another publication '
-                          'after this candidate was prepared'})
+                          'after this candidate was prepared. Compare the Lean declaration, the written proof '
+                          'and the "proves" and "refutes" fields. The written argument can change even when '
+                          'the Lean text stays the same'})
     bases = receipt['text_bases']
     places = ([('records/' + path + '.md', canon.records / (path + '.md')) for path in records]
               + [('approaches/' + relative, canon.approaches / relative) for relative in change['approaches']]
@@ -783,18 +791,18 @@ def publication_conflicts(canon, change, records, receipt, index, question_id=la
         place = path.relative_to(canon.root).as_posix()
         if bases[key] is None:
             found.append({'text': key, 'place': place, 'reason': (
-                f'{place} held no text when this candidate was prepared and holds one now: another publication put '
-                'it there after preparation')})
+                f'The preparation receipt lists no earlier text for this item. The current version at {place} '
+                'would be overwritten. Compare both contributions before replacing that text')})
         elif hashlib.sha256(path.read_bytes()).hexdigest() != bases[key]:
             found.append({'text': key, 'place': place, 'reason': (
-                f'{place} is no longer the text this candidate was written against: another publication replaced '
-                'it in between')})
+                f'{place} has changed since preparation. Compare the proposed text '
+                'with the current version and preserve what still applies')})
     return found
 
 
 def separate(change, conflicts, index, statement_of=lambda name: None, question_id=lambda qid: qid):
     """What of a candidate is held back from its publication because of `conflicts` (publication_conflicts), with
-    everything that cannot be published apart from it: {'replace': declarations, 'texts': paths from the candidate
+    the other items linked to those conflicts by the file and declaration rules below: {'replace': declarations, 'texts': paths from the candidate
     folder, 'resolutions': IDs}.
 
     The rest of the candidate is published as it was reviewed. That is sound only where it does not change in
@@ -849,8 +857,11 @@ def withhold(change, withheld):
 
 
 def carries_anything(change):
-    """Whether a change, as load_change reads it, still brings anything to the canon: a module, a proof, a written
-    text, a question or its resolution, or a description."""
+    """After a conflict, does the remainder still contain material for the canon?
+
+    Module and folder descriptions count because they update the index. The change log description
+    does not count here. A conflict-free proposal can consist of that description alone.
+    """
     return any(change[key] for key in ('modules', 'replace', 'records', 'approaches', 'understanding', 'questions',
                                        'resolutions', 'module_lines', 'folder_descriptions'))
 
@@ -923,8 +934,9 @@ def copy_canon(instance, target, revision):
                   and runner_alive(instance))
     if installing or canon.load_index()['revision'] != revision:
         shutil.rmtree(target, ignore_errors=True)
-        raise CanonError('a publication was put into the canon, or was being put there, while this command read '
-                         'it, so its copy of the library was not kept; run the command again')
+        raise CanonError('The canon changed or a publication was in progress during this command. '
+                         'The command discarded its copy of the library. Check the current sources '
+                         'and run the command again')
     if failed is not None:
         raise failed
 
@@ -1077,7 +1089,7 @@ def parse_rows(output):
         else:
             rows.append(row)
     if not done:
-        raise CanonError('the extraction did not finish; read its Lean output')
+        raise CanonError('The extraction did not finish. Read the Lean output for this build.')
     return rows, pairs
 
 
@@ -1108,7 +1120,7 @@ def update_index(index, rows, pairs, lean_root, revision, modules=()):
 
     `axioms` is what Lean reported for the declaration (the row's `collected`): every axiom its proof
     depends on through everything it uses. It is stored as Lean gave it and nothing is added to it
-    here. A statement is formal when this list lies within the allowed axioms (beyond_allowed), so a
+    here. Formality requires a complete proof and only allowed axioms (beyond_allowed), so a
     `sorry` anywhere below it, an axiom the author declared, and the axiom that `native_decide`
     generates for each computation all keep it from being formal.
 
@@ -1294,14 +1306,14 @@ def statement_differences(first, now, name, earlier='the first commit'):
         reached.add(current)
         old, new = before.get(current), after.get(current)
         if old is None or new is None:
-            found.append(f'{current} is under the statement and is not in the canon '
-                         + (f'of {earlier}' if old is None else 'as it stands'))
+            found.append(f'{current} is part of the statement or its dependencies but is missing '
+                         + (f'from {earlier}' if old is None else 'from the current canon'))
         elif old['kind'] != new['kind']:
             found.append(f"{current} was declared as {old['kind']} and is now declared as {new['kind']}")
         elif old['statement_hash'] != new['statement_hash']:
-            found.append(f'the statement of {current} is not the statement {earlier} has')
+            found.append(f'the statement of {current} differs from the one in {earlier}')
         elif old['kind'] not in STATEMENT_KINDS and old['source_sha'] != new['source_sha']:
-            found.append(f'the text of the definition {current} is not the text {earlier} has')
+            found.append(f'the text defining {current} differs from the version in {earlier}')
         for entry in (old, new):
             if entry is not None:
                 pending += entry['statement_uses'] + ([] if entry['kind'] in STATEMENT_KINDS else entry['uses'])
@@ -1544,7 +1556,7 @@ def organizer_text_errors(old, new, change, sources, private, public):
         entry = old['entries'][name]
         found = text(old_root, entry)
         if sha256_text(found) != entry['source_sha']:
-            raise CanonError('a publication was put into the canon while this change was checked against it; '
+            raise CanonError('A publication changed the canon during this check. Please '
                              'run the command again')
         return found
 
@@ -1560,23 +1572,20 @@ def organizer_text_errors(old, new, change, sources, private, public):
                 continue
             difference = token_difference(canon_text(name), text(new_root, after), renames)
             if difference:
-                errors.append(f"{name} does not stand in this change as the canon has it now ({difference}, in "
-                              f"{before['file']} of the canon and {after['file']} of the change). Either a "
-                              'publication changed it after the text was copied, or the change altered it. A '
-                              'rearrangement takes each declaration as the canon has it when the change is prepared '
-                              'and published, and turns only references to a retired declaration, or to a private '
-                              'declaration that a theorem of the change makes public; copy the declaration from the '
-                              'canon as it is now and prepare again')
+                errors.append(f"{name} differs from its current declaration in the canon ({difference}). "
+                              f"Compare {before['file']} in the canon with {after['file']} in the proposal. "
+                              'Check for intervening publications. Start again from the current declaration, '
+                              'redirect only references to proofs you retire or private lemmas you make public, '
+                              'and prepare again')
         for alternative, into in sorted(moved.items()):
             if alternative not in old['entries'] or into not in old['entries'] or into not in new['entries']:
                 continue  # refused with the retirement itself (check_applied)
             if not retired_text(canon_text(into), canon_text(alternative), text(new_root, new['entries'][into]),
                                 renames):
-                errors.append(f'after retiring {alternative}, {into} does not stand in this change as its statement '
-                              f'followed by the proof of {alternative}, each as the canon has it now. Either a '
-                              'publication changed one of the two after the text was copied, or the change altered '
-                              f'it. Write {into} as the canon has it up to its `:=`, followed by the text of '
-                              f'{alternative} from its own `:=` on as the canon has it now, and prepare again')
+                errors.append(f'To retire {alternative}, give {into} its original statement '
+                              f'followed by the proof of {alternative}. Check both current declarations. '
+                              f'Keep the text of {into} up to its `:=` and use the text of {alternative} '
+                              'from its own `:=` onward. Prepare again')
     except CanonError as exc:
         return [str(exc)]
     return errors
@@ -1633,13 +1642,13 @@ def check_applied(old, new, change, records_by_path, existing_record, allowed_ax
     for item in change['retire'] if organizer else []:
         before, after = old['entries'].get(item['alternative']), new['entries'].get(item['into'])
         if item['alternative'] in new['entries'] or before is None or after is None:
-            errors.append(f"retiring {item['alternative']} into {item['into']} needs the first removed and the second kept")
+            errors.append(f"To retire {item['alternative']} into {item['into']}, "
+                          "remove the alternative declaration and keep the original one")
         elif (sorted(folded(set(after['uses']) - {item['alternative']}) - {item['into']})
               != sorted({moved.get(u, u) for u in before['uses']} - {item['into']})
               or after['lean_proof'] != before['lean_proof']):
-            errors.append(f"after retiring {item['alternative']}, the proof of {item['into']} does not name what "
-                          'the retired proof named, or differs from it in whether it is complete in Lean; a '
-                          'retirement moves a proof and does not change it')
+            errors.append(f"Transferring the proof of {item['alternative']} to {item['into']} changes its "
+                          'dependencies or whether it is complete in Lean. Preserve the original proof.')
     if organizer and sources is not None:
         errors += organizer_text_errors(old, new, change, sources, private, public)
     # The names that a module of a peer's change declares although the canon has them in another module.
@@ -1656,10 +1665,9 @@ def check_applied(old, new, change, records_by_path, existing_record, allowed_ax
             # name to the new module (update_index). Published, the canon would hold two declarations of the
             # name, and no later module could import both modules.
             clashing.add(name)
-            errors.append(f"{name} is declared in {after['module']}, and the canon already has a declaration of that "
-                          f"name in {before['module']}; a name is declared once. Where the two state the same, use "
-                          'the declaration the canon has and leave yours out; where yours states something else, '
-                          'give it another name')
+            errors.append(f"{name} is declared in {after['module']} but already exists in {before['module']}. "
+                          'Check what the existing declaration provides. Reuse it where it suffices. '
+                          'If you have a different result or another proof worth keeping, choose a new name.')
             continue
         if before['statement_hash'] != after['statement_hash'] or before['kind'] != after['kind']:
             if before['kind'] == after['kind'] and before['source_sha'] == after['source_sha']:
@@ -1669,8 +1677,8 @@ def check_applied(old, new, change, records_by_path, existing_record, allowed_ax
                 # its binder names (extraction_source, `text`). The check cannot tell the two apart and cannot say
                 # whether the meaning differs.
                 errors.append(f'the statement of {name} elaborates differently with this change although its text is '
-                              'unchanged. Check for new imports, including indirect ones. A new instance or notation '
-                              'can change how Lean reads the declaration. Lean can also give an unnamed binder '
+                              'unchanged. Check for new imports, including indirect ones. A new type class instance '
+                              'or notation can change how Lean reads the declaration. Lean can also give an unnamed binder '
                               'a different name when a declaration moves or earlier lines change. The check '
                               'includes binder names and cannot establish that the meaning stayed the same. '
                               + ('Keep the declaration in its original module and preserve the preceding text and imports'
@@ -1688,13 +1696,13 @@ def check_applied(old, new, change, records_by_path, existing_record, allowed_ax
             # grown, as where a replacement adds to the imports of the module that holds the proof it replaces,
             # and a tactic of this proof now finds a lemma there. What a proof names decides what its statement
             # rests on (knowledge.settle), and no review has seen this proof.
-            errors.append(f'the proof of {name} names other declarations with this change, or differs in whether it '
-                          'is complete in Lean, although its text is unchanged. An added import can change what '
-                          'a tactic finds. Keep existing imports unchanged. If a replacement needs the import, '
-                          'add a separate proof in a new module with "proves" in its record')
+            errors.append(f'The source of {name} is unchanged. Lean now reports different dependencies or a different '
+                          'completion status for its proof. An added import can change what '
+                          'a tactic finds. Check which import affected this proof. If a replacement needs that '
+                          'import, consider a separate proof in a new module with "proves" in its record')
         if name in replaced and after['kind'] != 'theorem' and before['source_sha'] != after['source_sha']:
-            errors.append(f'{name} is a definition; a definition is not replaced in place, because what '
-                          'uses it would change its meaning')
+            errors.append(f'{name} is a definition; a definition is not replaced in place. Changing it could alter the meaning of '
+                          'every declaration that uses it. Give the new definition a new name.')
         if organizer and name not in moved.values():
             # A rearrangement moves declarations and turns references to a retired declaration into
             # references to the statement's own. Anything else it did to an element would be a change
@@ -1707,21 +1715,20 @@ def check_applied(old, new, change, records_by_path, existing_record, allowed_ax
                   or sorted(folded(set(after['uses']) - {name}) - {name})
                   != sorted({moved.get(u, u) for u in before['uses']} - {name})):
                 remade.add(name)
-                errors.append(f'the proof of {name} changed in what it names or in whether it is complete; apart '
-                              'from references to a retired declaration, and references to a private declaration '
-                              'that become references to the theorem the change makes public in its place, a '
-                              'rearrangement leaves every proof as it was')
+                errors.append(f'The dependencies of {name} or the completeness of its Lean proof changed. '
+                              'Preserve the argument. You can redirect references to a retired proof or to a '
+                              'private theorem you make public in this change')
             elif public & set(after['uses']) and (sorted(beyond_allowed(after, allowed_axioms))
                                                   != sorted(beyond_allowed(before, allowed_axioms))):
                 # The theorem it names now is proved in Lean from the allowed axioms, and the private declaration
                 # it named before need not have been: the proof would then become formal, which is a change in
                 # what the proof establishes and not in where its parts stand.
-                errors.append(f'{name} would be proved in Lean from other axioms than before, because a theorem '
-                              'that this change adds takes the place of a private declaration its proof named: '
-                              + (', '.join(sorted(beyond_allowed(before, allowed_axioms))) or 'none beyond the allowed')
-                              + ' before, and '
-                              + (', '.join(sorted(beyond_allowed(after, allowed_axioms))) or 'none beyond the allowed')
-                              + ' after. Leave this proof with the private declaration it has')
+                errors.append(f'{name} would depend on a different set of unapproved axioms. Check the new theorem '
+                              'used in place of a private declaration. Unapproved axioms before the change — '
+                              + (', '.join(sorted(beyond_allowed(before, allowed_axioms))) or 'none')
+                              + '. Unapproved axioms after the change — '
+                              + (', '.join(sorted(beyond_allowed(after, allowed_axioms))) or 'none')
+                              + '. Keep the original reference to the private declaration.')
     errors += formality_lost(old, new, replaced, moved, clashing | remade, allowed_axioms)
     paths = {name_path(name): name for name in new['entries']}
     records = {}
@@ -1734,14 +1741,14 @@ def check_applied(old, new, change, records_by_path, existing_record, allowed_ax
     standing_modules = {entry['module'] for entry in old['entries'].values()}
     for name in added:
         if new['entries'][name]['module'] in standing_modules and not (name in public and name in private):
-            errors.append(f"{name} is declared in {new['entries'][name]['module']}, a module the canon already has; "
-                          'a new declaration goes in a new module'
-                          + ('. An organizer may also make public, where it stands, a private theorem of the '
-                             'canon, under the name it has' if organizer else ''))
+            errors.append(f"{name} is declared in {new['entries'][name]['module']}, an existing module. Use "
+                          'a new module for new declarations.'
+                          + (' An organizer can make an existing private theorem public in its current module '
+                             'under its original name.' if organizer else ''))
     for group in case_collisions(new['entries']):
         if set(group) & set(added):
             errors.append('the names ' + ', '.join(group) + ' differ only in the case of their letters, and their '
-                          'records would be one file where the file system ignores case; choose another name')
+                          'record paths would collide on a case-insensitive file system. Choose another name.')
     for item in change['retire'] if organizer else []:
         after = new['entries'].get(item['into'])
         if after is not None and after['lean_proof'] != 'complete':
@@ -1751,15 +1758,18 @@ def check_applied(old, new, change, records_by_path, existing_record, allowed_ax
             record = records.get(item['into'])
             if not (record and record['sections'].get('Proof')):
                 errors.append(f"after retiring {item['alternative']}, the record of {item['into']} needs the written "
-                              'proof that stood in the record of the retired declaration, as its "## Proof"; carry '
-                              f"records/{name_path(item['into'])}.md with it in this change, also where the record "
-                              'the canon has holds a written proof, which is that of the proof the retirement displaces')
+                              'proof that stood in the record of the retired declaration. Transfer that argument '
+                              f"to `## Proof` in records/{name_path(item['into'])}.md and include the complete file. "
+                              'The existing record describes the proof you are displacing')
+    axiom_advice = (' As organizer, check that the proposed theorem falls within your authority and give '
+                    'a complete Lean proof using only the allowed axioms.' if organizer else '')
     for name in added:
         entry = new['entries'][name]
         if name not in records:
             errors.append(f'{name} has no record; write records/{name_path(name)}.md')
         if entry['kind'] == 'axiom':
-            errors.append(f'{name} is declared as an axiom; state it as a theorem and leave its proof open instead')
+            errors.append(f'{name} is declared as an axiom. State a claim as a theorem or give a definition '
+                          'for an object.' + axiom_advice)
         if entry['kind'] in ('def', 'opaque') and entry['lean_proof'] == 'sorry':
             errors.append(f'the definition {name} contains sorry; a definition has to be complete')
     for name, item in sorted(new['hidden'].items()):
@@ -1767,7 +1777,7 @@ def check_applied(old, new, change, records_by_path, existing_record, allowed_ax
         # name; it is not refused, and what rests on it is simply not proved from the allowed axioms.
         if item['axiom'] and not item['generated'] and name not in old['hidden']:
             errors.append(f"{item['user']} is declared as an axiom in {item['module']}; state it as a theorem "
-                          'and leave its proof open instead')
+                          'if it expresses a claim, or give a definition for an object.' + axiom_advice)
     for name in replaced:
         if name in new['entries'] and name not in records and not existing_record(name):
             errors.append(f'{name} has no record; write records/{name_path(name)}.md')
@@ -1784,8 +1794,8 @@ def check_applied(old, new, change, records_by_path, existing_record, allowed_ax
                 # A definition has no standing (knowledge.settle), so neither end of the claim can be one.
                 other = name if entry['kind'] not in STATEMENT_KINDS else target
                 errors.append(f'{name}: "{key}: {target}" relates two theorems, and {other} is declared as '
-                              f"{new['entries'][other]['kind']}; a statement is a theorem, and so is what proves "
-                              'or refutes it')
+                              f"{new['entries'][other]['kind']}; both the original statement and the declaration that proves "
+                              'or refutes it must be theorems')
             elif not new['pairs'].get(f'{kind}|{name}|{target}'):
                 errors.append(f'{name}: Lean did not confirm that its statement is '
                               + ('the statement of ' if kind == 'same' else 'the negation of the statement of ') + target)
@@ -1802,10 +1812,12 @@ def check_applied(old, new, change, records_by_path, existing_record, allowed_ax
                     and all(current['meta'].get(key) == meta.get(key) for key in ('proves', 'refutes')))
             if not same:
                 errors.append(f'{name}: the record changes the written proof, "proves" or "refutes" of an element '
-                              'whose proof the candidate does not replace; '
-                              + ('an organizer\'s "replace" turns a reference and replaces no proof, and no review '
-                                 'reads the change, so leave these parts of the record as the canon has them'
-                                 if organizer else 'list the declaration in "replace"'))
+                              'whose proof the candidate does not replace. '
+                              + ('An organizer can use "replace" only to redirect references. Preserve the '
+                                 'existing argument and relationship fields'
+                                 if organizer else 'List the declaration in "replace" and include its complete '
+                                 'Lean declaration even if only the written proof changes. If you meant to edit '
+                                 'the explanation alone, check the current record for an intervening change'))
         if organizer and name in added and entry['kind'] in STATEMENT_KINDS:
             foreign = beyond_allowed(entry, allowed_axioms)
             if foreign:
@@ -1843,9 +1855,12 @@ def formality_lost(old, new, replaced, moved, refused, allowed_axioms):
     # The proofs the change puts in place: the replaced ones, and the statements an organizer retires an
     # alternative into, whose proof is then the alternative's.
     put = set(replaced) | set(moved.values())
-    errors = [f'{name} is proved in Lean from the allowed axioms, and its new proof is not: Lean reports '
-              f"{', '.join(beyond_allowed(new['entries'][name], allowed_axioms))} for it. "
-              'Existing Lean proofs may rely on this exact declaration. Keep the formal proof in place'
+    errors = [f'{name} is proved in Lean from the allowed axioms, and its new proof is not: '
+              + (f"Lean reports {', '.join(beyond_allowed(new['entries'][name], allowed_axioms))} for it. "
+                 if 'sorryAx' in new['entries'][name]['axioms'] or new['entries'][name]['lean_proof'] != 'sorry'
+                 else 'The declaration or an auxiliary counted with it contains sorry even though '
+                      'the reported axioms omit sorryAx. ')
+              + 'Other Lean proofs may depend on this declaration by name. Its replacement must also be formal'
               + ('. A peer can propose another proof under a separate name with "proves" in its record'
                  if name not in moved.values() else '. Leave the alternative under its own name')
               for name in lost if name in put]
@@ -1865,8 +1880,8 @@ def formality_lost(old, new, replaced, moved, refused, allowed_axioms):
             f' and {len(others) - LISTED_THEOREMS} more' if len(others) > LISTED_THEOREMS else '')
         errors.append(f'Lean proves {listed} from the allowed axioms now and would not with this change'
                       + (f": {'their proofs reach' if len(others) > 1 else 'its proof reaches'} the new proof of "
-                         f"{', '.join(causes)}, which is not so proved" if causes else '')
-                      + '. Keep the existing formal guarantees of these declarations. Check changes to the proofs '
+                         f"{', '.join(causes)}, which fails the same check" if causes else '')
+                      + '. Preserve formal proofs for these declarations. Check changes to the proofs '
                       'they use and any imports that could affect their elaboration')
     return errors
 
@@ -1874,11 +1889,12 @@ def formality_lost(old, new, replaced, moved, refused, allowed_axioms):
 # ----------------------------------------------------------------------------- applying the written part
 
 def replaced_text(title, old, new, pointer=None):
-    """The text of a history entry for a replaced text: its heading, where the current text is when `pointer`
-    names the place, and the difference that turns the current text into the one that was replaced."""
+    """Show how to recover the previous text from this revision, even after later edits or moves."""
     diff = '\n'.join(difflib.unified_diff(new.splitlines(), old.splitlines(), 'current', 'replaced', lineterm=''))
-    where = (f'The current text is at `{pointer}`. The difference below turns the current text into the '
-             'text that was replaced.\n\n') if pointer else ''
+    where = f'This revision installed the replacement at `{pointer}`. ' if pointer else ''
+    where += ('Use this difference to recover the previous version. Lines marked `-` belong to the replacement at this revision. '
+              'Lines marked `+` belong to the earlier version. Later changes may have moved or replaced the '
+              'text again.\n\n')
     return f'# {title}\n\n{where}```diff\n{diff}\n```\n'
 
 
@@ -1950,6 +1966,9 @@ def apply_written(canon, candidate, change, applied, revision, change_id, entry_
                               old, text, target.relative_to(canon.root).as_posix(), folder=folder)
         target.parent.mkdir(parents=True, exist_ok=True)
         write_text(target, text)
+    # A merge can send several submitted paths to one file, even if all the accounts are new.
+    # Only the last remains current. History has one slot per question and revision, so readers
+    # may need the frozen proposal to recover all the texts and their original paths.
     for relative in change['understanding']:
         qid = question_id(PurePosixPath(relative).stem)
         target = canon.questions / (qid + '.md')

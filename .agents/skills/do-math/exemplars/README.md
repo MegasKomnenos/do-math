@@ -1,22 +1,36 @@
 # Model papers for mathematical writing
 
-The paper command uses published research articles to study how mathematicians explain their work. Writers read examples from the collection, and independent readers compare the manuscript with other papers from the same collection. The examples supply neither results nor wording for the new paper.
+The paper team studies these articles to see how mathematicians introduce results, explain proofs and organise an argument. The writers draw the mathematics and citations for their own paper from the research records.
 
-## Get the local copies
+The planner reads six articles and assigns two of them to each section writer. Independent readers then compare the manuscript with four articles per round, all drawn from outside the original six.
 
-The paper command looks here, beside `manifest.json`, for one file named `<key>.tex` per entry. When it loads the collection, it runs `fetch.py` if any file is missing or differs from the manifest. To see which files a new paper would need to fetch, add `--dry-run` to the `paper.py` command for that run. It makes no downloads.
+To plan a new paper, the command needs a local LaTeX copy of every article in `manifest.json`. Each entry gives the arXiv version and the key used to name the copy, `<key>.tex`. You can let the command fetch the collection or prepare it in advance.
 
-To prepare the collection yourself, run `python fetch.py` in this folder. You need only the Python standard library and network access to arXiv for the papers you need to fetch.
+## Let the paper command fetch the collection
 
-- To retry one paper, use its key from the manifest, for example `python fetch.py --only balogh2015independent`. Repeat `--only` for more keys.
-- To build a separate copy, use `python fetch.py --to FOLDER`. The paper command still looks here.
+**Save any local edits elsewhere before starting production.** The paper command checks the whole collection against the manifest before the planner chooses any articles. It runs `fetch.py` to rebuild missing or changed copies. Each successful rebuild replaces the local file, even if the planner never uses that article.
 
-The script skips matching files. For each missing or mismatched file it requests the exact arXiv version in the manifest and joins the source into one LaTeX file. It writes the result only if its SHA-256 matches the recorded digest. A successful rebuild replaces a differing local copy.
+To see which copies a new run would fetch, preview it from this folder. For `INSTANCE`, use the path to a research run that [meets the requirements for a paper](../operator/paper.md#decide-when-to-begin). For `FOLDER`, use a new or empty output folder outside the instance. The preview downloads nothing.
 
-If the script exits with a nonzero status, read the messages for the affected keys. Check the version and the reported error before retrying. If the rebuilt file fails the hash check, the script leaves the target untouched. Keep the recorded digest for that version so the next run can detect a different file. The paper command needs the entire collection to match, even if you fetched just one paper by hand.
+```
+python ../runtime/paper.py INSTANCE --out FOLDER --dry-run
+```
+
+## Prepare or repair the collection yourself
+
+Run `python fetch.py` from this folder to check the whole collection and rebuild any missing or changed copies. The script uses only the Python standard library. It skips matching files without contacting arXiv for them.
+
+- To retry one article, use its manifest key, for example `python fetch.py --only balogh2015independent`. Repeat `--only` for more keys. This checks only the entries you name.
+- To prepare copies elsewhere, use `python fetch.py --to FOLDER`. The paper command still looks for the collection beside `manifest.json`.
+
+For each copy it needs to rebuild, the script requests the recorded version from arXiv and combines the source files into one LaTeX file. The script compares the SHA-256 digest of that combined file with the digest in the manifest. Even the line endings must match. The source archive and PDF have different digests.
+
+If the rebuilt file’s digest differs from the one in the manifest, the script leaves the destination file untouched. Other articles can still be updated in the same run. Check the reported error and the recorded version for each failed key before retrying. Keep the recorded digest so the next run can verify the rebuilt file against the original reading copy.
 
 ## Maintain and share the collection
 
-The manifest identifies each article by title, authors, journal reference and year. Use the versioned `arxiv` identifier to find the source. The `pages` field gives the length listed for that arXiv version, which can differ from the journal page range. The collection groups papers by `field` for comparison, so two papers in the same arXiv category may have different fields. The abstract and `why` explain the subject and what to look for in the writing.
+The manifest gives the title, authors, journal reference and year of each article. Use the versioned `arxiv` identifier to locate the source. The `pages` field gives the length listed for that arXiv version, which may differ from the length of the journal article.
 
-Share the manifest, this guide and the script. Keep the downloaded `.tex` files local. This folder's `.gitignore` excludes them. The manifest records each paper's `licence` where known. Inclusion in the collection gives no permission to redistribute the source.
+The planner uses the abstract and the `why` entry to identify the subject and useful features of the writing. For the independent comparisons, the command gives priority to other articles whose `field` matches that of a chosen model. This field can distinguish subjects within the same arXiv category.
+
+Share the manifest, this guide and the script. Keep the rebuilt `.tex` files local. This folder’s `.gitignore` excludes them. The manifest records each paper’s `licence` where known. Inclusion in the collection gives no permission to redistribute the source.

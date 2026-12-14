@@ -19,7 +19,7 @@ from canon import (BUILD_AGAIN, EXTRACT_MODULE, EXTRACTION, Canon, CanonError, a
                    read_record, record_file, remove_derived, required_pairs,
                    separate, sha256_text, start_build,
                    statement_differences, sync_tree, update_index, wait_build, with_importers, withhold)
-from check import (CANDIDATE_CHANGED, IDENTIFIER, PREPARED, check_session, regular_tree, retirement_check, stays_settled,
+from check import (CANDIDATE_CHANGED, IDENTIFIER, PREPARED, carried_by, check_session, regular_tree, retirement_check, stays_settled,
                    taken_question_ids, tree_hashes, unaccepted, unsettled_after)
 import accounting
 import cleanup
@@ -30,17 +30,16 @@ from coordination import (ACTIVE_STATUSES, board, claims_lock, copy_submission, 
                           question_entry, repair_round, submission_folder, work_entry)
 from availability import (NO_NONDUPLICATIVE_WORK, availability_view, no_research_outcome, opening_since,
                           reported_availability)
-from knowledge import (ROOT_QUESTION, canonical_question, carry_events, frontier_text,
-                       goal_ending, instance_metadata, look_from, record_summary, refuting_proofs, render,
-                       replay, replay_stamp, root_settlement, root_solved, statement_now)
+from knowledge import (ROOT_QUESTION, canonical_question, carry_events, instance_metadata, record_summary,
+                       refuting_proofs, render, replay, replay_stamp, root_settlement, root_solved, statement_now)
 from retention import capture, model_blocked, refusal, usage
 from ending import CONTEXT_LIMIT, HANDED_OVER, authorize, turn_directory
-from runtime_support import (EmergencyMemory, InstanceLock, alive, append_lines, archive_raw,
+from runtime_support import (INSTANCE_SCHEMA, EmergencyMemory, InstanceLock, alive, append_lines, archive_raw,
                              archive_subagents, archive_work, available_memory,
                              copy_to_disk, file_stamp, first_commit, git, git_environment, out_of_memory,
                              popen_options, process_identity, read_json, read_json_cached, remove_tree,
                              remove_unfinished_writes, rename_directory, replace_file, runner_alive, session_host,
-                             subinstance_slots, terminate_process, write_json, write_json_compact, write_text)
+                             terminate_process, write_json, write_json_compact, write_text)
 from settings import PRODUCERS, defaults, load_settings, validate
 # The functions that use context and lean_broker, here and in canon, import them at that point.
 # Both are loaded here as well, so that a process started from this file holds the whole runtime from its
@@ -88,9 +87,10 @@ def operator_questions(data, model):
             raise ValueError('unknown key in a question: ' + ', '.join(extra))
         qid = item.get('id')
         if not isinstance(qid, str) or not IDENTIFIER.fullmatch(qid):
-            raise ValueError(f'invalid question id: {qid!r}')
+            raise ValueError('Question IDs must start with an ASCII letter or digit and can contain only '
+                             f'ASCII letters, digits, hyphens and underscores. The file contains an invalid question id: {qid!r}')
         if qid == ROOT_QUESTION:
-            raise ValueError('q0 is the root question, which the runtime creates')
+            raise ValueError('q0 is the root question. The runner creates it automatically. Choose a different ID.')
         if qid in seen:
             raise ValueError('duplicate question id: ' + qid)
         if qid in taken:
@@ -112,16 +112,16 @@ def operator_descriptions(folder):
     then; at publication a description whose module or folder is gone is left out."""
     folder = Path(folder)
     if not (folder / 'descriptions').is_dir():
-        raise ValueError(f'{folder} holds no descriptions/ folder; the lines of modules are written as '
-                         'descriptions/modules/<Module path>.md and the descriptions of folders as '
-                         'descriptions/folders/<Folder path>.md')
+        raise ValueError(f'{folder} holds no descriptions/ folder. Set --folder to the directory that contains descriptions/. '
+                         'Place the files under descriptions/modules/ or descriptions/folders/.')
     try:
         described = canon_index.candidate_descriptions(folder)
     except CanonError as exc:
         raise ValueError(str(exc)) from None
     if not (described['modules'] or described['folders']):
-        raise ValueError(f'{folder / "descriptions"} holds no description: no file modules/<Module path>.md '
-                         'and no file folders/<Folder path>.md')
+        raise ValueError(f'{folder / "descriptions"} holds no description files under modules/ or folders/. '
+                         'Use a separate path component for each part of the name. '
+                         'For example, put the description of module Lib.A.B in modules/Lib/A/B.md.')
     return described
 
 
@@ -132,18 +132,16 @@ def intake_hold(state):
 
 
 def intake_chain(pipelines, pid):
-    """The pipelines of an intake part in breadth-first order: `pid`, the pipeline in which the part was given to a peer,
-    and every pipeline that descends from it through what a review wanted repaired.
+    """List a pipeline and all its descendants in breadth-first order.
 
-    A review's repairs go to a peer as a submission of that review, whose `task` is the pipeline the review judged
-    (Runner.queue_repairs), and the review of that submission can have a further repair made in its turn where it
-    explains the outstanding defect that warrants one (Runner.repair_submission). The part is done once
-    each of these pipelines is done: a pipeline does not leave that stage, and the repairs of a review are queued
-    before the review's pipeline is marked done (Runner.finish, Runner.publish), so no pipeline is added to them
-    then.
+    A submission with a parent names that pipeline in submission.task. Follow that
+    link through submitted parts, repairs and reconciliations. An intake waits
+    for the entire chain before assigning the next part. The peer for a whole
+    investigation waits for its descendants only (awaited_submissions).
 
-    Of the pipeline of a producing task, the chain holds after `pid` the submissions of the task and what descends
-    from them, which the peer of the task's whole work waits for (awaited_submissions)."""
+    A review queues its follow-ups before its pipeline reaches the final stage,
+    so a completed chain cannot acquire another follow-up.
+    """
     below = {}
     for pipeline in pipelines.values():
         above = (pipeline.get('submission') or {}).get('task')
@@ -236,61 +234,40 @@ def declaration_in_history(instance, name, sha, revision):
         return None
 
 
-def job_pool(state, job):
-    """The goal of the subinstance in whose slots the sessions of a job run, or None for the slots of the research.
-
-    What a subinstance that does not run has under way, a task that goes on in a further session among it, is
-    carried on in the slots of the research: left waiting, it would keep what it holds from every other session."""
-    goal = state['pipelines'].get(job['pipeline'], {}).get('subinstance')
-    return goal if goal and state['subinstances'][goal]['status'] == 'running' else None
-
-
 def awaited_submissions(state, job):
-    """Return unfinished submissions and their unfinished descendants in breadth-first order.
+    """List the unfinished pipelines that must finish before this peer can start.
 
-    A peer handling the whole task waits for all of these pipelines (intake_chain).
-
-    A producing session can submit part of its work while its task goes on (coordination.submit), and that part goes
-    to a peer and a review of a pipeline of its own (Runner.take_submission). The peer of the task's whole work builds
-    on what that pipeline published and enters what it did not. So the runner launches it only once the submission
-    has come to its end, together with what review wanted repaired in it and any reconciliation of it, which name
-    the pipeline they come from under `submission.task` in the same way. Until then the peer waits without a slot,
-    and the slot goes to the work it waits for. Such a pipeline is added before the pipeline it comes from is done
-    (Runner.queue_repairs), so none is missed between the two. Nothing in that chain waits for this peer: a
-    submission's own peer waits for no pipeline, since what descends from a pipeline is made only once its review
-    has ended.
-
-    Empty for every other job, the peer of a submission among them."""
+    A producer can submit a part while the investigation continues. The peer
+    for the whole task needs to know what each submission actually published,
+    including any repairs and reconciliation. Wait without reserving a slot so
+    those jobs can run. A submission's own peer has no descendants to wait for
+    because its review has yet to start.
+    """
     if job['role'] != 'peer' or not job['pipeline']:
         return []
     pipelines = state['pipelines']
     return [pid for pid in intake_chain(pipelines, job['pipeline'])[1:] if pipelines[pid]['stage'] != 'done']
 
 
-def backlog(state, pool=None):
-    """The peer and review jobs that wait to be launched in the slots of the research, or of the subinstance `pool`
-    (job_pool), in the order of the state. While there is any, no new attempt or exploration is launched in those
-    slots (Runner.held, Runner.schedule): new research would add to work that is not yet being processed.
+def backlog(state):
+    """Pending peer and review jobs, in the order recorded in the state.
+
+    While any of these jobs wait, the runner holds new attempts and explorations so they
+    do not add to the backlog (Runner.held, Runner.schedule).
 
     A job counts whatever it waits for: a free slot, the delay of a failure, a model of its role that a block
     holds back, another comprehensive review, or the outcome of a submission. A deferred parent peer waits
     without reserving a slot. Its prerequisite and any continuations can still be dispatched."""
     return [job['id'] for job in state['jobs'].values()
-            if job['status'] == 'pending' and job['role'] in ('peer', 'review') and job_pool(state, job) == pool]
+            if job['status'] == 'pending' and job['role'] in ('peer', 'review')]
 
 
 def schedule_view(state):
-    """What `status` shows of what holds new research and peers back apart from the slots: for each pool in which new
-    attempts and explorations wait because peers or reviews wait to be launched, the pool (`subinstance`, the goal
-    of a subinstance, or null for the research) and those jobs (backlog); and each peer that waits for its task's
-    submission, with the pipelines it waits for (awaited_submissions)."""
-    pools = [None] + [goal for goal, one in state['subinstances'].items() if one['status'] == 'running']
-    paused = [{'subinstance': pool, 'waiting': waiting} for pool in pools for waiting in [backlog(state, pool)]
-              if waiting]
+    """Show which jobs delay new research and which submissions each deferred peer still needs."""
     deferred = [{'job': job['id'], 'pipeline': job['pipeline'], 'awaits': awaited}
                 for job in state['jobs'].values() if job['status'] == 'pending'
                 for awaited in [awaited_submissions(state, job)] if awaited]
-    return {'research_paused': paused, 'deferred_peers': deferred}
+    return {'research_paused': backlog(state), 'deferred_peers': deferred}
 
 
 def in_index(index, described):
@@ -302,46 +279,30 @@ def in_index(index, described):
 
 
 def finished_before_reconsideration(session, end_check):
-    """Whether a producing session that was cut off had finished before, so that what it left goes to a peer
-    as it stands: the last turn that ended was ended by the session itself with the outcome of a normal
-    ending, and nothing under its output/ has been written since.
+    """Decide whether to send an interrupted producer's work directly to a peer.
 
-    A session that ends a turn without a decision is asked in a resumed turn to judge its ending again, and
-    such a turn is often one in which the session goes on with the research for hours (resume/common.md).
-    That a session was cut off in a resumed turn therefore does not say where its work stood. Four things
-    together say that it stood where the session had ended it:
+    A producer can spend a whole resumed turn developing the argument further.
+    An interruption in that turn usually calls for a successor. Make an exception
+    only when the files still show a normal ending in the preceding turn.
 
-    - The host had recorded the request of a further turn, whose `round` is the number of that turn
-      (ending.supervise), so the turn before it had ended: the session was cut off in the turn of the
-      request, or its host was lost after it recorded the request. A session cut off in its first turn has
-      no such request. A request that carries `context` is the one of the host's message that the
-      conversation is nearly full, which asks how the session ends and offers a hand-over; once the host has
-      sent that message the answer is False, whether or not the message had reached the session.
-    - The CLI of the turn before ended with exit code 0. A turn that ended at the output-token cap is
-      resumed as well, and a response of the session was discarded in it.
-    - output/outcome.json is the outcome of a normal ending, it names a report that is a file under
-      output/, and it was written in the turn before. An outcome from an earlier turn says nothing of a
-      later turn in which the session went on with the research and which it ended without writing one.
-      The outcome of a session that undertook no research is not one (availability.no_research_outcome).
-      Nor is an outcome that an earlier session of the task left: a session that continues a task carries
-      over the output/ of the session before it (reference/taking-over.md), and the copy carries the time
-      at which it was made. So an outcome that says what the outcome in a folder under `continues` says is
-      taken for that session's, and not for one that this session wrote.
-    - Neither output/ nor any file or folder under it carries a later time than end-request.json, which the
-      host writes when it records the request, once the turn before has ended. What a session writes under
-      output/ in the resumed turn is work under way, which its report need not hold yet, and such a session
-      is cut off like any other. What it wrote only under work/ in that turn, and what it said there, the
-      peer reads with the rest of its folder.
+    * The host recorded an ordinary request to reconsider. Its round number
+      identifies the next turn, even if the host died before launching it.
+      A warning about space rules out this exception as soon as the host records
+      it, even if the producer never receives it. An unavailable resumption has
+      its own authorization and also falls outside this exception.
+    * The preceding CLI invocation exited successfully. A turn that reached the
+      response limit can also prompt a resumption, but its response was lost.
+    * The outcome dates from that invocation. Check for the report it names
+      under output/, defaulting to report.md. Only the outcome needs to be
+      new. Copies can have fresh timestamps, so reject an outcome identical
+      to any predecessor's.
+    * Nothing under output/, including the directory itself, has a modification
+      time later than the request. This check can miss copies that preserve old
+      timestamps, changes confined to work/ and submissions made separately.
 
-    The last of these reads the times that the file system keeps, and not the content of the files. A file
-    written over with a copy that keeps the time of its source, as shutil.copy2 makes one, shows no later
-    time, and a session that did nothing else under output/ in the resumed turn is then taken to have
-    finished.
-
-    On the basis `resume_unavailable`, a conversation that could not be resumed, the answer is False, and
-    the task goes on as before. Whatever cannot be read, or is not what the host and a session write there,
-    answers False as well, on which the task goes on in a new session (Runner.finish): an error that left
-    this function would end the runner."""
+    If we cannot verify the evidence, return False so Runner.finish can pass the
+    task to another producer.
+    """
     try:
         request = end_check.get('request') or {}
         if (end_check.get('authorization') or {}).get('basis') != 'interrupted' or 'context' in request:
@@ -370,10 +331,10 @@ def finished_before_reconsideration(session, end_check):
 def initialize(instance, root_file, canon_folder, root_declaration, settings_file=None):
     """Create an instance whose root is fixed in Lean.
 
-    canon_folder holds what the operator wrote with the user: lean/ with the modules that define the
-    root's objects and state the root, records/ with a record for every declaration in them, and
-    optionally bibliography.bib. The library is compiled here, through the instance's own broker, and
-    its structural index extracted; an instance whose root does not compile is not created."""
+    Read the initial Lean modules from canon_folder/lean/, the records for public elements
+    from canon_folder/records/ and bibliography.bib if present. Compile the library through
+    the instance's broker and build its structural index. Validation can fail after copying
+    the files. Only the first commit completes initialization."""
     from lean_broker import Paths, end_brokers
     instance = Path(instance).resolve()
     root = Path(root_file).read_bytes()
@@ -391,9 +352,9 @@ def initialize(instance, root_file, canon_folder, root_declaration, settings_fil
     tops = sorted({p.relative_to(source / 'lean').parts[0].removesuffix('.lean')
                    for p in (source / 'lean').rglob('*.lean')})
     if not tops:
-        raise ValueError('the lean/ of the canon folder holds no .lean file; it needs the modules that state the root')
+        raise ValueError('The lean/ folder contains no .lean files. Include the modules that state the root.')
     if len(tops) != 1:
-        raise ValueError('the modules of the canon share one top-level name, the library; found: ' + ', '.join(tops))
+        raise ValueError('The canon needs one top-level library name. Found ' + ', '.join(tops))
     library = tops[0]
     if settings_file:
         try:
@@ -410,7 +371,9 @@ def initialize(instance, root_file, canon_folder, root_declaration, settings_fil
               if 'command' in server and not shutil.which(str(server['command']))]
     if absent:
         raise ValueError('mcp_servers names a command that was not found: ' + ', '.join(absent)
-                         + '; give the installed path, or set "mcp_servers" to {} to run without external tools')
+                         + '. Check the executable path for each missing server. If the user agrees to run '
+                           'without any attached servers, set "mcp_servers" to {}. Sessions will still have '
+                           'shell and network access.')
     instance.mkdir(parents=True, exist_ok=False)
     for name in ('knowledge/events', 'knowledge/changes', 'knowledge/reviews', 'knowledge/organizations',
                  'sessions', 'runner', 'control/inputs', 'control/requests', 'canon'):
@@ -428,10 +391,10 @@ def initialize(instance, root_file, canon_folder, root_declaration, settings_fil
     (instance / 'root.md').write_bytes(root)
     write_json(instance / 'settings.json', config)
     write_text(instance / '.gitignore', '/sessions/\n/runner/\n/control/\n')
-    state = {'schema': 2, 'sessions': {}, 'pipelines': {}, 'jobs': {}, 'blocks': {},
+    state = {'schema': INSTANCE_SCHEMA, 'sessions': {}, 'pipelines': {}, 'jobs': {}, 'blocks': {},
              'attempt_launches': 0,
              'attempt_availability_epoch': 0, 'attempt_dispatch_gate': None,
-             'explore_requested': False, 'complete': False, 'subinstances': {},
+             'explore_requested': False, 'complete': False,
              'processed_concerns': [], 'processed_conflicts': [], 'publication': None, 'publish_queue': [],
              'seen_requests': [], 'last_error': None, 'finished': False}
     write_json(instance / 'runner/state.json', state)
@@ -453,9 +416,11 @@ def initialize(instance, root_file, canon_folder, root_declaration, settings_fil
                             modules, required_pairs(records))
         outcome = wait_build(instance, build)
         if not outcome['ok']:
-            # The exit code stands in the refusal, as in the reason of a publication that failed (advance_build):
-            # it alone tells a compile that the system ended from one that Lean rejected (reference/lean.md).
-            raise ValueError('the canon does not compile: ' + '; '.join(
+            # Include each available compiler exit code alongside the broker status. A failed
+            # build can also end without a compiler verdict (reference/lean.md).
+            raise ValueError('The initial build failed. Check the build status and any compiler messages below. '
+                             'Keep the partial instance separate. Once you have fixed the problem, '
+                             'run init with a new destination.\n' + '\n'.join(
                 f"{e['module'] or 'build'}: {e['status']}"
                 + (f" (exit code {e['exit_code']})" if e.get('exit_code') is not None else '')
                 + f" {e.get('reason') or ''} {e['output']}" for e in outcome['errors']))
@@ -476,14 +441,15 @@ def initialize(instance, root_file, canon_folder, root_declaration, settings_fil
         checked['errors'].append(f'the root declaration {root_declaration} is not a theorem of the canon')
     elif entry['lean_proof'] != 'sorry' or (records.get(name_path(root_declaration)) or {}).get('sections', {}).get('Proof'):
         # The research is what proves or refutes the root, and the frontier begins at a root without a proof.
-        checked['errors'].append(f'the root declaration {root_declaration} already has a proof; the root enters with '
-                                 'its Lean proof left as `by sorry` and no "## Proof" in its record')
+        checked['errors'].append(f'the root declaration {root_declaration} already has a proof. '
+                                 'Use `by sorry` for the initial Lean proof and omit "## Proof" from the record.')
     if checked['errors']:
-        raise ValueError('no instance is created from this canon: ' + '; '.join(checked['errors']))
+        raise ValueError('Initialization stopped after the build. Do not start the runner in this folder. '
+                         'Correct the source files and run init with a new destination.\n' + '\n'.join(checked['errors']))
     remove_tree(instance / 'runner/stage-genesis')
     write_json(canon.index, index)
     write_json(canon.root / 'records.json', record_summary(instance, index))
-    write_json(instance / 'instance.json', {'schema': 2, 'root_sha256': hashlib.sha256(root).hexdigest(),
+    write_json(instance / 'instance.json', {'schema': INSTANCE_SCHEMA, 'root_sha256': hashlib.sha256(root).hexdigest(),
                                             'root': root_declaration, 'library': library,
                                             'root_statement_hash': entry['statement_hash']})
     render(instance, replay(instance), [])
@@ -501,18 +467,18 @@ class Runner:
         self.instance = Path(instance).resolve()
         self.skill = Path(skill).resolve()
         if not (self.instance / '.git').is_dir():
-            raise ValueError(f'{self.instance} has no Git repository of its own (no .git folder). init makes the '
-                             'repository and the first commit as its last steps, so a folder in which init did not '
-                             'run to its end has none: such a folder is not an instance, and init creates the '
-                             'instance at a new path')
-        metadata = read_json(self.instance / 'instance.json')
+            raise ValueError(f'{self.instance} has no Git repository of its own (no .git folder). '
+                             'Check the instance path. If init stopped before creating the repository, '
+                             'follow operator/start.md to inspect the partial folder and run init at a new path.')
+        metadata = instance_metadata(self.instance)
         fixed = Canon(self.instance).load_index()['entries'].get(metadata.get('root'), {}).get('statement_hash')
-        if (metadata.get('schema') != 2 or fixed != metadata['root_statement_hash']
+        if (fixed != metadata['root_statement_hash']
                 or hashlib.sha256((self.instance / 'root.md').read_bytes()).hexdigest() != metadata['root_sha256']):
-            raise ValueError('root statement changed; a changed mathematical problem requires a new instance')
+            raise ValueError('The root statement changed. Check root.md and the root entry in canon/index.json '
+                             'against the first commit. A different problem requires a new instance.')
         self.settings = load_settings(self.instance)
         self.state_path = self.instance / 'runner/state.json'
-        self.state = read_json(self.state_path)
+        self.state = self.read_state()
         self.identity = process_identity(os.getpid())
         self.hosts = {}
         self.broker = None
@@ -526,6 +492,13 @@ class Runner:
         self.settings_stamp = None
         self.archiver = None
         self.archive_due = False
+
+    def read_state(self):
+        state = read_json(self.state_path)
+        if state.get('schema') != INSTANCE_SCHEMA:
+            raise ValueError('The saved runner state does not match this instance format. '
+                             'Keep the files intact and use the original instance with its matching runtime.')
+        return state
 
     def read_research(self, index=None):
         """Read the research anew (knowledge.replay). `index` is the canon's index where the caller holds it.
@@ -582,10 +555,10 @@ class Runner:
             self.save()
         return key
 
-    def producer(self, role, task=None, subinstance=None):
+    def producer(self, role, task=None):
         pid = uid('p')
         self.state['pipelines'][pid] = {'id': pid, 'role': role, 'stage': 'producing', 'producer': None,
-                                         'peer': None, 'review': None, 'record': None, 'subinstance': subinstance,
+                                         'peer': None, 'review': None, 'record': None,
                                          'element': (task or {}).get('element'), 'previous_peers': []}
         # enqueue saves the state, the new pipeline with it: the job's key is new with the pipeline's ID.
         return self.enqueue(role, task or {}, pid, pid + ':producer')
@@ -645,9 +618,7 @@ class Runner:
         pid = pid or uid('p')
         self.state['pipelines'][pid] = {'id': pid, 'role': 'submission', 'stage': 'peer', 'producer': sid,
                                          'peer': None, 'review': None, 'record': None, 'element': None,
-                                         'previous_peers': [], 'submission': submission,
-                                         'subinstance': self.state['pipelines'].get(
-                                             submission['task'], {}).get('subinstance')}
+                                         'previous_peers': [], 'submission': submission}
         self.state['jobs'][pid + ':producer'] = {'id': pid + ':producer', 'role': 'submission', 'task': {},
                                                  'pipeline': pid, 'status': 'done', 'session': None, 'retries': 0,
                                                  'not_before': 0}
@@ -656,34 +627,23 @@ class Runner:
                               'question': None, 'submission': dict(submission)}, pid, pid + ':peer')
 
     def selection(self, role, job=None):
-        """The model on which the next session of the role, or of `job`, is launched: the first of the role's
-        list that no block holds back (model_blocked), or None, on which the job waits.
+        """Choose an available model for this job, or return None if all are blocked.
 
-        A safeguard of the AI system that stopped a session of the job (retention.refusal, the reason
-        `model_refusal`) stopped that session over what it was working on. The stop says nothing about the
-        model or its provider, so it sets no block and holds back no other job (finish). The same task can
-        be stopped again on the same model, so the models on which a safeguard stopped a session of the job
-        are passed over for its next session while another model of the list can be launched: the first
-        available model among the rest of the list is taken. Where none of the rest can be launched,
-        because each of them is blocked or because a safeguard has stopped a session of the job on every
-        model of the list, an available model among those passed over is taken, and the job waits
-        only while every model of the list is blocked: a job that waited for the rest of the list alone
-        could keep its task, and the question it holds, waiting until a provider's reset. The price is that the
-        task can be stopped on that model again. Among the models passed over, the one taken is the one on
-        which the job was last stopped longest ago, so the job is not launched again on the model that has
-        just stopped it while another model of the list can be launched. The sessions of a job are launched
-        one after another, so the order of their `started_at` is the order of the stops. A job keeps its key
-        through the sessions that hand its task on and through its retries (hand_over, retry), so its
-        sessions are the ones whose `job` names it."""
+        A model refusal affects only the job that encountered it. Prefer models
+        that have never refused this job, in the configured order. If none are
+        available, try the model whose last refusal was longest ago. This lets
+        the job continue without waiting for a different provider to reset.
+
+        Retries and handovers keep the job ID. Its sessions run in sequence,
+        so their start times also order the refusals.
+        """
         now = time.time()
         listed = self.settings['roles'].get(role, self.settings['models'])
         last = {}
         for s in (self.state['sessions'].values() if job else ()):
             if s.get('job') == job['id'] and (s.get('refusal') or {}).get('reason') == 'model_refusal':
                 last[s['model']] = max(last.get(s['model'], 0), s['started_at'])
-        # The models the job does not pass over come first, in the order of the list: sorted keeps the order of
-        # items whose keys are equal. The models it passes over follow, the one on which it was last stopped
-        # longest ago first.
+        # Stable sorting preserves the configured preference order for ties.
         for item in sorted(listed, key=lambda item: (item['model'] in last, last.get(item['model'], 0))):
             if not model_blocked(self.state['blocks'], provider_for_model(item['model']), item['model'], now):
                 return item
@@ -699,21 +659,8 @@ class Runner:
             # Fixed at the first launch, so a replacement organizer answers for the same changes.
             job['task']['batch'] = [c for c in self.model['changes'] if c not in self.model['organized']]
             job['task']['batch_frozen'] = True
-        goal = self.state['pipelines'].get(job['pipeline'], {}).get('subinstance')
-        seen = None
-        if goal and job['role'] != 'review':  # a review judges a candidate, and does not choose work
-            # In the task for the commands of the session (canon_tool.main, coordination.updates).
-            statement = job['task']['goal'] = statement_now(self.model, goal)
-            record = read_record(Canon(self.instance), statement)
-            question = self.goal_question(goal)
-            seen = {'name': statement, 'statement': self.model['elements'][statement]['statement'],
-                    'words': (record or {}).get('sections', {}).get('Statement'),
-                    'reason': self.model['subinstances'][goal].get('reason'),
-                    'question': question, 'grounds': self.model['questions'][question]['grounds'],
-                    'frontier': frontier_text(self.seen_from(goal), board(self.instance, self.state, self.model),
-                                              self.state)}
         return assemble(self.skill, self.instance, self.session_dir(sid), job['role'],
-                        job['task'], job['pipeline'], self.model['sequence'], self.settings, seen)
+                        job['task'], job['pipeline'], self.model['sequence'], self.settings)
 
     def dispatch(self, key):
         job = self.state['jobs'][key]
@@ -721,8 +668,7 @@ class Runner:
         # description of its work or its question is on the board already. What holds back, assigns or counts a
         # new attempt or exploration passes it by; the hold of an intake does not, and dispatch_pending asks it first (held).
         continuing = bool(job['task'].get('continues'))
-        pool = self.pool(job)
-        if job['role'] == 'attempt' and not continuing and pool is None and not self.attempt_dispatch_ready():
+        if job['role'] == 'attempt' and not continuing and not self.attempt_dispatch_ready():
             return False
         selected = self.selection(job['role'], job)
         if selected is None:
@@ -756,20 +702,12 @@ class Runner:
                     # The research as this explorer is launched into it, kept with the job until the explorer
                     # ends: should it take none of these questions, they are the ones it can have left
                     # (finish_no_research).
-                    if pool is None:
-                        job['questions_met'] = {'sequence': self.model['sequence'], 'free': free}
-                    # The explorer of a subinstance is given the question about its goal in the same way.
-                    given = ROOT_QUESTION if pool is None else self.goal_question(pool)
-                    if given in free:
-                        job['task']['question'] = given
+                    job['questions_met'] = {'sequence': self.model['sequence'], 'free': free}
+                    if ROOT_QUESTION in free:
+                        job['task']['question'] = ROOT_QUESTION
                         now = time.time()
                         write_json(session / 'declaration.json',
-                                   {'question': {'id': given, 'at': now, 'by': 'runner'}, 'at': now})
-                    elif pool is not None:
-                        # A session took the question after the runner found it free (goal_question_free). An
-                        # explorer of a subinstance explores no other, so the job waits until it is free again.
-                        remove_tree(session)
-                        return False
+                                   {'question': {'id': ROOT_QUESTION, 'at': now, 'by': 'runner'}, 'at': now})
                     # Other sessions' question commands read the saved state, so the assignment is saved
                     # before the lock is released.
                     self.save()
@@ -797,7 +735,7 @@ class Runner:
         open_messages(session)
         s = {'id': sid, 'role': job['role'], 'job': key, 'status': 'starting',
              'model': selected['model'], 'effort': selected['effort'], 'provider': provider,
-             'started_at': time.time(), 'host': None, 'cli': None, 'record': None, 'pool': pool}
+             'started_at': time.time(), 'host': None, 'cli': None, 'record': None}
         self.state['sessions'][sid] = s
         job.update(status='running', session=sid)
         if job['pipeline']:
@@ -811,15 +749,7 @@ class Runner:
         if job['role'] in ('attempt', 'explore') and not continuing:
             # One spacing for both roles: the next attempt or exploration waits for launch_interval.
             self.state['last_launch'] = time.time()
-        if pool is not None and not continuing:
-            one = self.state['subinstances'][pool]
-            if job['role'] == 'attempt':
-                one['attempts'] += 1
-                if one['attempts'] % self.settings['explore_every'] == 0:
-                    one['explore_requested'] = True
-            elif job['role'] == 'explore':
-                one['explore_requested'] = False
-        elif job['role'] == 'attempt' and not continuing:
+        if job['role'] == 'attempt' and not continuing:
             # Every explore_every-th attempt launch requests an exploration.
             self.state['attempt_launches'] += 1
             if self.state['attempt_launches'] % self.settings['explore_every'] == 0:
@@ -862,8 +792,12 @@ class Runner:
         return True
 
     def backoff(self, attempts):
-        """The wait after the given number of consecutive failures: retry_seconds, doubling each time up to
-        retry_max_seconds. A job's retry and a refusal without a known reset both wait this long."""
+        """Compute a delay for a failed job or an availability block.
+
+        Start at retry_seconds and double the delay up to retry_max_seconds.
+        Invalid output can delay the job itself. With availability=True, retry
+        limits the job's own delay to one second so another eligible model can
+        take it while the original model or provider remains blocked."""
         return min(self.settings['retry_max_seconds'], self.settings['retry_seconds'] * 2 ** min(attempts - 1, 20))
 
     def retry(self, job, session, reason, *, availability=True, cut_off=False):
@@ -882,20 +816,13 @@ class Runner:
                 self.state['blocks'][block_key] = {'until': until, 'reason': reason, 'source': 'retry'}
         session.update(status='failed', reason=reason)
         if job['role'] not in PRODUCERS:
-            # The replacement continues this job's own stage, so its assignment says why the earlier session
-            # did not finish and where what that session left is. A review job assesses one candidate, so the
-            # review of an earlier candidate that a new peer replaced is not partial work of this job. A producing
-            # job is retried here when its session left nothing (finish), and its next session is told of no
-            # earlier one; a producing session that was cut off after it left work has its folder in `continues`
-            # (hand_over), which the pack of the next session explains (context.assemble).
-            # With `cut_off`, the earlier session was stopped before it came to its end: by a refusal, a stop by
-            # a safeguard among them, by a turn that failed, by a CLI or a host that could not be started, by
-            # the loss of its host or by a cancellation (finish). `reason` then holds the runner's words for the
-            # stop: the word under which the runner keeps a refusal (retention.refusal), the error of the launch
-            # that failed, or a sentence about how the session ended. No guide of a session says what these
-            # mean. The assignment then says that the session was cut off, and not by what, as the pack of a
-            # session that continues a producing task does. The job and the session keep `reason`, where
-            # `status` shows it to the operator.
+            # A replacement needs the partial work from this stage. A new candidate
+            # gets a separate review job. Producers with retained work pass their
+            # folders through continues instead (hand_over).
+            #
+            # Include output diagnostics that the replacement can act on. For an
+            # interruption, tell it that work stopped and keep the technical cause
+            # in the job and session records for the operator.
             job['task']['previous_error'] = ('the earlier session was cut off before it finished' if cut_off
                                              else reason)
             previous = job['task'].setdefault('previous_partial_sessions', [])
@@ -908,30 +835,19 @@ class Runner:
         self.save()
 
     def hand_over(self, job, session, reason=None, *, availability=False):
-        """The task of a session that handed it over, or whose conversation reached the limit of its context
-        window, goes on in a new session of the same role.
+        """Continue an unfinished task in a fresh conversation with the same role.
 
-        Nothing failed: the job waits for no delay and blocks no model, and its count of retries starts again
-        at zero. The session worked until its conversation was nearly full, so a failure of a later session
-        of the task is not one more failure in a row and waits as a first failure does (backoff). The job
-        keeps its pipeline, so the description of the task's work stays on the board and its question stays held
-        (coordination.board). Its
-        next session is given the folders of the sessions before it on this task, oldest first, as
-        `continues` in its assignment, and its pack says what they are (dispatch, context.assemble). The job
-        is offered a free slot before every other waiting job (dispatch_pending).
+        Keep the pipeline, its description and any question. Append the folder
+        to continues so the next session can find its predecessors' files in order.
+        Continuations take priority in dispatch_pending.
 
-        The task of a producing session that was cut off after it left work, without a decision of its own and
-        without the operator's cancellation, goes on in the same way (finish), unless the session had finished
-        before it was cut off, on which its work goes to a peer (finished_before_reconsideration). `reason`
-        says what cut it off,
-        and that is a failure: the job is retried as after any other (retry), its count of retries rises, and
-        `availability` is that of retry, which finish gives where a refusal that sets a block cut
-        the session off. After such a refusal the job is free again within a second, and the block that the
-        refusal set on its provider or its model decides when and on which model the next session is launched
-        (selection). After any other cut-off, a stop by a safeguard among them, which sets no block (finish),
-        the job waits the delay of a failure, which doubles while its sessions go on being cut off, so such
-        a task does not launch one session after another without a wait. Only the folder in
-        `continues` differs from a retry, and it is added before the state is saved."""
+        A handover or a full context window resets the failure count and delay.
+        An interrupted producer with retained work can also need a successor.
+        In that case reason describes the failure. Save the folder with the
+        retry so even a restart preserves it. After a provider or model block,
+        the job's own delay is at most one second. Dispatch still needs a slot
+        and an available model. Other failures, including model refusals, use
+        the job's normal retry delay."""
         earlier = job['task'].setdefault('continues', [])
         path = str(self.session_dir(session['id']))
         if path not in earlier:
@@ -962,14 +878,15 @@ class Runner:
             policy = read_json(session / 'launch.json')['end_check']
             authorize(session, {'maximum': policy['maximum'], 'resumptions': 0, 'request': None},
                       'runner', 'interrupted',
-                      'The session host left no end-check.json, which it writes before the first turn: it ended '
-                      'before that turn or was never started.')
+                      'The session host normally writes end-check.json before the first turn. '
+                      'The file is missing. Check the launch record and host.log to see how far startup got.')
         if ending.exists():
             s['end_check'] = read_json(ending)
             if s['end_check']['authorization'] is None:
                 # Host loss is an interruption, never the worker deciding to end.
                 authorize(session, s['end_check'], 'runner', 'interrupted',
-                          'The session host ended without recording how the session ended.')
+                          'The host exited without recording a decision in end-check.json. '
+                          'The runner is treating this as an interruption.')
         if not s.get('retained'):
             # File errors leave this stage incomplete for restart recovery.
             retention = capture(session, s['provider'])
@@ -1169,6 +1086,9 @@ class Runner:
             kind = 'review'
         else:
             kind = 'organization'
+        # A review's checked assessment stays on disk while it waits. Its findings name the
+        # versions the reviewer examined. Never substitute the versions current when the job leaves
+        # the queue. Replay compares those targets with the proofs actually installed (apply_findings).
         # One publication at a time changes the canon; a build can take minutes, so later ones wait in order.
         self.state['publish_queue'].append({'session': sid, 'job': job['id'], 'kind': kind})
         s['status'] = 'publishing'
@@ -1236,8 +1156,9 @@ class Runner:
         except Exception as exc:  # an optional note stops nothing
             if out_of_memory(exc):
                 raise
-            self.state['last_error'] = {'at': time.time(), 'error': 'the reports about the index of the candidate '
-                                        f'that the review {sid} judged were not kept: {exc}'}
+            self.state['last_error'] = {'at': time.time(),
+                                        'error': f'The runner could not save all index reports for '
+                                                 f'review {sid} and its candidate. {exc}'}
 
     def task_work(self, pipeline):
         """Return the latest work description for the peer assignment, or None if no one has posted one.
@@ -1251,21 +1172,16 @@ class Runner:
         return held['id'] if held else None
 
     def repair_submission(self, sid, job):
-        """The submission under which what the review `sid` of the job `job` wants repaired, the folder
-        output/repairs/ of its session, goes to a peer, or None where nothing goes.
+        """Describe the repair request for a peer, or return None if there is none.
 
-        A review that leaves no such folder wants nothing repaired. The work of each original review has one
-        ordinary repair: the review of work that is no repair, and a comprehensive review, which judges the canon,
-        give the folder to a peer whenever they leave it. The review of a repair (coordination.repair_round) gives
-        it only where its assessment explains, in `repair_exception`, the outstanding defect that warrants another
-        peer, and the explanation goes to that peer with the submission. The check of the review's output refuses
-        the folder of such a review without the explanation (check.repairs_check), so the folder that stands here
-        without it is passed by, and the review's feedback and published output keep what it lists.
+        A review requests a repair by leaving output/repairs/. The first repair
+        needs no exception. A further repair requires an explanation of the
+        serious outstanding defect in assessment.repair_exception. Check for
+        that explanation again here and pass it to the peer.
 
-        The submission names the review, its role `review` and the pipeline it judged, whose candidate the repair
-        corrects; that pipeline is None for a comprehensive review. Where the folder goes to one peer together with
-        other work of the same candidate, that peer's pipeline takes this submission as well, so that its review
-        knows the work for a repair."""
+        The task field names the pipeline reviewed, or None for a comprehensive
+        review. If the peer must also reconcile a conflict, queue_reconciliation
+        includes both assignments in this repair."""
         folder = self.session_dir(sid) / 'output/repairs'
         if not folder.is_dir():
             return None
@@ -1355,16 +1271,12 @@ class Runner:
         under which a new attempt or exploration finds work (dispatch_pending), or None. A running session is not
         touched by any of these: its host goes on with its turns, which launches nothing.
 
-        - `intake`: an intake has not ended (intake_hold). It holds a job of an attempt, exploration or formalizer,
-          in the research and in a subinstance alike. Each such job would launch a new session, so a job whose task
-          an earlier session handed over or left after it was cut off (hand_over, retry) waits as well, and its task
-          keeps its work description or question until the job launches.
-        - `drain`: the run drains (draining). It holds a job of an attempt, exploration or formalizer whose task no
-          session has taken on yet, in the research and in a subinstance alike: such a job would begin new research.
-          A task that a session handed over or left after it was cut off (`continues`) is research under way, and
-          goes on to its end as it would without the drain.
-        - `backlog`: a peer or a review waits to be launched in the job's pool (backlog). It holds a job of a new
-          attempt or exploration, and not one whose task goes on, for the reason above.
+        - `intake`: an open intake holds all producer jobs, including continuations. A task keeps
+          its work description or question until the job launches.
+        - `drain`: a drain holds fresh producer jobs. A task handed over or interrupted after work
+          began (`continues`) can still run to completion.
+        - `backlog`: a peer or reviewer is waiting to launch. New attempts and explorations wait,
+          while continuations can proceed.
         - `submission`: the job is the peer of a producing task's work, and a submission of that task has not come to
           its end (awaited_submissions)."""
         fresh = not job['task'].get('continues')
@@ -1373,7 +1285,7 @@ class Runner:
                 return 'intake'
             if fresh and self.draining():
                 return 'drain'
-            if fresh and job['role'] in ('attempt', 'explore') and backlog(self.state, self.pool(job)):
+            if fresh and job['role'] in ('attempt', 'explore') and backlog(self.state):
                 return 'backlog'
         elif awaited_submissions(self.state, job):
             return 'submission'
@@ -1537,44 +1449,67 @@ class Runner:
         self.save()
 
     def record_declined(self, publication, candidate, assessment):
-        """A proof that review declined to put in place of the canon's stays among the approaches tried.
+        """Record declined proof replacements as approaches to the original statement.
 
-        The peer's own approach entry for the statement serves when the candidate carries one, and review's
-        commentary on that entry says what it judges of the declined proof (canon.apply_written). Where the
-        candidate carries none, the entry is made here from the candidate's description, the declined written
-        proof and review's reason, each taken as it stands apart from the lines that would open a section
-        of the entry (canon.beneath_sections). Review's reason is what stops the approach, and it stands there.
-        The entry has no Review section: review wrote no commentary on it, and its assessment of the change as
-        a whole stays with the change (canon.apply_written). Like every approach entry, it names the sessions
-        whose originals hold the work, the producer and the peer."""
+        If the peer already supplied an entry for that statement, use it. Otherwise
+        group all the declined replacements for the statement in one file per
+        change. Skip a file already written before a restart.
+
+        Put each reason under Where it stops. The reviewer never saw this generated
+        entry, so it has no review section of its own. Link to the frozen candidate
+        through the review assignment in case the runner used a recovered copy.
+        """
         canon = Canon(self.instance)
         event = publication['event']
         elements = self.model['elements']
         job = self.state['jobs'][publication['job']]
         pipeline = self.state['pipelines'][job['pipeline']]
         sessions = ', '.join(sid for sid in (pipeline['producer'], pipeline['peer']) if sid)
-        change = None
+        declined = {}
         for verdict in assessment['elements']:
             if verdict.get('replaces') is not False:
                 continue
             name = verdict['element']
             folder = name_path(elements[name]['statement_of'] if name in elements else name)
+            declined.setdefault(folder, []).append(verdict)
+        change = None
+        for folder, verdicts in declined.items():
             carried = candidate / 'approaches' / folder
             target = canon.approaches / folder / ('declined-' + event['id'] + '.md')
             if (carried.is_dir() and any(carried.glob('*.md'))) or target.exists():
                 continue
-            change = change or load_change(candidate)
-            record = candidate / 'records' / (name_path(name) + '.md')
-            proof = parse_record(record.read_text(encoding='utf-8-sig'))['sections'].get('Proof') if record.is_file() else ''
-            offered = f'\n\nThe proof as it was offered:\n\n{proof}' if proof else ''
-            idea = beneath_sections(f"{change['title'].strip()}. {change['description'].strip()}{offered}")
+            if change is None:
+                change = load_change(candidate)
+                paths = {item['declaration']: item['file'] for item in change['replace']}
+            idea = ['A reviewer can decline a replacement even when the proposed proof is correct. '
+                    'Read the reviewer’s reasons under “Where it stops”.\n\n'
+                    '### The peer’s account of the whole proposal',
+                    change['title'].strip(), change['description'].strip(),
+                    '### What the reviewer examined',
+                    f"In the instance folder, open `sessions/{publication['session']}/input.json`. "
+                    'Follow `task.candidate` to the frozen copy the reviewer read.']
+            # The short element view shows only the beginning of “Where it stops”.
+            # Put the reviewer's reason before any instructions for tracing the decision.
+            reasons = []
+            for verdict in verdicts:
+                name = verdict['element']
+                record = candidate / 'records' / (name_path(name) + '.md')
+                proof = parse_record(record.read_text(encoding='utf-8-sig'))['sections'].get('Proof') if record.is_file() else ''
+                idea.append(f"To read the proposed Lean declaration for `{name}`, open `{paths[name]}` in the frozen copy.")
+                if proof:
+                    idea += [f'The peer’s record gives this argument for `{name}`.', proof]
+                reasons.append(f"Reviewer’s comment on the proposed replacement of `{name}`\n\n"
+                               + '\n'.join('> ' + line if line else '>' for line in verdict['reason'].strip().splitlines()))
+            reasons.append("This change left the existing proof in place for each declined replacement. "
+                           f"Read the verdict on each proposed proof in `knowledge/changes/{event['id']}/assessment.json`. "
+                           f"Use `log {event['id']}` to see what the runner published. A later change may have "
+                           "replaced a proof, so check `view <element>` for the current version.")
+            title = 'Replacement declined' if len(verdicts) == 1 else 'Replacements declined'
             target.parent.mkdir(parents=True, exist_ok=True)
-            write_text(target, f"---\ntitle: Proof offered by change {event['id']} and not put in place\n"
+            write_text(target, f"---\ntitle: {title} in change {event['id']}\n"
                                f"sessions: {sessions}\n---\n\n"
-                               f"## Idea\n\n{idea}\n\n"
-                               '## Established\n\nNothing of it took the place of the proof the canon has.\n\n'
-                               "## Where it stops\n\nReview did not put this proof in place of the canon's: "
-                               f"{beneath_sections(verdict['reason'].strip())}\n")
+                               "## Idea\n\n" + beneath_sections('\n\n'.join(idea)) +
+                               "\n\n## Where it stops\n\n" + '\n\n'.join(reasons) + '\n')
 
     def join_question_texts(self, publication):
         """When an organizer merges questions, the surviving question keeps one understanding text.
@@ -1752,21 +1687,15 @@ class Runner:
                     conflicts = publication_conflicts(canon, change, records, receipt, index,
                                                       lambda qid: canonical_question(self.model, qid))
                     if conflicts:
-                        raise CanonError(conflicts[0]['reason'] + '; the change has to be made again on the '
-                                         'current canon')
+                        raise CanonError(conflicts[0]['reason'] + '\nPrepare the change again using the current canon.')
                 changed = apply_lean(stage / 'lean', candidate, change, index, receipt.get('bases'),
                                      self.model['library'])
                 removed = []
                 if organizer:
-                    # What the organizer's output was checked for (check.organization_check), asked again of the
-                    # research as it now is. While the output waited for its turn here, a publication can have
-                    # given the statement's own declaration a proof that stands higher than the alternative's,
-                    # have withdrawn the confirmation of the alternative's, or have left the statement settled
-                    # through its own proof alone; the retirement would then put the lower proof in the place
-                    # of the higher one, or a proof that is not settled in the place of the one that settles
-                    # the statement.
-                    for item in change['retire']:
-                        retirement_check(self.model, item)
+                    # Repeat the organizer's check on the current library. A publication or finding can
+                    # change which proof stands higher or leave only one route to settlement. Even if
+                    # each transfer still works alone, it can rely on a proof another transfer removes.
+                    retirement_check(self.model, *change['retire'])
                     written, removed = apply_rearrangement(
                         stage / 'lean', candidate, read_json(candidate / 'organization.json').get('delete', []))
                     changed = sorted(set(changed) | set(written))
@@ -1861,8 +1790,8 @@ class Runner:
                         'pipeline': earlier.get('pipeline') or uid('p'),
                         'conflicts': [*earlier.get('conflicts', []), *({'reason': error} for error in checked['errors'])]})
                 return self.publication_failed(publication, '; '.join(checked['errors']))
-            # Nothing further is asked about the proofs the change brings. The library compiled, so Lean's
-            # kernel accepted every declaration, and the index holds Lean's account of each proof's axioms.
+            # The index records the axioms Lean reported. Compilation alone cannot establish that
+            # kernel checking was enabled for every declaration. See operator/results.md.
             applied = {key: checked[key] for key in ('added', 'replaced', 'records', 'retired')}
             withheld = publication.get('withheld')
             if withheld:
@@ -1875,29 +1804,21 @@ class Runner:
         return True
 
     def separate_candidate(self, publication, receipt, index):
-        """What of a reviewed candidate is held back from its publication, as `withheld` of the publication, which is
-        saved with it; returned as well.
+        """Record and return the parts that need reconciliation with the current canon.
 
-        While a candidate waits for its review and for its turn, other publications change the canon. Where one of
-        them replaced a text or a proof that the candidate replaces as well, the candidate's version was written
-        against the earlier one (canon.publication_conflicts). Such a part is held back, with what cannot be
-        published apart from it (canon.separate), and the rest of the candidate is published with the verdicts of
-        its review: what review judged and what did not conflict needs no second review. What is held back goes to
-        a peer with the versions that conflict, the original candidate and the review (queue_reconciliation).
+        A concurrent publication can replace a text or proof the peer also changed. Hold that part
+        and the items linked to it by canon.separate. Those rules cannot detect every dependency
+        in prose. Check the remaining proof replacements together against the current library.
+        If they would lose settlement, hold all the replacements.
 
-        The proofs that remain are asked once more what the peer's check and the review's check asked
-        (check_replacements). A statement can have come to be settled through a replaced proof alone while the
-        candidate waited, and a statement that a new proof names can have stopped being settled. The replacements
-        were checked together, so where the proofs that remain do not pass, every replacement is held back.
+        Without a conflict the reviewed change can proceed, even if its only contribution is the
+        explanation in the log. With a conflict, defer the whole candidate if a new module name
+        is taken or no independent material remains (canon.carries_anything). Otherwise publish
+        the remainder under the existing verdicts.
 
-        `whole` says that nothing can be published: what remains carries nothing, or a module of the candidate
-        has a name that another publication gave a module of its own, which leaves its declarations and all that
-        rests on them without their place. The publication then gives the whole candidate to reconciliation
-        (reconcile).
-
-        `pipeline` is the ID of the pipeline that is to reconcile what is held back. It is chosen here and kept
-        through a publication that comes back to this step, so that the change, once published, names that
-        pipeline (applied.json, `withheld`). A candidate that conflicts nowhere has no `withheld`."""
+        Keep the reconciliation pipeline ID across retries so applied.json points to the pipeline
+        that receives the deferred work, the available versions and the review.
+        """
         earlier = publication.pop('withheld', None) or {}
         canon = Canon(self.instance)
         change, records = self.effective_change(publication)
@@ -1912,14 +1833,15 @@ class Runner:
             except ValueError as exc:
                 conflicts += [{'declaration': name, 'reason': str(exc)} for name in remaining]
                 withheld = separate(change, conflicts, index, statement, question)
-        taken = [{'module': relative, 'reason': f'the module {relative} already exists in the canon: another '
-                  'publication added a module of that name after this candidate was prepared'}
+        taken = [{'module': relative, 'reason': f'the module {relative} already exists in the canon. '
+                                                'Another publication added it after the peer prepared this candidate.'}
                  for relative in change['modules'] if (canon.lean / relative).exists()]
         conflicts += taken
+        if not conflicts:
+            return None
         withheld.update(conflicts=conflicts, pipeline=earlier.get('pipeline') or uid('p'),
                         whole=bool(taken) or not carries_anything(withhold(change, withheld)))
-        if conflicts:
-            publication['withheld'] = withheld
+        publication['withheld'] = withheld
         return withheld
 
     def check_replacements(self, publication, receipt, records, replaced):
@@ -1937,21 +1859,26 @@ class Runner:
             stays_settled(self.model, receipt, name, replaced)
             withheld = unaccepted(self.model, receipt, rows, name, replaced)
             if withheld:
+                statement = self.model['elements'][name]['statement_of']
+                required = carried_by(self.model, name, replaced)
+                guarantee = 'formal settlement' if 'formal' in required else 'settlement'
                 raise ValueError(
-                    f"{name} has come to hold the proof through which a settled statement is settled since this "
-                    f"candidate was reviewed, and its review did not both confirm and accept {', '.join(withheld)}; a "
-                    'new proof takes the place of that proof only under those verdicts, so that the statement stays '
-                    'settled')
+                    f'Replacing {", ".join(replaced)} would remove every proof currently providing '
+                    f'{guarantee} of {statement}. Installation requires confirmation and acceptance of the '
+                    f'new proof of {name}. The same requirement applies to each theorem the candidate adds '
+                    'if the proof relies on it directly or through other new theorems. '
+                    f'Check the verdicts and reasons in assessment.json for {", ".join(withheld)}. '
+                    'Each of these proofs lacks confirmation, acceptance or both.')
         # The new proofs taken together, under the verdicts of the review (check.unsettled_after). A publication
         # made meanwhile can have given a statement that the new proofs name a proof which rests on a statement
         # whose proof this candidate replaces.
         lost = unsettled_after(self.model, receipt, records, replaced, rows)
         if lost:
             raise ValueError(
-                f"{', '.join(lost)} would no longer be settled with the new proofs of this candidate in place, on the "
-                'research as it now is and under the verdicts of its review: no proof of the statement would be '
-                'accepted and rest on settled statements alone, as where the new proofs rest on the statements of one '
-                'another. A proof of a settled statement is replaced only so that the statement stays settled')
+                f"{', '.join(lost)} would no longer be settled if the runner installed the replacements for "
+                f"{', '.join(replaced)} together. Given the current canon and the reviewer’s verdicts, "
+                'no accepted proof from settled premises would remain for the affected statements. '
+                'Check how the proofs depend on one another.')
 
     def reconcile(self, publication, withheld):
         """Give a reviewed candidate of which nothing can be published to reconciliation (separate_candidate).
@@ -1993,26 +1920,21 @@ class Runner:
             self.queue_repairs(sid, job)
 
     def queue_reconciliation(self, sid, job, withheld, cid):
-        """Give what a publication held back (separate_candidate) to one peer, as a submission of the review `sid`
-        (take_submission). `cid` is the change in which the rest was published, or None where nothing was.
+        """Assign deferred work and any requested repairs to a single peer.
 
-        Reconciliation alone does not count as a repair. The canon changed before publication. So where
-        the review wants nothing repaired, the submission's role is `reconciliation`, and `repair` says whether the
-        pipeline whose work is reconciled was itself a repair (its submission came from a review, or was a
-        reconciliation of one), which the reconciled work stays. Where the review left repairs (queue_repairs), the
-        one peer is given both: the submission is the review's repairs, of the role `review`, with the material of
-        the reconciliation beside them, and it takes the place of the submission that queue_repairs would make.
-        `task` is in both cases the pipeline whose work is reconciled, so that what descends from a pipeline is
-        found through it (intake_chain).
+        cid identifies the partial publication, or is None for a complete
+        deferral. Use the pipeline ID reserved in withheld. Link it to the
+        original pipeline through submission.task so intake_chain can follow
+        the work through later repairs and reconciliations.
 
-        The material is written into the submission's output/ (write_reconciliation): under `reconciliation`, which
-        the submission names as `reconciliation`, unless the review's repairs hold a folder of that name. The report
-        of a pure reconciliation is its report.md; the review's report of repairs is given a paragraph that points
-        to the reconciliation.
+        Reconciliation alone uses no repair round. Preserve the repair flag
+        if the original work was itself a repair. When the reviewer requests
+        a new repair, use the review submission and append a link to the
+        reconciliation report. Store its folder name in submission.reconciliation
+        in case the repairs already include a folder named reconciliation.
 
-        Called before the state records the end of the review, as queue_repairs is, and under the same name where
-        the two are combined: `seen_requests` then says whether the submission was made, and a runner that comes
-        here again makes none a second time. The pipeline takes the ID that `withheld` names."""
+        Record the submission before closing the review. After a restart,
+        seen_requests prevents a second assignment."""
         repairs = self.session_dir(sid) / 'output/repairs'
         requested = self.repair_submission(sid, job)
         combined = requested is not None
@@ -2029,9 +1951,9 @@ class Runner:
             submission = {'by': sid, 'role': 'reconciliation', 'task': parent['id'], 'change': cid,
                           'reconciliation': folder,
                           'repair': above.get('role') == 'review' or above.get('repair') is True,
-                          'reason': f'The canon changed after pipeline {parent["id"]} prepared its candidate. '
-                                    f'The runner {outcome}. Reconcile the deferred work with the latest canon. '
-                                    f'See {folder}/conflicts.json under the source output/ folder.'}
+                          'reason': f'Reconcile the deferred work from pipeline {parent["id"]} with the current canon. '
+                                    f'The runner {outcome}. In task.source, open output/report.md for the assignment '
+                                    f'and output/{folder}/conflicts.json for the versions available to compare.'}
 
         # An exploration hands its question to the next peer only if its contribution has yet to appear.
         # For q0 the contribution is in the change description, published with any separable part.
@@ -2054,7 +1976,8 @@ class Runner:
                 write_text(output / 'report.md', (
                     f'{repaired}\n\n## Reconciliation requested by the runner\n\n'
                     'Address the repairs above and the publication conflict in one candidate. '
-                    f'Read `{folder}/report.md` in this output folder for the deferred work and its sources.\n'))
+                    f'Open `{folder}/report.md` in this output folder to see what the runner deferred '
+                    'and where to find the original files.\n'))
                 write_text(output / folder / 'report.md', text)
             else:
                 write_text(output / 'report.md', text)
@@ -2138,49 +2061,66 @@ class Runner:
                 return f'`{row[key]}`' + (f' (commit `{row["base_commit"]}`)' if key == 'base' else '')
             if key == 'current':
                 if 'declaration' in row:
-                    return f'no declaration retrieved from the canon under `{row["declaration"]}`'
+                    return f'the runner could not retrieve a declaration named `{row["declaration"]}` from the canon'
                 return f'no file at `canon/{row["canon"]}`'
             if row['base_state'] == 'empty':
-                return 'no earlier text at this path'
+                return 'the preparation receipt lists no earlier version of this text'
             if 'declaration' in row:
-                return (f'unavailable. Look up `{row["declaration"]}` in earlier versions of `canon/index.json` '
-                        'in the instance Git history. Its entry names the module file under `canon/lean/`.')
-            return 'unavailable from the instance history. Check the path and any earlier names in Git'
+                return (f'the runner could not recover this version. Look up `{row["declaration"]}` in earlier '
+                        'versions of `canon/index.json` in the instance’s Git history to find its file under `canon/lean/`.')
+            return 'the runner could not recover this version. Check the path and any earlier names in Git.'
 
         lines = [f'# Reconcile the candidate from pipeline `{pipeline["id"]}`', '']
         if cid:
-            lines += [f'The runner published part of the candidate as change `{cid}`. Reconcile the deferred '
-                      'items below with the latest canon. Use the published elements by name. You can check what '
-                      f'entered the canon in `knowledge/changes/{cid}/applied.json` in the instance.', '']
+            lines += [f'The runner published part of the candidate as change `{cid}`. Prepare a new candidate '
+                      'for the work the runner deferred.\n\n'
+                      f'In the instance, read `knowledge/changes/{cid}/applied.json` for the declarations and '
+                      'records the runner installed and the items it deferred. Check published accounts and '
+                      'resolutions against the evidence that entered the canon. Refer to published elements '
+                      'by their current names.\n\n'
+                      'A description or question account may say this change supplied a proof the runner deferred. '
+                      'Check any claims that rely on the deferred work. If you find a discrepancy, explain it '
+                      'in your change description and alert the researchers it affects.', '']
         else:
-            lines += ['The runner published none of this candidate. Prepare a new version of the entire candidate on the '
-                      'latest canon, including material outside the individual conflicts listed below.', '']
-        lines += [f'Reviewer `{review}` recommended publication. Read the verdict and reasons for each element '
-                  'in the original assessment before relying on a proof. The new candidate will receive a full '
-                  'independent review.', '',
-                  '## Why publication could not proceed as proposed', '']
+            lines += ['The runner published none of this candidate. A single conflict can prevent publication '
+                      'of work that needs no correction. Compare the entire candidate with the current canon, '
+                      'starting from the frozen copy. In your new candidate, include everything that still '
+                      'adds to the canon, even if this report lists no individual items.', '']
+        lines += [f'Reviewer `{review}` recommended publication. Check the verdicts and reasons for each '
+                  'element before relying on a proof. The reviewer may have declined a replacement, withheld '
+                  'acceptance or left a proof unconfirmed. Your new candidate will receive a full independent review.', '',
+                  '## Why the runner deferred this work', '']
         lines += ['- ' + conflict['reason'].rstrip('.') + '.' for conflict in withheld['conflicts']]
         lines += ['', '## Sources', '',
                   f'- Frozen candidate, including `change.json` and `prepared.json` — `{candidate}`',
-                  f'- Original assessment — `{review_folder / "output/assessment.json"}`. Its `feedback` field '
-                  'names the feedback file in the same output folder.',
-                  f'- Original peer — `{job["task"]["peer"]}`',
+                  f'- Original assessment — `{review_folder / "output/assessment.json"}`. The `feedback` field '
+                  'names a file in the same folder.',
+                  f'- Original peer’s session — `{job["task"]["peer"]}`',
                   f'- Source work — `{job["task"]["source"]}`',
                   f'- Conflict details — `{folder}/conflicts.json`', '',
-                  f'Resolve paths beginning with `{folder}/` from the `output/` folder under `task.source`. '
-                  'The runner saved the versions it could retrieve when it prepared this report. Check the canon '
-                  'again for later changes. Use the canon log and the history of the affected elements to trace '
-                  'the intervening publications.', '']
+                  f'For paths beginning with `{folder}/`, start in the `output/` folder under `task.source`, '
+                  'even when this report is in a subfolder.\n\n'
+                  'For each deferred item, compare the proposal with the version recorded at preparation '
+                  'and the version in the canon when the runner wrote this report. The runner saved copies '
+                  f'where it could. Even with a copy under `{folder}/current/`, check the live canon for later changes. '
+                  'Use the change log and the history of each affected element or question to trace what changed.', '']
         if texts or proofs or resolutions:
             lines += ['## Deferred items', '',
-                      'An item can appear here because it belongs with another item that conflicted.', '']
+                      'The runner can defer related items together. A conflict over a record can also hold '
+                      'back a replacement proof. A conflict over a question account can delay its resolution.', '']
+        if proofs:
+            lines += ['The files listed for each proposed replacement contain Lean declarations. '
+                      'The written argument can change even when the Lean text stays the same. Compare the '
+                      'records too, including `## Proof`, `proves` and `refutes`. If the record is missing from '
+                      'this list, consult the frozen candidate, the published record and the element’s history '
+                      'to find the argument the peer used. Say which versions you could verify.', '']
         for row in texts:
             lines += [f'### Text for `{row["canon"]}`', '',
                       f'- Proposed in `{row["candidate"]}` — `{row["proposed"]}`',
                       f'- When the peer prepared the candidate — {version(row, "base")}',
                       f'- When the runner prepared this report — {version(row, "current")}', '']
         for row in proofs:
-            lines += [f'### Replacement proof of `{row["declaration"]}`', '',
+            lines += [f'### Proposed replacement of `{row["declaration"]}`', '',
                       f'- Proposed declaration — `{row["proposed"]}`',
                       f'- When the peer prepared the candidate — {version(row, "base")}',
                       f'- When the runner prepared this report — {version(row, "current")}']
@@ -2188,13 +2128,16 @@ class Runner:
                 lines.append('- Proposed imports — ' + ', '.join(f'`{name}`' for name in row['imports']))
             lines.append('')
         for item in resolutions:
-            lines += [f'Keep proposed resolution `{item["id"]}` with the account of question `{item["question"]}`.', '']
+            lines += [f'The runner deferred proposed resolution `{item["id"]}` with the account of question '
+                      f'`{item["question"]}`. Follow any merges to the surviving question. If several proposed '
+                      'accounts now concern that question, combine what still applies in one account. '
+                      'Read the question as it stands now. Propose a resolution alongside the revised '
+                      'account only if it answers that question.', '']
         lines += ['## Prepare the new candidate', '',
-                  'Compare the proposal, its original basis where available, and the later versions. Preserve what '
-                  'each contribution established and correct any defects you confirm in the deferred work. Omit '
-                  'work the canon already covers, but check whether a different proof adds anything of value. '
-                  'Explain in the change description what was deferred, what you kept from each version and what '
-                  'the canon already covers.', '']
+                  'Preserve what each contribution established and correct any defects you confirm in the '
+                  'deferred work. Before omitting a duplicate result, check whether it offers a different proof '
+                  'worth keeping. In the change description, explain what the runner deferred, what you kept '
+                  'from each version and what the canon already covers.', '']
         return '\n'.join(lines)
 
     def keep_replaced_proofs(self, publication, index):
@@ -2522,12 +2465,24 @@ class Runner:
             write_json(path, summary)
 
     def notify(self, event):
+        eid = event['id']
+        notice = {
+            'change': f'The runner published a change. Use `log {eid}` in `commands.canon` to see additions, '
+                      'proof replacements and deferrals. Check the current evidence for claims you rely on.',
+            'review': f'The runner published a comprehensive review. See `knowledge/reviews/{eid}/assessment.json` '
+                      'in the instance. For findings that affect your work, check which actions took effect. '
+                      'For a change of verdict, check which proof version the reviewer examined.',
+            'organization': f'The organizer’s decision is in `knowledge/organizations/{eid}/organization.json` '
+                            'in the instance. Check for changes to the names, proofs or questions you use.',
+            'questions': f'The operator published questions. See `knowledge/questions/{eid}/questions.json` '
+                         'in the instance. For a question relevant to your work, use `question <id>` in '
+                         '`commands.canon` to read the current wording and any account.',
+        }[event['kind']]
         for sid, session in self.active():
             directory = self.session_dir(sid) / 'inbox'
             directory.mkdir(exist_ok=True)
-            write_json(directory / (event['id'] + '.json'), {'event': event['id'], 'kind': event['kind'],
-                                                            'revision': event['sequence'],
-                                                            'text': 'The canon changed. Read the frontier and the elements concerned before relying on the change.'})
+            write_json(directory / (eid + '.json'), {'event': eid, 'kind': event['kind'],
+                                                     'revision': event['sequence'], 'text': notice})
 
     def collect(self):
         if self.state['publication'] or self.state['publish_queue']:
@@ -2591,19 +2546,15 @@ class Runner:
     def check_root(self):
         """Once the root is formally settled, compare its statement with the root the first commit fixed.
 
-        A formal settlement says that some declaration is proved in Lean from the allowed axioms and that
-        Lean confirmed its statement to be the root's, or the negation of the root's. What remains to be
-        shown is that the root's statement, with every definition it is made of, is still the one that
-        was posed. Every publication is refused that would change a statement or a definition in place, or
-        the file of a module that the root's module imported when the instance was created
-        (canon.check_definition_modules), so this holds by construction; here it is read off once more from
-        the two ends: the index in the instance's first commit against the index as it stands
-        (canon.statement_differences), and the files of those modules in the first commit against the files
-        as they stand. The comparison is repeated whenever the settling proof or the library's revision is
-        another.
+        Publication checks protect existing statements, definitions and the original definition
+        modules. Compare both indexes again here (canon.statement_differences). Compare the files
+        as well, since the index can omit private helpers. Even a comment can account for a file
+        difference. These comparisons compile nothing and cannot establish semantic equivalence.
 
-        A difference is kept with its description, and a comprehensive review of the settling proof is
-        requested once for it, so that sessions examine what the settlement now rests on."""
+        Keep the last comparison even if settlement lapses. Reuse it for the same settling proof
+        and structural revision. On a new comparison, request comprehensive review only if the
+        differences are nonempty and differ from the previous list.
+        """
         settlement = root_settlement(self.model)
         if settlement is None:
             return
@@ -2621,25 +2572,31 @@ class Runner:
         files = {'canon/lean/' + module_file(module): module for module in definition_modules(self.instance)}
         if files:
             listed = git(self.instance, 'diff', '--name-only', '--no-renames', '-z', commit, '--', *files)
-            differences += [f'the file of the definition module {files[path]} is not the file the first commit has'
+            differences += [f'the file for definition module {files[path]} differs from the first commit'
                             for path in sorted(listed.split('\0')) if path]
         checked = {'proof': proof, 'revision': self.model['revision'], 'compared_with_commit': commit,
                    'status': 'changed' if differences else 'unchanged', 'differences': differences, 'at': time.time()}
         if differences and not (record and record['differences'] == differences):
             request = self.instance / 'control/requests' / (uid('request') + '.json')
             write_json(request, {'kind': 'review', 'elements': [proof], 'concerns': [],
-                                 'reason': 'The root is formally settled, and its statement or a definition under it '
-                                           'is not what the first commit of the instance fixed: '
-                                           + '; '.join(differences)})
+                                 'reason': f'Check whether `{proof}` proves the root as stated in the first commit '
+                                           f'(`{commit}`) or proves its negation. At library revision '
+                                           f'{checked["revision"]}, the runner counted this proof as a formal '
+                                           'solution. Comparing the root and its dependencies with that commit '
+                                           'revealed the differences below. A file can change without changing '
+                                           'the mathematics. Compare the sources and explain how each difference '
+                                           'affects the statement or proof, if at all.\n\n'
+                                           + '\n'.join('- ' + item for item in differences)})
             checked['review_request'] = str(request)
         self.state['root_check'] = checked
         self.save()
 
     def conflicts(self):
-        """Contested statements, each with the judgments that currently oppose one another.
+        """Identify a conflict by the statement and the original publication IDs of the opposing proofs.
 
-        The key changes when a proof on either side is judged again, so the same opposition is
-        examined once and a new one is a new cause."""
+        A finding can revise a verdict without changing the proof's original publication ID.
+        Reviewing the same proofs again need not produce a new key (knowledge.apply_findings).
+        """
         elements = self.model['elements']
         keys = []
         for name in self.model['contested']:
@@ -2652,17 +2609,23 @@ class Runner:
         model = self.model
         pending = [j for j in self.state['jobs'].values() if j['status'] in ('pending', 'running')]
         if not any(j['role'] == 'review' and j['task']['kind'] == 'comprehensive' for j in pending):
-            # A concern every proof of which has been replaced since questions no proof the canon has
-            # (knowledge.proof_changed), so there is nothing for a review to trace.
+            # Skip a concern if every proof it names has since been replaced (knowledge.proof_changed).
             concerns = [key for key, value in model['concerns'].items()
                         if value['status'] != 'cleared' and key not in self.state['processed_concerns']
                         and set(value['targets']) - set(value['earlier'])]
             conflicts = [key for key in self.conflicts() if key not in self.state['processed_conflicts']]
             if concerns or conflicts:
+                purpose = ('Investigate the concerns or conflicts listed in this assignment. Identify the proof '
+                           'versions involved, check whether each problem persists and trace its effects on '
+                           'other arguments.')
+                if conflicts:
+                    purpose += (' Each conflict names a statement followed by the publication IDs of the '
+                                'opposing proofs. None means the proof has no recorded publication ID. '
+                                'The IDs are sorted and can repeat. Their order does not identify the sides. '
+                                'Use `view <element> --full` to check each proof and its current verdict. A later review '
+                                'can change a verdict without changing the ID in this list.')
                 self.enqueue('review', {'kind': 'comprehensive', 'concerns': concerns, 'conflicts': conflicts,
-                                        'purpose': 'The runner assigned this review because the concerns listed '
-                                                   'here are not cleared and the statements listed under '
-                                                   'conflicts are contested.'})
+                                        'purpose': purpose})
         # One formalizer at a time holds a statement whole, whichever of its proofs it was given, so a formalizer
         # still at work keeps the statement when the proof to formalize becomes another declaration of it, and when
         # an organizer retires the declaration it was given into another (knowledge.statement_now).
@@ -2703,13 +2666,7 @@ class Runner:
         An explorer that took no question closes the same way, and the questions it can have left are
         recorded below; only attempts report that no worthwhile nonduplicative work remains."""
         observed = None
-        goal = self.state['pipelines'][job['pipeline']].get('subinstance')
-        if session['role'] == 'attempt' and goal:
-            # What a subinstance has for an attempt is asked again once something was published since this one was
-            # launched (attempt_due), also where the subinstance was stopped meanwhile.
-            self.state['subinstances'][goal]['idle_since'] = read_json(
-                self.session_dir(sid) / 'input.json')['revision']
-        elif session['role'] == 'attempt':
+        if session['role'] == 'attempt':
             try:
                 observed = reported_availability(self.session_dir(sid), outcome)
             except (OSError, ValueError) as exc:
@@ -2773,7 +2730,7 @@ class Runner:
         The current `by` must identify the producer's folder, and the baseline must have no `by` for this
         pipeline. A handover alone can change the producer's ID while preserving an earlier description.
         A peer's description concerns work already under way."""
-        return any(pipeline['role'] == 'attempt' and pipeline['producer'] and not pipeline.get('subinstance')
+        return any(pipeline['role'] == 'attempt' and pipeline['producer']
                    and (current['work'].get(pid) or {}).get('by') == pipeline['producer']
                    and not (baseline['work'].get(pid) or {}).get('by')
                    for pid, pipeline in self.state['pipelines'].items())
@@ -2827,25 +2784,12 @@ class Runner:
                        for other in self.state['jobs'].values())
         return False
 
-    def pool(self, job):
-        """The goal of the subinstance in whose slots the sessions of a job run, or None for the slots of the
-        research (job_pool)."""
-        return job_pool(self.state, job)
+    def room(self, jobs=None):
+        """Count free slots after active sessions and jobs waiting out a retry delay."""
+        return self.settings['max_sessions'] - len(self.active()) - self.delayed(jobs)
 
-    def room(self, pool=None, jobs=None):
-        """How many slots are free, of the research or of the subinstance `pool`: those that its sessions and the
-        delayed ones among `jobs` (delayed) leave. A session counts where it was launched. The Lean broker counts
-        the slots of a subinstance by the same rule (runtime_support.allowed_sessions)."""
-        if pool is None:
-            slots = self.settings['max_sessions']
-        else:
-            slots = subinstance_slots(self.settings, self.state['subinstances'][pool])
-        return slots - sum(1 for _, s in self.active() if s.get('pool') == pool) - self.delayed(jobs, pool)
-
-    def delayed(self, jobs=None, pool=None):
-        """The number of waiting jobs that keep a slot while they wait: those that wait out the delay of a
-        failure and nothing else. They are counted among `jobs`, or among all the jobs where none are given,
-        for the slots of the research or of the subinstance `pool`.
+    def delayed(self, jobs=None):
+        """Count jobs held back only by a retry delay, among `jobs` or all jobs if omitted.
 
         A session that is cut off, or whose output fails its check, leaves its job waiting until `not_before`
         (retry). Until then the slot of that session stays the job's against the work that would be offered a
@@ -2866,7 +2810,7 @@ class Runner:
         now = time.time()
         return sum(1 for job in (self.state['jobs'].values() if jobs is None else jobs)
                    if job['status'] == 'pending' and job['not_before'] > now
-                   and self.pool(job) == pool and not self.held(job)
+                   and not self.held(job)
                    and not self.waits_for_its_kind(job) and self.selection(job['role'], job) is not None)
 
     def question_view(self, launching=False):
@@ -2934,16 +2878,13 @@ class Runner:
         ordered = sorted((job for job in self.state['jobs'].values() if job['status'] == 'pending'),
                          key=lambda j: (not j['task'].get('continues'), PRIORITY[j['role']]))
         for place, job in enumerate(ordered):
-            pool = self.pool(job)
-            if self.room(pool, ordered[:place + 1]) <= 0:
+            if self.room(ordered[:place + 1]) <= 0:
                 continue
             # A job whose last session handed its task over continues work that is under way (hand_over).
             # What cancels or holds back a new attempt, exploration or formalizer does not apply to it, apart from
             # the hold of an intake (held).
             fresh = not job['task'].get('continues')
-            # Nor is anything begun for a subinstance that does not run; it makes new ones when it does.
-            left = pool is None and self.state['pipelines'].get(job['pipeline'], {}).get('subinstance')
-            if (self.state['complete'] or left) and fresh and job['role'] in ('attempt', 'explore'):
+            if self.state['complete'] and fresh and job['role'] in ('attempt', 'explore'):
                 job['status'] = 'cancelled'
                 if job['pipeline']:
                     self.state['pipelines'][job['pipeline']]['stage'] = 'done'
@@ -2959,14 +2900,9 @@ class Runner:
             # request for an exploration.
             if self.held(job):
                 continue
-            if job['role'] == 'explore' and fresh and (not self.launch_due() or not (
-                    self.question_slot(launching=True) if pool is None
-                    else self.goal_question_free(pool, launching=True))):
+            if job['role'] == 'explore' and fresh and (not self.launch_due() or not self.question_slot(launching=True)):
                 continue
-            if job['role'] == 'attempt' and fresh and pool is not None:
-                if not self.launch_due() or not self.attempt_due(pool):
-                    continue
-            elif job['role'] == 'attempt' and fresh:
+            if job['role'] == 'attempt' and fresh:
                 if not self.attempt_dispatch_ready():
                     continue
                 if not self.model['remaining']:
@@ -2987,78 +2923,11 @@ class Runner:
     def schedule(self):
         self.populate()
         self.dispatch_pending()
-        # While an intake or a drain holds them back (held), no new attempt or exploration is made, in the research or
-        # in a subinstance, and while a peer or a review waits to be launched in a pool (backlog), none is made in
-        # that pool. The request for an exploration, the spacing of launches and the counts stay as they are.
+        # A hold leaves the exploration request, launch interval and counts unchanged.
         if self.state['complete'] or intake_hold(self.state) or self.draining():
             return
         if not backlog(self.state):
             self.schedule_research()
-        for goal, one in self.state['subinstances'].items():
-            if one['status'] == 'running' and not backlog(self.state, goal):
-                self.schedule_subinstance(goal)
-
-    def oversee(self):
-        """Bring the subinstances up to date: take up those that organizers launched, end those whose goal is
-        settled or refuted, and start those that wait, while there is room (settings, `subinstances`).
-
-        A subinstance is `queued` until it runs, and `stopped` from the operator's stop to the operator's resume
-        (ingest_inputs). One whose goal was settled, or refuted, waits again where a later review withdrew what
-        settled it. With more running than `max` allows, those that were launched last wait."""
-        known, before = self.state['subinstances'], json.dumps(self.state['subinstances'], sort_keys=True)
-        for goal, launched in self.model['subinstances'].items():
-            known.setdefault(goal, {'goal': goal, 'question': launched['question'], 'status': 'queued',
-                                    'sessions': None, 'attempts': 0, 'explore_requested': False, 'idle_since': None,
-                                    'stopped': False})
-        for goal, one in known.items():
-            ending = goal_ending(self.model, goal)
-            if ending:
-                one['status'] = ending
-            elif one['stopped']:
-                one['status'] = 'stopped'
-            elif one['status'] != 'running':
-                one['status'] = 'queued'
-        # In the order in which they were launched, the running ones first.
-        waiting = sorted((one for one in known.values() if one['status'] in ('running', 'queued')),
-                         key=lambda one: one['status'] != 'running')
-        for place, one in enumerate(waiting):
-            one['status'] = 'running' if place < self.settings['subinstances']['max'] else 'queued'
-        if before != json.dumps(known, sort_keys=True):
-            self.save()
-
-    def seen_from(self, goal):
-        """The research as the sessions of a subinstance see it, with its goal as the root (knowledge.look_from)."""
-        return look_from({**self.model}, goal)
-
-    def goal_question(self, goal):
-        return canonical_question(self.model, self.state['subinstances'][goal]['question'])
-
-    def goal_question_free(self, goal, launching=False):
-        return self.goal_question(goal) in self.question_view(launching)['free']
-
-    def attempt_due(self, goal):
-        """Whether a subinstance has work that remains for another attempt. After an attempt that found none worth
-        taking on, it has none until something is published."""
-        return (self.state['subinstances'][goal]['idle_since'] != self.model['sequence']
-                and bool(self.seen_from(goal)['remaining']))
-
-    def schedule_subinstance(self, goal):
-        """Fill the free slots of a running subinstance with attempts on its goal and, after every explore_every-th
-        attempt and whenever no attempt is due, with an exploration of the question about it. Where a job of the
-        role waits already, no other is made: that one is launched first (dispatch_pending)."""
-        one = self.state['subinstances'][goal]
-        waiting = {job['role'] for job in self.state['jobs'].values()
-                   if job['status'] == 'pending' and self.pool(job) == goal}
-        while self.room(goal) > 0 and self.launch_due():
-            due = self.attempt_due(goal) and self.selection('attempt')
-            if (one['explore_requested'] or not due) and self.selection('explore') and self.goal_question_free(goal):
-                role = 'explore'
-            elif due:
-                role = 'attempt'
-            else:
-                return
-            if role in waiting or not self.dispatch(self.producer(role, subinstance=goal)):
-                return
 
     def schedule_research(self):
         """Fill the free slots of the research with new attempts and explorations."""
@@ -3213,12 +3082,6 @@ class Runner:
                 self.enqueue('review', task, key='operator:' + path.stem)
             elif request['kind'] == 'organize':
                 self.enqueue('organizer', {}, key='operator:' + path.stem)
-            elif request['kind'] == 'subinstance':
-                one = self.state['subinstances'][request['goal']]
-                if request['sessions'] is not None:
-                    one['sessions'] = request['sessions']
-                if request['action'] is not None:
-                    one['stopped'] = request['action'] == 'stop'
             elif request['kind'] == 'withdrawal':
                 # The parts of the intake that have not gone to a peer are not given (advance_intake). The mark changes
                 # nothing of an intake that has ended, and an intake that was refused is not there to be marked. The
@@ -3254,9 +3117,9 @@ class Runner:
                 # takes it up.
                 self.unknown_requests.add(path.name)
                 self.state['last_error'] = {'at': time.time(),
-                                            'error': f'request {path.name} is of the kind {request["kind"]!r}, which this '
-                                                     'runner does not know; the runner that is started next takes it '
-                                                     'up where the installation knows that kind'}
+                                            'error': f'This runner does not recognize request type {request["kind"]!r}. '
+                                                     f'{path.name} remains pending. Check the installed version before '
+                                                     'restarting with a compatible runner. Avoid submitting a duplicate.'}
                 self.save()
                 continue
             self.state['seen_requests'].append(path.name)
@@ -3316,7 +3179,6 @@ class Runner:
         # After the requests, so that the first part of an intake collected in this pass goes to its peer in this pass,
         # and a withdrawal collected in it takes its parts out before the next part would be given.
         self.advance_intake()
-        self.oversee()
         self.attempt_dispatch_ready()
         self.refresh()
         if (self.instance / 'control/STOP').exists():
@@ -3353,7 +3215,7 @@ class Runner:
             # runner can still publish and save its state. So that the runner works from what the instance holds
             # once no other runner can change it, the state is read again here, and so is the research where it
             # has changed since this runner read it (held_research).
-            self.state = read_json(self.state_path)
+            self.state = self.read_state()
             # The file from which the commands read the published events is brought up with them here
             # (knowledge.carried_events): it lacks the last event where the runner before this one ended
             # between writing an event and appending it (publish).
@@ -3381,7 +3243,7 @@ class Runner:
                             time.sleep(5)
                             continue
                         self.reserve.restore()
-                        self.state = read_json(self.state_path)
+                        self.state = self.read_state()
                         self.read_research()
                         self.last_board = None
                     if self.tick():
@@ -3423,7 +3285,7 @@ def start(instance):
                     return {'pid': receipt['process']['pid'], 'stdout': str(stdout), 'stderr': str(stderr),
                             'instance': str(instance)}
         if child.poll() is not None:
-            raise RuntimeError('runner exited before readiness; read ' + str(stderr))
+            raise RuntimeError('runner exited before readiness. Check the startup log at ' + str(stderr))
         time.sleep(0.05)
 
 
@@ -3435,17 +3297,13 @@ def status(instance):
     rows = board(instance, state, model)
     return {'instance': str(instance), 'runner_alive': runner_alive(instance),
             'root_state': model['root_state'], 'finished': state['finished'],
-            # Whether the formally settled root still states what the first commit fixed (Runner.check_root);
-            # nothing until the root is formally settled and a runner has seen it.
+            # The last comparison with the first commit can outlive formal settlement (Runner.check_root).
             'root_check': state.get('root_check'),
             'stopped': (instance / 'control/STOP').exists(),
-            # Whether the operator has asked the run to drain (`drain`): `finished` says when it has drained.
+            # The control file can change after the runner last evaluated finished.
             'draining': (instance / 'control/DRAIN').exists(), **schedule_view(state),
             'intake': intake_view(state), 'board': rows,
             'attempt_dispatch': state['attempt_dispatch_gate'],
-            'subinstances': [{**one, 'active': sorted(sid for sid, s in state['sessions'].items()
-                                                      if s.get('pool') == one['goal'] and s['status'] in ACTIVE_STATUSES)}
-                             for one in state['subinstances'].values()],
             'questions': {**question_availability(instance, state, model, rows),
                           'explore_requested': state['explore_requested']},
             'blocks': state['blocks'], 'lean': broker_status(Paths(instance)),
@@ -3482,70 +3340,137 @@ def archive_finished(instance):
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description=__doc__,
-        epilog='Use %(prog)s COMMAND --help for arguments. A path in the JSON field "request" means the runner has a '
-               'request to process. Check status for the outcome. Use start if the runner has exited. '
-               'See reference/operations.md in the skill folder for procedures and status fields.')
+        epilog='Use %(prog)s COMMAND --help for arguments. If a command returns a request path, it has written '
+               'a file for the runner to process. Run status and look for the filename in state.seen_requests. '
+               'The runner records refusals there too. Check state.last_error and the outcome of the request '
+               'before retrying. See reference/operations.md in the skill folder for procedures and status fields.')
     sub = parser.add_subparsers(dest='command', required=True, metavar='COMMAND')
     commands = {
         'init': 'Create an instance and compile the initial library. Start research separately.',
-        'start': 'Start a detached runner and wait for its readiness record.',
-        'run': 'Run in the foreground until the runner exits.',
-        'status': 'Show runner activity, research results, queues, blocks and reported usage.',
-        'stop': 'Pause dispatch, including follow-up sessions and resumed turns.',
-        'drain': 'Lift any stop and finish work under way without starting new research.',
-        'resume': 'Clear both stop and drain. Use start as well if the runner has exited.',
+        'start': 'Start the runner in the background and wait for it to signal that it is ready.',
+        'run': 'Run the instance in the foreground.',
+        'status': 'Show runner activity, queued work, dispatch limits, research results and reported usage.',
+        'stop': 'Pause new sessions and further turns. Current turns and publication can continue.',
+        'drain': 'Lift any stop and finish outstanding work without starting fresh research.',
+        'resume': 'Clear both stop and drain, allowing fresh research when other controls permit.',
         'input': 'Save standing user instructions for future sessions.',
         'message': 'Queue a message for one running session.',
-        'questions': 'Request publication of questions without peer development or review.',
-        'describe': 'Request publication of index descriptions without peer development or review.',
+        'questions': 'Ask the runner to publish questions directly, without a peer or reviewer.',
+        'describe': 'Ask the runner to publish index descriptions directly, without a peer or reviewer.',
         'submit': 'Ask a peer to develop one contribution for independent review.',
-        'intake': 'Submit parts in order or withdraw the parts still waiting.',
+        'intake': 'Submit work in dependency order or request withdrawal of unassigned parts.',
         'review': 'Request a comprehensive review of published work.',
         'organize': 'Ask an organizer to review the library and update the account of the whole problem (q0).',
-        'subinstance': 'Request a change to the pool working on one goal.',
-        'reconsider-attempts': 'Request a fresh assessment of available work in the main pool.',
-        'unblock': 'Request removal of usage and credit blocks for a provider.',
-        'kill-session': 'Cancel one session, including any pending resumption.',
-        'render': 'Rebuild the research views while the runner is off.',
+        'reconsider-attempts': 'Request a fresh assessment of whether a new attempt would duplicate work under way.',
+        'unblock': 'Ask the runner to clear usage and credit blocks for a provider.',
+        'kill-session': 'Request cancellation of one session, including any pending resumption.',
+        'render': 'Rebuild the research views. Use only when the runner is off.',
         'restart-broker': 'Restart the Lean service for this instance after an environment change.',
         'cleanup': 'Reclaim space from builds, search files and caches, then pack the Git repository.',
     }
-    maintenance = ('Run stop first. Wait for current turns, publications and Lean jobs to finish, including '
-                   'queued publications and compiles. Sessions waiting behind the stop may stay open.')
+    maintenance = ('Before maintenance, run stop. Wait for current turns, queued and active publications, Lean builds '
+                   'and individual compilations to finish. A session can stay open if end-check.json shows '
+                   'waiting_dispatch and its CLI process has exited. For a live broker, check that '
+                   'lean.state_request_answered is true in status. Check recent Lean submissions by ID '
+                   'because the saved state can omit new requests. Follow operator/recovery.md before '
+                   'allowing new sessions or turns.')
     details = {
-        'start': 'The new runner records its process in runner/process.json. Check runner_alive in status '
-                 'after startup. A runner with no remaining work can already have exited.',
-        'organize': 'You can request an organizer even when no new changes are waiting.',
-        'status': 'Check runner_alive for the process, board for current work, stopped and draining for the controls, '
-                  'and finished for completion of the run. A drain can finish with the root proposition unresolved. '
-                  'Read root_state and root_check before reporting a mathematical result.',
-        'stop': 'Current turns can finish. Queued and active publications continue. A drain stays recorded. '
-                'Use drain to continue winding down or resume to lift both controls.',
-        'drain': 'New sessions can continue existing tasks. Review, repairs and publication can take time. '
-                 'Check finished and root_state separately in status. Use start if no runner is alive.',
-        'input': 'Later instructions take precedence on the same subject. To reach a running session, '
-                 'use message as well.',
-        'message': 'The returned path confirms queuing. A session can end before delivery. '
-                   'Use input for conditions that should also apply to future sessions.',
-        'describe': 'Supply both --folder and --reason. Check the published descriptions against your request.',
-        'intake': 'Supply --reason and one --folder per part, or use --withdraw alone. While an intake is open, '
-                  'active sessions continue. The runner starts no new sessions to solve the root (attempt), '
-                  'explore questions (explore) or formalize proofs (formalizer), even to continue a task. '
-                  'Check intake in status for each part.',
-        'reconsider-attempts': 'The runner launches one attempt session at a time to look for work. '
-                                'Normal dispatch can resume when that session describes its work '
-                                'on the board shown by status. Another report of no '
-                                'worthwhile distinct work can pause attempts again. Dispatch controls still apply.',
-        'review': 'Supply at least one --element or --concern. You can repeat either option.',
-        'subinstance': 'Specify --stop, --resume or --sessions. You can set the session limit with either action.',
+        'init': 'Check the problem, source files and settings before you initialize the instance. The root '
+                'is fixed for the life of the instance. The first local commit includes all settings, even '
+                'environment values. Each session’s launch settings appear in saved files and in the '
+                'prompt sent to the provider. If init fails, check for a partial folder before retrying. '
+                'See operator/start.md.',
+        'run': 'Before the first launch, follow operator/start.md to confirm the proposition with the user '
+               'and obtain permission for unattended operation. '
+               'Existing controls remain in effect. Check status from another shell.',
+        'start': 'Before the first launch, follow operator/start.md to confirm the proposition with the user '
+                 'and obtain permission for unattended operation. Existing controls remain in effect. '
+                 'Compare the returned PID with the one in runner/process.json and check runner_alive in status. '
+                 'A runner with no remaining work may already have exited.',
+        'organize': 'You can request an organizer even when no new changes are waiting. In status, look for '
+                    'the job in state.jobs. Its key is operator: followed by the request filename without .json.',
+        'status': 'Read runner_alive for the process status and root_state for the mathematical result. '
+                  'Check stopped and draining for active controls, blocks for limits on dispatch and state.jobs '
+                  'for outstanding work. The finished flag records the runner’s last completion check. '
+                  'After formal settlement or during a drain, the runner waits for sessions, outstanding '
+                  'jobs, publications and intakes to finish. A drain can finish with the problem open and '
+                  'jobs that would start fresh research still pending. Check for requests that arrived after '
+                  'the last pass. '
+                  'For formal_proved or formal_refuted, look for the last comparison with the original '
+                  'proposition in root_check. The runner keeps this comparison even if the result changes. '
+                  'If present, match root_check.proof to a proof listed by canon_tool.py question INSTANCE q0. '
+                  'Match root_check.revision to the revision in canon/index.json, which can differ from the '
+                  'publication sequence. Report any missing or stale comparison. '
+                  'See operator/results.md for proof evidence and gaps in reported usage.',
+        'stop': 'Check that stopped is true in status. A dispatch already in progress can still start a session. '
+                'The runner can still collect requests and publish queued work. If draining was already true, '
+                'both flags stay set. Use drain to continue winding down or resume to lift both controls.',
+        'drain': 'Lifting a stop can let existing sessions begin another turn even if the runner is down. '
+                 'Check that draining is true and stopped is false in status. If work remains and the '
+                 'runner has exited, use start. Fresh attempts, explorations and formalizations wait. '
+                 'A new session can take over an existing task unless an intake or another control prevents it. '
+                 'Allow time for review, repairs and publication. Check finished and root_state separately.',
+        'resume': 'To finish outstanding work while holding back fresh research, use drain instead. '
+                  'Existing sessions can begin another turn as soon as the stop lifts, even if the runner '
+                  'is down. After resume, check that stopped and draining are both false in status. '
+                  'If the runner has exited, use start to continue.',
+        'input': 'Check user_inputs in each new session’s input.json, including sessions that were starting '
+                 'when you saved the instruction. Later instructions take precedence on the same subject. '
+                 'A resumed conversation keeps its original inputs. Use message to reach current sessions '
+                 'that need the instruction and missed it at launch.',
+        'message': 'The returned path tells you where the message was queued. A session can end before '
+                   'its next tool call. A file in messages/delivered/ means the hook picked up the message. '
+                   'If the command returns a "shortened" warning, Claude shows an excerpt and a path to the '
+                   'full text on delivery. Check the response or subsequent work for evidence that the '
+                   'researcher acted on the message. '
+                   'Use input for instructions that should also reach future sessions.',
+        'questions': 'Use operator/contributions.md to check IDs and wording. A conflicting ID can cause '
+                     'refusal of the whole request. Check knowledge/questions/ and the list of open questions '
+                     'in knowledge/frontier.md after publication.',
+        'describe': 'When you read the canon to write the descriptions, note the publication sequence shown '
+                    'by canon_tool.py index INSTANCE. Pass that number to --revision. A later number can '
+                    'clear reports of misleading descriptions from index --due before you see them. '
+                    'Test the descriptions first as explained in operator/contributions.md. This command '
+                    'does not check descriptions/tests.json. After publication, inspect knowledge/descriptions/ '
+                    'for skipped names and check the current index.',
+        'submit': 'The command copies the folder for the peer. Later edits to the original do not reach the peer. '
+                  'After collection, find all copies of sessions/<id>/submission.json whose request field '
+                  'matches the request filename. An interruption can leave a copy without a pipeline. '
+                  'Match <id> to producer in state.pipelines. Follow the matching pipeline through review '
+                  'and publication as explained in operator/contributions.md.',
+        'intake': 'Supply --reason and one --folder per part, in dependency order. The runner waits for each '
+                  'part’s review, repairs and reconciliation before assigning the next. '
+                  'If this work must come before research, run stop before launch. Otherwise the runner can '
+                  'refuse the intake and start research in the same pass. In status, match the original intake '
+                  'filename to intake.intakes[].request. Follow operator/start.md to decide when to lift the stop. '
+                  'The intake itself leaves active sessions running. While intake.held is true, no new session '
+                  'can begin or take over an attempt, exploration or formalization. This hold lasts until all '
+                  'intakes end. A part can finish without publication, so check what entered the canon. '
+                  'To withdraw unassigned parts, use --withdraw alone. Check state.seen_requests for the '
+                  'withdrawal filename, then check which parts of the original intake show withdrawn.',
+        'reconsider-attempts': 'During reassessment the runner can launch one fresh attempt at a time. '
+                               'Normal scheduling can resume when the researcher posts a description on the board. '
+                               'In status, check attempt_dispatch and the work field in the relevant board entry. '
+                               'If the runner accepts another report that all worthwhile work would duplicate '
+                               'current investigations, fresh attempts pause again. Other controls still apply.',
+        'review': 'Supply at least one --element or --concern. You can repeat either option. Use --reason '
+                  'to tell the reviewer what to check and where to find the evidence. In status, look for '
+                  'the job in state.jobs. Its key is operator: followed by the request filename without .json.',
         'unblock': 'Use this when the account can run sessions again. The runner does not check '
                    'the account. Other blocks and dispatch controls stay in effect.',
-        'kill-session': 'Check the session ID and role in status first. For roles attempt, explore and formalizer, '
-                        'the runner sends surviving files and conversation evidence to a peer. The runner can retry a task '
-                        'with no material or replace an interrupted peer, reviewer or organizer.',
-        'restart-broker': maintenance,
-        'cleanup': 'You can preview the cleanup at any time with --dry-run. Before removal, save results '
-                   'you still need from any compiles you submitted yourself. ' + maintenance,
+        'kill-session': 'Check the session ID and role in status first. If you cancel an attempt, exploration '
+                        'or formalization, the runner normally passes any surviving files and conversation '
+                        'records to a peer. '
+                        'If nothing survives, it can retry the task. It can also replace an interrupted peer, '
+                        'reviewer or organizer. A session can finish before cancellation takes effect. '
+                        'Once the runner processes the exit, check state.sessions and the corresponding '
+                        'entry in state.jobs.',
+        'restart-broker': maintenance + ' A shared broker can reconnect this instance without changing its '
+                          'process ID. Verify lean.version and lean.environment_key in status and build the '
+                          'canon to check compatibility before restoring dispatch.',
+        'cleanup': 'Use --dry-run at any time to preview removals and check for unmet conditions. '
+                   'Cleanup can remove completed jobs and builds even if you have not read the results. '
+                   'Save any results and logs you need outside the instance first. ' + maintenance,
     }
     # The runner starts its own hosts and archiver. Keep those entry points out of the operator menu.
     for name in (*commands, '_session', '_archive'):
@@ -3571,7 +3496,7 @@ def main(argv=None):
             p.add_argument('--token', help=argparse.SUPPRESS)
         if name in ('input', 'questions', 'message'):
             p.add_argument('--file', required=True, type=Path,
-                           help='UTF-8 JSON with reason and a questions array of objects with id, statement and grounds'
+                           help='UTF-8 JSON object with a reason and a questions array. Each question needs id, statement and grounds'
                            if name == 'questions' else 'nonempty UTF-8 text file')
         if name in ('kill-session', 'message'):
             p.add_argument('session', help='session ID from status')
@@ -3579,17 +3504,16 @@ def main(argv=None):
             p.add_argument('--element', action='append', default=[], help='declaration name in the canon')
             p.add_argument('--concern', action='append', default=[],
                            help='concern ID from knowledge/frontier.md in the instance')
-            p.add_argument('--reason', default='Operator requested renewed examination.', help='what to investigate')
+            p.add_argument('--reason', default='The operator requested a review of the listed targets.', help='what to investigate')
         if name == 'unblock':
             p.add_argument('--provider', required=True, choices=('codex', 'claude'),
                            help='provider whose usage or credit limit has cleared')
         if name == 'describe':
             p.add_argument('--folder', type=Path,
-                           help='a folder with descriptions/modules/<Module path>.md and '
-                                'descriptions/folders/<Folder path>.md')
-            p.add_argument('--reason', help='why these descriptions are published')
+                           help='folder containing descriptions/modules/ or descriptions/folders/')
+            p.add_argument('--reason', help='why you want to publish these descriptions')
             p.add_argument('--revision', type=int, default=None,
-                           help='canon revision used to write the descriptions (defaults to the current revision)')
+                           help='publication sequence when you read the material (defaults to the latest sequence)')
         if name == 'submit':
             p.add_argument('--folder', type=Path,
                            help='required folder containing report.md and its supporting files')
@@ -3599,17 +3523,8 @@ def main(argv=None):
                            help='folder containing report.md and supporting files for one part, in submission order')
             p.add_argument('--reason', help='explanation sent with every part')
             p.add_argument('--withdraw', metavar='REQUEST',
-                           help='intake request filename from status. Parts marked in_progress continue '
-                                'even if the peer has yet to start')
-        if name == 'subinstance':
-            p.add_argument('--goal', required=True, help='the goal of the subinstance, as status names it')
-            action = p.add_mutually_exclusive_group()
-            action.add_argument('--stop', dest='action', action='store_const', const='stop',
-                                help='stop new research on this goal. Active sessions continue and follow-up jobs '
-                                     'can run in the main pool')
-            action.add_argument('--resume', dest='action', action='store_const', const='resume',
-                                help='queue a stopped subinstance again if its goal is still open')
-            p.add_argument('--sessions', type=int, help='override subinstances.sessions for this goal (at least 1)')
+                           help='original intake request filename, including .json. Parts already marked '
+                                'in_progress continue even if the peer has yet to start')
         if name == 'cleanup':
             p.add_argument('--dry-run', action='store_true',
                            help='show counts and unmet conditions without removing anything')
@@ -3618,11 +3533,13 @@ def main(argv=None):
     try:
         result = {'instance': str(instance)}
         if args.command == '_session':
+            # The detached host takes a session directory under <instance>/sessions/.
+            instance_metadata(instance.parent.parent)
             return session_host(instance)
+        if args.command != 'init':
+            instance_metadata(instance)
         if args.command == '_archive':
             return archive_finished(instance)
-        if args.command != 'init':
-            instance_metadata(instance)  # refuses a folder whose instance.json has another schema
         if args.command == 'init':
             initialize(instance, args.root, args.canon, args.root_declaration, args.settings)
         elif args.command == 'run':
@@ -3637,9 +3554,9 @@ def main(argv=None):
                 # runner through this command, so a runner started in either way has passed here.
                 first_commit(instance)
             except RuntimeError as exc:
-                raise ValueError('the first commit of this instance cannot be read. init makes it as its last '
-                                 'step, so a folder in which init did not run to its end has none: such a folder '
-                                 'is not an instance, and init creates the instance at a new path. '
+                raise ValueError('the first commit of this instance cannot be read. Check the Git error below. '
+                                 'If init stopped before making the first commit, follow operator/start.md '
+                                 'to check the partial folder and initialize at a new path.\n'
                                  + str(exc)) from None
             runner.run(args.token)
         elif args.command == 'start':
@@ -3703,14 +3620,14 @@ def main(argv=None):
             result['message'] = str(send_message(directory, 'operator', content))
             # The Claude CLI hands a session a message whole only up to message_hook.WHOLE characters, the line that
             # names its sender included. A longer message is sent all the same, and messages/delivered/ will hold
-            # its whole text, so the result says what the session receives of it. The Codex CLI is told to hand
-            # on whatever the hook returns (launch.codex_hooks), so a session on it receives such a message whole.
+            # its whole text if the hook picks it up. Codex is configured to pass through the hook response.
+            # Neither configuration establishes that the session read a message.
             size = len(message_hook.HANDED % ('operator', content))
             if size > message_hook.WHOLE and state['sessions'][args.session]['provider'] == 'claude':
-                result['shortened'] = (f'the message is {size} characters with the line that names its sender, and '
-                                       f'the CLI hands a session at most {message_hook.WHOLE} characters whole: the '
-                                       'session receives the beginning of the message and the path of a file that '
-                                       'holds all of it, and is not asked to read that file')
+                result['shortened'] = (f'Queued {size} characters including the sender line. Claude delivers messages '
+                                       f'of up to {message_hook.WHOLE:,} characters in full. If delivered, this message '
+                                       'will show only the beginning and a path to the full text. Check what the '
+                                       'session read and send any missing instructions in shorter messages.')
         elif args.command in ('review', 'organize', 'reconsider-attempts', 'unblock'):
             request = {'kind': args.command}
             if args.command == 'unblock':
@@ -3722,23 +3639,12 @@ def main(argv=None):
                 unknown = ([e for e in args.element if e not in model['elements']]
                            + [c for c in args.concern if c not in model['concerns']])
                 if unknown:
-                    raise ValueError('unknown review target: ' + ', '.join(unknown) + '; --element takes the name of a '
-                                     'declaration as the canon shows it, and --concern the ID of a concern as the '
-                                     'frontier lists it')
+                    raise ValueError('unknown review target: ' + ', '.join(unknown)
+                                     + '. For --element, use the declaration name shown in the canon. '
+                                       'For --concern, use the concern ID listed in knowledge/frontier.md.')
                 request.update(elements=args.element, concerns=args.concern, reason=args.reason)
             path = instance / 'control/requests' / (uid('request') + '.json')
             write_json(path, request)
-            result['request'] = str(path)
-        elif args.command == 'subinstance':
-            known = read_json(instance / 'runner/state.json')['subinstances']
-            if args.goal not in known:
-                raise ValueError(f'no subinstance has the goal {args.goal}; there are: ' + (', '.join(known) or 'none'))
-            if args.action is None and args.sessions is None:
-                raise ValueError('subinstance needs --stop, --resume or --sessions')
-            if args.sessions is not None and args.sessions < 1:
-                raise ValueError('--sessions must be at least 1')
-            path = instance / 'control/requests' / (uid('request') + '.json')
-            write_json(path, {'kind': 'subinstance', 'goal': args.goal, 'action': args.action, 'sessions': args.sessions})
             result['request'] = str(path)
         elif args.command == 'questions':
             reason, questions = operator_questions(json.loads(args.file.read_text(encoding='utf-8-sig')),
@@ -3755,9 +3661,10 @@ def main(argv=None):
             index = Canon(instance).load_index()
             unknown = in_index(index, described)[1]
             if unknown:
-                raise ValueError('no module or folder of the canon has the name: ' + ', '.join(unknown)
-                                 + '; a module line is filed under descriptions/modules/ and a folder '
-                                 'description under descriptions/folders/, each at the path its name gives')
+                raise ValueError('The index has no matching entry for ' + ', '.join(unknown)
+                                 + '. Check both the name and the type of each entry. A module and a folder can '
+                                   'share a name. Put module descriptions under descriptions/modules/ and folder '
+                                   'descriptions under descriptions/folders/.')
             # The revision of the canon the texts were written against becomes the revision of each description
             # (canon_index.apply_descriptions). The texts were written outside the run, from the canon as it was
             # at some earlier time, and a module that came to a folder since then is one its description has not
@@ -3765,8 +3672,9 @@ def main(argv=None):
             present = replay(instance, index)['sequence']
             revision = present if args.revision is None else args.revision
             if not 0 <= revision <= present:
-                raise ValueError(f'--revision takes the revision of the canon the descriptions were written against, '
-                                 f'from 0 to {present}, the revision the canon has now; got {revision}')
+                raise ValueError('For --revision, use the publication sequence shown by canon_tool.py index '
+                                 f'when you read the canon to write these descriptions. Expected a number '
+                                 f'from 0 to {present}, got {revision}')
             # The texts are copied, in their stored form, into a folder of the request, so that the publication
             # does not depend on the folder given here staying as it is. The copy is complete before the
             # request names it: the runner collects a request as soon as its file is there.
@@ -3801,12 +3709,14 @@ def main(argv=None):
             # gives none of them, and the part under way goes on to its end (Runner.ingest_inputs, advance_intake). The
             # path that `intake` printed names the request as well as its file name does.
             if args.folder or args.reason is not None:
-                raise ValueError('intake --withdraw is given without --folder and --reason')
+                raise ValueError('To withdraw unassigned parts, use --withdraw with the original request filename. '
+                                 'Omit --folder and --reason.')
             name = Path(args.withdraw).name
             given = instance / 'control/requests' / name
             if not given.is_file() or read_json(given).get('kind') != 'intake':
-                raise ValueError(f'no intake request of this instance is named {name}; give the file name of the '
-                                 "intake's request, which status shows under intake as its request")
+                raise ValueError(f'This instance has no intake request named {name}. Use the original intake '
+                                 'request filename, including .json. For an intake the runner accepted, '
+                                 'look for intake.intakes[].request in status.')
             path = instance / 'control/requests' / (uid('request') + '.json')
             write_json(path, {'kind': 'withdrawal', 'intake': name})
             result['request'] = str(path)
@@ -3838,7 +3748,7 @@ def main(argv=None):
             # the stop, and the refusal names the session.
             unmet = cleanup.unmet_conditions(instance)
             if unmet:
-                raise ValueError('the Lean broker was not replaced: ' + '; '.join(unmet))
+                raise ValueError('The Lean broker was not replaced.\n' + '\n'.join(unmet))
             # No session is in a turn or waits for publication, so every session still active is held behind STOP.
             state = read_json(instance / 'runner/state.json')
             result['held_sessions'] = sorted(sid for sid, s in state['sessions'].items()
@@ -3847,7 +3757,8 @@ def main(argv=None):
             try:
                 stop_broker(paths)
             except RuntimeError as exc:
-                raise RuntimeError(f'{exc}, so none was started in its place; run restart-broker again') from None
+                raise RuntimeError(f'{exc}. No replacement broker was started. Check broker activity before '
+                                   'running restart-broker again.') from None
             result['broker'] = ensure_broker(paths)
         elif args.command == 'cleanup':
             result.update(cleanup.clean(instance, args.dry_run))

@@ -56,14 +56,13 @@ MCP_STARTUP_MS = 180_000
 # turn, so two hours is meant to give sub-agents that time. Whether the CLI honours a value other than 0 has
 # not been observed.
 BACKGROUND_WAIT_MS = 7_200_000
-# The longest time limit, in milliseconds, that a Claude worker may give one command of its Bash tool. The
-# CLI's own is ten minutes, and a command that runs longer is moved to the background (measured on CLI
-# 2.1.332: it goes on, and the session is told when it ends). A search of the canon waits for its answer, and
-# its answer took longer than ten minutes when many searches were asked at once, so a session is to wait for
-# it in one call (reference/canon.md, "How the answer reaches you"). Two hours is the CLI's own ceiling for a
-# command that runs in the background; the tool description then states it as the longest limit. The default
-# limit is left as it is, two minutes, so that a command given without a limit is still moved to the
-# background after two minutes.
+# Maximum timeout in milliseconds for a single Claude Bash command. Concurrent canon
+# searches can take longer than the CLI’s usual ten-minute maximum. The guidance in
+# reference/canon.md (“Getting the answers”) asks sessions to use the longest timeout
+# available. Two hours is the CLI’s ceiling for background commands. With this setting
+# the tool description offers that timeout for foreground commands too. The default
+# remains two minutes. After the timeout the command continues in the background and
+# the CLI reports when it finishes (observed with CLI 2.1.332).
 SHELL_MAX_TIMEOUT_MS = 7_200_000
 
 
@@ -111,11 +110,11 @@ def receives_messages(session):
 
 
 def send_message(session, sender, text):
-    """Leave a message for a session that receives messages, from 'runner' or from 'operator'; returns its file.
+    """Queue a runner or operator message and return the path written.
 
-    The session's hook (message_hook.py) hands it over after the session's next tool calls. The
-    file appears whole, so the hook never reads half a message, and its name sorts by the time of sending,
-    so messages are handed over in the order in which they were sent."""
+    Publish a whole file for the hook to pick up after a tool call or batch.
+    Names sort by send time within this process. A session can end before
+    another call, and pickup alone cannot show that the session acted on it."""
     global _last_sent
     # Later than every message this process has sent, also where the clock has not moved between two.
     _last_sent = max(time.time_ns(), _last_sent + 1)
@@ -141,11 +140,11 @@ def codex_refresh(executable):
                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=CODEX_REFRESH_SECONDS,
                               **popen_options())
     except (OSError, subprocess.SubprocessError) as exc:
-        raise ValueError(f'the Codex CLI did not bring its model list up to date (`{executable} debug models`: '
+        raise ValueError(f'The Codex CLI did not bring its model list up to date (`{executable} debug models`: '
                          f'{type(exc).__name__}: {exc})') from None
     if done.returncode:
         said = done.stderr.decode('utf-8', errors='replace').strip()[-500:]
-        raise ValueError(f'the Codex CLI did not bring its model list up to date (`{executable} debug models` '
+        raise ValueError(f'The Codex CLI did not bring its model list up to date (`{executable} debug models` '
                          f'ended with code {done.returncode}: {said})')
 
 
@@ -164,26 +163,23 @@ def codex_listed(executable, name):
         fetched = listed['fetched_at']
         age = time.time() - calendar.timegm(time.strptime(fetched[:19], '%Y-%m-%dT%H:%M:%S'))
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        raise ValueError(f'the model list of the Codex CLI, {source}, could not be read as a list of models with '
-                         f'the time at which it was fetched ({type(exc).__name__}: {exc}); a Codex session is '
-                         'given the entry of its model from that list') from None
+        raise ValueError(f'Cannot read the Codex model list and fetch time for {name} from {source} '
+                         f'({type(exc).__name__}: {exc}).') from None
     if age > CODEX_LIST_SECONDS:
-        raise ValueError(f'the model list of the Codex CLI, {source}, was fetched at {fetched}, '
-                         f'{int(age // 60)} minutes ago, although the CLI was told to bring it up to date; a Codex '
-                         'session is not given an entry of that age')
+        raise ValueError(f'The Codex model list at {source} is still too old after refresh. '
+                         f'It was fetched at {fetched}, {age:.1f} seconds ago. '
+                         f'The runner accepts a list up to {CODEX_LIST_SECONDS} seconds old.')
     if len(entries) != 1:
-        raise ValueError(f'the model list of the Codex CLI, {source}, holds {len(entries)} entries for the model '
-                         f'{name}; a Codex session is given the one entry of its model from that list')
+        raise ValueError(f'The Codex model list at {source} has {len(entries)} entries for {name}. '
+                         'The runner needs exactly one matching entry.')
     window = entries[0].get('max_context_window')
     if type(window) is not int or window < 1:
-        raise ValueError(f'the model list of the Codex CLI, {source}, gives the model {name} no largest window '
-                         f'as a positive whole number (max_context_window: {window!r}); the runner raises that '
-                         'value for a Codex session and passes the rest of the list on')
+        raise ValueError(f'Invalid max_context_window for {name} in {source}. '
+                         f'Expected a positive integer in tokens, got {window!r} (type {type(window).__name__}).')
     if window <= CODEX_CONTEXT_MESSAGE_TOKENS:
-        raise ValueError(f'the model list of the Codex CLI, {source}, gives the model {name} a window of {window} '
-                         f'tokens, and a Codex session is asked to decide its ending at '
-                         f'{CODEX_CONTEXT_MESSAGE_TOKENS} (CODEX_CONTEXT_MESSAGE_TOKENS in launch.py): its '
-                         'conversation would fill before it is asked')
+        raise ValueError(f'The Codex model list at {source} gives {name} a context window of {window} tokens. '
+                         f'The runner asks the session to finish or hand over its work at {CODEX_CONTEXT_MESSAGE_TOKENS} '
+                         'tokens. The window must be larger to leave room for the session to respond.')
     return listed, window
 
 

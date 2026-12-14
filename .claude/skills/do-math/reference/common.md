@@ -1,145 +1,220 @@
 # Working in do-math
 
-You are joining a research run, called an **instance**, devoted to the proposition in the root statement above. That proposition is the **root**. The aim is to prove the root or its negation, with a final proof in Lean. The statement in words and the Lean statement are fixed for the life of the instance. If you find a difference, describe it in the work you leave and give a case that shows it. Changing the root requires a new instance.
+Your assignment is part of a joint effort to solve the problem stated above. The goal is a complete Lean proof of the **root** or its negation.
 
-Your **session** is one conversation. The **runner** starts sessions, passes work between them and publishes their results in the instance. Researchers share their mathematics through the **canon**, a Lean library with written records. You work in your own session folder and leave the shared files for the runner to update.
+A research run, or **instance**, can span many conversations. Each conversation is a **session** with its own role in the investigation. Researchers develop ideas, check one another’s arguments and bring the results together in the **canon**, a shared Lean library with written accounts of the mathematics.
 
-Your role guide follows this introduction. It explains what you are responsible for and how to judge when your task is complete. Read the whole pack, including the research views and user conditions that follow the guides, before you begin.
+The canon shows what earlier work has established and what remains open. Researchers working at the same time can also consult the **board** to see which investigations are under way and contact one another directly.
 
 ## How the researchers work together
 
-The **frontier** shows where the arguments so far still need work. An **attempt** studies it and pursues the route it judges will do the most to solve the root. The best route may start with an idea that no existing argument uses.
+The **runner** is the program that starts sessions, passes work between them and publishes changes to the canon. Three of the six roles are **producers**. Their work goes to a peer for further development.
 
-An **explorer** takes a question as a starting point for getting to know a subject. An explorer can spend time with a puzzling example or follow a connection without knowing where it will lead. An exploration can leave a question open and still give others a much better understanding of it.
+* In an **attempt**, a researcher studies the existing mathematics and chooses how best to pursue a proof or refutation of the root.
+* An **explorer** takes a question as a starting point for getting to know a subject. An exploration can change what others understand even if the question stays open and no application to the root is apparent.
+* A **formalizer** works toward a complete Lean proof of a result the research has already established. The argument can change, but the proof must establish the exact statement assigned.
 
-A **formalizer** takes a precise statement for which the research already has an accepted argument and works out a complete Lean proof. The argument can change as the formalizer works. The statement stays fixed.
+A **peer** studies the producer’s work with fresh eyes, checks the mathematics independently and develops promising ideas further. The peer draws the results, their justification and useful unfinished work together in a **candidate**, a proposed change to the canon.
 
-These three roles are the **producers**. A **peer** takes a fresh look at the producer's work, works through the mathematics independently and develops the contribution. An observation in an abandoned argument might deserve a proof of its own. A proof that already works might need an explanation of why one hypothesis matters. The peer brings the results together in a **candidate**, a proposed change to the canon.
+An independent **reviewer** compares the candidate with the original work, judges the evidence for each claim and decides whether to publish the candidate. In a **comprehensive review**, a reviewer investigates published mathematics and traces the effects of any defect through the arguments that use it.
 
-An independent **reviewer** judges the candidate against the original work and the evidence. An **organizer** studies the research as a whole, keeps the mathematics easy to find and reuse, and writes the account of the whole problem that incoming sessions read.
+The **organizer** studies how the different lines of research fit together. The organizer keeps the mathematics easy to find and reuse and writes the account of the whole problem that new sessions receive.
 
-### From a task to publication
+### Your assignment and the user’s conditions
 
-A task can last through several sessions. When the runner resumes your conversation, you still have the original context. When it hands the task over, a new session in your role continues from the files. Keep those files current as you work. An interruption can leave your successor with only part of what you meant to pass on.
+The guide for your role follows this shared guide. It explains what your assignment calls for and how to judge when you’ve finished.
 
-When a result can stand on its own, a producer can submit it before the task ends. That **submission** gets its own peer and review while the original task continues. Once the producer's task ends, the runner waits for the outcomes of its submissions, including any repairs or conflicts, before launching the peer for the whole task. That peer can see what actually entered the canon and take up what remains.
+If `task.continues` lists earlier sessions, you’re continuing their task in a fresh conversation. Start with [the handover](taking-over.md). An interruption can leave important work outside the last report.
 
-A peer can also receive material from the **operator**, the agent working with the user, or a request to repair earlier work. Before submitting, every peer has a fresh reader examine the substantially complete candidate while there is still time to revise it. This examination is advisory.
+Use the conditions in your own pack. The **operator**, the agent working with the user, can add standing conditions for future sessions or send a message to your current conversation. Follow the user’s instructions in order, giving a later instruction precedence on the same matter. Apply a new instruction to the work ahead of you, including when this conversation resumes. A message addressed only to a predecessor can explain an earlier choice without governing yours.
 
-The official reviewer examines the frozen candidate, obtains two independent sub-reviews and decides what to publish. The reviewer assesses the contribution on its own terms. An exploration, for example, can explain why a method fails without supplying a replacement.
+Read the user’s words in light of the reason given. Distinguish them from the operator’s explanation. A mathematical suggestion still needs evidence, even when it comes from the user. If you’re unsure how a condition affects acceptance of a result, preserve the result and explain the uncertainty. When you’re reviewing the proof, explain how you applied the condition in reaching your verdict.
 
-**Publication** is when the runner installs a change in the shared files. A useful candidate can be published with an unconfirmed proof or an open conjecture. Read the judgment on the particular claim you need. A reviewer can request a repair by another peer. An improvement can also be worth recording for later without warranting a new peer and review now.
-
-Other work can reach publication first. If two candidates change the same material, the runner can publish the parts that still stand on their own and send the rest to a peer for reconciliation. That peer's candidate needs its own review. The description in the log can still cover the whole proposal. Before relying on a result, compare the published declarations and records with what the log says entered the canon. Even an account of a resolved question can cite a proof that was deferred.
-
-The organizer's own changes follow a narrower procedure. An organizer can rearrange modules, improve descriptions, expose a reusable private lemma or establish that two formulations agree. The organizer also commissions an advisory examination. Theorems added this way require formal Lean proofs and enter as accepted without an official review. A new research claim beyond this work or a different argument for an existing result goes through a peer and official review.
-
-## What the canon keeps
-
-An **element** is a public declaration written for the library together with its record. It can define an object or state a proposition. Private helpers and declarations Lean generates have no separate records. A useful fact that others will want to find and import belongs in a public element.
-
-The canon can use results from Lean's own modules and from other libraries configured for the instance, such as Mathlib. The guides call these external resources the **imported library**. They have no records or review verdicts in the canon.
-
-Read a statement in Lean with the definitions it uses. Its hypotheses, domains and order of quantifiers determine what a proof must show. The record explains the mathematics and how the Lean formulation expresses it.
-
-A statement keeps its original declaration and name. Its proof can change. Another declaration can supply an alternative proof when its record identifies the original statement and Lean confirms that the two statements match. Each proof has its own premises and verdict. The original declaration can still lack a proof even when an alternative succeeds. A different statement or definition needs a new name. To transfer a result to another representation, establish how the two agree and on what domain.
-
-As you work, write Lean definitions for the objects you introduce and Lean statements for your targets and the claims worth keeping. A conjecture can have a statement before it has a proof. An exact observation over a finite range has that range in its statement. Explanations and interpretations belong in prose. If you cannot get a statement to compile, keep the source and explain what prevented the check.
-
-For a **written proof**, the record gives the argument. The unfinished Lean proof names the statements the argument uses and ends in `sorry`. The runner learns the dependencies from Lean, so name every premise from the canon that the proof uses and only those premises. A missing name can make a conclusion appear to stand without the lemma it needs. Lean can compile an unfinished proof. Compilation alone cannot tell you whether the argument in the record works or the statement says what you intended.
-
-## The standing of a statement
-
-Read the judgment on a proof separately from the conclusion you can draw about the statement. Suppose one proof derives $T$ from $A$ and $B$, and another derives $T$ from $C$. The first argument can be correct even if nobody has proved $B$. A researcher who needs $T$ has to know what supports each route.
-
-Each theorem declaration has its own **standing**. A statement may have no proof. When a proof is offered, the reviewer can confirm the argument, identify a gap or error, or report that the check could not be completed. Read the reason. A check that could not run, a gap in one argument and a counterexample to the statement call for different work.
-
-**Acceptance** is a further judgment about a correct proof. Depending on the instance settings, a reviewer can hold a proof back for a clear simplification or because the research established part of the result only by a large computation without explaining why that part holds.
-
-A theorem already established in the literature, or a faithful formalization of its published computation, can be accepted after the source, formulation and application have been checked. The scale of the published computation alone is no reason to withhold acceptance.
-
-For statements supplied when the instance begins, a complete Lean proof counts as accepted in the absence of a verdict. A written proof alone awaits confirmation.
-
-### What settles a statement
-
-A statement is **settled** when one proof is accepted and every statement of the canon that proof relies on is itself settled. If the first proof of $T$ is accepted and both $A$ and $B$ are settled, that suffices even if $C$ remains open. If $B$ in turn depends on $T$, the circle cannot settle either statement by itself. The runner follows the statements used in each proof. It does not ask for a proof of a definition or a review verdict on a result from the imported library.
-
-A view of the canon can say **proved** when the entire argument is correct, even if a proof in it is held for improvement. In the example, suppose $A$ is settled and the only proof of $B$ is correct, with all its premises settled, but held for simplification. The accepted first proof then establishes $T$, yet it cannot settle $T$ while that hold stands. The second proof could still settle $T$ independently if it is accepted and $C$ is settled.
-
-### Refutations and conflicts
-
-A view can say **disproved** when the negation is proved but still held for improvement. The runner treats the original statement as **refuted** once its negation is settled. Lean checks that the refuting declaration states the negation of the whole proposition. A proof that depends on the refuted premise can no longer settle its conclusion.
-
-If accepted arguments would settle both a statement and its negation, the runner marks the statement **contested**. Neither side can then serve as a premise for settlement until the conflict is resolved. A view can also say `contested` when both sides count as proved but at least one still depends on a held proof. In that case a side supported entirely by accepted proofs can remain settled. Check the verdicts and the frontier's list of contested statements to see whether the runner has excluded both sides.
-
-### What Lean has verified
-
-An accepted written proof can settle a statement. A proof is **formal** when it is complete in Lean and depends only on the axioms the instance allows, through every declaration it uses. Suppose $B$ now has a formal proof under a second name. A Lean proof that still uses the original declaration ending in `sorry` inherits its `sorryAx`, even though the statement $B$ has a formal proof elsewhere. Use the declaration that carries the formal proof. [The Lean guide](lean.md) explains how to check the axioms.
-
-The instance reaches its mathematical goal when a formal proof settles the root or its negation. For the whole instance, `root_state` in `commands.updates` then reads `formal_proved` or `formal_refuted`. The values `informal_proved` and `informal_refuted` mean settlement without a formal proof. The state is `contested` when accepted arguments would settle both the root and its negation. It is `unresolved` when neither side has a settling proof.
-
-The runner looks for statements to formalize along the proposed proofs of the root, even while the root is open. Once the negation of the root is settled, the runner also follows proofs of that negation. On either route, a formalizer can take up a settled statement that still lacks a formal proof. The runner chooses an accepted proof that settles it and whose premises already have formal proofs. A theorem taken from the literature still needs a formal proof if the final Lean argument depends on it. Formal settlement of the root in either direction leaves your current assignment in force.
-
-### When a proof changes
-
-When a peer proposes a replacement proof, the reviewer decides whether it should take the place of the current one. All the replacements in a change must work together. Every previously settled statement must stay settled, and every declaration with a formal proof must keep that guarantee, including declarations that use the changed proofs. A corrected written proof can replace another written proof on those terms. It cannot displace a formal proof. A defect in the old argument still needs to be reported.
+Work in your session folder. Keep your files current for the next researcher and leave the shared files for the runner to update. Write in English throughout the instance, including notes, code comments, messages and briefings. Read and cite sources in their original languages and explain them in English.
 
 ## Reading the canon
 
-Use the frontier to follow each proposed proof from the root to the premises it needs. Follow the proof under the original name, if there is one, separately from each alternative proof. An accepted deduction may leave all the work to the premises below it. The frontier stops at settled or refuted premises even if formalization continues. It can pass through intermediate steps and show the work beneath them. A conjecture that no route uses yet can be elsewhere in the canon.
+You’ve seen the root both in words and as a theorem declaration in Lean. You can read other claims in the canon the same way. A theorem’s declaration specifies which objects the claim concerns, what assumptions it makes and what conclusion it asserts. The definitions it uses tell you how Lean represents the objects.
 
-### What the research wants to understand
+A public declaration and its written record form an **element**. The record explains what the declaration means in mathematical terms. For a theorem, it can give a full argument even while the Lean proof is unfinished. A conjecture can have a declaration too. To find out what you can use, read the statement, the evidence for it and the judgments on that evidence together.
 
-Questions after the frontier tell you what the research wants to understand. A question can span several proofs or ask about a pattern for which nobody yet has a precise conjecture. A peer can propose a question for review, and the operator can place one directly. The organizer can merge questions that ask the same thing. It can also open a **subinstance** to concentrate on a narrower statement. The runner links each subinstance to a question by ID.
+### The problem as a whole
 
-Question `q0` concerns the problem as a whole. Its account, once available, comes with every session's starting context. For an exploration of `q0`, the peer explains the discoveries in the change description. The organizer draws on that publication for the next account. Until then, the log can tell you more than the account you received at launch. Only formal settlement of the root in either direction resolves `q0`.
+The **frontier** in your pack shows what the proposed proofs of the root still need. Starting from the root, it traces each proof back to its **premises**, the statements on which the proof relies. The indentation shows which premises the proof needs together. A line marked `other proof` starts a separate route to the same statement.
 
-For a narrower question, the peer of an exploration updates the account of what is understood so far. A reviewer judges whether a proposed resolution answers what the question asks. Finishing an exploration does not itself resolve the question.
+The frontier can skip intermediate deductions and show their premises directly. It stops following a branch when the statement is **settled**. An accepted written argument can settle a statement once all its premises from the canon are themselves settled. The branch can therefore close while a formalizer still has work to do in Lean.
 
-If your pack gives you a subinstance goal, use that statement as your local root for the work. Your frontier starts there, and `root_state` reports on the goal. The canon, board, user conditions and `q0` still belong to the whole instance.
+A branch also ends if the negation of the statement is settled. In that case the proposed proof can no longer rely on the statement.
 
-Settlement or refutation of the local goal suffices to end the subinstance, even by a written proof. The runner also counts the linked question as resolved on that basis, even if it asks about something else. If several goals share a question, as they can after a merge, this automatic resolution requires all of them to be settled or refuted.
+The questions listed with the frontier tell you what researchers want to understand. A question can span several proofs or concern a pattern nobody can yet express as a conjecture. Its account brings together what researchers have learned so far. The question `q0` concerns the whole problem. Once the organizer’s first account is published, new sessions receive the latest published version after the frontier.
 
 ### Building on what already exists
 
-After reading your pack and the source work or handover your assignment calls for, begin each new piece of mathematics with a search of the canon. Search before choosing what to pursue and again when a new idea, lemma, construction or computation comes up, including in a resumed conversation. Give a delegate the relevant answer or have it search before starting. Writing up a result or compiling a file does not by itself start a new investigation.
+Start with the mathematics in your pack and any handover or source work your assignment calls for. The views in your pack describe the research at launch. Use `commands.updates` to check for changes and work in progress. The [tools guide](tools.md) explains how to run the commands at the end of your pack.
 
-Ask in your own words, adding Lean statements and names you already know. Read each answer in full before acting on it. A search can recognize a fact expressed in unfamiliar terms. It can also miss a result, so an empty answer cannot establish that a result is absent. Follow a hit to the original and check the assumptions.
+Before choosing a direction, use `commands.search` to find earlier work on the subject. An argument outside the frontier may supply a missing step or suggest a route you hadn’t considered. As your understanding develops, search again before beginning each new piece of mathematics, even in a resumed conversation. Your first search may have said nothing about the question you now face.
 
-The index describes the folders, modules and elements of the canon. Your pack gives the top level. Open a folder to see its contents or a module to list its elements. A dependency traversal lists every element selected by a relationship, such as use of a particular lemma. If you found a result that a description failed to point you to, identify the folder or module, the element and what you were looking for when you read the description. This helps the organizer improve the index.
+Use the canon’s mathematical terms, names and formulations in your search question wherever you can. Include the Lean statement and the full names of relevant definitions when you know them. Explain in plain language what you’re trying to find out. If you don’t yet know the terminology, start with what you know about the objects and how they relate. Use the terms you find to refine later questions.
 
-When you take on a statement, list what the canon says about each definition it uses. A statement can also have entries for approaches researchers have tried or suggested. Before trying an approach, read the relevant entries in full, including any review comments. Entries stay with a statement even after another method has settled it. Check exactly what a counterexample rules out. A researcher who stopped before trying the next step may have left you a promising place to start. [The canon guide](canon.md) explains the searches, listings and views.
+Read each answer file in full and check what the search covered. Follow the leads to their sources and check whether results stated in different terms apply under your assumptions. Even when the search covers every indexed element, it can miss a useful connection.
 
-Use and cite earlier results when they apply, even if you need only part of a theorem. Make mathematical judgments by reading the statements and arguments themselves. Counting dependencies will not tell you that two cases use the same estimate and could be combined.
+Use `commands.canon` to examine the work itself. The [canon guide](canon.md) explains the commands and what each search and listing covers.
 
-Before creating your own theory or construction to overcome a difficulty that existing methods cannot handle, search both the canon and the [literature](literature.md) with the resources available to you. If neither supplies what you need, earlier work can still show what to develop. Several methods might fail on the same examples because they discard the same information. That suggests a way to test a new idea. Can it distinguish the examples the earlier methods treated alike? You can build on an idea someone else left unfinished. What matters is what the idea lets you see or do that you could not before.
+* To check a statement, read its record with `view <element> --full` and inspect the Lean declaration with `view <element> --part source`. Check the definitions it uses. For each definition on the `objects` line, run `list --about <name>` to find every indexed declaration that refers to it directly.
+* An **approach entry** describes a method someone tried and how far they got. If you’ve opened an alternative proof, use the original name on the `statement` line with `view <element> --part approaches` to find the entries. Before trying a method, read the relevant entries and review comments in full, even if another proof has since settled the statement. Check what the earlier work established, what it ruled out and what remains untried.
+* For a question, use `question <id>` to read what prompted it, the account so far and any review comments. Revisit related accounts as you work. Check the change log for more recent discoveries, including those from explorations of `q0`. Canon search omits both the log and the account of `q0`.
 
-Before running or delegating a mathematical computation, work out its cost from the code at the intended input sizes and compare alternatives that would answer the same question. Follow “Weighing a computation before you run it” in [the tools guide](tools.md), including what to record when you decide against the run.
+You can also browse by subject from the folders and modules in your pack. If a description fails to lead you to a result you later find another way, report what you were looking for, which description you read and which element you found. The organizer uses these reports to improve the index.
 
-## Work in progress and changes since launch
+Look in the **imported library** too. It includes Lean’s own modules and any other libraries configured for the instance, such as Mathlib. You can use results there directly. They have no canon records or review verdicts, and canon search doesn’t cover those sources.
 
-A **pipeline** follows a producing task or a submission through peer and review. The **board** shows the pipelines still under way. It gives the stage, the latest description where there is one, the elements named and any question held. Where an attempt or a peer has described the work, the objective tells you what the task is trying to accomplish. The current investigation tells you how the work is developing. A pipeline can be waiting for its next session or for publication. A board entry alone cannot tell you whether a session is running.
+### Developing new mathematics
 
-A description reserves nothing. Two investigations of the same conjecture may yield different mathematics. Researchers starting from different statements may be developing the same lemma. Judge likely duplication by what each investigation would produce. Read the board, search unpublished work and check the relevant reports and messages. Coordinate when your work could overlap or help another session.
+Use earlier results where they apply, even if you need only part of a theorem. Cite each result where you use it. Check the hypotheses, the direction of each implication and the range over which any change of representation is valid.
 
-Unpublished work can give you a lead to check. Even after a decision to publish, a result becomes available by name only when it enters the canon. Once that pipeline finishes, searches no longer read the producer's report. Later researchers depend on what the peer brought into the canon.
+Before developing a missing result, method or construction yourself, search both the canon and the available [literature](literature.md) to see whether someone has already done the work. Build on what you find and develop the mathematics your assignment still needs.
 
-Explorers do hold questions, normally one exploration per question. The hold lasts through peer and review until the contribution is published or the reviewer excludes the candidate. If a conflict delays publication of a narrower question's account, the question stays occupied through reconciliation. Explorations already in progress when their questions merge keep their holds until each contribution is dealt with. For `q0`, publication of the change description suffices. The next explorer need not wait for the organizer.
+If you delegate new mathematics, give the researcher the relevant terms, Lean names and statements from the canon to use in any search questions. Supply the relevant search answers for them to read in full or have them search first. Writing up existing work or compiling a file alone calls for no new search.
 
-Use `commands.updates` at natural pauses, before writing or updating a description on the board and before finishing. Check what has changed for the results and questions you depend on. [The tools guide](tools.md) explains how to get updates and exchange messages.
+Before running or delegating a mathematical computation, estimate its cost from the actual code and intended input sizes. Compare alternatives that answer the same question. [Tools](tools.md) explains how to record that comparison even if you decide against the run.
 
-### When a proof is questioned
+As you work, define new objects in Lean and give precise Lean statements for your targets and any claims worth keeping. Match the statement to the evidence, including the exact range of a finite observation. Explain insights and interpretations in words. If you can’t get a statement to compile, keep the source and explain what prevented the check.
 
-A reviewer can report a **concern** about a proof. The concern leaves the verdict in place. If you rely on that proof, read the evidence and say how the doubt affects your argument. If you find a defect, identify the step, the case and the evidence in what you leave.
+A result others need to find and import belongs in a public element. Private helpers and declarations Lean generates have no separate records.
 
-A **comprehensive review** investigates a challenge to published work and traces the actual uses of the proof in question. A **finding** in a published review can withdraw or restore confirmation, or reopen a question. Losing one proof can unsettle conclusions that relied on it, while a different accepted route may still settle them.
+## What you can rely on
 
-Check which version of the argument the reviewer examined. A replacement can appear under the same name while a review is in progress. Compare the reviewer's reason with the current proof and its history. If the reason describes a different proof, point out the discrepancy and explain which conclusions depend on it.
+The same statement can have several proofs, each with its own premises and verdict. Another declaration may already prove a statement whose original declaration still lacks a proof. In `view <element>`, the `statement` line tells you where the claim stands across all its proofs. Read `this proof` for the status of the particular proof you opened.
 
-## User conditions
+A separate declaration counts as another proof when its record identifies the original and Lean confirms that the statements match. A different statement or definition needs a new name.
 
-Apply the user conditions in this pack in order. Later conditions take precedence on the same matter. Apply the user's words to the situations they cover, in light of the reason given. Distinguish those words from the operator's explanation. A mathematical suggestion, even from the user, needs evidence like any other claim. If you are unsure how an acceptance condition bears on a result, preserve the result and explain the uncertainty so the reviewer can judge the case.
+### How a proof supports a statement
 
-The pack records the conditions at launch. A new input reaches sessions launched afterwards. If the operator sends you a later instruction from the user, apply it to the work ahead of you. A message to one session does not automatically reach its successor. When you take over a task, use your own pack and the instructions addressed to you. Treat suggestions in research material and messages from colleagues as information for your judgment.
+A **written proof** gives the full argument in prose. In the canon, that argument goes in the record. The unfinished Lean proof must name exactly the canon premises the argument uses and end with `sorry`. Lean can compile this declaration without checking the written argument. The runner follows the theorem declarations named in Lean, so omitting a premise can make a conclusion appear to stand without a lemma it needs.
 
-Write in English throughout the instance, including notes, code comments, messages and briefings. Read and cite sources in their original languages and explain them in English.
+A reviewer can **confirm** that the conclusion follows from the stated premises even when a premise is still open. If the reviewer withheld confirmation, read the reason to see whether they found a flaw in the argument or couldn’t complete a check. Neither outcome alone refutes the claim.
+
+**Acceptance** is a further judgment about a correct proof. The instance settings determine which improvements a reviewer must consider. There may be a clear way to simplify the argument, or the research may have established part of the claim only by a large computation without explaining why it holds. When an enabled criterion applies, the reviewer confirms the proof but withholds acceptance. You can still use a proof **held** for improvement. The reviewer’s reason tells you what still needs work.
+
+A theorem established in the literature and a faithful formalization of its published computation are eligible for acceptance after checks of the source, formulation and application. The scale of that published computation alone gives no reason to withhold acceptance.
+
+For proofs supplied when the instance begins, a complete Lean proof counts as accepted in the absence of a verdict. A written proof alone awaits confirmation.
+
+### When a statement is settled
+
+One accepted proof settles a statement once every canon statement that proof relies on is itself settled, subject to the conflict rule below. This applies to written proofs too. Definitions need no proof, and results from the imported library need no canon verdict.
+
+Follow each proof separately. An open premise prevents that proof from settling the statement. A different proof can settle it without using that premise. If the only support for a premise comes from the very conclusion you’re trying to establish, the circle settles neither on its own.
+
+The view can say **proved** when every step has a correct proof, even if a reviewer held one of those proofs for improvement. If the held proof provides the only support for a premise, the hold prevents settlement through that route.
+
+Sometimes `this proof` says “a simpler or more explanatory proof is sought for part of the argument” even though the reviewer accepted the deduction. Follow its premises to find the proof that needs improvement.
+
+### Refutations and conflicts
+
+A refutation requires a proof of the negation of the whole proposition. The record identifies the statement being refuted and Lean checks that the new declaration states its negation.
+
+The same distinction between proof and settlement applies to the negation. The view can say **disproved** while a hold still prevents settlement of the negation. Once the negation is settled, the original statement is **refuted**. A proof relying on the refuted statement can no longer settle its conclusion.
+
+When both sides count as proved, the first line of `view` for the statement’s own declaration can say `contested`. Check the detailed `statement` line to see whether either side is settled. A proof on one side may be held for improvement while the other side is settled.
+
+When accepted arguments would settle both sides, the runner excludes both from settlement until the conflict is resolved. Neither side can then serve as a premise for settling another statement. The frontier lists the conflict and the opposing arguments go to comprehensive review.
+
+### What Lean verifies
+
+A proof is **formal** when it is complete in Lean and depends only on the allowed axioms through every declaration it uses. **Formal settlement** requires one proof that both settles the statement and is formal. An accepted written proof can settle a statement while a separate formal proof is held for improvement. Neither proof then gives formal settlement.
+
+Check the particular declaration you intend to use. On the `rests on` line of `view`, the status beside each name describes the premise across all its proofs. A premise can be “formally verified in Lean” while the declaration named there ends in `sorry`. Using that name still brings the disallowed axiom `sorryAx` into your proof. Follow the pointer below the line to the declaration that supplies the formal proof and use that name. [Lean](lean.md) explains how to check the proof and its axioms.
+
+Formalization can begin while the root is open. The runner follows proposed proofs of the root to find settled statements that still need formalization. If the negation of the root is settled, the runner follows its proofs too. To see whether one of these statements is ready for a formalizer, look at the proofs that settle it. It’s enough for all the canon premises of any one of those proofs to be formally settled.
+
+### What would solve the problem?
+
+A solution requires formal settlement of the root or its negation. If the argument relies on a theorem known only through a written citation, that step still needs a Lean proof. Check `root_state` in `commands.updates` to see where the problem stands.
+
+* `formal_proved` or `formal_refuted` means a formal proof settles the root or its negation, respectively.
+* `informal_proved` or `informal_refuted` means the corresponding side is settled but no formal proof settles it.
+* `contested` means accepted arguments would settle both sides. With `unresolved`, neither side has a settling proof and there is no such conflict.
+
+This status describes the proposition in Lean. If the problem in words differs from that proposition, show the next reader a case that distinguishes the two. Explain exactly what your results establish and what remains open about the intended problem. Both formulations are fixed. Changing the root requires a new instance.
+
+Even if a formal proof settles the root or its negation while you work, your assignment continues. Reassess what remains useful under your role guide.
+
+## How work reaches the canon
+
+**Publication** takes place when the runner installs a change in the shared files. A reviewer can select a candidate for publication even if it includes an open conjecture or an unconfirmed proof. To see what you can build on, check what entered the canon and read the judgment on the particular claim you need.
+
+### From an investigation to a candidate
+
+The runner tracks a producer’s task through peer work and review in a **pipeline**. When the investigation ends, a peer takes up the work as a whole.
+
+A producer can also submit a finished part while continuing the investigation. If the runner collects the copy successfully, that **submission** gets a separate pipeline with its own peer and review. If the runner refuses it, no separate peer receives it.
+
+Before launching the peer for the whole task, the runner waits for the outcomes of all the producer’s submissions, including repairs and reconciliation of conflicting changes. That peer can then check what actually entered the canon and take up what remains.
+
+Peers also develop material submitted by the operator. Whatever the source, a peer commissions an independent examination of the substantially complete candidate while there is still time to revise it. That examination is advisory. The official reviewer examines a frozen copy, obtains two independent sub-reviews and decides whether to publish. The reviewer can request repairs by a peer or leave an improvement for later work.
+
+The organizer’s proposals receive an advisory examination and go to publication without official review. Within that narrower authority the organizer can rearrange modules, improve descriptions, make a reusable private lemma public or establish how two formulations agree. Theorems the organizer adds require formal Lean proofs and enter as accepted. A new research claim or a different proof beyond those permissions goes through a peer and official review.
+
+### Checking what was published
+
+A candidate selected for publication may still be in the queue. Even after publication, the description and assessment can cover more than the runner installed. A reviewer can select a candidate while declining a proposed replacement proof. A conflict with another publication can also cause the runner to defer part or all of the candidate. A peer reconciles deferred work with the current canon and submits it for a new review.
+
+For a published candidate, use `log <change>` in `commands.canon` to check the additions, replacements and deferrals. Compare them with the current declarations, records and verdicts. A later publication may have supplied a missing step or changed the argument again.
+
+Check the support for claims made in prose too. When the runner defers a replacement proof, it also defers the revised record for that proof. It can still publish an account of a question and its resolution together, even when the account credits the missing proof with a crucial step.
+
+### When a proof changes
+
+A new proof can replace an existing one under the same name. Even the Lean source can stay the same when the written argument changes. Read the `proof version` and current verdict in `view <element> --full`. Compare the reviewer’s reason with the written proof and the Lean source.
+
+If you open the evidence separately, check the version and verdict again afterwards. A later review can change the verdict without changing the proof. If the proof itself changed, use `view <element> --part history` to see whether the step you’re checking survives.
+
+Replacements must preserve settlement and formal settlement when applied together. Two replacements might each work on their own by relying on the proof the other would displace. Installing both can leave only a circle. Every declaration that already has a formal proof must also keep that guarantee, including those that use the changed proofs.
+
+A corrected written argument can replace another written proof on these terms. Report any defect you find even if the proposed replacement cannot go in. Identify the exact step, case and evidence and explain which conclusions it affects.
+
+### When a verdict comes into question
+
+A **concern** records doubt about a proof and leaves its verdict in force. If you rely on that proof, examine the evidence and explain how the doubt affects your argument.
+
+A **finding** records what a reviewer established. In a proof verdict, `confirmed` means the reviewer judged the proof correct. In a finding or a concern, it means the reviewer confirmed a defect. Even then the verdict stands unless the reviewer explicitly changes it. The reviewer can confirm a proof, withdraw confirmation or restore it.
+
+The runner applies a change of verdict on a published proof only if the name and proof version still match when it publishes the finding. A finding about an earlier proof remains evidence about that argument and leaves the replacement’s verdict alone. An action on a proposed proof takes effect only if the runner installs that proof in the same publication.
+
+After a withdrawal, a deduction from the affected statement may still be correct. To see whether it still settles its conclusion, check whether another proof settles the premise.
+
+## Work in progress
+
+The board shows unfinished pipelines, including those waiting for a session or for publication. Describing work on the board reserves no statement. Two investigations of one conjecture can yield different results, while researchers starting from different statements may be developing the same lemma. Compare what each investigation is likely to produce.
+
+### Reading the live board
+
+Use `commands.updates` for the live board. The board in your pack can predate your assignment. For a pipeline that holds a question, the pack shows the question ID but can omit the list of elements. The live board shows both. Look under `comprehensive_reviews` for investigations of published work. Those reviews have no board row.
+
+When a researcher describes work on an attempt or a candidate, the latest description appears under `work`. Read `objective` to see what the task aims to accomplish and `investigation` to see what the researcher was trying at the last update. A successor can inherit the description unchanged. The ID in `work.session` identifies the folder that supplied the description. To find the researcher handling the work now, look under `sessions`.
+
+Check updates as you take up the task, at natural pauses and before posting or revising a board description. Read your messages, weigh suggestions from other researchers on their merits and follow changes to the proofs, verdicts and questions you depend on. Check relevant unpublished reports found by search within the scope of your assignment.
+
+An unpublished result is a lead to check. Even after a decision to publish, it cannot serve as a shared premise until it enters the canon. Once a pipeline ends, new searches of ongoing work no longer read its producer’s report. Later researchers depend on what reached the canon.
+
+### Who holds a question and what resolves it
+
+The board shows which pipelines hold a question. The question’s state tells you whether the runner counts it as resolved. An exploration can finish with the question open, and the question can stay occupied while the results go through review.
+
+A peer can propose a question for review, and the operator can place one directly. Normally only one exploration holds a question. The organizer can merge questions that ask the same thing. After a merge, each existing exploration keeps its hold. The question about the whole problem, `q0`, always stays separate.
+
+Once assigned or taken, a question stays with the task through handovers, peer work and review. A separate submission of part of the work leaves the question with the exploration. The hold ends when the runner publishes the exploration’s contribution to the question or review excludes the candidate carrying it. This applies even if a peer first has to reconcile a conflict.
+
+* For `q0`, the peer for the whole exploration puts the discoveries in the change description. Whenever the runner publishes any part of that candidate, it publishes the full description and releases the hold. If it defers the entire candidate, the hold continues through reconciliation. Another explorer can take an open, free `q0` without waiting for the organizer to revise the account. Only formal settlement of the root in either direction resolves `q0`.
+* For a narrower question, the peer for the whole exploration updates its account. If publication defers that account, the hold follows it through reconciliation. When a peer proposes a resolution, a reviewer judges whether the account answers the question as worded.
+
+A narrower question counts as resolved once the runner publishes a resolution that the reviewer accepted. After a merge, a resolution of either question counts for the survivor. A published finding can reopen the question by clearing its resolutions. That decision is separate from revising the account or withdrawing confirmation of a proof. Check whether the current evidence still supports the answer.
+
+### Coordinating with other sessions
+
+Look for changes that could affect another investigation, such as a proof under revision that another researcher is using in an account. When comparing plans or sharing evidence could help, use `commands.message` to contact the researcher directly. Look under `sessions` in `commands.updates` for a running session with the right role and assignment. A reviewer marked `publishing` has finished even if the review is still in the queue.
+
+Identify the affected argument or passage, what you found and where the recipient can check it within the scope of their assignment. Leave each reviewer to judge the evidence independently. A delivery receipt means the message reached an inbox. It doesn’t tell you whether anyone read it. See [Messages](tools.md#messages) for how to reach the right session.
+
+Once your work is ready, check updates again before you submit it or finish. If you continue after submitting a part or return to the task, check what happened in the meantime. Alert any active sessions affected by a correction. Another publication can intervene after your last check, and you may have no further turn. Leave the next researcher enough evidence to check any outcome that’s still uncertain.

@@ -175,10 +175,9 @@ TEST_MODELS = [{'model': 'codex/gpt-6.1-sol', 'effort': 'xhigh'}, {'model': 'cla
 
 def fixture_settings():
     config = defaults()
-    # No external tools: the tests do not depend on the literature server being installed. The tests were written
-    # for one subinstance with one session and a thread budget derived from the host.
+    # Derive the thread budget from the host and keep the tests independent of the literature server.
     config.update(max_sessions=2, retry_seconds=1, retry_max_seconds=2, launch_interval=0,
-                  models=deepcopy(TEST_MODELS), roles={}, subinstances={'max': 1, 'sessions': 1}, mcp_servers={})
+                  models=deepcopy(TEST_MODELS), roles={}, mcp_servers={})
     config['lean'].update(command=[sys.executable, '-B', str(HERE / 'canon_lean.py')],
                           version_command=[sys.executable, '-B', str(HERE / 'canon_lean.py'), '--version'],
                           min_free_memory_mb=0, memory_budget_mb=512, cpu_threads_budget=None, calibration_expect_mb=64,
@@ -253,7 +252,7 @@ def session_record(sid, role, job, status='running', **fields):
 
     `fields` replace a value given here or add a key that a later step of the runner writes, such as `exit_code`."""
     return {'id': sid, 'role': role, 'job': job, 'status': status, 'model': 'codex/gpt-6.1-sol', 'effort': 'xhigh',
-            'provider': 'codex', 'started_at': time.time(), 'host': None, 'cli': None, 'record': None, 'pool': None,
+            'provider': 'codex', 'started_at': time.time(), 'host': None, 'cli': None, 'record': None,
             **fields}
 
 
@@ -686,8 +685,14 @@ HELD_REASON = 'The two cases can be merged into one.'
 GAP_REASON = 'The induction step is not justified.'
 
 
-def finding(reason, status='confirmed', concerns=(), **changes):
-    """A finding of a comprehensive review, with the keys given in `changes` (such as `invalidates`) beside its own."""
+def finding(reason, status='confirmed', concerns=(), *, version=None, **changes):
+    """Give the version the reviewer saw or 'candidate' for a proof in the proposal.
+
+    When the targets have different versions, pass proof_versions explicitly.
+    """
+    if version is not None:
+        names = changes.get('invalidates', []) + changes.get('validates', [])
+        changes['proof_versions'] = dict.fromkeys(names, version)
     return {'concerns': list(concerns), 'status': status, 'reason': reason, **changes}
 
 

@@ -229,7 +229,7 @@ class ArchiveTests(unittest.TestCase):
                 thread.join(10)
                 self.fail('the archiver waited at the named pipe')
             self.assertEqual([type(exc) for exc in raised], [ValueError])
-            self.assertIn('no regular file', str(raised[0]))
+            self.assertIn('is not a regular file', str(raised[0]))
             self.assertEqual((session / 'work/notes.md').read_bytes(), b'Original mathematics')
             self.assertFalse((session / 'work.tar.xz').exists())
             self.assertFalse((session / 'work.tar.xz.part').exists())
@@ -402,6 +402,21 @@ class RetentionTests(unittest.TestCase):
             self.assertNotIn('THE GUIDES OF THE PACK', body)
             self.assertIn('For this read, see the requested range in pack.md in this folder.', body)
             self.assertIn('The bound holds for every n up to 7.', body)
+
+    def test_a_failed_read_of_the_pack_keeps_the_actual_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            session = Path(tmp)
+            rows = self.read('failed', session / 'pack.md', 'Access denied while opening the pack.')
+            rows[1]['message']['content'][0]['is_error'] = True
+            source = session / 'transcript.jsonl'
+            raw = '\n'.join(json.dumps(row) for row in rows)
+            source.write_text(raw, encoding='utf-8')
+            target = session / 'conversation.md'
+            self.assertEqual(conversation(source, target, True), 2)
+            body = target.read_text(encoding='utf-8')
+            self.assertIn('Access denied while opening the pack.', body)
+            self.assertNotIn('For this read, see the requested range', body)
+            self.assertEqual(source.read_text(encoding='utf-8'), raw)
 
     def test_the_bytes_of_a_file_that_a_tool_returned_as_base64_are_left_out_of_the_readable_conversation(self):
         # The Claude CLI records an image or a PDF that the Read tool returned as a block that carries the bytes

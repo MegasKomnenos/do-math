@@ -289,6 +289,14 @@ class EndingTests(InstanceCase):
                 # a decision is, the ID of the request that its decision answers.
                 prompt = (directory / 'turns/0001/prompt.txt').read_text(encoding='utf-8')
                 self.assertIn(self.resume_text(role), prompt)
+                if role == 'formalizer':
+                    # The reminder must lead back to a procedure this conversation actually received.
+                    guide = 'context/reference/lean.md'
+                    heading = 'Which axioms does the instance allow now?'
+                    self.assertIn(guide, prompt)
+                    self.assertIn(heading, prompt)
+                    self.assertIn(heading, (directory / guide).read_text(encoding='utf-8'))
+                    self.assertIn(heading, first['prompt'])
                 self.assertIn(read_json(directory / 'turns/0001/request.json')['id'], prompt)
                 self.assertTrue((directory / 'turns/0001/turn-termination.json').is_file())
                 # The resumed turn put the receipt of its own CLI in the place of the first turn's: the runner
@@ -488,12 +496,12 @@ class EndingTests(InstanceCase):
         self.assertTrue(describe(directory, 'Small.root')['described'])
         state = self.run_host(directory)
         self.assertEqual(state['authorization']['basis'], 'resumption_limit')
-        self.assertIn('no_research is incompatible with a description of work',
+        self.assertIn('already has a work description. You cannot use no_research',
                       read_json(directory / 'turns/0001/request.json')['previous_error'])
         told = read_json(directory / 'turns/0002/request.json')['previous_error']
-        self.assertIn('no_research is incompatible with a description of work', told)
+        self.assertIn('already has a work description. You cannot use no_research', told)
         # The two problems stand as two sentences.
-        self.assertIn('as a session that undertook research does. End decision check: End decision belongs to '
+        self.assertIn('omit disposition and availability from output/outcome.json. End decision check: End decision belongs to '
                       'another request.', told)
 
     def test_a_defect_of_the_program_met_while_an_opt_out_is_read_ends_the_host_and_is_not_told_to_the_session(self):
@@ -546,6 +554,33 @@ class EndingTests(InstanceCase):
         self.assertIn(request['previous_error'], (directory / 'turns/0001/prompt.txt').read_text(encoding='utf-8'))
         # The resumption continues the conversation the failed turn announced.
         self.assertEqual(state['conversation_id'], '01234567-89ab-cdef-0123-456789abcdef')
+
+    def test_a_saved_no_research_outcome_precedes_a_decision_after_the_output_limit(self):
+        for remove in (False, True):
+            with self.subTest(remove=remove):
+                engine, sid, directory = self.prepare_claude(config={'no_research': True})
+                write_json(directory / 'work/ending-test.json',
+                           {'claude_stream': True, 'output_limit_at': [0], 'idle_at': [0, 1],
+                            'context_at': [1], 'context_basis': 'handed_over'})
+                path = directory / 'output/outcome.json'
+
+                def turn(session, folder, command, state, provider):
+                    result = run_turn(session, folder, command, state, provider)
+                    if Path(folder) == directory:
+                        write_json(path, {'disposition': 'no_research'})
+                    elif remove:
+                        path.unlink()
+                    return result
+
+                with patch('ending.run_turn', side_effect=turn):
+                    state = self.run_host(directory)
+                self.assertEqual(state['resumptions'], 1)
+                self.assertEqual(state['authorization']['basis'], 'handed_over' if remove else 'no_research')
+                decision = read_json(directory / 'turns/0001/submitted-end-decision.json')
+                self.assertEqual(decision['basis'], 'handed_over')
+                self.assertEqual(decision['request_id'], state['request']['id'])
+                _, job = self.collected(engine, sid, directory)
+                self.assertEqual(job['status'], 'pending' if remove else 'done')
 
     def test_output_limit_during_reconsideration_keeps_decision_error_and_counts_resumption(self):
         _, _, directory = self.prepare_claude(config={'output_limit_at': [1], 'end_after': 2})
@@ -611,7 +646,7 @@ class EndingTests(InstanceCase):
                          (1, 'runner', 'output_checked'))
         told = read_json(directory / 'turns/0001/request.json')['previous_error']
         self.assertIn('exceeded the output-token limit', told)
-        self.assertIn('The transport check of your output found: ', told)
+        self.assertIn('**Output check failed**\n\n', told)
         self.assertIn('assessment.json', told)
         self.assertNotIn('End decision check', told)
 
@@ -1444,7 +1479,8 @@ class EndingTests(InstanceCase):
         (message,) = (directory / 'messages').glob('*.json')
         text = read_json(message)['text']
         self.assertIn('Its request ID is ' + state['request']['id'], text)
-        self.assertIn(f'about 791,234 tokens. Your provider lists a window of {CODEX_LISTED:,} tokens.', text)
+        self.assertIn('the conversation had reached about 791,234 tokens. '
+                      f'Your provider lists a window of {CODEX_LISTED:,} tokens.', text)
         s, job = self.collected(engine, sid, directory)
         self.assertEqual((s['status'], job['status'], job['retries'], job['not_before']), ('ended', 'pending', 0, 0))
         self.assertEqual(job['task']['continues'], [str(directory)])
@@ -1884,6 +1920,8 @@ while time.monotonic() < deadline and not list(Path('messages').glob('*.json')):
                         self.assertEqual('output/notebook/' in text, producer)
                         self.assertIn('`output/report.md`' if producer else '`work/report.md`', text)
                         finish, handover = text.split('## If the task needs another conversation')
+                        self.assertEqual('no_research' in finish, role in ('attempt', 'explore'))
+                        self.assertEqual('Remove any `no_research` outcome' in handover, role in ('attempt', 'explore'))
                         self.assertEqual('End the turn without `output/end-decision.json`.' in finish,
                                          role in ('review', 'organizer'))
                         self.assertIn('write `output/end-decision.json`', handover)
@@ -2015,7 +2053,10 @@ class SessionGateTests(unittest.TestCase):
         # runner's state without its jobs.
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
-            folder = Path(tmp)
+            instance = Path(tmp)
+            write_json(instance / 'instance.json', {'schema': 3})
+            folder = instance / 'sessions/s1'
+            folder.mkdir(parents=True)
             self.launch(folder, process_identity(os.getpid()))
             launch = read_json(folder / 'launch.json')
             del launch['runner']
@@ -2023,10 +2064,10 @@ class SessionGateTests(unittest.TestCase):
             with self.assertRaisesRegex(KeyError, 'runner'):
                 main(['_session', str(folder)])
             self.assertFalse((folder / 'exit.json').exists())
-            (folder / 'runner').mkdir()
-            write_json(folder / 'runner/state.json', {'sessions': {'s1': {'job': 'j1', 'status': 'ended'}}})
+            (instance / 'runner').mkdir()
+            write_json(instance / 'runner/state.json', {'schema': 3, 'sessions': {'s1': {'job': 'j1', 'status': 'ended'}}})
             with self.assertRaisesRegex(KeyError, 'jobs'):
-                main(['_archive', str(folder)])
+                main(['_archive', str(instance)])
 
     def test_go_written_as_the_runner_dies_still_starts_the_session(self):
         # The runner can die right after writing GO, between the host's look for GO and its look at the

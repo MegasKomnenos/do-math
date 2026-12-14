@@ -1,35 +1,35 @@
 #!/usr/bin/env python3
-"""Fetch the exemplar papers from arXiv and rebuild each as one LaTeX file.
+"""Prepare local LaTeX reading copies of the articles listed in manifest.json.
 
-    python fetch.py                  every paper that is missing or differs
-    python fetch.py --only <key>     one paper (the option may be repeated)
-    python fetch.py --to <folder>    write the files into another folder
+    python fetch.py                  check and rebuild copies as needed
+    python fetch.py --only <key>     limit the work to one article (repeat for more)
+    python fetch.py --to <folder>    check and rebuild copies in another folder
 
-The script reads manifest.json, which stands beside it.  For each paper it
-downloads the source of the recorded arXiv version, joins it into a single
-file <key>.tex and compares the SHA-256 of that file with the manifest.  A
-file is written only when the digest agrees.  The exit code is nonzero when a
-paper could not be rebuilt as recorded.
+The script skips matching copies. For each missing or mismatched file it
+downloads the recorded arXiv version and rebuilds <key>.tex. It writes
+the file only if its SHA-256 matches the manifest beside this script.
+A successful rebuild replaces any local edits in the destination.
+Some copies may have been updated even if the command reports a failure.
 
-How a source becomes one file:
+How the script combines the source files
 
   * main_candidates looks for a class or style and the start of the document.
-    build prefers a title or abstract, then the longest candidate, then name;
-  * a recognised \\input or \\include that resolves to a source in the archive is
-    replaced by the content of that file, recursively; this pass skips the portion of a line
-    after an unescaped percent sign;
+    Among the rebuilt candidates, build prefers those with \\maketitle or
+    \\begin{abstract}. It then chooses the longest, breaking ties by file name.
+  * flatten recursively expands recognised \\input and \\include commands
+    that refer to sources in the archive. It leaves commands in trailing
+    comments alone.
   * pick_bbl selects the matching or sole .bbl file, if any. Its contents
-    replace the first recognised \\bibliography command;
-  * what the authors commented out is left out: every line whose first
-    character that is not a blank is %, and every comment environment from
-    \\begin{comment} to \\end{comment}; a % after text on a line stays, and
-    so does everything inside verbatim, lstlisting and similar environments;
-  * everything after \\end{document} is dropped;
-  * these are text transformations, not a TeX interpreter. The text is written as UTF-8 with LF line ends.
+    replace the first recognised \\bibliography command.
+  * drop_comments removes whole comment lines and recognised comment
+    environments. It preserves trailing comments and skips the bodies of
+    recognised verbatim environments. Other passes can still change them.
+  * cut_after_end stops at the first recognised \\end{document}.
 
-An archive is untrusted data.  It is unpacked in memory only, member names
-with an absolute path or a ".." are refused, and nothing from it is executed.
-Only the standard library is used.
+These operations work on the text without running TeX. The script uses
+only the standard library and writes UTF-8 with LF line endings.
+It unpacks the archive in memory, rejects absolute paths and ".." path
+components and never executes anything from the archive.
 """
 import argparse
 import gzip
@@ -72,8 +72,8 @@ def _request(url):
     try:
         with urllib.request.urlopen(req, timeout=120) as resp:
             data = resp.read(MAX_BYTES + 1)
-            # When the connection ends inside a body whose length the server gave, read() returns what arrived and
-            # raises nothing. That is a download cut short, and it is raised as one, so that download() asks again.
+            # A bounded read can return a truncated response without raising an error.
+            # Report a short read so download() can retry it.
             length = resp.headers.get("Content-Length", "")
             if length.isdigit() and len(data) < min(int(length), MAX_BYTES + 1):
                 raise http.client.IncompleteRead(data, int(length) - len(data))
@@ -83,7 +83,7 @@ def _request(url):
 
 
 def download(arxiv_id):
-    """Return the bytes of the e-print of arxiv_id (identifier with version)."""
+    """Download the source for the given versioned arXiv identifier."""
     errors = []
     for host in HOSTS:
         url = host + arxiv_id
@@ -113,7 +113,7 @@ def _safe_name(name):
 def unpack(data):
     """Return {member name: bytes} for an arXiv e-print, read in memory."""
     if data[:4] == b"%PDF":
-        raise BuildError("the e-print is a PDF, there is no LaTeX source")
+        raise BuildError("the e-print is a PDF with no LaTeX source")
     if data[:2] == b"\x1f\x8b":
         try:
             with gzip.GzipFile(fileobj=io.BytesIO(data)) as gz:
@@ -254,11 +254,10 @@ def is_comment_line(line):
 
 
 def drop_comments(text):
-    """Leave out what the authors commented out, as the head of this file says.
+    """Remove whole comment lines and recognised comment environments. Keep trailing comments.
 
-    Text that stands on the line of \\begin{comment} before it, or on the line
-    of \\end{comment} after it, is kept.  A paper that declares an environment
-    of its own named comment keeps it.
+    Keep text before \\begin{comment} and after \\end{comment} on the same lines.
+    Leave the environment alone if the paper defines its own version of it.
     """
     own_comment = OWN_COMMENT_RE.search(code_of(text)) is not None
     out = []
@@ -338,7 +337,7 @@ def build(data):
     files = unpack(data)
     candidates = main_candidates(files)
     if not candidates:
-        raise BuildError("no file with \\documentclass and \\begin{document}")
+        raise BuildError("no file contains \\begin{document} and either \\documentclass or \\documentstyle")
     built = []
     for main in candidates:
         state = {"bbl_done": False}
@@ -357,9 +356,14 @@ def sha256(data):
 # -------------------------------------------------------------------- main
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Fetch missing or mismatched papers from arXiv. Write only files that match the SHA-256 in manifest.json.")
-    parser.add_argument("--only", action="append", metavar="KEY", help="select a manifest key (repeat for more papers)")
-    parser.add_argument("--to", metavar="FOLDER", default=HERE, help="check and write .tex files here (default: beside fetch.py)")
+    parser = argparse.ArgumentParser(
+        description="Prepare local LaTeX reading copies of the model articles. The script skips matching copies "
+                    "and fetches the recorded arXiv version for each missing or changed file. Save local edits "
+                    "elsewhere first. The script replaces a file if the rebuilt copy matches the SHA-256 in "
+                    "manifest.json. If one article fails, others may still be updated.")
+    parser.add_argument("--only", action="append", metavar="KEY", help="check this manifest key and rebuild its file if needed (repeat for more keys)")
+    parser.add_argument("--to", metavar="FOLDER", default=HERE, help="check and write copies here (default: beside fetch.py). "
+                        "The paper command reads from the default folder")
     args = parser.parse_args(argv)
 
     with open(os.path.join(HERE, "manifest.json"), encoding="utf-8") as handle:
@@ -385,9 +389,9 @@ def main(argv=None):
         if os.path.isfile(path):
             with open(path, "rb") as handle:
                 if sha256(handle.read()) == want:
-                    print("%s: present and equal to the manifest, nothing to do" % key)
+                    print("%s: local copy matches the manifest" % key)
                     continue
-            print("%s: present but different from the manifest, fetching arXiv:%s" % (key, arxiv_id))
+            print("%s: local copy differs, fetching arXiv:%s" % (key, arxiv_id))
         else:
             print("%s: missing, fetching arXiv:%s" % (key, arxiv_id))
         sys.stdout.flush()
@@ -399,7 +403,7 @@ def main(argv=None):
             continue
         got = sha256(text)
         if got != want:
-            print("%s: FAILED, rebuilt file has SHA-256 %s, the manifest records %s; nothing written"
+            print("%s: FAILED, rebuilt file has SHA-256 %s. The manifest records %s. No file written for this key"
                   % (key, got, want))
             failed.append(key)
             continue
@@ -408,9 +412,9 @@ def main(argv=None):
         print("%s: rebuilt, %d bytes, SHA-256 agrees" % (key, len(text)))
 
     if failed:
-        print("%d paper(s) could not be rebuilt as recorded: %s" % (len(failed), ", ".join(failed)))
+        print("Failed entries (%d): %s" % (len(failed), ", ".join(failed)))
         return 1
-    print("all %d paper(s) are as recorded" % len(entries))
+    print("All selected entries match the manifest in the destination folder (%d checked)." % len(entries))
     return 0
 
 

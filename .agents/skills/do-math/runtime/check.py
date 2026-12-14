@@ -1,4 +1,9 @@
-"""Check transport structure and evidence identities; sessions judge mathematics."""
+"""Check the output files and evidence required for your role.
+
+Correct any reported error and run the check again. The command can stop
+at the first problem. A pass covers only the file checks for your role.
+You still need to judge the mathematics and finish any outstanding work.
+A lead reviewer must obtain both independent reports."""
 import argparse
 import hashlib
 import json
@@ -11,7 +16,7 @@ from canon import (BESIDE_CANDIDATE, PREPARED, CanonError, candidate_records, lo
 from canon_index import check_reports, folders_of
 from coordination import repair_round, submission_folder
 from examine import mandate_fault
-from knowledge import ROOT_QUESTION, canonical_question, has_proof, is_statement, replay, settle
+from knowledge import ROOT_QUESTION, canonical_question, has_proof, instance_metadata, is_statement, replay, settle
 # Loaded with this module and not inside audit_formal: a session host checks a review's output when the session
 # ends, possibly hours after it started, and a module it first loaded then would come from the installation as it
 # then stands, beside the modules the host loaded at its start.
@@ -52,8 +57,8 @@ IDENTIFIER = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]*')
 
 def identifier(value):
     need(isinstance(value, str) and IDENTIFIER.fullmatch(value),
-         f'invalid identifier: {value!r}; an identifier consists of letters, digits, "_" and "-" and begins with '
-         'a letter or a digit')
+         f'invalid identifier: {value!r}. Start with an ASCII letter or digit. Use only ASCII letters, digits, '
+         'underscores and hyphens.')
     return value
 
 
@@ -250,39 +255,42 @@ def stays_settled(model, receipt, declaration, replaced=()):
         return
     elements, entries = model['elements'], receipt['entries']
     statement = elements[declaration]['statement_of']
-    # Said where other proofs settle the statement as well and the candidate replaces each of them.
-    together = '' if carried <= carried_by(model, declaration) else (
-        ' only through proofs that this candidate replaces together')
+    # Another route can still settle the statement in writing even when the only
+    # route to formal settlement is being displaced.
+    formal_only = carried == {'formal'}
+    guarantee = 'formal settlement' if formal_only else 'settlement'
+    together = ' formally' if formal_only else ''
+    if not carried <= carried_by(model, declaration):
+        together += ' only through proofs that this candidate replaces together'
     need(has_proof(entries[declaration]),
          f'{statement} is settled{together}, and the new proof of {declaration} ends in sorry in Lean and has no '
-         'written proof in its record; the statement would no longer be settled. A proof of a settled statement is '
-         'replaced only by a proof, complete in Lean or written under "## Proof" in its record with its Lean proof '
-         'naming what the written argument uses, that names settled statements or theorems that this candidate '
-         'adds with their proofs')
+         'written proof in its record. Keep the existing proof or supply a complete Lean proof'
+         + ('' if 'formal' in carried else
+            ' or a written argument under "## Proof" with its premises named in Lean'))
     apart = settled_apart(model, declaration)
     for name in [declaration, *named_additions(receipt, declaration)]:
         proof = entries[name]
         names = f'the new proof of {declaration} names'
         if name != declaration:
-            names = f'the new proof of {declaration} rests on {name}, which this candidate adds and whose proof names'
+            names = f'the new proof of {declaration} rests on {name}, a theorem this candidate adds. Its proof uses'
             need(has_proof(proof),
                  f'{statement} is settled{together}, and the new proof of {declaration} rests on {name}, which this '
-                 f'candidate adds without a proof; the statement would no longer be settled. Give {name} its proof, '
-                 f'complete in Lean or written in its record, or leave the proof of {declaration} as it is until '
-                 f'{name} is settled')
+                 f'candidate adds without a proof. Preserving {guarantee} requires a proof of {name}. '
+                 f'Supply one or keep the existing proof of {declaration}')
         for used in proof['uses']:
             if used not in elements or elements[used]['kind'] != 'theorem':
                 continue
             target = elements[elements[used]['statement_of']]
             need(target['statement_settled'],
-                 f'{statement} is settled{together}, and {names} {used}, which is not settled; the statement would '
-                 'no longer be settled')
+                 f'{statement} is settled{together}, and {names} {used}, which is not settled. '
+                 f'To preserve {guarantee}, use premises already settled without the proof of {declaration} '
+                 'or offer a separate proof under a new name with "proves" in its record')
             # A named statement that is settled through the replaced proof alone would wait for the new proof,
             # and the new proof for it: neither would be settled, and the statement would not be either.
             need(apart[target['name']]['statement_settled'],
                  f'{statement} is settled{together}, and {names} {used}, which is settled only through the proof '
-                 f'of {declaration} that this candidate replaces; the statement would rest on itself and would no '
-                 'longer be settled')
+                 f'of {declaration} that this candidate replaces. This would make the argument circular. '
+                 f'Look for an independent proof of {target["name"]} or keep the existing proof in place')
 
 
 def unsettled_after(model, receipt, records, replaced, rows=None):
@@ -370,15 +378,14 @@ def change_check(root, model, owner):
     records = candidate_records(root, change)
     lost = unsettled_after(model, receipt, records, [item['declaration'] for item in change['replace']])
     need(not lost,
-         f"{', '.join(lost)} would no longer be settled with the new proofs of this candidate in place, also where "
-         'review accepts every proof the candidate brings: the new proofs rest on the statements of one another, '
-         'or on a statement that is settled only through a proof this candidate replaces, so that no proof of the '
-         'statement would rest on settled statements alone. Leave one of those proofs as the canon has it, or '
-         'enter the new proof as a declaration of its own with "proves"')
+         f"{', '.join(lost)} would no longer be settled with the new proofs of this candidate in place, "
+         'even if review accepted every proposed proof. Check the replacements together. A remaining '
+         'proof can rely on the very argument you would remove. Keep independent support in place or '
+         'offer another proof under a new name with "proves" in its record')
     paths = {name_path(name): name for name in known}
     for relative in change['approaches']:
         folder, _, entry = relative.rpartition('/')
-        need(folder in paths, f'approaches/{relative}: its folder follows the name of no element')
+        need(folder in paths, f'approaches/{relative}: the folder must match an element in the canon or the candidate')
         # An entry stands under the statement its approach was aimed at. Under a declaration that is another proof
         # of that statement, the view of the statement does not print it. A declaration that this candidate adds
         # is not in the research yet: its record says which statement it is another proof of, which Lean
@@ -387,27 +394,29 @@ def change_check(root, model, owner):
         proves = None if declared in model['elements'] else records[folder]['meta'].get('proves')
         statement = model['elements'].get(proves or declared, {}).get('statement_of') or proves
         if statement not in (None, declared):
-            raise Invalid(f'approaches/{relative}: {declared} is another proof of {statement}; an approach '
-                          'entry stands under the statement it was aimed at, here '
+            raise Invalid(f'approaches/{relative}: {declared} is another proof of {statement}. Put this approach '
+                          'entry under the statement it addresses — '
                           f'approaches/{name_path(statement)}/{entry}')
         identifier(entry[:-3])
     for relative in change['understanding']:
         need('/' not in relative, f'questions/{relative}: one file per question, named by its ID')
         qid = relative[:-3]
         need(qid in model['questions'] or qid in model['question_aliases'],
-             f'questions/{relative} names no question of the frontier')
+             f'questions/{relative} does not match an existing question ID or alias. For a new question, '
+             'give its ID, statement and grounds in change.json. Supply an account only for an existing question')
         need(canonical_question(model, qid) != ROOT_QUESTION,
-             f'questions/{relative}: the account of the problem as a whole is written by the organizer; say in the '
-             'description of the change what it should now say')
+             f'questions/{relative}: the account of the problem as a whole is written by the organizer. Explain in the '
+             'change description what the organizer should revise and why.')
     questions = array(change['questions'], 'questions')
     proposed = unique(questions)
     prefix = identifier(owner) + '-'
     need(all(q.startswith(prefix) and len(q) > len(prefix) for q in proposed),
-         'new question proposals must use their peer session prefix: ' + prefix)
+         'Each new question ID needs a nonempty label after your peer session prefix — ' + prefix)
     taken = sorted(proposed & taken_question_ids(model))
     need(not taken, 'question proposal ID already names a question or a question alias: ' + ', '.join(taken))
     for question in questions:
-        need(set(question) == {'id', 'statement', 'grounds'}, 'a question proposal has "id", "statement" and "grounds"')
+        need(set(question) == {'id', 'statement', 'grounds'},
+             'Give each question proposal exactly three fields — "id", "statement" and "grounds"')
         text(question.get('statement'), 'question.statement')
         text(question.get('grounds'), 'question.grounds')
     resolutions = array(change['resolutions'], 'resolutions')
@@ -416,10 +425,11 @@ def change_check(root, model, owner):
         target = resolution.get('question')
         need(target in model['questions'] or target in model['question_aliases'],
              f"resolution {resolution['id']}: \"question\" must name an existing question, and {target!r} names none")
-        need(canonical_question(model, target) != ROOT_QUESTION, 'question q0 is not resolved by an explanation')
+        need(canonical_question(model, target) != ROOT_QUESTION,
+             'Only formal settlement of the root or its negation resolves question q0. Remove the proposed resolution.')
         need(any(canonical_question(model, relative[:-3]) == canonical_question(model, target)
                  for relative in change['understanding']),
-             f'a resolution of {target} comes with the text that settles it, as questions/{target}.md')
+             f'Include the account that answers {target} in questions/{target}.md. Check the current ID after a merge.')
     need(not change['retire'], 'only the organizer retires an alternative proof')
     return change, receipt
 
@@ -435,22 +445,49 @@ def concerns_check(values, known):
             need(name in known, 'concern targets an unknown element: ' + str(name))
 
 
-def findings_check(values, model, known):
+def findings_check(values, model, proposed=()):
+    # A legitimate read can predate retirement. Such a finding stays in the assessment
+    # under the retired name and cannot change the verdict under its new name.
+    history = model['proof_versions']
     for finding in array(values, 'findings'):
         need(finding.get('status') in ('cleared', 'confirmed', 'undetermined'),
-             'finding.status is one of cleared, confirmed, undetermined')
+             'finding.status is one of cleared, confirmed, undetermined. Use confirmed when you establish a defect '
+             'and cleared when you resolve the doubt in favor of the proof. Use undetermined if you could not '
+             'complete the check. Specify any change to the verdict separately')
         text(finding.get('reason'), 'finding.reason')
         for cid in array(finding.get('concerns'), 'finding.concerns'):
             need(cid in model['concerns'],
-                 f'finding.concerns names {cid!r}, which is no published concern. A published concern has the ID '
-                 '"<publication ID>/<id>" that the frontier and the view of its element show; a concern that this '
-                 'assessment raises has no such ID yet and cannot be named in its findings')
+                 f'finding.concerns names {cid!r}, which does not identify a published concern. Use the full '
+                 '"<publication ID>/<id>" from the element view or frontier. A concern raised in this '
+                 'assessment has no published ID yet')
+        targets = set()
         for key in ('invalidates', 'validates'):
             for name in array(finding.get(key, []), key):
-                need(name in known, 'finding targets an unknown element: ' + str(name))
+                need(isinstance(name, str) and (name in model['elements'] or name in history or name in proposed),
+                     'finding targets an unknown element: ' + str(name))
+                targets.add(name)
         # Review's second judgment of the proofs whose confirmation the finding establishes (knowledge.apply_findings).
         need('accepted' not in finding or (type(finding['accepted']) is bool and bool(finding.get('validates'))),
-             'finding.accepted is Boolean and says whether the proofs the finding names in "validates" are accepted')
+             'finding.accepted is Boolean and requires a nonempty "validates" list. It applies to every proof in '
+             'that list. Use separate findings for different acceptance decisions')
+        versions = finding.get('proof_versions', {})
+        need(isinstance(versions, dict) and set(versions) == targets,
+             'finding.proof_versions must give one version for each name in invalidates or validates and no '
+             'other names. Use the integer from the "proof version" line in the view of the proof you examined, '
+             'or "candidate" for a proposed proof. Use separate findings for different versions under one name')
+        for name, version in versions.items():
+            if version == 'candidate':
+                need(name in proposed,
+                     f'finding.proof_versions names no proposed proof of {name}. Use "candidate" only for an '
+                     'addition or replacement in the frozen candidate you reviewed')
+            else:
+                # Check history, not just the current number. A replacement may already have arrived.
+                # Never accept an arbitrary number that could match a publication still in the queue.
+                available = history.get(name, [0] if name in model['elements'] else [])
+                need(type(version) is int and version in available,
+                     f'finding.proof_versions has no published version {version!r} for {name}. Check the '
+                     'argument against its record and Lean source. Use the integer proof version from the '
+                     'view of the proof you examined, or "candidate" for a proposed proof')
         for qid in array(finding.get('reopens', []), 'reopens'):
             need(qid in model['questions'] or qid in model['question_aliases'],
                  'finding reopens an unknown question: ' + str(qid))
@@ -463,24 +500,28 @@ def audit_formal(instance, session, check):
     build are the modules the candidate changes on the canon as it stands, with the extraction. The modules
     named in the peer's receipt are not looked for: a rearrangement published after the candidate was prepared
     can have moved a declaration it replaces into another module, and the candidate still applies there."""
-    need(isinstance(check, dict), 'confirming a proof that is complete in Lean needs formal_check')
+    need(isinstance(check, dict), 'confirming a proof that is complete in Lean needs formal_check. '
+         'Run commands.verify in this session and include the successful build ID in formal_check.build')
     build = text(check.get('build'), 'formal_check.build')
     need(BUILD_ID.fullmatch(build), 'formal_check.build is the ID of the build that commands.verify reported')
     record = job_record(Paths(instance), build)
     if record and record['status'] == 'duplicate':
         record = job_record(Paths(instance), record['duplicate_of'])
     need(record and record['status'] == 'finished' and record['session'] == session,
-         'formal check must be a finished build of this reviewing session')
+         'formal check must be a finished build of this reviewing session. Run commands.verify here '
+         'even if the peer or an earlier reviewer has already compiled the candidate')
     modules = record['modules']
     need(all(m['status'] == 'cached' or (m['status'] == 'finished' and m.get('exit_code') == 0) for m in modules.values()),
-         'the review build did not compile')
+         'the review build did not compile successfully. Check the status and diagnostics for each module. '
+         'A failed build alone does not show that the argument is wrong')
     for module in record['targets']:
         need(modules.get(module, {}).get('job') and modules[module]['status'] == 'finished',
-             'review must compile the changed modules itself (commands.verify does); the build named in '
-             f'formal_check took {module} from the cache')
+             'This review must compile the changed modules with commands.verify. The build named in '
+             f'formal_check does not show a fresh compile of {module}. Check the build ID and module status.')
     outcome = Path(instance) / 'sessions' / session / 'work/verify/outcome.json'
     need(outcome.is_file() and read_json(outcome).get('build') == record['id'] and read_json(outcome).get('ok') is True,
-         'formal_check.build is not the build of the last successful commands.verify')
+         'formal_check.build is not the build of the last successful commands.verify recorded in this session. '
+         'Check "ok" and "build" in work/verify/outcome.json and resolve any failure before using the result')
 
 
 def assessment_check(data, root, candidate, model, instance, sid):
@@ -515,13 +556,18 @@ def assessment_check(data, root, candidate, model, instance, sid):
             if model['elements'].get(row['element'], {}).get('standing') == 'no_proof':
                 # A first proof has no other proof to take the place of; it enters with the verdict given here.
                 need(row.get('replaces') in (None, True),
-                     f"{row['element']} has no proof in the canon yet, so its first proof enters with your verdict; "
-                     '"replaces" is asked only where the canon already has a proof')
+                     f"{row['element']} has no proof in the canon yet, so its first proof enters with your verdict "
+                     'if installed. Omit "replaces" or set it to true. A proof under another name is separate')
             else:
-                # Review says whether the new proof takes the place of the one the canon has; the runner
-                # replaces only those, and the others are recorded among the approaches tried.
+                # An organizer may have retired the target since preparation. The reviewer still
+                # judges the frozen proposal. Publication checks whether it can be installed.
                 need(type(row.get('replaces')) is bool,
-                     f"{row['element']} already has a proof in the canon; say with \"replaces\" whether the new one takes its place")
+                     (f"{row['element']} already has a proof in the canon; say with \"replaces\" whether to use "
+                      'the proposed proof (true) or keep the current one (false). Check the record for a written proof'
+                      if row['element'] in model['elements'] else
+                      f"{row['element']} is no longer in the canon. Check where its proof moved. "
+                      'Give "replaces" for the name in the frozen proposal. Use false to decline it or true '
+                      'to select it. A selected replacement goes to reconciliation if the name is still absent at publication.'))
                 # A statement that is settled through this proof alone stays settled only under an accepted proof
                 # that rests on settled statements (unaccepted). The theorems of this candidate on which the new
                 # proof rests (named_additions) have their verdicts from this assessment and from no other, and the
@@ -530,17 +576,19 @@ def assessment_check(data, root, candidate, model, instance, sid):
                 withheld = unaccepted(model, receipt, rows, row['element'],
                                       [r['element'] for r in rows if r.get('replaces') is True]) if row['replaces'] else []
                 need(row['element'] not in withheld,
-                     f"{row['element']}: this replacement must preserve settlement. You can put the new proof "
-                     'in place only if you confirm and accept it. With your verdict, set "replaces": false')
+                     f"{row['element']}: this replacement must preserve settlement. Only a confirmed, accepted "
+                     'proof can do that. Keep your verdict and set "replaces": false. The current proof may be '
+                     'needed for formal settlement even when a written proof would still settle the statement')
                 if withheld:
                     raise Invalid(
                         f"{row['element']}: this replacement depends on {withheld[0]}, a theorem added by the "
-                        'candidate. Preserving settlement requires confirmation and acceptance of that theorem '
-                        'too. Keep your judgment of the theorem and set "replaces": false for the replacement')
+                        'candidate. This replacement must preserve settlement, including formal settlement '
+                        'where applicable. The supporting theorem must therefore be confirmed and accepted too. '
+                        'Keep your verdict on that theorem and set "replaces": false for the replacement')
         else:
             need(row.get('replaces') is None,
-                 f"{row['element']} is added by the candidate; \"replaces\" is asked only of a proof that would take "
-                 'the place of one the canon has, and an added element enters with your verdict')
+                 f"{row['element']} is added by the candidate. Use \"replaces\" only for a proof that would take "
+                 'the place of an existing proof. Omit "replaces" even if the addition proves an existing statement.')
         formal = formal or (proved and entry['lean_proof'] == 'complete' and row['correct'] == 'confirmed')
     # The proofs this assessment puts in place, taken together under its verdicts (unsettled_after). A statement
     # that would be unsettled under any verdicts is left to the runner, as the conditions of stays_settled are:
@@ -551,10 +599,9 @@ def assessment_check(data, root, candidate, model, instance, sid):
     lost = unsettled_after(model, receipt, records, put, rows)
     lost = sorted(set(lost) - set(unsettled_after(model, receipt, records, put))) if lost else []
     need(not lost,
-         f"{', '.join(lost)} would no longer be settled under the verdicts of this assessment: with the proofs it "
-         'puts in place, no proof of the statement would be accepted and rest on settled statements alone. A new '
-         'proof takes the place of a proof of a settled statement only when the statement stays settled, so answer '
-         '"replaces": false for a proof of that statement otherwise')
+         f"{', '.join(lost)} would no longer be settled under the verdicts of this assessment. "
+         'The selected replacements leave no accepted proof with settled premises. Keep your judgments '
+         'of the proofs and set "replaces": false where needed to preserve a supporting argument')
     if formal:
         audit_formal(instance, sid, data.get('formal_check'))
     if data['publish']:
@@ -563,8 +610,8 @@ def assessment_check(data, root, candidate, model, instance, sid):
     verdicts = {}
     for row in array(data.get('questions', []), 'assessment.questions'):
         need(row.get('proposal') in questions,
-             f"\"questions\" judges {row.get('proposal')!r}, which is no question this candidate proposes; its "
-             'proposals are ' + (', '.join(sorted(questions)) or 'none'))
+             f"\"questions\" judges {row.get('proposal')!r}, which the candidate does not propose. "
+             'Proposed question IDs — ' + (', '.join(sorted(questions)) or 'none'))
         need(row['proposal'] not in verdicts, f"\"questions\" judges the proposal {row['proposal']} twice")
         need(row.get('verdict') in ('admitted', 'declined', 'revise'),
              f"question {row['proposal']}: verdict must be admitted, declined or revise")
@@ -576,24 +623,24 @@ def assessment_check(data, root, candidate, model, instance, sid):
              f"question {row['proposal']}: \"duplicate_of\" is allowed only with the verdict \"declined\"")
         verdicts[row['proposal']] = row['verdict']
     need(set(verdicts) == questions,
-         '"questions" needs one entry for each question the candidate proposes; none judges '
+         '"questions" needs one entry per proposed question. Missing judgments — '
          + ', '.join(sorted(questions - set(verdicts))))
     resolutions = {r['id'] for r in change['resolutions']}
     resolved = {}
     for row in array(data.get('resolutions', []), 'assessment.resolutions'):
         need(row.get('proposal') in resolutions,
-             f"\"resolutions\" judges {row.get('proposal')!r}, which is no resolution this candidate proposes; its "
-             'proposals are ' + (', '.join(sorted(resolutions)) or 'none'))
+             f"\"resolutions\" judges {row.get('proposal')!r}, which the candidate does not propose. "
+             'Proposed resolution IDs — ' + (', '.join(sorted(resolutions)) or 'none'))
         need(row['proposal'] not in resolved, f"\"resolutions\" judges the proposal {row['proposal']} twice")
         need(type(row.get('resolved')) is bool, f"resolution {row['proposal']}: resolved must be Boolean")
         text(row.get('reason'), f"resolution {row['proposal']}: reason")
         resolved[row['proposal']] = row['resolved']
     need(set(resolved) == resolutions,
-         '"resolutions" needs one entry for each resolution the candidate proposes; none judges '
+         '"resolutions" needs one entry per proposed resolution. Missing judgments — '
          + ', '.join(sorted(resolutions - set(resolved))))
     known = set(model['elements']) | set(receipt['added'])
     concerns_check(data.get('concerns', []), known)
-    findings_check(data.get('findings', []), model, known)
+    findings_check(data.get('findings', []), model, judged)
     # A report names a description of the canon or one that the candidate brings: the line of a module the
     # candidate adds is the one this review was asked to judge, and the folders such a module opens come
     # with it, as the elements a report may name hold those the candidate adds.
@@ -608,8 +655,9 @@ def assessment_check(data, root, candidate, model, instance, sid):
              'index problems and request a repair')
     for path in Path(root).iterdir():
         need(path.name.casefold() not in ('change.json', 'applied.json', 'provenance.json', 'verify.json'),
-             'review output top-level names change.json, applied.json, provenance.json and verify.json are '
-             'reserved for publication attachments')
+             'The runner reserves change.json, applied.json, provenance.json and verify.json for publication. '
+             'Rename any file or folder with one of these names at the top level of output/ and update '
+             'any references to it in assessment.json')
 
 
 def entry_reviews_check(reviews, change):
@@ -626,19 +674,21 @@ def entry_reviews_check(reviews, change):
     if reviews is None and not texts:
         return
     need(isinstance(reviews, dict),
-         'entry_reviews: an object required, with one member for each approach entry and understanding text of the '
-         'candidate, named by its path in the candidate, whose value is your commentary on that text or null: '
-         + (', '.join(texts) or 'this candidate carries none, so give {}'))
+         'entry_reviews: an object required. '
+         + ('Use each listed path as a key. Give the full commentary you want readers to see. '
+            'A null value removes any earlier comments. Paths: ' + ', '.join(texts)
+            if texts else 'This candidate has no approach entries or question accounts. Omit the field or use {}'))
     unknown = sorted(set(reviews) - set(texts))
-    need(not unknown, f"entry_reviews names {', '.join(unknown)}, which is no approach entry or understanding text "
-                      'of this candidate; its texts are ' + (', '.join(texts) or 'none'))
+    need(not unknown, f"entry_reviews names {', '.join(unknown)}, outside the set of approach entries and question accounts "
+                      'in this candidate. Valid paths — '
+                      + (', '.join(texts) or 'none'))
     missing = [key for key in texts if key not in reviews]
-    need(not missing, f"entry_reviews has no member for {', '.join(missing)}; give each approach entry and "
-                      'understanding text of the candidate your commentary on it, or null where none would help '
-                      'its readers')
+    need(not missing, f"entry_reviews is missing a judgment for {', '.join(missing)}. Supply commentary for each missing "
+                      'path. Use null only if readers no longer need any comment, including earlier ones')
     for key, value in reviews.items():
         need(value is None or (isinstance(value, str) and bool(value.strip())),
-             f'entry_reviews: {key} is nonempty text or null')
+             f'entry_reviews: {key} must have nonempty text or null. Use null only if readers no longer need '
+             'commentary, including any earlier comments.')
 
 
 def index_reports_check(data, modules, known, where):
@@ -658,51 +708,70 @@ def index_reports_check(data, modules, known, where):
 
 def comprehensive_check(data, root, model):
     file(root, data.get('feedback'), 'assessment.feedback')
-    findings_check(data.get('findings'), model, set(model['elements']))
+    findings_check(data.get('findings'), model)
     concerns_check(data.get('concerns', []), set(model['elements']))
     # A comprehensive review assesses no candidate, so its reports name descriptions and elements of the canon.
     # They are published with the assessment and listed as those of a change are (knowledge.assessment_event).
     index_reports_check(data, set(model['modules']), set(model['elements']), 'of the canon')
 
 
-def retirement_check(model, item):
-    """One entry of `retire` in an organizer's change: the alternative is another proof of the statement it goes
-    into, its proof does not stand lower than the proof it displaces, and the statement keeps what it has
-    through the displaced proof alone.
+def retirement_check(model, *items):
+    """Check all transfers against the same canon, both at submission and at publication.
 
-    The proof under the statement's own name leaves the source, and no review has compared the two. Two accepted
-    proofs stand equally and can still differ in what they settle. Where the statement is settled, or formal,
-    through the proof under its own name alone (carried_by), the alternative's proof is not settled, or not both
-    settled and formal, and under it the statement would lose that, and with it every statement whose proof
-    rests on it. The check is made of the organizer's output (organization_check). A publication that is made
-    while that output waits for its turn can give the statement's own declaration a proof that stands higher,
-    withdraw the confirmation of the alternative's, or leave the statement settled through its own proof alone,
-    so the runner makes it again of the research as it is when it applies the change, and a change that no
-    longer passes goes to a replacement organizer with the reason (Runner.advance_build)."""
-    need(model['elements'].get(item['alternative'], {}).get('statement_of') == item['into'],
+    A retirement moves an existing alternative intact. At the level of statements
+    its premises and verdict already count, and references to it still need the
+    same statement. What disappears is the proof formerly at each destination.
+    Remove that support everywhere at once. Two alternatives can each appear to
+    settle their statement only because the other's old proof is still in use.
+
+    The checks of Lean sources, records and individual formal declarations belong
+    to canon.check_applied. Here we check which routes settle the statements.
+    """
+    if not items:
+        return
+    displaced = {}
+    for item in items:
+        retirement_standing(model, item)
+        name = item['into']
+        need(name not in displaced, f'Only one alternative can take the place of {name}. '
+                                    'Keep the other proofs under their own names')
+        displaced[name] = {'element': name, 'correct': 'not_confirmed', 'accepted': False}
+    trial = trial_model(model, displaced)
+    settle(trial)
+    for name in displaced:
+        before, after = model['elements'][name], trial['elements'][name]
+        for flag, guarantee in (('statement_settled', 'settlement'), ('statement_formal', 'formal settlement')):
+            need(not before[flag] or after[flag],
+                 f'The proposed retirement would lose {guarantee} of {name}. Check all retirements together. '
+                 'Follow the premises of the surviving proofs and keep an independent route in place')
+
+
+def retirement_standing(model, item):
+    """Check the rank and direct support of one proposed transfer."""
+    need(item['alternative'] != item['into']
+         and model['elements'].get(item['alternative'], {}).get('statement_of') == item['into'],
          f"{item['alternative']} is not another proof of {item['into']}")
     moving, leaving = model['elements'][item['alternative']], model['elements'][item['into']]
     rank = lambda e: (('no_proof', 'not_confirmed', 'held', 'accepted').index(e['standing']),
                       e['lean_proof'] == 'complete')
     need(rank(moving) >= rank(leaving),
-         f"{item['alternative']} would take the place of a proof of {item['into']} that stands higher; "
-         'a retirement keeps the proof with the higher standing, and of two proofs with the same standing '
-         'the one that is complete in Lean')
+         f"Moving {item['alternative']} to {item['into']} would displace a proof with higher standing "
+         'or replace a complete Lean proof with an incomplete one at the same standing. Keep the current '
+         'proof in place')
     # What the statement has through the proof under its own name alone, the alternative's proof does not give it.
     carried = carried_by(model, item['into'])
     need('settled' not in carried,
-         f"{item['into']} is settled through the proof under its own name alone, and the proof of "
-         f"{item['alternative']} is not settled; under that proof the statement would no longer be settled. "
-         'Leave the two declarations as they are until the proof of the alternative is settled')
+         f"{item['into']} is settled through the proof under its own name alone. Moving {item['alternative']} "
+         'there would remove that support. Keep both declarations until another proof independently '
+         'settles the statement')
     need('formal' not in carried,
-         f"{item['into']} is formal through the proof under its own name alone, and the proof of "
-         f"{item['alternative']} is not both settled and formal; under that proof the statement would no longer "
-         'be formal. Leave the two declarations as they are until the proof of the alternative is settled and formal')
+         f"Only the proof under {item['into']} itself gives formal settlement. Moving {item['alternative']} "
+         'there would lose that guarantee. Keep both declarations until another formal proof '
+         'independently settles the statement')
 
 
 def organization_check(data, root, model):
-    """An organizer's output: what it says of its organization, question merges, subinstances, and optionally a
-    change of its own.
+    """An organizer's account of its work, any question merges and an optional change.
 
     Its change adds theorems proved in Lean from the allowed axioms, among them agreements of two definitions
     or statements and private theorems of the canon made public, or rearranges modules; `retire` names an
@@ -712,19 +781,9 @@ def organization_check(data, root, model):
     record and not part of this output (Runner.make_pack, Runner.publish)."""
     for key in ('title', 'description'):
         text(data.get(key), f'"{key}" in organization.json')
-    for item in array(data.get('subinstances', []), 'subinstances'):
-        need(isinstance(item, dict) and set(item) == {'goal', 'reason'}, 'a subinstance has exactly "goal" and "reason"')
-        text(item['reason'], 'the reason of a subinstance')
-        goal, element = item['goal'], model['elements'].get(item['goal'])
-        need(element is not None and element['statement_of'] == goal,
-             f'the goal of a subinstance is a statement of the canon, under the name of its own declaration, which '
-             f'{goal!r} is not')
-        need(not element['statement_settled'] and not element['refuted_by'] and not element['contested'],
-             f'{goal} is settled, refuted or contested, and a subinstance takes an open statement for its goal')
-        need(goal != model['elements'][model['root']]['statement_of'],
-             'the goal of a subinstance is narrower than the root')
-        need(goal not in model['subinstances'],
-             f'{goal} has been the goal of a subinstance already; the operator can have stopped that one')
+    # Older guides asked organizers to supply batch and reread. Neither controls the assignment.
+    unknown = set(data) - {'title', 'description', 'batch', 'reread', 'merge_questions', 'delete'}
+    need(not unknown, 'unknown field in organization.json: ' + ', '.join(sorted(unknown)))
     for merge in array(data.get('merge_questions', []), 'merge_questions'):
         for key in ('from', 'into'):
             need(merge.get(key) in model['questions'],
@@ -735,8 +794,8 @@ def organization_check(data, root, model):
     if not (Path(root) / 'change.json').exists():
         held = [name for name in ('lean', 'rewrite', 'replace', 'records', 'questions', 'descriptions')
                 if (Path(root) / name).exists()] + (['"delete" of organization.json'] if data.get('delete') else [])
-        need(not held, ', '.join(held) + ': this takes effect only as part of a change; write change.json and prepare '
-                       'the change')
+        need(not held, ', '.join(held) + ': this takes effect only as part of a change. Include change.json '
+                       'and run commands.prepare with organization.json in place')
     else:
         try:
             change = load_change(root)
@@ -745,8 +804,9 @@ def organization_check(data, root, model):
         prepared_candidate(root)
         need(not change['questions'] and not change['resolutions'] and not change['approaches']
              and set(change['understanding']) <= {ROOT_QUESTION + '.md'},
-             'an organizer change holds Lean modules, replacements, records, descriptions and the account of '
-             f'{ROOT_QUESTION} only')
+             'An organizer may submit only Lean modules, permitted replacements, records, descriptions and the account of '
+             f'{ROOT_QUESTION}. Leave other question accounts, proposed questions, resolutions and approach entries '
+             'to a peer. To merge equivalent questions, use "merge_questions" in organization.json.')
         # The lines of modules and the descriptions of folders under descriptions/ are part of an organizer's
         # change as well; load_change has read them. A report that a description did not lead to an element is
         # a note for the organizers (canon_index.due_text), written by a peer in descriptions/reports.json of
@@ -754,11 +814,10 @@ def organization_check(data, root, model):
         # one that repairs it, so its change carries no report, and the publication of an organization reads
         # none.
         need(not change['index_reports'],
-             'descriptions/reports.json belongs to the candidate of a peer, and a review reports under '
-             '"index_reports" in its assessment. An organizer that finds a description which does not lead to an '
-             'element rewrites that description in its own change; remove the file and prepare the change again')
-        for item in change['retire']:  # load_change has confirmed the form of each entry
-            retirement_check(model, item)
+             'Peers report index problems in descriptions/reports.json. Reviewers use '
+             '"index_reports" in assessment.json. As organizer, revise the misleading description '
+             'in your change, remove descriptions/reports.json and prepare again.')
+        retirement_check(model, *change['retire'])
 
 
 def repairs_check(data, output, rounds):
@@ -779,13 +838,14 @@ def repairs_check(data, output, rounds):
              'assessment.repair_exception is written only by the review of a repair. Remove the field. '
              'For this assignment, output/repairs/report.md requests the ordinary repair')
         need(wanted,
-             'assessment.repair_exception explains a further repair, but the output holds no folder repairs/. '
-             'Write output/repairs/report.md or remove the field')
+             'assessment.repair_exception explains why another repair is warranted, but output/repairs/ is '
+             'missing. To request the repair, write output/repairs/report.md. Otherwise remove the field')
     elif wanted and rounds:
         raise Invalid(
-            f'The candidate you review is itself a repair (round {rounds}). To request another, explain in '
-            '"repair_exception" in assessment.json what outstanding defect warrants a further peer and full '
-            'review. Otherwise remove output/repairs/ and keep the findings in your feedback and reasons')
+            f'The candidate you review is itself a repair (round {rounds}). To request another, use '
+            '"repair_exception" in assessment.json to explain which serious defect remains and why it '
+            'warrants another peer and a full review. Otherwise remove output/repairs/ and keep your '
+            'observations in the feedback and reasons')
 
 
 def output_json(output, name):
@@ -793,7 +853,7 @@ def output_json(output, name):
 
     Where the file is not there yet, or is not JSON, the fault says so in words and names the file: the system's
     error text for a missing file holds a path of this machine, and the parser's own sentence names no file."""
-    need((output / name).is_file(), f'the output folder holds no {name}')
+    need((output / name).is_file(), f'Missing file in output/ — {name}')
     try:
         return read_json(output / name)
     except ValueError as exc:
@@ -811,6 +871,8 @@ def check_session(session, model=None):
         session = Path(session).resolve()
         inp = read_json(session / 'input.json')
         instance, role, task = Path(inp['instance']), inp['role'], inp['task']
+        if model is None and role in PRODUCERS and (instance / 'instance.json').exists():
+            instance_metadata(instance)
         output = session / 'output'
         # Made here for every role, before the roles part: no output folder holds a filesystem link.
         regular_tree(output)
@@ -876,7 +938,7 @@ def check_report(session):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('session', type=Path)
+    parser.add_argument('session', type=Path, help='your session folder, containing input.json and output/')
     args = parser.parse_args()
     report = check_report(args.session)
     print(json.dumps(report))

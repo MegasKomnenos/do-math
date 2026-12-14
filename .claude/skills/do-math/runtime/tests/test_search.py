@@ -634,9 +634,13 @@ class CorpusTests(SearchCase):
         unread = corpus['parts'][missed]['modules']['Small.Huge.One']
         self.assertEqual((read['elements'], read['modules'], read['parts'], read['parts_not_read']),
                          (42 - unread, 4, 2 + huge, 1))
-        self.assertIn(f'Read:\n- {42 - unread} of 42 elements in 4 of 4 modules: the scope named with --folder, '
-                      'Small.Big and Small.Huge\n', printed)
-        self.assertIn(f"Not read:\n- Small.Huge ({search.plural(unread, 'element')} of 1 module): its light session "
+        self.assertIn('Modules counted above with only partial coverage:', printed)
+        self.assertIn(f"- Small.Huge.One: {search.plural(unread, 'element')} missing. Check with index Small.Huge.One.", printed)
+        self.assertIn('Readers can see other modules for context.', printed)
+        self.assertIn('The folder limit does not apply to unpublished work.', printed)
+        self.assertIn('Read:\n- Current index (--folder Small.Big and Small.Huge) — '
+                      f'{42 - unread} of 42 elements in 4 of 4 modules\n', printed)
+        self.assertIn(f"Not read:\n- Small.Huge ({search.plural(unread, 'element')} in 1 module): its light session "
                       'died\n', printed)
         # The hits are the elements of the scope that stood in a part that was read, each once.
         self.assertEqual([hit['name'] for hit in hits['canon']], ['Small.inHugeOne1', 'Small.inBigOne1'])
@@ -795,7 +799,7 @@ class LeanReaderTests(SearchCase):
             model, _, texts = self.parts()
         oddsum = model['elements']['Small.oddSum']
         self.assertIn('- ' + canon_index.one_line(head(oddsum)) + '\n  Lean: ' + canon_index.one_line(oddsum['statement'])
-                      + f'\n  Its Lean text, {length} characters, is too long to be given here.\n', texts[0])
+                      + f'\n  Only the signature is shown. The source contains {length} characters.\n', texts[0])
         self.assertNotIn('/-- The sum of the first `n` odd numbers. -/', texts[0])
         with patch.object(search, 'DEFINITION_CHARS', length):
             self.assertIn('/-- The sum of the first `n` odd numbers. -/', self.parts()[2][0])
@@ -811,7 +815,8 @@ class LeanReaderTests(SearchCase):
         code, text = self.command(self.searcher(), '--file', self.request())
         self.assertEqual(code, 1, text)
         self.assertRegex(json.loads(text)['error'], r'^the search ended with an error: the Lean text of Small\.oddSum is '
-                                                     r'not where .* no publication has come since the research was read')
+                                                     r'not where .*, but no publication intervened\. '
+                                                     r'The canon files and index disagree\.')
         self.assertEqual(self.calls(), [])
         # An index of another revision than the research is refused as well (search.lean_blocks).
         model = replay(self.instance)
@@ -892,7 +897,7 @@ class LightTests(SearchCase):
         self.assertEqual(read_json(folder / 'worker-mcp.json'), {'mcpServers': {}})
         self.assertTrue(read_json(folder / 'worker-settings.json')['disableAllHooks'])
         self.assertEqual(line.cwd, folder.resolve())
-        with self.assertRaisesRegex(ValueError, 'Claude CLI'):
+        with self.assertRaisesRegex(ValueError, 'The primary reader requires a Claude model'):
             light.command('codex', 'codex/gpt', 'low', folder, folder / 'system.txt')
 
     def test_a_refusal_an_error_and_a_cli_that_died_are_told_apart(self):
@@ -900,7 +905,7 @@ class LightTests(SearchCase):
                 ('limit', {'refuse': 'usage_limit'}, ('refused', 'usage_limit')),
                 ('credits', {'refuse': 'model_requires_usage_credits'}, ('refused', 'model_requires_usage_credits')),
                 ('safeguard', {'refuse': 'model_refusal'}, ('refused', 'model_refusal')),
-                ('died', {'exit': 3}, ('error', 'the Claude CLI ended with exit code 3 and gave this request no answer')),
+                ('died', {'exit': 3}, ('error', 'the Claude CLI exited with code 3 before answering this request')),
                 # A result of another subtype than `success` carries no text; what is said of it is its subtype.
                 ('broken', {'error_subtype': 'error_during_execution'},
                  ('error', 'the Claude CLI ended the turn with an error: error_during_execution'))):
@@ -995,7 +1000,7 @@ class LightTests(SearchCase):
         self.answering({'request': 'Request two.', 'answer': ' '})
         folder, (answered, usage, code) = self.run_turns(self.REQUESTS, 'silent')
         self.assertEqual([turn['text'] for turn in answered], ['Answer one.', None])
-        self.assertEqual(answered[1]['error'], 'the light session ended the turn without an answer')
+        self.assertEqual(answered[1]['error'], 'the reader finished the turn without answering')
 
     def test_a_light_session_asks_no_request_that_its_window_has_no_more_room_for(self):
         # The part is 24 / 2.5 = 9.6 tokens, a request 12 / 2.5 = 4.8 and an answer 11 / 2.5 = 4.4. Before the
@@ -1029,8 +1034,7 @@ class LightTests(SearchCase):
             folder, (answered, usage, code) = self.run_turns(self.REQUESTS)
         self.assertEqual(answered, [{'text': 'Answer one.', 'refused': None, 'error': None},
                                     {'text': None, 'refused': None, 'error': (
-                                        f'the light session had not answered after {light.LIMIT_SECONDS} seconds and '
-                                        'was ended')}])
+                                        f'the reader timed out after {light.LIMIT_SECONDS} seconds without answering')}])
         self.assertIsNone(code)  # the CLI was ended here
         self.assertEqual([call['request'] for call in self.calls()], self.REQUESTS[:2])
 
@@ -1069,7 +1073,7 @@ class LightTests(SearchCase):
         self.assertLess(time.monotonic() - began, 30)
         _, (answered, usage, code) = done[0]
         self.assertEqual(answered, [{'text': None, 'refused': None,
-                                     'error': 'the light session had not taken the request after 1 seconds and was ended'}])
+                                     'error': 'the request could not be written to the reader within 1 s'}])
 
     def test_a_cli_that_ends_before_it_reads_a_long_request_leaves_the_request_not_taken(self):
         # The stand-in ends as it starts, with the exit code 3, and reads nothing of its input (the rule `gone` of
@@ -1080,7 +1084,7 @@ class LightTests(SearchCase):
         self.assertGreater(len(long), 1 << 20)
         _, (answered, usage, code) = self.run_turns([long, 'Request two.'])
         self.assertEqual(answered, [{'text': None, 'refused': None,
-                                     'error': 'the light session ended before it took the request'}])
+                                     'error': 'the input stream failed before the request could be delivered to the reader'}])
         self.assertEqual((code, self.calls()), (3, []))
 
     def test_the_second_reader_is_a_codex_call_that_reads_only_what_it_is_given_and_answers_the_first_request(self):
@@ -1132,7 +1136,7 @@ class LightTests(SearchCase):
             outcomes = self.read_turns(['Question one.', 'Question two.'], {})
         self.assertEqual(outcomes, [
             {'ok': True, 'answer': [{'name': 'Small.one', 'why': 'One.'}]},
-            {'ok': False, 'reason': 'the light session did not answer in the form it was asked for'}])
+            {'ok': False, 'reason': 'the reader returned an answer in the wrong format'}])
         # Each session asked every question that had no outcome yet; the second was given up after three tries.
         calls = self.calls()
         sessions = list(dict.fromkeys(call['pid'] for call in calls))
@@ -1149,12 +1153,12 @@ class LightTests(SearchCase):
         # The turn answered before the refusal stands.
         self.assertTrue(outcomes[0]['ok'])
         self.assertEqual((outcomes[1]['ok'], outcomes[1]['unavailable']), (False, 'usage_limit'))
-        self.assertRegex(outcomes[1]['reason'], r'^the provider refused the light session \(usage_limit\); it may take '
-                                                r'sessions again from about \d{4}-\d\d-\d\d \d\d:\d\d$')
+        self.assertRegex(outcomes[1]['reason'], r'^the provider refused this reader \(usage_limit\)\. '
+                                                r'Estimated retry time: \d{4}-\d\d-\d\d \d\d:\d\d$')
         # The question that was not asked names the same time as the one that was refused.
         self.assertEqual(outcomes[2], {'ok': False, 'unavailable': 'usage_limit', 'reason': (
-            'not started: the provider had refused another light session of the same work (usage_limit); '
-            + outcomes[1]['reason'].split('; ')[1])})
+            'not started: the provider refused another reader for this request (usage_limit). Estimated retry time: '
+            + outcomes[1]['reason'].split('Estimated retry time: ')[1])})
         self.assertEqual(refused['reason'], 'usage_limit')
         self.assertEqual([call['request'] for call in self.calls()], ['Question one.', 'Question two.'])
         # Another part of the same work starts no session either.
@@ -1206,14 +1210,14 @@ Hits in approaches tried on statements of the canon (0)
 Hits in unpublished work (0)
 
 Read:
-- 6 of 6 elements in 5 of 5 modules: the whole canon
-- the approaches tried on 0 elements of that scope
-- the unpublished work of 0 sessions
+- Current index (all modules) — 6 of 6 elements in 5 of 5 modules
+- approach entries for 0 elements in scope
+- unpublished work from 0 sources. Each producer or submission folder counts once if all its parts were read.
 Not read:
 - the account of the whole problem (use `question q0`)
 - earlier versions of elements (add --history to include them)
 
-A search can miss relevant work. Check the full listing for a folder or module with `index <name>`. Check the current proof and verdict with `view <element>`.
+A search can miss useful work. A part counts as read only if readers answer every question. Index readers see theorem statements without proofs and only the signature and source length of very long definitions. Use `log --full` for recent changes and `index <name>` to list a whole level. Check the current record and verdict with `view <element> --full` and the Lean declaration with `view <element> --part source`.
 """)
         text = self.whole(text)
         self.assertIn('The first two odd numbers sum to four.', text)  # the self-description, from the record
@@ -1379,7 +1383,7 @@ These reports and proposals can help you coordinate. Check the current work and 
 
 Hits in work with a candidate awaiting publication (1)
 
-The reviewer chose to publish the candidate. A report can go beyond it, and a proposed proof may be held, declined or deferred. Check what was published with `log` and the current verdict with `view`.
+The reviewer selected the candidate for publication. The producer’s report may include claims the candidate leaves out. Review can withhold acceptance of a proof or decline a replacement. A conflict can delay publication of part or all of the change. Check what entered the canon with `log --full` and the current verdict with `view <element>`.
 
 - session swithreview · attempt · candidate awaiting publication
   report {sessions / 'swithreview' / 'output' / 'report.md'} · candidate {candidate}
@@ -1387,17 +1391,19 @@ The reviewer chose to publish the candidate. A report can go beyond it, and a pr
   why: It bounds the sum.
 
 Read:
-- 6 of 6 elements in 5 of 5 modules: the whole canon
-- the approaches tried on 0 elements of that scope
-- the unpublished work of 2 sessions
+- Current index (all modules) — 6 of 6 elements in 5 of 5 modules
+- approach entries for 0 elements in scope
+- unpublished work from 2 sources. Each producer or submission folder counts once if all its parts were read.
 ''', self.whole(text))
         self.assertIn('  hits: 0 in the canon, 0 among the approaches tried, 2 in unpublished work\n', text)
         # The light session is told the stage, and what it is told of the work says what that stage means.
         given = next(call['system'] for call in self.calls() if '<unpublished session="swithreview"' in call['system'])
         self.assertIn('<unpublished session="swithreview" role="attempt" stage="accepted" source="report">', given)
-        self.assertIn('In "accepted" the reviewer has chosen publication and the change is pending.', given)
-        self.assertIn('neither which claims will enter the canon nor which proofs the reviewer accepted.', given)
-        self.assertIn("Distinguish the producer's claims from what the candidate actually proposes.", given)
+        self.assertIn('If the stage is "accepted", the reviewer has selected the candidate for publication.', given)
+        self.assertIn('That decision alone tells you neither which claims will enter the canon nor which '
+                      'proofs the reviewer accepted.', given)
+        self.assertIn('In "where", identify the report and its heading or passage, or the candidate record and '
+                      'its declaration name. If both mention a result, distinguish what each says.', given)
         # Only the section with hits gets a warning about how to interpret them.
         self.script([{'system': '<unpublished session="swithreview"', 'answer': answer(unpublished=[
             {'session': 'swithreview', 'where': 'Part 2', 'why': 'It bounds the sum.'}])}])
@@ -1427,11 +1433,9 @@ Read:
             code, text = self.command(*arguments)
         self.assertEqual(code, 1, text)
         self.assertRegex(json.loads(text)['error'], r'^the search ended with an error: '
-                                                     r'publication 1 is recorded and its index is not in '
-                                                     r'place, so the canon read as revision 0, and no runner of the '
-                                                     r'instance is at work to put it there\. .* so the same command '
-                                                     r'ends with this error until a runner of the instance is at '
-                                                     r'work again$')
+                                                     r'publication 1 is recorded, but the canon still reads as revision 0\. '
+                                                     r'No runner is available to finish publication\. Retry after '
+                                                     r'the operator has checked the instance and publication has finished\.$')
         self.assertEqual(self.calls(), [])
         folder, = (path for path in self.folders())
         self.assertFalse((folder / 'parts.json').exists())
@@ -1477,9 +1481,10 @@ Read:
         self.assertIn('Hits in the canon (1)\n', text)
         self.assertIn('- Small.sumFive · theorem · ', text)
         self.assertIn('Hits in unpublished work (0)\n\nRead:\n'
-                      '- 7 of 7 elements in 6 of 6 modules: the whole canon\n'
-                      '- the approaches tried on 0 elements of that scope\n'
-                      '- the unpublished work of 0 sessions\n', text)
+                      '- Current index (all modules) — 7 of 7 elements in 6 of 6 modules\n'
+                      '- approach entries for 0 elements in scope\n'
+                      '- unpublished work from 0 sources. '
+                      'Each producer or submission folder counts once if all its parts were read.\n', text)
         self.assertNotIn('candidate awaiting publication', text)
         self.assertFalse(any('<unpublished session=' in call['system'] for call in self.calls()))
         # The answer is final: the same command after the publication has ended is given the same text.
@@ -1525,7 +1530,7 @@ Read:
                 self.assertEqual(code, 0, text)
                 self.assertTrue(text.startswith('Search of the canon · revision 3 · '), text)
                 text = self.whole(text)
-                self.assertIn('- the approaches tried on 1 element of that scope\n', text)
+                self.assertIn('- approach entries for 1 element in scope\n', text)
                 self.assertIn('- approach pairing on Small.sumTwo: Pairing the odd numbers\n', text)
                 self.assertIn('  why: A pairing was tried on it.\n', text)
         self.assertIn("- earlier versions of elements (add --history to include them)\n",
@@ -1558,10 +1563,8 @@ Read:
         (code, text), = during
         # Nothing was read and nothing kept: the canon was neither the one before the publication nor the one after.
         self.assertEqual((code, json.loads(text)['error']), (1, (
-            'the search ended with an error: a publication is being put '
-            'in place and no runner of the instance is at work to end it. A search reads the canon as its latest '
-            'publication leaves it, so the same command ends with this error until a runner of the instance is '
-            'at work again')))
+            'the search ended with an error: publication is incomplete and no runner is available to finish it. '
+            'Retry after the operator has checked the instance and publication has finished.')))
         self.assertEqual(self.calls(), [])
         folder, = (path for path in self.folders())
         self.assertFalse((folder / 'parts.json').exists())
@@ -1662,7 +1665,7 @@ Read:
         # The same command again: the two parts that were not read are read, and only they are added.
         code, text = self.command(*arguments)
         self.assertEqual((code, len(self.calls())), (0, 4), text)
-        self.assertIn('Read:\n- 6 of 6 elements in 5 of 5 modules: the whole canon\n', self.whole(text))
+        self.assertIn('Read:\n- Current index (all modules) — 6 of 6 elements in 5 of 5 modules\n', self.whole(text))
         lines = self.ledger()
         self.assertEqual([(line['light_sessions'], 'read' in line) for line in lines], [(1, False)] * 4 + [(0, True)])
         self.assertEqual({line['key'] for line in lines}, {folder.name})
@@ -1710,10 +1713,11 @@ Read:
         text = self.whole(text)
         self.assertIn('Hits in unpublished work (1)\n', text)
         self.assertIn('- session swithpeer · attempt · with a peer\n', text)
-        self.assertIn('Read:\n- 3 of 3 elements in 2 of 2 modules: the scope named with --folder, Small.Sums\n'
-                      '- the approaches tried on 0 elements of that scope\n'
-                      '- the unpublished work of 2 sessions\nNot read:\n'
-                      '- modules and approaches outside the requested scope, and all question accounts (--folder)\n'
+        self.assertIn('Read:\n- Current index (--folder Small.Sums) — 3 of 3 elements in 2 of 2 modules\n'
+                      '- approach entries for 0 elements in scope\n'
+                      '- unpublished work from 2 sources. '
+                      'Each producer or submission folder counts once if all its parts were read.\nNot read:\n'
+                      '- question accounts (--folder)\n'
                       '- earlier versions of elements (add --history to include them)\n', text)
         self.assertEqual(read_json(self.folders()[0] / 'result.json')['read']['unpublished_sessions'], 2)
         code, text = self.command(self.searcher(), '--file', self.request(), '--folder', 'Small.Nowhere')
@@ -1750,9 +1754,9 @@ These reports and proposals can help you coordinate. Check the current work and 
   why: It bounds the sum by distances.
 
 Read:
-- 6 of 6 elements in 5 of 5 modules: the whole canon
-- the approaches tried on 0 elements of that scope
-- the unpublished work of 2 sessions
+- Current index (all modules) — 6 of 6 elements in 5 of 5 modules
+- approach entries for 0 elements in scope
+- unpublished work from 2 sources. Each producer or submission folder counts once if all its parts were read.
 ''', text)
         self.assertNotIn('sinvented', text)
         self.assertNotIn('Part 9', text)
@@ -1791,7 +1795,9 @@ Read:
         self.assertEqual([part['elements'] for part in read_json(folder / 'parts.json')['parts'] if part['kind'] == 'history'],
                          [['Small.sumTwo'], ['Small.sumTwo']])
         # Both parts were read: the element is counted once, in the answer and in the ledger.
-        self.assertIn('- the unpublished work of 0 sessions\n- the history of 1 element\nNot read:\n- the account of the whole problem (use `question q0`)\n\nA search can miss',
+        self.assertIn('- unpublished work from 0 sources. '
+                      'Each producer or submission folder counts once if all its parts were read.\n'
+                      '- the history of 1 element\nNot read:\n- the account of the whole problem (use `question q0`)\n\nA search can miss',
                       text)
         self.assertEqual(self.ledger()[-1]['read']['history_elements'], 1)
         # One of the two parts is not read: the element is named under "Not read" and is not counted as read.
@@ -1803,8 +1809,8 @@ Read:
         # The CLI of each try ended at the turn without a result (light.run_turns). The part is named by where the
         # elements whose history it holds are filed.
         self.assertRegex(text, r'- the history of 0 elements\nNot read:\n- the history of 1 element, filed in '
-                               r'Small\.Sums \(1 of its 2 modules: Small\.Sums\.Low\): the Claude CLI ended with exit code 3 and gave this request no answer; '
-                               r'what it wrote is in [^\n]+\n')
+                               r'Small\.Sums \(1 of its 2 modules: Small\.Sums\.Low\): the Claude CLI exited with code 3 '
+                               r'before answering this request\. See [^\n]+\n')
         closing = self.ledger()[-1]['read']
         self.assertEqual((closing['history_elements'], closing['parts_not_read']), (0, 1))
 
@@ -1826,13 +1832,13 @@ Read:
         self.assertIn('Incomplete: the search lacks a full set of answers for 1 of 4 parts. See "Not read" below '
                       'for the gaps and reasons. Repeat the original request to retry. If the provider refused a '
                       'request, wait until it accepts calls again.', text)
-        self.assertIn('Read:\n- 4 of 6 elements in 4 of 5 modules: the whole canon\n', text)
+        self.assertIn('Read:\n- Current index (all modules) — 4 of 6 elements in 4 of 5 modules\n', text)
         folder, = (path for path in self.folders())
         failed = folder / 'parts' / '04'
         self.assertEqual(list(read_json(folder / 'parts.json')['parts'][3]['modules']), ['Small.Sums.Low'])
-        self.assertRegex(text, r'Not read:\n- Small\.Sums \(1 of its 2 modules: Small\.Sums\.Low\) \(2 elements of 1 '
-                               r'module\): the Claude CLI ended with exit code 3 and gave this request no answer; what '
-                               r'it wrote is in [^\n]+\n')
+        self.assertRegex(text, r'Not read:\n- Small\.Sums \(1 of its 2 modules: Small\.Sums\.Low\) \(2 elements in 1 '
+                               r'module\): the Claude CLI exited with code 3 before answering this request\. '
+                               r'See [^\n]+\n')
         self.assertTrue((failed / 'run-2' / 'cli.stdout.jsonl').is_file())  # the second try, kept with what it wrote
         self.assertEqual(len(self.calls()), 4 + 1 + 1)  # the dead part and the malformed answer were each tried once more
         self.assertFalse(read_json(failed.parents[1] / 'result.json')['complete'])
@@ -1844,7 +1850,7 @@ Read:
         answer_ = self.whole(text)
         self.assertNotIn('Incomplete', answer_)
         self.assertIn('Hits in the canon (2)', answer_)
-        self.assertIn('Read:\n- 6 of 6 elements in 5 of 5 modules: the whole canon\n', answer_)
+        self.assertIn('Read:\n- Current index (all modules) — 6 of 6 elements in 5 of 5 modules\n', answer_)
         # Complete now: a third command is given the same answer and reads nothing.
         self.assertEqual((self.command(*arguments)[1], len(self.calls())), (text, 7))
         # Seven light sessions, each with its line, and the two runs of the one search, each with the line that
@@ -1908,7 +1914,7 @@ Read:
         self.assertEqual(code, 0, second)
         # The canon has another revision and one element more, and the answer says so.
         self.assertNotEqual(first.splitlines()[0].split(' · ')[1], second.splitlines()[0].split(' · ')[1])
-        self.assertIn('Read:\n- 7 of 7 elements in 6 of 6 modules: the whole canon\n', self.whole(second))
+        self.assertIn('Read:\n- Current index (all modules) — 7 of 7 elements in 6 of 6 modules\n', self.whole(second))
         after = [call['system'] for call in self.calls()[4:]]
         # The system prompt is what the provider keeps in its cache. For every part without the folder that was
         # published to, it is, character for character, the one of the search before; so nothing in it tells
@@ -1950,10 +1956,10 @@ Read:
         code, text = self.command(self.searcher(), '--file', self.request())
         self.assertEqual(code, 0, text)
         self.assertEqual(second.call_count, search.LIGHT_TRIES)
-        self.assertIn('Incomplete: the search lacks a full set of answers for 1 of 1 parts', text)
+        self.assertIn('Incomplete: the search lacks a full set of answers for the only part.', text)
         self.assertNotIn('fallback', text.splitlines()[0])
-        self.assertIn(f': a safeguard of the model stopped the light session; the second reader, {SECOND}, did not '
-                      'read it either: the Codex CLI ended with exit code 1\n', self.whole(text))
+        self.assertIn(f': a model safeguard stopped the reader — second reader ({SECOND}) also failed: '
+                      'the Codex CLI ended with exit code 1\n', self.whole(text))
         folder, = self.folders()
         outcome = read_json(folder / 'parts' / '01' / 'outcome.json')
         self.assertEqual((outcome['ok'], outcome.get('unavailable'), outcome.get('fallback')), (False, 'model_refusal', None))
@@ -1966,7 +1972,7 @@ Read:
         code, text = self.command(self.searcher(), '--file', self.request(),
                                   '--file', self.request('Another request.', 'other.md'))
         self.assertEqual(code, 0, text)
-        self.assertIn('Incomplete: the search lacks a full set of answers for 1 of 1 parts', text)
+        self.assertIn('Incomplete: the search lacks a full set of answers for the only part.', text)
         self.assertNotIn('fallback', text.splitlines()[0])
 
     def test_search_uses_the_second_reader_for_parts_refused_at_the_claude_limit(self):
@@ -1998,19 +2004,36 @@ Read:
         self.assertIn('Incomplete: the search lacks a full set of answers for 4 of 4 parts', text)
         text = self.whole(text)
         self.assertIn('Hits in the canon (0)', text)
-        self.assertIn('Read:\n- 0 of 6 elements in 0 of 5 modules: the whole canon\n', text)
-        self.assertRegex(text, r'Not read:\n- module Small\.Defs; module Small\.Root \(2 elements of 2 modules\): the provider '
-                               r'refused the light session \(usage_limit\); it may take sessions again from about '
-                               r'(\d{4}-\d\d-\d\d \d\d:\d\d); the second reader, ' + re.escape(SECOND) + r', did not read it either: the '
-                               r'provider refused the light session \(usage_limit\); [^\n]*\n'
-                               r'- Small\.Steps \(1 element of 1 module\): not started: the provider had refused '
-                               r'another light session of the same work \(usage_limit\); it may take sessions again '
-                               r'from about \1; the second reader, ' + re.escape(SECOND) + r', did not read it either: not started: [^\n]*\n'
+        self.assertIn('Read:\n- Current index (all modules) — 0 of 6 elements in 0 of 5 modules\n', text)
+        self.assertRegex(text, r'Not read:\n- module Small\.Defs; module Small\.Root \(2 elements in 2 modules\): the provider '
+                               r'refused this reader \(usage_limit\)\. Estimated retry time: (\d{4}-\d\d-\d\d \d\d:\d\d) '
+                               r'— second reader \(' + re.escape(SECOND) + r'\) also failed: the provider refused '
+                               r'this reader \(usage_limit\)\. Estimated retry time: [^\n]*\n'
+                               r'- Small\.Steps \(1 element in 1 module\): not started: the provider refused '
+                               r'another reader for this request \(usage_limit\)\. Estimated retry time: \1 '
+                               r'— second reader \(' + re.escape(SECOND) + r'\) also failed: not started: [^\n]*\n'
                                # The parts after it were not read for the same reason, which is not given again.
-                               r'- Small\.Sums \(1 of its 2 modules: Small\.Sums\.High\) \(1 element of 1 module\): the '
+                               r'- Small\.Sums \(1 of its 2 modules: Small\.Sums\.High\) \(1 element in 1 module\): the '
                                r'same reason as the line above\n'
-                               r'- Small\.Sums \(1 of its 2 modules: Small\.Sums\.Low\) \(2 elements of 1 module\): the '
+                               r'- Small\.Sums \(1 of its 2 modules: Small\.Sums\.Low\) \(2 elements in 1 module\): the '
                                r'same reason as the line above\n')
+
+    def test_external_search_reuse_is_local_to_the_instance(self):
+        out, other = self.root / 'kept', self.root / 'other'
+        shutil.copytree(self.instance, other, ignore=shutil.ignore_patterns('.git', 'lean', 'sessions'))
+        # Keep the canonical sources. Only the broker workspace is dispensable.
+        shutil.copytree(self.instance / 'canon/lean', other / 'canon/lean')
+        (other / 'sessions').mkdir()
+        results = []
+        for instance in (self.instance, other, self.instance, other):
+            code, text = self.command(instance, '--file', self.request(), '--out', out)
+            self.assertEqual(code, 0, text)
+            answer = next(line for line in text.splitlines() if line.startswith('- Question '))
+            folder = Path(answer.rsplit(': ', 1)[1]).parent.parent
+            self.assertEqual(read_json(folder / 'request.json')['instance'], str(instance.resolve()))
+            results.append(folder)
+        self.assertNotEqual(*results[:2])
+        self.assertEqual(results[:2], results[2:])
 
     def test_the_operator_chooses_a_configuration_and_a_folder_and_a_session_does_not(self):
         out = self.root / 'kept'
@@ -2029,7 +2052,8 @@ Read:
         for option in (('--model', 'claude/opus'), ('--effort', 'high'), ('--out', out)):
             code, text = self.command(self.searcher(), '--file', self.request(), *option)
             self.assertEqual(code, 1)
-            self.assertIn('options of the operator', json.loads(text)['error'])
+            self.assertIn('Only the operator can use --model, --effort or --out. Give the instance folder for these options.',
+                          json.loads(text)['error'])
         for arguments, said in (((self.instance, '--file', self.request(), '--model', 'codex/gpt'), 'claude/<model>'),
                                 ((self.instance, '--file', self.request(), '--effort', 'huge'), 'effort'),
                                 ((self.searcher(),), '--file'),
@@ -2084,7 +2108,7 @@ Read:
         with patch.object(search, 'start', side_effect=dying):
             code, text = self.background(self.searcher(), '--file', self.request('Another request.', 'other.md'))(60)
         self.assertEqual(code, 1, text)
-        self.assertIn('ended before it had finished', json.loads(text)['error'])
+        self.assertIn('worker stopped before returning a result', json.loads(text)['error'])
         self.assertGreaterEqual(time.monotonic() - began, 1.4)
         self.assertEqual(len(lived), 1)
         self.assertEqual(self.calls(), [])
@@ -2184,8 +2208,7 @@ Read:
         absent = self.root / 'absent.md'
         code, text = self.command(self.searcher(), '--file', one, '--file', absent)
         self.assertEqual((code, json.loads(text)), (1, {'error': (
-            f'no request file is at {absent.resolve()}. A relative path is taken from the current folder of the '
-            'shell that gives the command')}))
+            f'No request file found at {absent.resolve()}. Relative paths start in the shell’s current directory.')}))
         code, text = self.command(self.searcher(), '--file', self.request('x' * (search.REQUEST_CHARS + 1), 'long.md'),
                                   '--file', one)
         self.assertEqual(code, 1, text)
@@ -2390,8 +2413,8 @@ class JointTests(SearchCase):
         texts = [first(), second()]
         for code, text in texts:
             self.assertEqual(code, 0, text)
-            self.assertIn('Incomplete: the search lacks a full set of answers for 1 of 1 parts', text)
-            self.assertIn('the Claude CLI ended with exit code 3 and gave this request no answer', self.whole(text))
+            self.assertIn('Incomplete: the search lacks a full set of answers for the only part.', text)
+            self.assertIn('the Claude CLI exited with code 3 before answering this request', self.whole(text))
         # The CLI of each session ended at its first turn, so the question after it was not asked there and was
         # asked in the next session without counting as tried: each question was tried LIGHT_TRIES times, each in
         # a session of its own.
@@ -2406,7 +2429,7 @@ class JointTests(SearchCase):
         # Each names the folder of its own last try.
         for outcome in outcomes:
             self.assertTrue(outcome['reason'].startswith(
-                'the Claude CLI ended with exit code 3 and gave this request no answer; what it wrote is in '))
+                'the Claude CLI exited with code 3 before answering this request. See '))
         # The next command of each search has its part read again.
         self.script([])
         code, text = self.command(self.searcher(), '--file', two)
@@ -2507,7 +2530,8 @@ class AnswerTests(SearchCase):
         given = next(call['system'] for call in self.calls() if '<unpublished session="sproducing"' in call['system'])
         self.assertIn('\n<unpublished session="sproducing" role="attempt" stage="producing" source="report">\n'
                       '# Report of sproducing\n', given)
-        self.assertIn('Work in "producing" is under investigation.', given)
+        self.assertIn('The stages are investigation ("producing"), preparation of the candidate ("peer") '
+                      'and independent review ("review").', given)
         text = self.whole(text)
         self.assertIn(f'''Hits in unpublished work (1)
 
@@ -2518,7 +2542,8 @@ class AnswerTests(SearchCase):
   where: Part 1
   why: It is at work on the same bound.
 ''', text)
-        self.assertIn('- the unpublished work of 1 session\n', text)
+        self.assertIn('- unpublished work from 1 source. '
+                      'Each producer or submission folder counts once if all its parts were read.\n', text)
         corpus = read_json(self.folders()[0] / 'parts.json')
         self.assertEqual(corpus['unpublished'], {'sproducing': {'role': 'attempt', 'stage': 'producing',
                                                                 'report': str(report), 'candidate': None}})
@@ -2542,13 +2567,14 @@ class AnswerTests(SearchCase):
         text = self.whole(text)
         # Neither counts as read, each stands under "Not read" with what happened, and the session that has no
         # report yet stands there as well. The part of the approaches is named by where its statements are filed.
-        died = r'the Claude CLI ended with exit code 3 and gave this request no answer; what it wrote is in [^\n]+\n'
-        self.assertRegex(text, r'Read:\n- 6 of 6 elements in 5 of 5 modules: the whole canon\n'
-                               r'- the approaches tried on 0 elements of that scope\n'
-                               r'- the unpublished work of 0 sessions\nNot read:\n'
-                               r'- the approaches tried on 1 element, filed in Small\.Steps: ' + died
-                               + r'- the unpublished work of sproducing: ' + died
-                               + r'- the unpublished work of sstarting: no report\.md and no candidate records were found\n')
+        died = r'the Claude CLI exited with code 3 before answering this request\. See [^\n]+\n'
+        self.assertRegex(text, r'Read:\n- Current index \(all modules\) — 6 of 6 elements in 5 of 5 modules\n'
+                               r'- approach entries for 0 elements in scope\n'
+                               r'- unpublished work from 0 sources\. '
+                               r'Each producer or submission folder counts once if all its parts were read\.\nNot read:\n'
+                               r'- approach entries for 1 element, filed in Small\.Steps: ' + died
+                               + r'- unpublished work from session sproducing: ' + died
+                               + r'- unpublished work from session sstarting: no report\.md and no candidate records were found\n')
 
     def test_the_work_of_the_asking_sessions_own_pipeline_is_not_read_and_is_named_under_not_read(self):
         self.unpublished()
@@ -2563,8 +2589,9 @@ class AnswerTests(SearchCase):
         systems = [call['system'] for call in self.calls()]
         self.assertFalse(any('<unpublished session="swithpeer"' in system for system in systems))
         self.assertEqual(sum('<unpublished session="swithreview"' in system for system in systems), 1)
-        self.assertIn('- the unpublished work of 1 session\nNot read:\n'
-                      '- the work of session swithpeer in your own pipeline\n', self.whole(text))
+        self.assertIn('- unpublished work from 1 source. '
+                      'Each producer or submission folder counts once if all its parts were read.\nNot read:\n'
+                      '- work in your own pipeline (sessions/swithpeer)\n', self.whole(text))
         folder, = self.folders()
         corpus = read_json(folder / 'parts.json')
         self.assertEqual((sorted(corpus['unpublished']), corpus['own']), (['swithreview'], 'session swithpeer'))
@@ -2595,8 +2622,9 @@ class AnswerTests(SearchCase):
         systems = [call['system'] for call in self.calls()]
         self.assertFalse(any(f'<unpublished session="{sid}"' in system for system in systems
                              for sid in ('ssubmitter', folder)))
-        self.assertIn('- the unpublished work of 0 sessions\nNot read:\n'
-                      '- the work of session ssubmitter in your own pipeline\n'
+        self.assertIn('- unpublished work from 0 sources. '
+                      'Each producer or submission folder counts once if all its parts were read.\nNot read:\n'
+                      '- work in your own pipeline (sessions/ssubmitter)\n'
                       f"- your task's submissions under sessions/: {folder}\n", self.whole(text))
         corpus = read_json(self.folders()[0] / 'parts.json')
         self.assertEqual((corpus['unpublished'], corpus['own'], corpus['own_submissions']),
@@ -2626,28 +2654,29 @@ class AnswerTests(SearchCase):
         self.assertIn('\n<question id="op-scale">\nWhat sets the scale of the sum?\n\nThe last term sets the scale.\n\n'
                       '## Review\n\nSound.\n</question>\n', given)
         self.assertNotIn('The problem as a whole.', given)
-        self.assertIn('  hits: 0 in the canon, 0 among the approaches tried, 1 in the understanding so far of questions, '
+        self.assertIn('  hits: 0 in the canon, 0 among the approaches tried, 1 in question accounts, '
                       '0 in unpublished work\n', text)
         text = self.whole(text)
-        self.assertIn('''Hits in the understanding so far of questions (1)
+        self.assertIn('''Hits in question accounts (1)
 
 - question op-scale: What sets the scale of the sum?
-  its understanding so far: question op-scale
+  read the account: question op-scale
   why: The account says what sets the scale.
 
 Hits in unpublished work (0)
 ''', text)
-        self.assertIn('\n- the understanding so far of 1 question\n', text)
+        self.assertIn('\n- 1 question account\n', text)
         # A question is filed in no folder, so a search narrowed to folders reads no account.
         count = len(self.calls())
         code, text = self.command(self.searcher(), '--file', self.request(), '--folder', 'Small.Sums')
         self.assertEqual(code, 0, text)
-        self.assertNotIn('in the understanding so far of questions', text)
+        self.assertNotIn('in question accounts', text)
         text = self.whole(text)
         self.assertFalse(any('<question id="' in call['system'].split('BEGIN PART')[-1] for call in self.calls()[count:]))
-        self.assertNotIn('Hits in the understanding so far of questions', text)
-        self.assertNotIn('\n- the understanding so far of', text)
-        self.assertIn('- modules and approaches outside the requested scope, and all question accounts (--folder)\n', text)
+        self.assertNotIn('Hits in question accounts', text)
+        self.assertNotIn(' accounts for ', text)
+        self.assertNotRegex(text, r'\b\d+ question accounts?\b')
+        self.assertIn('- question accounts (--folder)\n', text)
 
     def test_the_approaches_tried_on_the_statements_are_read_and_a_hit_must_name_an_approach_of_its_part(self):
         # An idea of two paragraphs, longer than the few hundred characters an entry was once cut to, and a long
@@ -2731,7 +2760,7 @@ Read:
         # without a key is no hit.
         for said in ('No such approach.', 'were not in the part', 'It names no approach.'):
             self.assertNotIn(said, whole)
-        self.assertIn('- the approaches tried on 2 elements of that scope\n', whole)
+        self.assertIn('- approach entries for 2 elements in scope\n', whole)
         self.assertIn('  hits: 0 in the canon, 2 among the approaches tried, 0 in unpublished work\n', text)
         result = read_json(folder / 'result.json')
         self.assertEqual([(hit['name'], hit['approach']) for hit in result['hits']['approaches']],
@@ -2834,7 +2863,7 @@ Read:
         result = read_json(folder / 'result.json')
         self.assertEqual([(hit['name'], hit['approach']) for hit in result['hits']['approaches']],
                          [('Small.sumTwo', 'pairing'), ('Small.sumTwo', 'halving')])
-        self.assertIn('- the approaches tried on 1 element of that scope\n', self.whole(text))
+        self.assertIn('- approach entries for 1 element in scope\n', self.whole(text))
 
     def test_the_answer_to_each_question_names_an_entry_with_its_own_sentence_and_the_command_that_prints_it(self):
         self.approach('Small.sumTwo', 'pairing', 'Pairing the odd numbers', 'Pair the first odd number with the last.',
@@ -2888,8 +2917,10 @@ Read:
         text = self.whole(text)
         self.assertIn('Hits in approaches tried on statements of the canon (1)\n', text)
         self.assertNotIn('Outside the scope', text)
-        self.assertIn('Read:\n- 3 of 3 elements in 2 of 2 modules: the scope named with --folder, Small.Sums\n'
-                      '- the approaches tried on 1 element of that scope\n- the unpublished work of 0 sessions\n'
+        self.assertIn('Read:\n- Current index (--folder Small.Sums) — 3 of 3 elements in 2 of 2 modules\n'
+                      '- approach entries for 1 element in scope\n'
+                      '- unpublished work from 0 sources. '
+                      'Each producer or submission folder counts once if all its parts were read.\n'
                       'Not read:\n', text)
 
     def test_the_answer_gives_every_hit_with_the_line_of_its_element_and_its_whole_reason(self):
@@ -2981,7 +3012,7 @@ Hits in approaches tried''', self.whole(text))
         self.assertEqual(code, 1, text)
         error = json.loads(text)['error']
         self.assertIn('unknown setting: lean.stray', error)
-        self.assertIn('what a search uses of the file is refused as well: search.model must be a Claude model', error)
+        self.assertIn('The settings needed for this search are also invalid: search.model must be a Claude model', error)
         self.assertEqual(self.calls(), [])
 
     def test_what_a_search_keeps_of_the_research_for_its_answer_gives_the_answer_the_research_gives(self):
@@ -3022,7 +3053,7 @@ class ReuseTests(SearchCase):
         self.script([{'exit': 3}])
         code, text = self.command(*arguments)
         self.assertEqual(code, 0, text)
-        self.assertIn('Incomplete: the search lacks a full set of answers for 1 of 1 parts', text)
+        self.assertIn('Incomplete: the search lacks a full set of answers for the only part.', text)
         self.note('The sum grows by one odd number at a time.')
         self.script([{'answer': answer(hits=[{'name': 'Small.sumTwo', 'why': 'Four.'}])}])
         code, text = self.command(*arguments)
@@ -3272,7 +3303,7 @@ class NoticeTests(SearchCase):
         folder = self.interrupted(session, '--file', request)
         search.work(folder)
         message, = self.messages(session)
-        self.assertIn('Incomplete: the search lacks a full set of answers for 1 of 1 parts. See "Not read" in each answer '
+        self.assertIn('Incomplete: the search lacks a full set of answers for the only part. See "Not read" in each answer '
                       'for the gaps and reasons. Repeat the original request to retry. If the provider refused a '
                       'request, wait until it accepts calls again.', message['text'])
         self.assertFalse(read_json(folder / 'result.json')['complete'])
@@ -3297,7 +3328,7 @@ class NoticeTests(SearchCase):
         self.assertEqual(message['text'], (
             'A canon search from your session folder ended without an answer.\n'
             f'Request: {request.resolve()}\n'
-            "Error: KeyError: 'pipelines'. The same command, given again, starts the search again"))
+            "Error: KeyError: 'pipelines'. Repeat the search command to retry."))
         self.assertFalse((folder / 'answers').exists())
 
     def test_the_notice_is_taken_back_while_the_command_still_holds_the_lock_by_which_it_waits(self):
@@ -3357,7 +3388,7 @@ class NoticeTests(SearchCase):
         request = self.request()
         code, text = command(request)
         self.assertEqual((code, json.loads(text)), (124, {
-            'waiting': True, 'hint': 'the search continues; nobody reads this command any more'}))
+            'waiting': True, 'hint': 'The wait ended. Repeat the same request to recover the search result.'}))
         folder = started[-1]
         self.assertTrue((folder / 'notify' / 'stold.json').is_file())
         self.assertFalse(search.command_waiting(folder, session))
@@ -3576,8 +3607,8 @@ class PiecesTests(unittest.TestCase):
         self.assertEqual(coverage, answers[1].split('\nRead:\n')[1])
         # The part of the approaches is named by where its statements are filed, and the second part, refused for
         # the same reason, does not repeat it.
-        self.assertIn(f'Not read:\n- the approaches tried on 300 elements, filed in Lib.A: {refused}\n'
-                      '- the unpublished work of swork: the same reason as the line above\n', coverage)
+        self.assertIn(f'Not read:\n- approach entries for 300 elements, filed in Lib.A: {refused}\n'
+                      '- unpublished work from session swork: the same reason as the line above\n', coverage)
         self.assertNotIn('Lib.step', coverage)
         self.assertLess(len(coverage), 1000)
         # The first answer repeats its question cut after QUESTION_SHOWN characters, the second whole.
@@ -3792,8 +3823,8 @@ class WaitingTests(SearchCase):
         write_json(state, {key: value for key, value in read_json(state).items() if key != 'pipelines'})
         code, text = self.command(*arguments)
         self.assertEqual(code, 1, text)
-        self.assertIn("the search ended with an error: KeyError: 'pipelines'. The same command, given again, starts the "
-                      'search again', json.loads(text)['error'])
+        self.assertIn("the search ended with an error: KeyError: 'pipelines'. Repeat the search command to retry.",
+                      json.loads(text)['error'])
         folder, = (path for path in self.folders())
         self.assertIn(b'KeyError', (folder / 'worker.log').read_bytes())
         state.write_bytes(kept)
@@ -3841,10 +3872,10 @@ class DescentTests(SearchCase):
         self.assertEqual(text, f'''Blind descent test · revision {revision} · reader claude/sonnet at low effort
 
 Passed (1)
-- Small.Sums.Four at the level Small.Sums — purpose: what the first four odd numbers add up to — the reader opened: Small.Sums.Four and Small.Sums.Low
+- Small.Sums.Four at the level Small.Sums — purpose: what the first four odd numbers add up to — the reader chose: Small.Sums.Four and Small.Sums.Low
 
 1 purpose: 1 passed, 0 failed, 0 not tested.
-The receipt is {receipt}.
+Receipt: {receipt}
 ''')
         line = 'The value of the sum for four terms.\n'
         # The receipt names the folder in which the test was taken, and the result there holds the same results.
@@ -3925,7 +3956,7 @@ END LEVEL
         code, text = self.command('descent-test', session, main=canon_tool_main)
         self.assertEqual(code, 1, text)
         self.assertIn('Failed (1)\n- Small.Sums.Four at the level Small.Sums — purpose: what the first four odd numbers add up to '
-                      '— the reader opened instead: Small.Sums.High and Small.Sums.Low\n\n'
+                      '— the reader chose instead: Small.Sums.High and Small.Sums.Low\n\n'
                       '1 purpose: 0 passed, 1 failed, 0 not tested.\n', text)
         result, = read_json(output / 'descriptions' / 'tests.json')['results']
         self.assertEqual((result['opened'], result['passed']), (['Small.Sums.High', 'Small.Sums.Low'], False))
@@ -3935,7 +3966,7 @@ END LEVEL
         self.script([{'system': 'which is sixteen', 'answer': self.opens(['Small.Sums.Low', 'Small.Sums.Four'])}])
         code, text = self.command('descent-test', session, main=canon_tool_main)
         self.assertEqual(code, 0, text)
-        self.assertIn('the reader opened: Small.Sums.Low and Small.Sums.Four\n', text)
+        self.assertIn('the reader chose: Small.Sums.Low and Small.Sums.Four\n', text)
         result, = read_json(output / 'descriptions' / 'tests.json')['results']
         self.assertEqual((result['text_sha'], result['opened'], result['passed']),
                          (canon_index.text_sha('The sum of the first four odd numbers, which is sixteen.\n'),
@@ -3946,7 +3977,7 @@ END LEVEL
         self.script([{'answer': self.opens([])}])
         code, text = self.command('descent-test', session, main=canon_tool_main)
         self.assertEqual(code, 1, text)
-        self.assertIn('the reader opened instead: nothing\n', text)
+        self.assertIn('the reader chose instead: nothing\n', text)
 
     def test_an_item_named_without_the_name_of_its_level_before_it_is_that_item(self):
         # A reader often names an item by its last component alone. Every item of the level Small.Sums is that
@@ -3957,7 +3988,7 @@ END LEVEL
         code, text = self.command('descent-test', session, main=canon_tool_main)
         self.assertEqual(code, 0, text)
         self.assertIn('Passed (1)\n- Small.Sums.Four at the level Small.Sums — purpose: what the first four odd numbers '
-                      'add up to — the reader opened: Small.Sums.Low and Small.Sums.Four\n', text)
+                      'add up to — the reader chose: Small.Sums.Low and Small.Sums.Four\n', text)
         result, = read_json(output / 'descriptions' / 'tests.json')['results']
         self.assertEqual((result['opened'], result['passed']), (['Small.Sums.Low', 'Small.Sums.Four'], True))
 
@@ -4033,12 +4064,11 @@ END LEVEL
         code, text = self.command('descent-test', session, main=canon_tool_main)
         self.assertEqual(code, 0, text)
         self.assertRegex(text, r'Not tested, recorded as unavailable \(1\)\n- Small\.Sums\.Four at the level Small\.Sums — purpose: '
-                               r'what the first four odd numbers add up to — the provider refused the light session \(usage_limit\)')
-        self.assertIn('1 purpose: 0 passed, 0 failed, 1 not tested. Run the same command again to test those not tested; '
-                      'a level that the provider refused is tested only once the provider takes sessions again.\n'
-                      'No test could be taken at the level Small.Sums. `prepare` takes these results as they stand: '
-                      'a description on which no test could be taken is published as not tested, and `index --due` '
-                      'lists it for the organizers.\n', text)
+                               r'what the first four odd numbers add up to — the provider refused this reader \(usage_limit\)')
+        self.assertIn('1 purpose: 0 passed, 0 failed, 1 not tested. Repeat the command to retry '
+                      'untested levels once the reader is available.\n'
+                      'Untested levels: Small.Sums. `prepare` accepts a recorded unavailable result. If the description '
+                      'is published without a passing result, `index --due` lists it as untested.\n', text)
         result, = read_json(output / 'descriptions' / 'tests.json')['results']
         self.assertEqual(result, {'target': 'Small.Sums.Four', 'kind': 'module', 'level': 'Small.Sums',
                                   'text_sha': canon_index.text_sha('The value of the sum for four terms.\n'),
@@ -4090,14 +4120,13 @@ END LEVEL
         self.script([{'answer': answer(answers=[])}])
         code, text = self.command('descent-test', session, main=canon_tool_main)
         self.assertEqual((code, len(self.calls())), (0, 2), text)
-        said = 'the light session did not answer in the form it was asked for'
+        said = 'the reader returned an answer in the wrong format'
         self.assertIn('Not tested, recorded as unavailable (1)\n- Small.Sums.Four at the level Small.Sums — purpose: what '
                       f'the first four odd numbers add up to — {said}\n\n'
-                      '1 purpose: 0 passed, 0 failed, 1 not tested. Run the same command again to test those not tested; '
-                      'a level that the provider refused is tested only once the provider takes sessions again.\n'
-                      'No test could be taken at the level Small.Sums. `prepare` takes these results as they stand: '
-                      'a description on which no test could be taken is published as not tested, and `index --due` '
-                      'lists it for the organizers.\n', text)
+                      '1 purpose: 0 passed, 0 failed, 1 not tested. Repeat the command to retry '
+                      'untested levels once the reader is available.\n'
+                      'Untested levels: Small.Sums. `prepare` accepts a recorded unavailable result. If the description '
+                      'is published without a passing result, `index --due` lists it as untested.\n', text)
         self.assertEqual(read_json(output / 'descriptions' / 'tests.json')['results'], [{**row, 'unavailable': said}])
         # The reading that was not had gave its slot back.
         self.assertFalse(locked(self.home / 'slot-0.lock'))
@@ -4106,7 +4135,7 @@ END LEVEL
         code, text = self.command('descent-test', session, main=canon_tool_main)
         self.assertEqual((code, len(self.calls())), (0, 4), text)
         result, = read_json(output / 'descriptions' / 'tests.json')['results']
-        self.assertIn('the Claude CLI ended with exit code 3 and gave this request no answer', result['unavailable'])
+        self.assertIn('the Claude CLI exited with code 3 before answering this request', result['unavailable'])
         # The command given again when the reader can be had tests the level.
         self.script([{'answer': self.opens(['Small.Sums.Four'])}])
         code, text = self.command('descent-test', session, main=canon_tool_main)
@@ -4136,17 +4165,19 @@ END LEVEL
     def test_prepare_takes_the_receipt_of_a_test_that_ran_for_the_session_and_no_other(self):
         session, output = self.candidate_peer()
         receipt = output / 'descriptions' / 'tests.json'
-        refusal = ('descriptions/tests.json is not the receipt of a blind descent test of this session: {}. The canon '
-                   'command descent-test takes the test and writes the file; run it, and then prepare again')
+        refusal = ('Invalid receipt in descriptions/tests.json: {}. Run descent-test in this session to generate '
+                   'a new receipt. Check its results, then run prepare again.')
         code, printed = self.prepared(session)
         self.assertEqual((code, printed['build']), (1, None))
-        self.assertIn('has taken the blind descent test on 0 different purposes', printed['errors'][0])
+        self.assertIn('1 distinct purpose for the blind descent test. The receipt covers 0 for the current text.',
+                      printed['errors'][0])
         # A receipt that no test produced: the form the command writes, with a passed result, written by hand.
         row = {'target': 'Small.Sums.Four', 'kind': 'module', 'level': 'Small.Sums',
                'text_sha': canon_index.text_sha('The value of the sum for four terms.\n'),
                'purpose': 'what the first four odd numbers add up to', 'opened': ['Small.Sums.Four'], 'passed': True}
         write_json(receipt, {'reader': {'model': 'claude/sonnet', 'effort': 'low'}, 'revision': 1, 'results': [row]})
-        self.assertEqual(self.prepared(session), (1, {**printed, 'errors': [refusal.format('it names no test that was taken')]}))
+        self.assertEqual(self.prepared(session), (1, {**printed, 'errors': [
+            refusal.format('the test ID or results are missing or invalid')]}))
         self.assertEqual(self.calls(), [])
         # The test that ran: its receipt is taken, and the candidate is built.
         self.script([{'answer': self.opens(['Small.Sums.Four'])}])
@@ -4158,7 +4189,7 @@ END LEVEL
         # Its results changed by hand are not those of the test.
         write_json(receipt, {**taken, 'results': [{**row, 'purpose': 'another purpose'}]})
         self.assertEqual(self.prepared(session)[1]['errors'],
-                         [refusal.format(f"its results are not those of the test it names, {taken['work']}")])
+                         [refusal.format(f"the results differ from those recorded for test {taken['work']}")])
         # The receipt of the same test, taken for another session, is another test and is not this session's.
         other, other_output = self.candidate_peer('sother')
         self.assertEqual(self.command('descent-test', other, main=canon_tool_main)[0], 0)
@@ -4166,7 +4197,7 @@ END LEVEL
         self.assertEqual((theirs['results'], theirs['work'] != taken['work'], len(self.calls())), ([row], True, 2))
         write_json(receipt, theirs)
         self.assertEqual(self.prepared(session)[1]['errors'],
-                         [refusal.format(f"the test it names, {theirs['work']}, was not taken for this session")])
+                         [refusal.format(f"test {theirs['work']} was not a descent test for this session")])
         # The command, given again, writes the session's own receipt from the test that was taken; nothing is read.
         self.assertEqual(self.command('descent-test', session, main=canon_tool_main)[0], 0)
         self.assertEqual((read_json(receipt), len(self.calls())), (taken, 2))
@@ -4195,9 +4226,9 @@ END LEVEL
         self.assertIn('3 purposes: 3 passed, 0 failed, 0 not tested.', text)
         code, printed = self.prepared(session)
         self.assertEqual((code, printed['errors']), (1, [
-            'the description of the folder Small.Sums has taken the blind descent test on 1 different purpose with the '
-            'text it has now and needs at least 3; give it 3 different purposes in descriptions/purposes.json, each as '
-            '{"target": "Small.Sums", "purpose": "..."}, and run the canon command descent-test']))
+            'descriptions/folders/Small/Sums.md needs at least 3 distinct purposes for the blind descent test. '
+            'The receipt covers 1 for the current text. In descriptions/purposes.json, give each purpose as '
+            '{"target": "Small.Sums (folder)", "purpose": "..."}. Run descent-test.']))
         self.purposes(output, ('Small.Sums', 'a base case for an induction'), ('Small.Sums', 'the sum of three odd numbers'),
                       ('Small.Sums', 'a value to test a conjecture against'))
         self.assertEqual(self.command('descent-test', session, main=canon_tool_main)[0], 0)
@@ -4225,18 +4256,18 @@ END LEVEL
             ('Small.Sums', 'folder', ['Small.Sums (folder)'], True),
             ('Small.Sums', 'module', ['Small.Sums (module)', 'Small.Sums (folder)'], True)])
         self.assertIn('Passed (2)\n'
-                      '- Small.Sums (folder) at the level Small — purpose: a base case — the reader opened: Small.Sums (folder)\n'
-                      '- Small.Sums (module) at the level Small — purpose: the general statement — the reader opened: '
+                      '- Small.Sums (folder) at the level Small — purpose: a base case — the reader chose: Small.Sums (folder)\n'
+                      '- Small.Sums (module) at the level Small — purpose: the general statement — the reader chose: '
                       'Small.Sums (module) and Small.Sums (folder)\n\n'
                       'Failed (1)\n'
-                      '- Small.Sums (module) at the level Small — purpose: the closed form — the reader opened instead: '
+                      '- Small.Sums (module) at the level Small — purpose: the closed form — the reader chose instead: '
                       'Small.Sums (folder)\n\n'
                       '3 purposes: 2 passed, 1 failed, 0 not tested.\n', text)
         call, = self.calls()
         self.assertTrue(call['system'].endswith('''
 BEGIN LEVEL
 The top of the library Small.
-A folder and a module can have the same name. They are two items, and they stand below with (folder) or (module) after the name. Name such an item with that word in brackets, as it stands.
+A folder and a module share a name here. Keep the suffix (folder) or (module) when listing either one.
 
 Folders
 
@@ -4259,8 +4290,8 @@ END LEVEL
         # A level without such a pair has no such sentence and shows every item under its bare name (the other tests).
         self.purposes(output, ('Small.Steps (module)', 'the passage to the next number of terms'))
         code, text = self.command('descent-test', session, main=canon_tool_main)
-        self.assertEqual((code, json.loads(text)['error']), (1, 'descriptions/purposes.json, entry 1: Small.Steps is no '
-                                                               'module of the canon or of this change'))
+        self.assertEqual((code, json.loads(text)['error']), (1, 'descriptions/purposes.json, entry 1: the proposed '
+                                                               'index has no module named Small.Steps.'))
 
     def test_a_bare_target_that_is_both_a_folder_and_a_module_gives_two_results_and_the_counts_say_so(self):
         # An organizer's change brings the module Small.Sums beside the folder of that name and describes both, so
@@ -4280,8 +4311,8 @@ END LEVEL
         self.assertEqual([(result['target'], result['kind'], result['passed']) for result in results],
                          [('Small.Sums', 'module', True), ('Small.Sums', 'folder', False)])
         # The three numbers count the results, and the line says how many they are beside the one purpose.
-        self.assertIn('1 purpose, 2 results, since a purpose whose target names both a folder and a module was tested '
-                      'on both descriptions: 1 passed, 1 failed, 0 not tested.\n', text)
+        self.assertIn('1 purpose, 2 results, since one or more purposes applied to both a folder and a module: '
+                      '1 passed, 1 failed, 0 not tested.\n', text)
 
     def test_a_folder_description_whose_paragraphs_were_joined_is_another_text_and_is_tested_anew(self):
         session, output = self.writer('organizer', 'sorganizer')
@@ -4321,28 +4352,28 @@ END LEVEL
         self.purposes(output, ('Small.Sums.High', 'the sum of three odd numbers'))
         code, text = self.command('descent-test', session, main=canon_tool_main)
         self.assertEqual((code, json.loads(text)['error']), (
-            1, 'descriptions/purposes.json, entry 1: Small.Sums.High is a module of the canon that this change deletes, '
-               'so the canon has no such module after the change and no level shows it'))
+            1, 'descriptions/purposes.json, entry 1: this change deletes module Small.Sums.High. '
+               'Choose a target that will still appear in the index.'))
         # A folder of the canon whose every module the change deletes is refused in the same words, under
         # its bare name and where the target says that the folder is meant.
         for target in ('Small.Steps', 'Small.Steps (folder)'):
             self.purposes(output, (target, 'a step from one number of terms to the next'))
             code, text = self.command('descent-test', session, main=canon_tool_main)
             self.assertEqual((code, json.loads(text)['error']), (
-                1, 'descriptions/purposes.json, entry 1: Small.Steps is a folder of the canon, and this change deletes '
-                   'every module beneath it, so the canon has no such folder after the change and no level shows it'),
+                1, 'descriptions/purposes.json, entry 1: this change removes every module under Small.Steps. '
+                   'The folder will disappear from the index.'),
                 target)
         # As a module the name was never in the canon, and it is refused as every unknown name is.
         self.purposes(output, ('Small.Steps (module)', 'a step from one number of terms to the next'))
         code, text = self.command('descent-test', session, main=canon_tool_main)
-        self.assertEqual((code, json.loads(text)['error']), (1, 'descriptions/purposes.json, entry 1: Small.Steps is '
-                                                               'no module of the canon or of this change'))
+        self.assertEqual((code, json.loads(text)['error']), (1, 'descriptions/purposes.json, entry 1: the proposed '
+                                                               'index has no module named Small.Steps.'))
         # A name in `delete` that the canon does not have is refused as every unknown name is.
         write_json(output / 'organization.json', {**PASS, 'batch': [], 'delete': ['Small.Sums.High', 'Small.Sums.Never']})
         self.purposes(output, ('Small.Sums.Never', 'what never was'))
         code, text = self.command('descent-test', session, main=canon_tool_main)
-        self.assertEqual((code, json.loads(text)['error']), (1, 'descriptions/purposes.json, entry 1: Small.Sums.Never is '
-                                                               'no module and no folder of the canon or of this change'))
+        self.assertEqual((code, json.loads(text)['error']), (1, 'descriptions/purposes.json, entry 1: the proposed '
+                                                               'index has no module or folder named Small.Sums.Never.'))
 
     def test_what_cannot_be_tested_is_refused_in_plain_words(self):
         session, output = self.peer()
@@ -4352,17 +4383,20 @@ END LEVEL
             self.assertIn(said, json.loads(text)['error'])
 
         self.purposes(output, ('Small.Sums.Five', 'the sum of five terms'))
-        refused('entry 1: Small.Sums.Five is no module and no folder of the canon or of this change')
+        refused('entry 1: the proposed index has no module or folder named Small.Sums.Five.')
         self.purposes(output, ('Small.Root', 'the statement the research is about'))
-        refused('entry 1: Small.Root has no description to test; write it as descriptions/modules/Small/Root.md first')
+        refused('entry 1: Small.Root has no description to test. The description belongs in '
+                'descriptions/modules/Small/Root.md. A peer can supply it only for a new module. '
+                'If you’re a peer testing a folder or an existing module, omit this purpose and '
+                'note the missing description for the organizer in your change description.')
         write_json(output / 'descriptions' / 'purposes.json', [{'target': 'Small.Sums.Four'}])
-        refused('entry 1: an entry has exactly "target" and "purpose"')
+        refused('entry 1: supply exactly two nonempty strings, "target" and "purpose".')
         write_json(output / 'descriptions' / 'purposes.json', [])
-        refused('descriptions/purposes.json holds an array of')
+        refused('descriptions/purposes.json must contain a nonempty array of objects')
         (output / 'descriptions' / 'purposes.json').write_text('[{"target": ', encoding='utf-8')
         refused('descriptions/purposes.json is not JSON (')
         (output / 'descriptions' / 'purposes.json').unlink()
-        refused('purposes.json is not there')
+        refused('purposes.json is missing.')
         refused('a peer or an organizer', arguments=('descent-test', self.searcher()))
         refused('works in the session folder of a peer or an organizer', arguments=('descent-test', self.instance))
         # The operator's own command takes none of the options of a search beside it.
@@ -4382,6 +4416,17 @@ END LEVEL
         self.assertEqual(read_json(candidate / 'descriptions' / 'tests.json')['results'][0]['passed'], True)
         self.assertFalse(self.home.exists())
         self.assertTrue(any(path.name.startswith('t-') for path in out.iterdir()))
+        other = self.root / 'other'
+        shutil.copytree(self.instance, other, ignore=shutil.ignore_patterns('.git', 'sessions'))
+        (other / 'sessions').mkdir()
+        receipt = candidate / 'descriptions/tests.json'
+        first = read_json(receipt)['work']
+        for instance in (other, self.instance):
+            code, text = self.command(instance, '--descent-test', candidate, '--out', out, '--effort', 'medium')
+            self.assertEqual(code, 0, text)
+            key = read_json(receipt)['work']
+            self.assertEqual(read_json(out / key / 'request.json')['instance'], str(instance.resolve()))
+            self.assertEqual(first == key, instance == self.instance)
 
     def test_the_operator_is_told_that_describe_reads_no_receipt_when_the_reader_could_not_be_had(self):
         candidate = self.root / 'described'
@@ -4392,17 +4437,16 @@ END LEVEL
         self.assertEqual((code, len(self.calls())), (0, 2), text)
         # The operator has no `prepare`, and `describe` records what it publishes as tested: the command says
         # that, and not what it says to a session.
-        self.assertIn('1 purpose: 0 passed, 0 failed, 1 not tested. Run the same command again to test those not tested; '
-                      'a level that the provider refused is tested only once the provider takes sessions again.\n'
-                      'No test could be taken at the level Small. The command `describe` reads no receipt and '
-                      'records every description it publishes as tested, so a description of such a level that is '
-                      'published now is recorded as tested without a test. Have the level tested, by this command '
-                      'given again, before you publish its descriptions.\n'
-                      f"The receipt is {candidate.resolve() / 'descriptions' / 'tests.json'}.\n", text)
+        self.assertIn('1 purpose: 0 passed, 0 failed, 1 not tested. Repeat the command to retry '
+                      'untested levels once the reader is available.\n'
+                      'Untested levels: Small. Test each target listed as unavailable before publishing its description. '
+                      'The operator command '
+                      '`describe` marks every description it publishes as tested without checking the receipt.\n'
+                      f"Receipt: {candidate.resolve() / 'descriptions' / 'tests.json'}\n", text)
         self.assertNotIn('`prepare`', text)
         self.assertNotIn('index --due', text)
         result, = read_json(candidate / 'descriptions' / 'tests.json')['results']
-        self.assertEqual(result['unavailable'], 'the light session did not answer in the form it was asked for')
+        self.assertEqual(result['unavailable'], 'the reader returned an answer in the wrong format')
 
 
 if __name__ == '__main__':

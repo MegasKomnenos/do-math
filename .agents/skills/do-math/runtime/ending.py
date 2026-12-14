@@ -28,8 +28,8 @@ from settings import PRODUCERS
 OUTPUT_ROLES = ('review', 'organizer')
 OUTPUT_LIMIT_NOTICE = (
     'Your previous turn ended because one response exceeded the output-token limit '
-    '(CLI message: "{message}"). The CLI discarded that response. Continue from your files, earlier '
-    'messages and earlier tool results, which are still available.')
+    '(CLI message: "{message}"). The CLI discarded that response. Your files, earlier messages '
+    'and earlier tool results are still available.')
 # The bases on which a decision of the session itself ends it (end_decision). The first two are the session's
 # judgment of its work under its role guide. HANDED_OVER says that the work is to go on: the conversation is
 # nearly full, and the runner continues the task in a new session of the role (Runner.hand_over). It answers
@@ -43,43 +43,56 @@ CONTEXT_LIMIT = 'context_limit'
 # even on the first turn. Repeat the same warning with an unanswered request on resumption.
 # The sender line and the entire message together must fit in message_hook.WHOLE.
 CONTEXT_MESSAGE = (
-    'Your conversation is filling up. The runner is asking how this session should end. Its request ID is '
-    '{request}.\n\n'
-    'Take time to leave the work in the best shape you can for the next researcher. There is no deadline on '
-    'this turn. The limit is how much more the conversation can hold.\n\n'
-    'When the runner first issued this warning, the conversation held about {size:,} tokens. {window_note} '
-    'Allow for everything added since that measurement, including this message. Responses, including '
-    'reasoning and file contents you write, and tool results all take space. {response}Waiting costs only the '
-    'messages and tool calls involved in the wait. {limit} The conversation won’t be shortened. If the '
-    'conversation fills before you leave a valid decision file, another session of your role will have to '
-    'recover the work from your files and whatever record survives.\n\n'
-    '## What to finish here\n\n'
-    'First save the mathematics that still exists only in this conversation. Consider what you can finish or '
-    'check within the space left. You may be able to verify a proof or collect a result that your successor '
-    'would otherwise have to reconstruct. If an investigation needs more space than you have left, let the '
-    'next session take it up. For anything unchecked, say what the check would involve.\n\n'
-    '{waiting} The broker cancels outstanding compiles when your session ends. To make an unfinished job '
-    'reproducible, record the command, inputs, progress and any results you recovered.\n\n'
+    'Your conversation is nearly full. Decide in this turn whether to finish your assignment here or '
+    'hand it over to a new session in the same role. Judge the work by your role guide, the conditions in '
+    'your pack and any later user instructions you received here.\n\n'
+    'This warning applies even on your first turn. Its request ID is {request}. '
+    '{id_use}\n\n'
+    '## What can you finish in the space left?\n\n'
+    'Save any results and unfinished arguments that exist only in this conversation. Leave enough room '
+    'to hand over if you need to. The runner sets no time limit on this turn. Respect any user limits.\n\n'
+    'When the runner first sent this warning, the conversation had reached about {size:,} tokens. {window_note} '
+    'Allow for everything added since then, including this warning, your responses and reasoning, the text '
+    'you write to files and the results of tool calls. {response}Waiting uses tokens only for the messages '
+    'and tool calls involved.\n\n'
+    '{limit} The conversation won’t be shortened to make room. If you run out of space before answering, '
+    'your successor will have to recover the work from your files and whatever record survives.\n\n'
+    '## Before you end the turn\n\n'
+    'Run `commands.updates` to check whether the evidence you’re relying on has changed. If a change '
+    'affects another researcher, let them know while they can still act. Use `commands.message` as described '
+    'in `context/reference/tools.md`.\n\n'
+    'Decide which checks you can finish now. Verifying a proof or collecting a result here may save your '
+    'successor from having to reconstruct the work. If you leave a check unfinished, explain how '
+    'to complete it.\n\n'
+    '{waiting} The broker can cancel outstanding compiles once it sees your session has ended. '
+    'For an unfinished job, record the command, inputs, progress and any results you recovered.\n\n'
     'A detached computation can outlive your session. On Windows, check `process-job.json` in your session '
     'folder. If it says `"contained": true`, Windows ends processes in the session’s job when the host exits. '
     'Stop only your own unneeded work. Use the process ID for a shell computation and the broker’s cancel '
     'command with the job ID for a Lean job.\n\n'
-    '## If you can finish under your role guide\n\n'
-    'The space left in this conversation says nothing about whether your task is complete. {finish}\n\n'
+    '## If you can finish the task here\n\n'
+    '{finish}\n\n'
     '## If the task needs another conversation\n\n'
-    'Hand the unfinished task to a new session of your role. You can do this before the output passes '
-    '`commands.check`. Your successor receives a new pack and the path to your folder. {continuity}\n\n'
-    'The new session starts with your report and `output/`. A retained transcript may help recover omissions, '
-    'but the conversation itself doesn’t resume. Say where the task stands, what you established and how far '
-    'you checked it. Include any unfinished argument up to the open step. Distinguish a demonstrated obstacle '
-    'from a point where you stopped. Identify the files and results the next researcher will need and any '
-    'checks still due. Explain what you would try next and why, leaving the choice to your successor.\n\n'
+    'You can hand over before your output passes `commands.check`. Your successor gets a fresh pack '
+    'and the path to your folder. Your files need to tell the next researcher where to pick up the work. '
+    'The transcript may be incomplete.\n\n'
     '{report}\n\n'
-    'Read the handover once as your successor would. Then write `output/end-decision.json` and end the turn.\n\n'
+    '{continuity}\n\n'
+    '### Complete the handover\n\n'
+    'Point your successor to useful search answers. If a search is unfinished, keep the original question '
+    'files, list their paths in order and give the options you used so your successor can repeat the request.\n\n'
+    'Give any unfinished argument in full, including the hypotheses and the step still open. Explain what '
+    'you established, how far you checked it and where to find the evidence. Distinguish a step you ruled out '
+    'from one you haven’t tried or couldn’t complete.\n\n'
+    'Describe any exchanges with other researchers that affect the work. Say what actually reached the '
+    'canon and what still needs checking. Explain what you’d try next and why. Your successor will '
+    'decide how to proceed.\n\n'
+    'Read the handover as your successor would. Then write `output/end-decision.json` with exactly '
+    'these four fields and your own explanation.\n\n'
     '{{"request_id": "{request}", "decision": "end", "basis": "handed_over", "explanation": "<what is done '
     'and what remains>"}}\n\n'
-    'Use exactly these four fields and give your own explanation. Make the decision your last edit. A valid '
-    'handover ends this conversation even if the output is incomplete.'
+    'Make the decision your last edit and end the turn. A valid handover ends this conversation even '
+    'if the output is incomplete.'
 )
 
 
@@ -97,7 +110,7 @@ CONTEXT_PARTS = {
     'claude': {
         'window_note': 'Your context window holds {window:,} tokens.',
         'response': 'On this CLI one response can hold up to {response:,} tokens. ',
-        'limit': 'At the limit the CLI refuses the next request and the turn ends.',
+        'limit': 'When the conversation fills the context window, the CLI refuses the next request and the turn ends.',
         'waiting': ('Your session runs on Claude. Its CLI can stay open for background commands and sub-agents after '
                     'you return, delaying the handover until they finish or time out. Wait here for results '
                     'worth collecting and stop work you no longer need before you answer.'),
@@ -116,22 +129,34 @@ CONTEXT_PARTS = {
 # A warning can be the first and only request. Give the recipient the complete
 # procedure here, even if no ordinary resumption message preceded it.
 FINISH_WITH_DECISION = (
-    'Complete your output and run `commands.check`. Write `output/end-decision.json` as your last edit and '
-    'end the turn. For a completed task, use this form with your own explanation.\n\n'
+    'Run `commands.check` on your finished output, correct any errors and check again. '
+    'To finish, write `output/end-decision.json` with exactly these four fields and '
+    'your own explanation.\n\n'
     '{{"request_id": "{request}", "decision": "end", "basis": "task_completed", "explanation": "<what '
     'completes the task>"}}\n\n'
-    'For an unresolved ending, change the basis to `no_way_forward` and explain why sustained effort and a '
-    'serious search for alternatives leave no meaningful direction you can pursue.'
+    'Use `task_completed` when you’ve finished the work your role calls for. To end with the work unresolved, '
+    'use `no_way_forward` only if your role guide allows it. In that case, explain why '
+    'sustained work and a serious search for alternatives leave no meaningful way forward within your '
+    'assignment. In either case, make the decision your last edit and end the turn.'
 )
 
 HANDOVER_BY_ROLE = {
-    'attempt': 'Any description you wrote stays on the board. Explain how your latest result affects the route to the root.',
-    'explore': 'Your task keeps any question you hold. Explain what became clearer and what still interests you.',
-    'formalizer': 'The assigned statement stays the same. Identify the remaining obligations and any change of argument.',
-    'peer': ('Your candidate stays a draft. Any board description carries over. Identify what you developed '
-             'from the source and what still needs work.'),
-    'review': 'Explain the scope of your checks and the status of each independent sub-review.',
-    'organizer': 'Give your account of the research as a whole and the grounds for your proposals.',
+    'attempt': ('Any board description carries over. Explain how your work could help solve the root '
+                'and what remains.'),
+    'explore': ('Your successor keeps any question you’ve taken or been assigned. Explain what became clearer, '
+                'what led you there and what still interests you.'),
+    'formalizer': ('The assigned statement stays the same. Identify the proof you worked on and explain any change '
+                   'of argument. List the remaining obligations and the sources and build results you checked.'),
+    'peer': ('Leave the candidate in `output/`. Any board description carries over. Identify the scope of the '
+             'assignment, what the source established, what you developed and what remains. Say which version '
+             'you prepared and which the examiner saw. For an unfinished examination, identify the briefing '
+             'and the checks still due.'),
+    'review': ('Identify the arguments you examined, including the proof versions for any proposed withdrawals '
+               'or confirmations. Explain the scope of your own checks, identify the briefing and give the '
+               'status of each independent sub-review. Keep the unfinished assessment under `work/`.'),
+    'organizer': ('Give your understanding of the research as a whole and the grounds for your proposals. '
+                  'Identify the current drafts, the versions tested and any unfinished examination or corrections. '
+                  'When available, give paths to the examiner’s independent account and report.'),
 }
 
 
@@ -140,34 +165,58 @@ def context_message(request, provider='claude', *, role):
     parts = {key: text.format(response=MAX_OUTPUT_TOKENS, window=request.get('window', CONTEXT_WINDOW))
              for key, text in CONTEXT_PARTS[provider].items()}
     if role in OUTPUT_ROLES:
-        required = ('both independent sub-reviews and complete your own examination'
-                    if role == 'review' else 'the advisory examination and address its findings')
-        finish = (f'Wait for {required}. Complete your output, run `commands.check` and correct any errors. '
+        id_use = ('Use this ID only to hand over unfinished work. The ID stays the same if this warning '
+                  'repeats. To finish the task, submit your checked output without `output/end-decision.json`.')
+        required = ('Wait for both independent sub-reviews and check their findings against the evidence. '
+                    'Complete your own examination. If you request no repair, leave out `output/repairs/`. Put feedback '
+                    'and any repair request in `output/` before writing `assessment.json` there.'
+                    if role == 'review' else
+                    'Leave the proposal unchanged while an examiner is reading it. '
+                    'If you propose a change, put `change.json` and its files in `output/` before writing '
+                    '`organization.json` there. Test any module or folder descriptions and prepare the change. '
+                    'For a decision alone, put only `organization.json` in `output/` and skip preparation. In either case, '
+                    'wait for the advisory examination and address its findings. Repeat the applicable tests and '
+                    'preparation after edits.')
+        finish = (f'{required} Run `commands.check`, correct any errors and check again. '
                   'End the turn without `output/end-decision.json`. The host ends this session when the output passes.')
     else:
+        id_use = 'If you write a decision file, use this ID. It stays the same if the warning repeats.'
         finish = FINISH_WITH_DECISION.format(request=request['id'])
+        if role in PRODUCERS:
+            finish = ('Update `output/report.md` and write this session’s `output/outcome.json` as described '
+                      'in `context/reference/retained-work.md`. ' + finish)
         if role == 'peer':
-            finish = ('To end the task here, you need a completed advisory examination. Check its findings '
-                      'and prepare the candidate again after edits. ' + finish)
+            finish = ('To end the task here, you need a completed advisory examination. Leave the candidate '
+                      'unchanged while the examiner reads it. Check the findings '
+                      'and repeat the applicable description tests and preparation after edits. ' + finish)
         elif role in ('attempt', 'explore'):
-            finish = ('If you qualify for `no_research` under `context/reference/retained-work.md`, '
-                      'write that outcome, run `commands.check` and end without a decision file. '
-                      'Otherwise use the following procedure.\n\n' + finish)
+            finish = ('If you qualify for `no_research` under `context/reference/retained-work.md` and choose to end that way, '
+                      'follow the procedure there and end without a decision file.\n\n'
+                      '**If you’re finishing the investigation**\n\n' + finish)
 
     continuity = HANDOVER_BY_ROLE[role]
     if role in PRODUCERS:
-        continuity += ' Any parts already submitted continue through their own peers and reviews.'
-        report = ('Use `output/report.md`. If `task.continues` in `input.json` lists earlier sessions, you '
-                  'inherited this task at launch. In that case put the full mathematics in your own file '
-                  'under `output/notebook/` and point to it from the report. Keep earlier notebook files '
-                  'intact and copy forward the passages needed to continue. Your successor starts with '
-                  'your account, leaving older entries to the comparison in `context/reference/taking-over.md`.')
+        continuity += (' For any parts you submitted, say what happened to them. Their reviews can proceed while '
+                       'the task continues.')
+        report = ('Use `output/report.md` to describe where the whole investigation stands. Your successor starts '
+                  'with that report, your own notebook entry if present and the remaining output files. '
+                  'If `task.continues` lists earlier sessions, put the full mathematics in your own file '
+                  'under `output/notebook/` and point to it from the report. Include the passages needed '
+                  'to continue in your entry. Leave older entries intact for the comparison described in '
+                  '`context/reference/taking-over.md`.')
+        if role in ('attempt', 'explore'):
+            report = ('Remove any `no_research` outcome before handing over. When a turn ends normally, '
+                      'the host can close the task on that outcome before reading your decision.\n\n'
+                      + ('Release any unused question lease or place in the queue.\n\n' if role == 'explore' else '')
+                      + 'If you’re still choosing work and the whole task remains eligible for `no_research`, '
+                      'explain what you’ve considered so far in notes under `work/`. Give the path in your '
+                      'handover explanation. Starting `output/report.md` would close that option for your successor.\n\n'
+                      '**If you’ve taken on work**\n\n' + report)
     else:
-        report = ('Use `work/report.md`. Identify the originals you read by folder and file, and say what '
-                  'you haven’t read yet. Give the location and findings of each completed report, its author '
-                  'or model and how you handled the findings. Include the earlier passages needed to continue, '
-                  'since your successor starts with your account.')
-    return CONTEXT_MESSAGE.format(size=request['context'], request=request['id'], finish=finish,
+        report = ('Write the handover in `work/report.md`. Give the paths of the source files you read and say '
+                  'what remains unread. Include the earlier passages needed to continue. For each completed '
+                  'report, give its location and author or model. Explain the findings and your response.')
+    return CONTEXT_MESSAGE.format(size=request['context'], request=request['id'], id_use=id_use, finish=finish,
                                   continuity=continuity, report=report, **parts)
 
 
@@ -200,14 +249,17 @@ def end_decision(path, request):
     except (ValueError, TypeError):
         return None, 'end-decision.json is not valid JSON.'
     if not isinstance(data, dict) or set(data) != {'request_id', 'decision', 'basis', 'explanation'}:
-        return None, 'End decision needs exactly the fields request_id, decision, basis and explanation, and no others.'
+        return None, 'Use exactly these four fields in end-decision.json — request_id, decision, basis and explanation.'
     if data['request_id'] != request['id']:
         return None, 'End decision belongs to another request.'
     bases = ENDING_BASES + ((HANDED_OVER,) if 'context' in request else ())
     if data['decision'] != 'end' or data['basis'] not in bases:
-        return None, 'End decision needs decision=end and basis=' + ' or '.join(bases) + '.'
+        if 'context' in request:
+            return None, ('To hand over unfinished work, set decision to "end" and basis to "handed_over". '
+                          'To finish here, follow the instructions in the warning for your role.')
+        return None, 'Set decision to "end" and set basis to ' + ' or '.join(bases) + '.'
     if not isinstance(data['explanation'], str) or not data['explanation'].strip():
-        return None, 'End decision needs a nonempty explanation.'
+        return None, 'Give a nonempty explanation of why you’re ending the session.'
     return data, None
 
 
@@ -467,7 +519,7 @@ def own_ending(session, submitted, state, role):
     """The decision by which the session itself ends, read from the decision that the turn left in
     `submitted`, and what its check found wrong with it: (decision, problem), each None where there is none.
 
-    A producing role and a peer answer every request with a decision. A review and an organizer end
+    A producer or peer can finish by decision or leave the request unanswered to keep working. A review and an organizer end
     with their output; a decision of theirs is read only where it answers the request of
     CONTEXT_MESSAGE, and counts only where it hands the task over. A turn that no request started and
     that was sent no such message was asked for no decision, and none is read. A peer's decision to end,
@@ -534,7 +586,7 @@ def supervise(session, launch):
                           'The conversation reached the limit of its context window.')
             else:
                 authorize(session, state, 'runner', 'interrupted',
-                          'Execution ended by cancellation, failure or provider/model refusal.')
+                          'The turn was interrupted by a cancellation, a failure or a refusal from the provider or model.')
             return result
         output_role = policy['role'] in OUTPUT_ROLES
         rejected = None
@@ -544,7 +596,7 @@ def supervise(session, launch):
             # The session goes on, so the next turn is told why, as the transport check would tell it.
             empty, rejected = None, 'output/outcome.json: ' + str(exc)
         if empty is not None:
-            authorize(session, state, 'runner', 'no_research', 'Valid availability-only outcome.')
+            authorize(session, state, 'runner', 'no_research', 'The session reported that it ended before starting research.')
             return result
         if number:
             try:
@@ -565,21 +617,19 @@ def supervise(session, launch):
             problems = check_session(session)
             if not problems or problems == [CANDIDATE_CHANGED]:
                 authorize(session, state, 'runner', 'output_checked',
-                          'The transport check of the output passed.' if not problems else problems[0])
+                          'The output passed the host’s checks.' if not problems else problems[0])
                 return result
-            error = 'The transport check of your output found: ' + '; '.join(problems)
+            error = '**Output check failed**\n\n' + '; '.join(problems)
         if problem is not None:
-            # What stands before it is the refusal of an outcome or what the transport check found, a phrase that
-            # ends without a full stop.
+            # A rejected outcome or output error can precede the decision error.
             error = problem if error is None else error.rstrip('.') + '. End decision check: ' + problem
         if limit is not None:
             notice = OUTPUT_LIMIT_NOTICE.format(message=limit)
-            error = notice if error is None else notice + (' ' if output_role else ' End decision check: ') + error
+            error = notice if error is None else notice + ('\n\n' if output_role else ' End decision check: ') + error
         if number >= state['maximum']:
-            explanation = ('The configured maximum of resumptions has been reached, and the output still does not pass '
-                           'the transport check.' if output_role else
-                           'The configured maximum of resumptions has been reached without a valid end decision of '
-                           'the session.')
+            explanation = ('The session reached its resumption limit with errors still in the output.'
+                           if output_role else
+                           'The session reached its resumption limit without a valid end decision.')
             if limit is not None:
                 explanation += ' The last turn ended at the output-token limit: ' + limit
             authorize(session, state, 'runner', 'resumption_limit', explanation)
@@ -588,7 +638,7 @@ def supervise(session, launch):
             # Read in the first turn only: a resumed turn was compared with the conversation above.
             state['conversation_id'] = state['conversation_id'] or conversation_id(folder, policy['provider'])
             if state['conversation_id'] is None:
-                raise ValueError('No exact native conversation identity is available for resumption')
+                raise ValueError('The host cannot resume this session because the CLI output contains no conversation ID.')
         except ValueError as exc:
             authorize(session, state, 'runner', 'resume_unavailable', str(exc))
             return result

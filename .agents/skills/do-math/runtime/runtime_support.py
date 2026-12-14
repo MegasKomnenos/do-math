@@ -49,13 +49,12 @@ def out_of_memory(error):
 
 
 class EmergencyMemory:
-    """Committed headroom for the runner, released before a failed save retry.
+    """Reserve memory for a second attempt to save the runner state.
 
-    What the reserve has to cover is that retry (Runner.save): the state is encoded whole, as one text,
-    before it is written (write_json_compact), and Python holds such a text at two bytes a character once
-    a character of it lies outside Latin-1. The state grows with the number of sessions the instance has
-    had. A reserve that is too small does not end the runner: the retry fails for lack of memory as well,
-    the pass is given up, and the runner waits for memory and reads its state again (Runner.run)."""
+    Runner.save encodes the whole state in memory. Its size grows with the
+    session history and depends on the characters in the text. If releasing
+    the reserve still leaves too little memory, Runner.run abandons the pass,
+    waits for memory to recover and reloads the last saved state."""
     def __init__(self, size=64 * 1024 * 1024):
         self.size = size
         self.buffer = bytearray(size)
@@ -94,6 +93,24 @@ def _read(read, path, seconds):
 def read_json(path):
     """The parsed content of a JSON file; on Windows a refused read is made again for up to two seconds (_read)."""
     return json.loads(_read(lambda file: file.read_text(encoding='utf-8-sig'), path, 2.0))
+
+
+INSTANCE_SCHEMA = 3
+
+
+def require_current_instance(instance):
+    """Check the format before a command uses an existing research directory.
+
+    Earlier runners stored different schedules and queued reviews without proof versions.
+    Even an idle instance can have work waiting for its original runner.
+    """
+    metadata = read_json(Path(instance) / "instance.json")
+    if not isinstance(metadata, dict) or metadata.get("schema") != INSTANCE_SCHEMA:
+        raise ValueError(f"This runtime requires instance schema {INSTANCE_SCHEMA}. Keep the instance files intact. "
+                         "Before running any more commands, identify the installation that created this instance. "
+                         "Several versions used schema 2. See docs/do-math/archive/README.md in the repository "
+                         "for help checking whether the archived version matches.")
+    return metadata
 
 
 def _stamp(info):
@@ -181,26 +198,20 @@ def write_text(path, content):
 
 
 def append_lines(path, data):
-    """Append whole lines to a file that its writers only ever append to, in one write.
+    """Append newline-terminated bytes under an exclusive lock and flush them to disk.
 
-    `data` holds the lines as bytes, each with its line end. The system can take a part of what a write
-    is given and return, as it does where the volume fills inside the write; what it did not take is then
-    written on, and where nothing more fits the system's error is raised. A process that was ended inside
-    such a write, or a write that failed after a part of it was taken, leaves a last line without its line
-    end, and the first line appended after it would stand on that line and be lost with it. So where the
-    file is there and does not end in a line end, the write begins with one. The cut line is then a line
-    by itself, which the readers of such a file leave out (appended_objects), and every line appended is whole.
+    Several threads and processes can update the search ledger at once. On
+    Windows, seeking to the end and writing are separate operations, so two
+    writers could otherwise overwrite each other. Wait for the lock without
+    a timeout. The operating system releases it if a writer dies.
 
-    One writer appends at a time, under the lock `<name>.lock` beside the file. The threads of one search
-    and the processes of several append to the ledger of the searches at the same moment (search.record),
-    and a file opened for appending is written on Windows in two steps, a move to its end and the write:
-    of two writers that moved to the same end, the later wrote its line over the earlier one. A writer
-    holds the lock for the one write, and the system frees the lock of a process that ends, so a writer
-    waits for it without a limit.
+    A short write can leave a partial line. Keep writing until all bytes are
+    accepted or an error occurs. If an earlier writer left an unterminated
+    line, separate it from the new data so appended_objects can skip a broken
+    record without losing the next one.
 
-    The lines are on the disk when this returns. The runner keeps the reports of a review here and then
-    saves, through to the disk, the state that closes the review, after which nothing keeps them again
-    (Runner.keep_reports). After a loss of power that state must not stand there without the lines."""
+    Runner.keep_reports writes here before saving the state that closes a
+    review. Flush the reports first so a restart can recover them."""
     path = Path(path)
     with InstanceLock(path.with_name(path.name + '.lock'), wait=float('inf')):
         cut = False
@@ -221,14 +232,11 @@ def append_lines(path, data):
 
 
 def appended_objects(path):
-    """The JSON objects that stand whole on the lines of a file its writers only ever append to (append_lines),
-    in the order of the lines.
+    """Yield complete JSON objects in file order, skipping malformed lines.
 
-    A line that is no JSON object is left out: what a write that was cut left behind, which append_lines leaves
-    as a line by itself, and an empty line. The file is read as bytes, one line at a time, and each line is
-    decoded by itself. So a line cut inside a character of several bytes, which is no UTF-8, is left out like
-    any other cut line, where the file read as text would be unreadable as a whole, and the file is never held
-    whole. A file that cannot be opened or read raises the system's error; each caller says what that means."""
+    Parse each line separately as bytes. An interrupted write can leave an
+    incomplete UTF-8 character, which would prevent decoding the file as
+    a whole. Let the caller handle errors opening or reading the file."""
     with Path(path).open('rb') as stream:
         for line in stream:
             try:
@@ -343,15 +351,17 @@ def rename_directory(source, destination):
 
 
 class InstanceLock(AbstractContextManager):
-    """OS lock, released by process death; the lock file itself stays in place.
+    """Hold an OS lock until the caller releases it or the process exits.
 
-    `wait` is the number of seconds for which the lock is asked for again while another process holds
-    it; with none the lock is refused at once. `refusal` is what the RuntimeError of a refusal says.
-    An error of the lock call that names no holder is raised as it is."""
+    Leave the lock file in place. Its presence alone says nothing about ownership.
+    The wait parameter sets the timeout in seconds. By default, fail immediately
+    if another process holds the lock. Raise RuntimeError with the configured
+    refusal message on timeout. Propagate other errors to the caller."""
     def __init__(self, path, holder="runner", wait=0.0, refusal=None):
         self.path = Path(path)
-        # The refusal names the holder, so a broker log does not blame the runner.
-        self.refusal = refusal or f"This instance already has a running {holder}"
+        # Cleanup can hold the broker lock while service is suspended. The lock
+        # alone cannot tell us which process holds it.
+        self.refusal = refusal or f"The {holder} lock is already held."
         self.wait = wait
         self.stream = None
 
@@ -372,10 +382,9 @@ class InstanceLock(AbstractContextManager):
                     fcntl.flock(self.stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 return self
             except OSError as exc:
-                # Another holder is what msvcrt.locking answers with EACCES and flock with EAGAIN, and only that is
-                # waited on or told as a refusal. Any other error is the file system's own, as on a volume that
-                # keeps no locks: taken for a holder, it would be waited on without an end (append_lines) or
-                # reported as a running process that does not exist.
+                # Only EACCES or EAGAIN indicates contention here. Propagate other errors,
+                # such as a filesystem that lacks locking support. Treating them as contention
+                # could make append_lines wait forever or falsely report that the lock is held.
                 if exc.errno not in (errno.EACCES, errno.EAGAIN):
                     self.stream.close()
                     raise
@@ -483,8 +492,7 @@ def alive(identity):
 
 
 def runner_alive(instance):
-    """Whether a runner of the instance lives: the process that the start record of its latest runner names,
-    runner/process.json (Runner.run). An instance in which no runner was ever started has no such record."""
+    """Check the identity of the latest runner recorded in runner/process.json."""
     receipt = Path(instance) / "runner/process.json"
     return receipt.exists() and alive(read_json(receipt)["process"])
 
@@ -498,7 +506,7 @@ def terminate_process(identity):
             raise RuntimeError("Process no longer exists or cannot be opened")
         try:
             if windows_birth(handle) != identity["birth"]:
-                raise RuntimeError("PID now belongs to a different process; not terminated")
+                raise RuntimeError("The PID now belongs to a different process. That process was not terminated.")
             if WIN.WaitForSingleObject(handle, 0) != 0:
                 if not WIN.TerminateProcess(handle, 1):
                     error = ctypes.get_last_error()
@@ -514,7 +522,7 @@ def terminate_process(identity):
         fd = os.pidfd_open(identity["pid"])
         try:
             if not alive(identity):
-                raise RuntimeError("Process creation identity changed; not terminated")
+                raise RuntimeError("The process identity could not be verified. The process was not terminated.")
             signal.pidfd_send_signal(fd, signal.SIGKILL)
         finally:
             os.close(fd)
@@ -588,30 +596,13 @@ def first_commit(instance, commit="HEAD"):
 
 
 
-def subinstance_slots(settings, one):
-    """The slots of a subinstance, `one` as the runner's state holds it: the number of sessions that the operator
-    gave it (runner.py, `subinstance --sessions`), or else `subinstances.sessions`."""
-    return one["sessions"] or settings["subinstances"]["sessions"]
-
-
-def allowed_sessions(settings, state):
-    """How many AI sessions the runner may run at one time, by its settings and its state (None where it has none):
-    `max_sessions`, the slots of each subinstance that runs, and `subinstances.sessions` for each further place that
-    `subinstances.max` leaves to a subinstance. The Lean broker reserves memory for them (lean_config)."""
-    running = [subinstance_slots(settings, one) for one in ((state or {}).get("subinstances") or {}).values()
-               if one["status"] == "running"]
-    more = settings["subinstances"]
-    return settings["max_sessions"] + sum(running) + more["sessions"] * max(0, more["max"] - len(running))
-
-
 def lean_config(lean, sessions):
     """The broker configuration in force: the `lean` settings plus the values derived on this host.
 
-    A null memory budget is the physical memory minus the machine gate and a
-    512 MiB allowance for each of `sessions`, the AI sessions that may run at
-    one time (allowed_sessions); a null thread budget is twice the logical
-    core count, since a compile is CPU-bound only during elaboration
-    (reference/lean-broker.md)."""
+    For a null memory budget, subtract min_free_memory_mb and 512 MiB per
+    configured session slot from physical memory. Use at least 1024 MiB.
+    A null thread budget defaults to twice the logical core count, with one
+    core assumed if the OS reports no count (reference/lean-broker.md)."""
     config = {key: lean[key] for key in LEAN_DEFAULTS}
     total_mb = memory_status()[0] // (1024 * 1024)
     if config["memory_budget_mb"] is None:
@@ -723,13 +714,13 @@ def _tree_entries(session, folder):
         for name in dirs + sorted(files):
             path = os.path.join(top, name)
             if os.path.islink(path) or os.path.isjunction(path):
-                raise ValueError(f"{folder}/ contains a link; left unarchived: {path}")
+                raise ValueError(f"{folder}/ was not archived because it contains a link at {path}")
             arcname = Path(path).relative_to(session).as_posix()
             if name in files:
                 # A file that is no regular file, as a named pipe that a script of the session left, has no content
                 # to archive, and opening a pipe that nobody writes to waits without an end.
                 if not stat.S_ISREG(os.lstat(path).st_mode):
-                    raise ValueError(f"{folder}/ contains a file that is no regular file; left unarchived: {path}")
+                    raise ValueError(f"The archiver skipped {folder}/ because {path} is not a regular file.")
                 with open(path, "rb") as stream:
                     entries[arcname] = _digest(stream)
             else:
@@ -809,9 +800,11 @@ def archive_work(session):
     if not work.is_dir():
         return False
     if work.is_symlink() or work.is_junction() or work.resolve().parent != session.resolve():
-        raise ValueError('work archive must remain inside its session folder')
+        raise ValueError('The archiver requires work/ to be a directory inside its session folder. '
+                         'It cannot follow a link to that directory.')
     if not _packed(session, "work.tar.xz", _tree_entries(session, "work")):
-        raise RuntimeError(f"work/ does not match work.tar.xz; work/ kept: {session}")
+        raise RuntimeError(f"The work/ directory does not match work.tar.xz. "
+                           f"The archiver kept the originals in {session}")
     remove_tree(work)
     return True
 
@@ -842,37 +835,36 @@ def archive_raw(session):
         with path.open("rb") as stream:
             entries[path.relative_to(session).as_posix()] = _digest(stream)
     if not _packed(session, "raw.tar.xz", entries):
-        raise RuntimeError(f"raw conversation does not match raw.tar.xz; its files kept: {session}")
+        raise RuntimeError(f"The raw conversation does not match raw.tar.xz. "
+                           f"The archiver kept the originals in {session}")
     for path in files:
         remove_file(path)
     return True
 
 
 def archive_subagents(session):
-    """Replace the conversations of a finished session's sub-agents with subagents.tar.xz,
-    verified as archive_work verifies work/.
+    """Archive Claude subagent conversations separately from the parent transcript.
 
-    The Claude CLI writes the conversation of each such agent under subagents/ in the folder it keeps beside
-    the session's transcript, and retention.capture copies that folder as transcript-<id>/. The archive holds
-    each transcript-<id>/subagents/ under the path it had in the session folder. The rest of transcript-<id>/
-    stays where it is: it holds the tool outputs that conversation.md points to.
-    These folders go into an archive of their own, so that a failure here does not keep the raw conversation
-    in place, nor a failure there these folders. And an existing archive is never overwritten: a session's
-    raw.tar.xz that was written while its subagents/ stayed in place takes nothing more.
-    A folder is removed only after everything in it is found intact in the archive. A subagents/ left by an
-    interrupted removal must already be inside the existing archive, otherwise both are kept and the mismatch
-    is raised. A subagents/ that is reached through a link, or that contains one, could lie outside the
-    session and is refused."""
+    retention.capture copies the transcript's companion directory into the
+    session. Archive each transcript-<id>/subagents/ tree under its original
+    path. Leave the other files in place because conversation.md links to
+    the tool outputs there.
+
+    Verify subagents.tar.xz independently of raw.tar.xz so a failure in one
+    need not prevent archiving the other. Reject links and junctions. After
+    an interrupted removal, verify the remaining files against the existing
+    archive and keep both copies if they differ."""
     folders = [path / "subagents" for path in sorted(session.glob("transcript-*")) if (path / "subagents").is_dir()]
     if not folders:
         return False
     entries = {}
     for folder in folders:
         if any(path.is_symlink() or path.is_junction() for path in (folder, folder.parent)):
-            raise ValueError(f"subagents/ is reached through a link; left unarchived: {folder}")
+            raise ValueError(f"The archiver cannot follow a path through a link. It skipped {folder}")
         entries.update(_tree_entries(session, folder.relative_to(session).as_posix()))
     if not _packed(session, "subagents.tar.xz", entries):
-        raise RuntimeError(f"subagents/ does not match subagents.tar.xz; subagents/ kept: {session}")
+        raise RuntimeError(f"The set of subagent transcripts does not match subagents.tar.xz. "
+                           f"The archiver kept the originals in {session}")
     for folder in folders:
         remove_tree(folder)
     return True

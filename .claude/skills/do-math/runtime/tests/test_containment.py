@@ -78,10 +78,12 @@ class ContainmentTests(unittest.TestCase):
         from the folder and the file the computation's outcome goes to. Returns the containment the
         host recorded (None without a host) and the computation's PID, or None when the system
         refused to start it."""
-        folder = Path(tempfile.mkdtemp())
-        # The turn and the computation have this folder as their working folder, and Windows holds it for a
-        # moment after such a process has ended. The removal waits for it (runtime_support.remove_tree).
-        self.addCleanup(remove_tree, folder)
+        instance = Path(tempfile.mkdtemp())
+        # Windows can hold the working directory briefly after the process exits. Wait for it at cleanup.
+        self.addCleanup(remove_tree, instance)
+        folder = instance / 'sessions/s1'
+        folder.mkdir(parents=True)
+        write_json(instance / 'instance.json', {'schema': 3})
         outcome = folder / 'orphan.pid'
         argv = [sys.executable, '-c', CLI, str(folder), *shell(folder, outcome)]
         if hosted:

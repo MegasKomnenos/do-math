@@ -233,6 +233,36 @@ class KnowledgeTests(ScenarioCase):
         self.assertTrue(all(model['elements']['Small.' + n]['settled'] for n in ('root', 'chainA', 'chainB', 'heldQ')))
         self.assertEqual(model['root_state'], 'informal_proved')
 
+    def test_a_late_finding_cannot_change_a_rewritten_proof_with_identical_lean(self):
+        self.direct()
+        name = 'Small.root'
+        withdrawal = finding('The induction step is missing.', version=1, invalidates=[name])
+        self.event('vfirst', 'review', comprehensive([withdrawal]))
+        self.assertEqual(self.elements()[name]['standing'], 'not_confirmed')
+
+        source = Canon(self.instance).lean / 'Small/Root.lean'
+        before = source.read_bytes()
+        argument = 'Start at zero. Adding 2n + 1 to the square of n gives the next square.'
+        change, _ = self.replace_proof(name, self.root_text(), argument)
+        self.assertIn(argument, (Canon(self.instance).records / 'Small/root.md').read_text(encoding='utf-8'))
+        self.assertEqual(source.read_bytes(), before)
+        # Another reviewer examined the original proof. Neither withdrawing nor restoring it with a
+        # different acceptance decision may change the replacement after the runner reloads.
+        self.event('vlate', 'review', comprehensive([withdrawal]))
+        self.assertEqual(self.elements()[name]['standing'], 'accepted')
+        restoration = finding('The original step follows, but can be simplified.', status='cleared',
+                              version=1, validates=[name], accepted=False)
+        self.event('vrestore', 'review', comprehensive([restoration]))
+        model = Runner(self.instance, self.skill).model
+        verdict = model['elements'][name]['verdict']
+        self.assertEqual((verdict['change'], verdict['correct'], verdict['accepted']), (change, 'confirmed', True))
+        self.assertNotIn('later_review', verdict)
+        self.assertEqual([(item['source'], item['earlier']) for item in model['findings']],
+                         [('vfirst', [name]), ('vlate', [name]), ('vrestore', [name])])
+        self.event('vcurrent', 'review', comprehensive([
+            finding('Check the new induction step.', version=3, invalidates=[name])]))
+        self.assertEqual(self.elements()[name]['verdict']['later_review'], 'vcurrent')
+
     def test_a_statement_is_settled_through_any_one_of_its_proofs_and_findings_withdraw_and_restore(self):
         second_proof(self)
         model = replay(self.instance)
@@ -248,7 +278,7 @@ class KnowledgeTests(ScenarioCase):
         self.assertEqual(model['root_state'], 'informal_proved')
         self.assertEqual(model['remaining'], [])  # the frontier opens no statement that is settled
 
-        withdrawal = finding('The layers are counted twice.', invalidates=['Small.rootAlt'])
+        withdrawal = finding('The layers are counted twice.', version=1, invalidates=['Small.rootAlt'])
         self.event('v1', 'review', comprehensive([withdrawal]))
         model = replay(self.instance)
         other = model['elements']['Small.rootAlt']
@@ -256,7 +286,7 @@ class KnowledgeTests(ScenarioCase):
                          ('not_confirmed', 'v1', 'The layers are counted twice.'))
         self.assertEqual(model['root_state'], 'unresolved')
         self.event('v2', 'review', comprehensive([finding('Each layer is counted once after all.', status='cleared',
-                                                          validates=['Small.rootAlt'])]))
+                                                          version=1, validates=['Small.rootAlt'])]))
         model = replay(self.instance)
         self.assertEqual((model['elements']['Small.rootAlt']['standing'], model['root_state']), ('accepted', 'informal_proved'))
 
@@ -267,7 +297,8 @@ class KnowledgeTests(ScenarioCase):
         self.assertEqual({n: model['elements'][n]['standing'] for n in ('Small.root', 'Small.rootAlt')},
                          {'Small.root': 'accepted', 'Small.rootAlt': 'not_confirmed'})
         self.assertEqual(model['root_state'], 'informal_proved')
-        self.event('v4', 'review', comprehensive([finding('The induction step fails.', invalidates=['Small.root'])]))
+        self.event('v4', 'review', comprehensive([finding('The induction step fails.',
+                                                          version=4, invalidates=['Small.root'])]))
         self.assertEqual(replay(self.instance)['root_state'], 'unresolved')
 
     def test_statements_whose_proofs_name_each_other_do_not_settle_each_other(self):
@@ -353,11 +384,12 @@ class KnowledgeTests(ScenarioCase):
         view = frontier_view(self.instance)
         self.assertIn('  - `Small.sumZero` — The empty sum is zero. — contested: both it and its negation have been '
                       'proved; both sides excluded from settlement\n', view)
-        self.assertIn('Contested: accepted proofs support both sides. Neither side can settle another statement '
-                      'until review resolves the conflict over `Small.sumZero`.', view)
+        self.assertIn('Contested: accepted arguments support both sides. Until review resolves the conflict, '
+                      'neither side can serve as a premise for settlement. Affected statements: `Small.sumZero`.', view)
 
         # With the proof withdrawn the refutation stands alone: the statement is refuted, not contested.
-        self.event('v1', 'review', comprehensive([finding('The empty sum was miscounted.', invalidates=['Small.sumZero'])]))
+        self.event('v1', 'review', comprehensive([finding('The empty sum was miscounted.',
+                                                          version=2, invalidates=['Small.sumZero'])]))
         model = replay(self.instance)
         elements = model['elements']
         self.assertEqual((model['contested'], elements['Small.sumZero']['contested'], elements['Small.sumZero']['refuted_by']),
@@ -392,7 +424,7 @@ class KnowledgeTests(ScenarioCase):
                       'comprehensive review pending assignment', frontier_view(self.instance))
         # Only a finding changes standing: it withdraws the confirmation, and what rested on it is recomputed.
         self.event('v2', 'review', comprehensive([finding('The boundary case fails.', concerns=['v1/boundary'],
-                                                          invalidates=['Small.sumZero'])]))
+                                                          version=2, invalidates=['Small.sumZero'])]))
         model = replay(self.instance)
         element = model['elements']['Small.sumZero']
         self.assertEqual((element['standing'], element['settled'], element['verdict']['later_review']),
@@ -403,7 +435,7 @@ class KnowledgeTests(ScenarioCase):
         self.assertEqual((formalizable(model), model['remaining']), ([], ['Small.sumSucc', 'Small.sumZero']))
         # A finding that clears the concern and restores the confirmation closes it.
         self.event('v3', 'review', comprehensive([finding('The boundary case holds on a second reading.', status='cleared',
-                                                          concerns=['v1/boundary'], validates=['Small.sumZero'])]))
+                                                          concerns=['v1/boundary'], version=2, validates=['Small.sumZero'])]))
         model = replay(self.instance)
         self.assertEqual((model['elements']['Small.sumZero']['standing'], model['concerns']['v1/boundary']['status']),
                          ('accepted', 'cleared'))
@@ -431,12 +463,13 @@ class KnowledgeTests(ScenarioCase):
         self.assertEqual([(elements[n]['lean_proof'], elements[n]['written_proof'], elements[n]['verdict']) for n in names],
                          [('complete', False, None), ('sorry', True, None)])
         self.assertEqual(standings(), ('accepted', 'not_confirmed'))
-        self.event('v1', 'review', comprehensive([finding('Both arguments skip the case of no terms.', invalidates=list(names))]))
+        self.event('v1', 'review', comprehensive([finding('Both arguments skip the case of no terms.',
+                                                          version=0, invalidates=list(names))]))
         self.assertEqual(standings(), ('not_confirmed', 'not_confirmed'))
         # Restoring the confirmation restores what the proof stood on before: Lean's check for the complete
         # proof, which stands accepted again, and no acceptance for the written one, which stands held.
         self.event('v2', 'review', comprehensive([finding('The case of no terms is covered after all.', status='cleared',
-                                                          validates=list(names))]))
+                                                          version=0, validates=list(names))]))
         self.assertEqual(standings(), ('accepted', 'held'))
         verdict = replay(self.instance)['elements']['Small.knownLean']['verdict']
         self.assertEqual((verdict['correct'], verdict['accepted'], verdict['change'], verdict['later_review']),
@@ -454,12 +487,12 @@ class KnowledgeTests(ScenarioCase):
 
         self.assertEqual(verdict('Small.diagD'), ('not_confirmed', GAP_REASON, None))
         accepts = 'The addition is carried out in full, and no step of it can be dropped.'
-        self.event('v1', 'review', comprehensive([finding(accepts, status='cleared', validates=['Small.diagD'],
+        self.event('v1', 'review', comprehensive([finding(accepts, status='cleared', version=1, validates=['Small.diagD'],
                                                           accepted=True)]))
         self.assertEqual(verdict('Small.diagD'), ('accepted', accepts, 'v1'))
         # The judgment is taken whichever way it goes: said of a proof that stood accepted, it holds that proof back.
         holds = 'Correct; the step for four terms repeats the step for three.'
-        self.event('v2', 'review', comprehensive([finding(holds, validates=['Small.stepE'], accepted=False)]))
+        self.event('v2', 'review', comprehensive([finding(holds, version=1, validates=['Small.stepE'], accepted=False)]))
         self.assertEqual(verdict('Small.stepE'), ('held', holds, 'v2'))
 
     def test_a_status_alone_changes_no_standing(self):
@@ -532,7 +565,8 @@ class RefutationTests(RefutedRootCase):
         self.assertEqual((model['questions']['q0']['state'], model['questions']['q0']['root_settlement']),
                          ('resolved', settlement))
         # A refutation whose confirmation is withdrawn refutes nothing.
-        self.event('v1', 'review', comprehensive([finding('The sum of the first two is four.', invalidates=['Small.notRoot'])]))
+        self.event('v1', 'review', comprehensive([finding('The sum of the first two is four.',
+                                                          version=2, invalidates=['Small.notRoot'])]))
         self.assertEqual(replay(self.instance)['root_state'], 'unresolved')
 
     def test_a_settled_informal_refutation_of_the_root_is_sent_for_its_formal_proof(self):
@@ -588,7 +622,8 @@ class RefutationTests(RefutedRootCase):
         self.assertIn('State: contested: both it and its negation have been proved', view)
         self.assertIn('- `Small.root` — odd numbers sum to a square — contested: both it and its negation have been '
                       'proved; both sides excluded from settlement\n', view)
-        self.assertIn('Neither side can settle another statement until review resolves the conflict over `Small.root`.', view)
+        self.assertIn('Until review resolves the conflict, neither side can serve as a premise for settlement. '
+                      'Affected statements: `Small.root`.', view)
 
 
 class FrontierTests(ScenarioCase):
@@ -720,7 +755,8 @@ class FormalizableTests(ScenarioCase):
         self.assertTrue(model['elements']['Small.root']['settled'] and model['elements']['Small.rootAlt']['settled'])
         self.assertEqual(formalizable(model), ['Small.root'])
         # When the statement is settled through the other proof alone, that proof is the one to formalize.
-        self.event('v1', 'review', comprehensive([finding('The induction step fails.', invalidates=['Small.root'])]))
+        self.event('v1', 'review', comprehensive([finding('The induction step fails.',
+                                                          version=1, invalidates=['Small.root'])]))
         self.assertEqual(formalizable(replay(self.instance)), ['Small.rootAlt'])
 
 
@@ -747,9 +783,9 @@ class CoordinationTests(ScenarioCase):
         [row] = board(self.instance)
         self.assertEqual((row['work'], row['elements'], row['element']),
                          ({**second['work'], 'session': 'sa'}, ['Small.oddSum', 'Small.root'], None))
-        # A session that wrote a description has undertaken research.
+        # Posting a description commits the task to reporting research.
         write_json(a / 'output/outcome.json', {'disposition': 'no_research'})
-        with self.assertRaisesRegex(ValueError, 'incompatible with a description of work'):
+        with self.assertRaisesRegex(ValueError, 'already has a work description'):
             no_research_outcome(a, 'attempt')
 
     def test_several_tasks_describe_work_on_the_same_objective_and_nothing_refuses_any_of_them(self):
@@ -805,7 +841,7 @@ class CoordinationTests(ScenarioCase):
     def test_a_description_names_only_elements_of_the_canon_and_leaves_one_that_left_it(self):
         runner = self.runner()
         a = self.session(runner, 'sa')
-        with self.assertRaisesRegex(ValueError, r'not elements of the canon: Small\.absent, Small\.other;'):
+        with self.assertRaisesRegex(ValueError, r'not elements of the canon: Small\.absent, Small\.other\.'):
             describe(a, 'Small.root', 'Small.absent', 'Small.other')
         self.assertFalse((a / 'declaration.json').exists())
         describe(a, 'Small.root')
@@ -820,13 +856,13 @@ class CoordinationTests(ScenarioCase):
         a = self.session(runner, 'sa')
         request = a / 'request.json'
         right = {'objective': 'Prove the root.', 'investigation': 'An induction on n.', 'elements': []}
-        fields = 'a description of work is an object with exactly the fields'
+        fields = 'The board description must be a JSON object with exactly three fields'
         for refusal, wrong in ((fields, [right]), (fields, {k: v for k, v in right.items() if k != 'elements'}),
                                (fields, {**right, 'whole': True}),
-                               ('"objective" is the text of the description', {**right, 'objective': ' '}),
-                               ('"investigation" is the text of the description', {**right, 'investigation': 3}),
-                               ('"elements" is a list of the names', {**right, 'elements': 'Small.root'}),
-                               ('"elements" is a list of the names', {**right, 'elements': [None]})):
+                               ('Give "objective" as a nonempty string', {**right, 'objective': ' '}),
+                               ('Give "investigation" as a nonempty string', {**right, 'investigation': 3}),
+                               ('Give "elements" as a list of full Lean names', {**right, 'elements': 'Small.root'}),
+                               ('Give "elements" as a list of full Lean names', {**right, 'elements': [None]})):
             write_json(request, wrong)
             with self.subTest(wrong=wrong), self.assertRaisesRegex(ValueError, refusal):
                 coordination_work(a, request)
@@ -1658,7 +1694,7 @@ class RunnerTests(ScenarioCase):
         # The session that was stopped had left no report, and the pack says that no file stands at its path.
         self.assertIn('The last session was cut off.', pack)
         self.assertIn(f'The last folder has no report at `{folder / "output/report.md"}`.', pack)
-        self.assertIn('Inspect `conversation.md` for results of commands', pack)
+        self.assertIn('Look in `conversation.md` for results and statements that didn’t reach the files.', pack)
         self.assertIn('Check `retention.json` for limits', pack)
 
     def stop_at_a_safeguard(self, folder):
@@ -1851,7 +1887,7 @@ class RunnerTests(ScenarioCase):
         pack = (successor / 'pack.md').read_text(encoding='utf-8')
         self.assertIn('The last session was cut off.', pack)
         self.assertIn(f'Start with the latest available report, `{folder / "output/report.md"}`.', pack)
-        self.assertIn('Inspect `conversation.md` for results of commands', pack)
+        self.assertIn('Look in `conversation.md` for results and statements that didn’t reach the files.', pack)
         (successor / 'work/notes.md').write_text('More of the argument.', encoding='utf-8')
         authorize(successor, {'maximum': 3, 'resumptions': 0, 'request': None}, 'runner', basis, 'Cut off.')
         with patch('runner.time.time', return_value=2000):
@@ -2102,11 +2138,11 @@ class RunnerTests(ScenarioCase):
 
         job = runner.state['jobs'][runner.enqueue('review', {'kind': 'comprehensive', 'concerns': [], 'conflicts': []})]
         publish_comprehensive(runner, job, comprehensive([finding('The induction step fails.',
-                                                                  invalidates=['Small.root'])]))
+                                                                  version=1, invalidates=['Small.root'])]))
         self.assertEqual(tried(), (('not_confirmed', False, ['induction']), entry, ['induction']))
         job = runner.state['jobs'][runner.enqueue('review', {'kind': 'comprehensive', 'concerns': [], 'conflicts': []})]
         restored = comprehensive([finding('The induction step holds after all.', status='cleared',
-                                          validates=['Small.root'])])
+                                          version=1, validates=['Small.root'])])
         publish_comprehensive(runner, job, restored, sid='srestoring')
         self.assertEqual(tried(), (('accepted', True, ['induction']), entry, ['induction']))
         self.assertEqual(list((canon.history / 'Small/root').glob('*approach*')), [])
@@ -2160,6 +2196,11 @@ class RunnerTests(ScenarioCase):
         self.assertIn('simulated failure applying the second candidate', job['last_error'])
         # The comprehensive review was collected in the pass and waits for its turn; nothing else is queued.
         self.assertEqual(runner.state['publish_queue'], [{'session': 'stracing', 'job': key, 'kind': 'review'}])
+        # A running job can belong to a reviewer who has finished and cannot act on a message.
+        seen = updates(self.reader())
+        self.assertEqual(seen['comprehensive_reviews'][0]['status'], 'running')
+        self.assertEqual(seen['sessions'], [
+            {'session': 'stracing', 'role': 'review', 'pipeline': None, 'status': 'publishing'}])
         self.drain(runner)
         self.assertEqual((runner.state['sessions']['stracing']['status'], review['status']), ('integrated', 'failed'))
         self.assertEqual([j['status'] for j in runner.state['jobs'].values()
@@ -2729,7 +2770,8 @@ class RunnerTests(ScenarioCase):
         ready = next(j for j in runner.state['jobs'].values() if j['role'] == 'formalizer')
         # A job for a settled statement the root does not rest on, and one whose proof a finding withdrew.
         stray = runner.producer('formalizer', {'element': 'Small.sumTwo', 'previous_changes': []})
-        self.event('v1', 'review', comprehensive([finding('The empty sum was miscounted.', invalidates=['Small.sumZero'])]))
+        self.event('v1', 'review', comprehensive([finding('The empty sum was miscounted.',
+                                                          version=2, invalidates=['Small.sumZero'])]))
         runner.model = replay(self.instance)
         with patch('runner.subprocess.Popen') as host:
             host.return_value.pid = runner.identity['pid']
@@ -2757,9 +2799,9 @@ class RunnerTests(ScenarioCase):
         self.assertEqual(read_json(folder / 'input.json')['task']['element'], 'Small.rootAlt')
         guide = (folder / 'pack.md').read_text(encoding='utf-8').split('<!-- begin roles/formalizer.md -->')[1]
         guide = guide.split('<!-- end roles/formalizer.md -->')[0]
-        self.assertIn("the `element` field in your pipeline's row gives the assigned statement's own name", guide)
-        self.assertIn("`elements` list includes that name", guide)
-        self.assertIn('current canon declarations named in the latest description', guide)
+        self.assertIn("`element` gives the statement’s own current name", guide)
+        self.assertIn("`elements` includes the statement’s name", guide)
+        self.assertIn('any current names in a peer’s description', guide)
         # A peer can name a different declaration in the same pipeline. The first item in the sorted
         # list is now the definition the peer is investigating, while the assignment stays the root.
         peer = self.peer_session(runner, job['session'], 'speer')
@@ -2774,7 +2816,8 @@ class RunnerTests(ScenarioCase):
         # the proof to formalize, and its formalizer holds the root whole.
         self.direct()
         publish_second_proof(self)
-        self.event('v1', 'review', comprehensive([finding('The induction step fails.', invalidates=['Small.root'])]))
+        self.event('v1', 'review', comprehensive([finding('The induction step fails.',
+                                                          version=1, invalidates=['Small.root'])]))
         runner = self.runner()
         runner.populate()
         job = next(j for j in runner.state['jobs'].values() if j['role'] == 'formalizer')
@@ -2785,7 +2828,7 @@ class RunnerTests(ScenarioCase):
         self.assertEqual(job['status'], 'running')
         # A later review restores the own proof, which comes first again. The formalizer at work still holds the
         # root whole, so no second formalizer is sent to the same statement.
-        self.event('v2', 'review', comprehensive([finding('The induction step holds.', validates=['Small.root'])]))
+        self.event('v2', 'review', comprehensive([finding('The induction step holds.', version=1, validates=['Small.root'])]))
         runner.model = replay(self.instance)
         self.assertEqual(formalizable(runner.model), ['Small.root'])
         runner.populate()
@@ -2878,7 +2921,7 @@ class RunnerTests(ScenarioCase):
         self.direct()
         folder = self.note_candidate('The induction was read again.')
         assessment = self.verdicts(folder)
-        assessment['findings'] = [finding('The case n = 0 fails.', invalidates=['Small.root'])]
+        assessment['findings'] = [finding('The case n = 0 fails.', version=1, invalidates=['Small.root'])]
         change, _ = self.publish(folder, assessment, role='explore', question='q0')
         model = replay(self.instance)
         self.assertEqual((model['root_state'], model['elements']['Small.root']['standing']), ('unresolved', 'not_confirmed'))
@@ -2888,7 +2931,7 @@ class RunnerTests(ScenarioCase):
         runner.populate()
         self.assertEqual([j['task']['concerns'] for j in comprehensive_jobs(runner)], [[change + '/withdrawal-0']])
         # A comprehensive review's own withdrawal ends that tracing; it does not open another one.
-        self.event('v1', 'review', comprehensive([finding('Traced.', invalidates=['Small.root'])]))
+        self.event('v1', 'review', comprehensive([finding('Traced.', version=1, invalidates=['Small.root'])]))
         self.assertEqual([cid for cid in replay(self.instance)['concerns'] if cid.startswith('v1/')], [])
 
     def test_the_check_of_a_collected_review_takes_the_model_of_the_runner_also_after_a_rejected_settings_edit(self):
@@ -2929,14 +2972,15 @@ class RunnerTests(ScenarioCase):
 
         with patch('lean_broker.ensure_broker', return_value={'started': True}) as begin, \
                 patch('builtins.print') as shown:
-            refused('new dispatch is not stopped')
+            refused('Run stop first to pause new sessions and further turns.')
             (self.instance / 'control/STOP').touch()
             # A session without a held turn is still an active turn and blocks replacement.
-            refused('CLI turns are still running: sturn')
+            refused('Cannot confirm that these active sessions are paused: sturn')
             # A session whose work waits for publication has no CLI turn, and the refusal says what it waits for.
             runner.state['sessions']['sturn']['status'] = 'publishing'
             runner.save()
-            refused('a publication is under way or waits in state.publish_queue, for the sessions sturn')
+            refused('A publication is in progress or queued. Check state.publication and state.publish_queue. '
+                    'Sessions awaiting publication: sturn')
             runner.state['sessions']['sturn']['status'] = 'ended'
             runner.save()
             # A compile still running blocks it as well.
@@ -3073,6 +3117,7 @@ class RunnerTests(ScenarioCase):
         self.assertEqual((reported['lean']['instance'], reported['lean']['calibration']),
                          (str(broker.instance), str(broker.calibration)))
         self.assertIn('queued', reported['lean'])
+        self.assertIs(type(reported['lean']['state_request_answered']), bool)
         with patch('runner.subprocess.Popen'), patch('builtins.print') as shown:
             self.assertEqual(main(['stop', str(self.instance)]), 0)
             runner.run('token-1')
@@ -3136,8 +3181,8 @@ class RunnerTests(ScenarioCase):
     def test_operator_review_and_organize_requests_become_assignments(self):
         self.event('v1', 'review', comprehensive(concerns=[concern('gap', 'Small.root')]))
         with patch('builtins.print') as shown:
-            form = ('; --element takes the name of a declaration as the canon shows it, and --concern the ID of a '
-                    'concern as the frontier lists it')
+            form = ('. For --element, use the declaration name shown in the canon. '
+                    'For --concern, use the concern ID listed in knowledge/frontier.md.')
             for arguments, reason in ((['--element', 'Small.missing'], 'unknown review target: Small.missing' + form),
                                       (['--concern', 'v1/absent'], 'unknown review target: v1/absent' + form),
                                       # The refusal names the unknown targets alone.
@@ -3280,10 +3325,25 @@ class RunnerTests(ScenarioCase):
 
     def test_commands_refuse_an_instance_of_another_schema(self):
         meta = read_json(self.instance / 'instance.json')
-        write_json(self.instance / 'instance.json', {**meta, 'schema': 1})
-        with patch('builtins.print') as shown:
-            self.assertEqual(main(['status', str(self.instance)]), 1)
-        self.assertIn('instance schema 2', json.loads(shown.call_args.args[0])['error'])
+        self.assertEqual(meta['schema'], 3)
+        state_path = self.instance / 'runner/state.json'
+        state = read_json(state_path)
+        self.assertEqual(state['schema'], 3)
+        for schema in (1, 2):
+            with self.subTest(schema=schema), patch('builtins.print') as shown:
+                write_json(self.instance / 'instance.json', {**meta, 'schema': schema})
+                self.assertEqual(main(['status', str(self.instance)]), 1)
+                error = json.loads(shown.call_args.args[0])['error']
+                self.assertIn('instance schema 3', error)
+                self.assertIn('docs/do-math/archive/README.md', error)
+                self.assertEqual(read_json(state_path), state)
+        # A current instance.json does not make an older queue safe to process.
+        write_json(self.instance / 'instance.json', meta)
+        write_json(state_path, {**state, 'schema': 2})
+        before = state_path.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'saved runner state does not match'):
+            self.runner()
+        self.assertEqual(state_path.read_bytes(), before)
 
     def test_kill_session_refuses_an_unknown_session_and_one_that_has_ended(self):
         # The command acts on a session whose host or CLI is alive. Any other session it refuses with the
@@ -3342,12 +3402,15 @@ class RunnerTests(ScenarioCase):
         runner.reload_settings()
         self.assertEqual(runner.settings['max_sessions'], 5)
         self.assertIn('error', runner.state['settings_error'])
+        self.assertEqual(read_json(self.instance / 'runner/state.json')['settings_error'],
+                         runner.state['settings_error'])
         config = defaults()
         config['max_sessions'] = 3
         write_json(self.instance / 'settings.json', config)
         runner.reload_settings()
         self.assertEqual(runner.settings['max_sessions'], 3)
         self.assertIsNone(runner.state['settings_error'])
+        self.assertIsNone(read_json(self.instance / 'runner/state.json')['settings_error'])
 
     def test_a_settings_file_edited_where_it_stands_without_a_change_of_size_is_read_again(self):
         # The runner detects changes to settings.json (reference/operations.md) by the file's time, size and
@@ -3370,6 +3433,50 @@ class RunnerTests(ScenarioCase):
         self.assertEqual((after.st_ino, after.st_size), (before.st_ino, before.st_size))
         runner.reload_settings()
         self.assertEqual(runner.settings['max_sessions'], 6)
+
+    def test_a_formalizer_can_check_axiom_permissions_after_launch_and_after_handover(self):
+        self.direct()
+        runner = self.runner()
+        runner.populate()
+        job = next(j for j in runner.state['jobs'].values() if j['role'] == 'formalizer')
+        with patch('runner.subprocess.Popen') as host:
+            host.return_value.pid = runner.identity['pid']
+            runner.dispatch_pending()
+        first = runner.session_dir(job['session'])
+        original = read_json(first / 'input.json')
+        instance = Path(original['instance'])
+        self.assertEqual(instance, self.instance.resolve())
+        self.assertIn('propext', original['settings']['lean']['allowed_axioms'])
+        runner.refresh()
+        saved = instance / 'knowledge/state.json'
+        # The working proof has no published standing. The last saved view can lag behind an edit.
+        self.configure(lean={'allowed_axioms': []})
+        self.assertEqual(read_json(instance / 'settings.json')['lean']['allowed_axioms'], [])
+        self.assertIn('propext', read_json(saved)['allowed_axioms'])
+        runner.reload_settings()
+        self.assertEqual(runner.settings['lean']['allowed_axioms'], [])
+        runner.refresh()
+        self.assertEqual(read_json(saved)['allowed_axioms'], [])
+        self.assertEqual(read_json(first / 'input.json'), original)
+        self.assertEqual(updates(first)['root_state'], 'informal_proved')
+
+        authorize(first, {'maximum': 3, 'resumptions': 0, 'request': None}, 'worker',
+                  'handed_over', 'Check the axiom report against the current settings.')
+        runner.finish(job['session'], runner.state['sessions'][job['session']])
+        with patch('runner.subprocess.Popen') as host:
+            host.return_value.pid = runner.identity['pid']
+            runner.dispatch_pending()
+        self.assertEqual(job['status'], 'running')
+        successor = runner.session_dir(job['session'])
+        latest = read_json(successor / 'input.json')
+        self.assertEqual(latest['task']['continues'], [str(first)])
+        self.assertEqual(latest['settings']['lean']['allowed_axioms'], [])
+        for session in (first, successor):
+            pack = (session / 'pack.md').read_text(encoding='utf-8')
+            lean = pack.split('<!-- begin reference/lean.md -->')[1].split('<!-- end reference/lean.md -->')[0]
+            for source in ('settings.json', 'lean.allowed_axioms', 'runner/state.json', 'settings_error',
+                           'knowledge/state.json'):
+                self.assertIn(source, lean)
 
     def test_an_edit_of_the_allowed_axioms_reaches_the_research_the_runner_holds(self):
         # Which statements are formal is computed when the research is read, from the allowed axioms that
@@ -3407,7 +3514,7 @@ class RunnerTests(ScenarioCase):
         # The refused runner wrote no start record that could stand in for the live runner's receipt.
         self.assertFalse((self.instance / 'runner/process.json').exists())
         [log] = (self.instance / 'runner').glob('start-*.stderr.log')
-        self.assertIn('already has a running runner', log.read_text(encoding='utf-8'))
+        self.assertIn('The runner lock is already held.', log.read_text(encoding='utf-8'))
 
     def test_start_waits_for_a_runner_that_is_slow_to_write_its_start_record(self):
         # A runner reads the whole research before it writes its start record (Runner.__init__, Runner.run), so
@@ -3601,9 +3708,9 @@ class InitializeTests(unittest.TestCase):
         proved = ('the root declaration Small.root already has a proof',)
         # The refusal of a module gives the exit code of its compile, which alone tells a compile that Lean rejected
         # from one that the system ended (reference/lean.md); the stand-in compiler rejects with code 1.
-        cases = (('broken', ('the canon does not compile', 'Small.Root: finished (exit code 1)',
+        cases = (('broken', ('The initial build failed', 'Small.Root: finished (exit code 1)',
                              'unknown constant Small.gone'), {'root': broken}),
-                 ('cycle', ('the canon does not compile', 'build: failed', 'import cycle'), {'root': cyclic}),
+                 ('cycle', ('The initial build failed', 'build: failed', 'import cycle'), {'root': cyclic}),
                  ('definition', ('the root declaration Small.oddSum is not a theorem of the canon',),
                   {'declaration': 'Small.oddSum'}),
                  ('lean', proved, {'root': complete}),
@@ -3614,6 +3721,7 @@ class InitializeTests(unittest.TestCase):
                     initialized(self.root, name, **changed)
                 for reason in reasons:
                     self.assertIn(reason, str(refused.exception))
+                self.assertIn('run init with a new destination', str(refused.exception))
                 self.assertFalse((self.root / name / 'instance.json').exists())
 
     def test_a_server_whose_command_is_not_found_is_refused_before_anything_is_created(self):
@@ -3653,8 +3761,8 @@ class InitializeTests(unittest.TestCase):
         cases = (('the root statement must be nonempty UTF-8', blank, whole, settings),
                  ('the root statement must be nonempty UTF-8', encoded, whole, settings),
                  ('the canon folder needs lean/', goal, bare, settings),
-                 ('the lean/ of the canon folder holds no .lean file', goal, hollow, settings),
-                 ('share one top-level name, the library; found: Other, Small', goal, two, settings),
+                 ('The lean/ folder contains no .lean files', goal, hollow, settings),
+                 ('one top-level library name. Found Other, Small', goal, two, settings),
                  ('max_sessions must be a positive integer', goal, whole, invalid),
                  (r'the settings file .*garbled\.json is not UTF-8 JSON', goal, whole, garbled))
         for message, root, canon, config in cases:
@@ -3761,7 +3869,6 @@ class SettingsTests(unittest.TestCase):
                                                        'launch_interval', 'retry_seconds', 'retry_max_seconds')},
                          {'max_sessions': 4, 'explore_every': 1, 'organizer_every_records': 3,
                           'launch_interval': 180, 'retry_seconds': 60, 'retry_max_seconds': 1800})
-        self.assertEqual(config['subinstances'], {'max': 2, 'sessions': 2})
         astra = [{'model': 'codex/gpt-6.2-astra', 'effort': 'xhigh'}]
         self.assertEqual(config['models'], astra)
         self.assertEqual(config['roles'], {
@@ -3822,12 +3929,13 @@ class SettingsTests(unittest.TestCase):
                   {**defaults(), 'retry_seconds': 60, 'retry_max_seconds': 30}),
                  ('roles must be an object', {**defaults(), 'roles': []}),
                  ('mcp_servers must map', {**defaults(), 'mcp_servers': {'scholarly': 'server.py'}}),
-                 ('attempt needs an ordered nonempty model list', {**defaults(), 'roles': {}, 'models': []}),
+                 ('models must be a nonempty list', {**defaults(), 'roles': {}, 'models': []}),
+                 ('roles.attempt must be a nonempty list', {'roles': {'attempt': []}}),
                  ('model entries need exactly', {**defaults(), 'models': ['codex/gpt-6.1-sol']}),
                  ('fallback', {**defaults(), 'models': [{'model': 'claude/opus', 'effort': 'xhigh', 'fallback': True}]}),
                  # Every role has a list of its own here, so no role reads `models`. The paper command and the
                  # finalize pipeline still take their writing model from its first entry, so the list is checked.
-                 ('models needs an ordered nonempty model list',
+                 ('models must be a nonempty list',
                   {**defaults(), 'roles': dict.fromkeys(('attempt', 'explore', 'formalizer', 'peer', 'review', 'organizer'),
                                                         defaults()['models']), 'models': []}),
                  ('cli.codex must be', cli_path),

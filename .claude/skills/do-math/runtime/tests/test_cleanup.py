@@ -72,11 +72,12 @@ class CleanupTests(BrokerFixture):
 
     def setUp(self):
         super().setUp()
-        runtime_support.write_json(self.instance / 'instance.json', {'schema': 2, 'library': 'Lib'})
+        runtime_support.write_json(self.instance / 'instance.json', {'schema': 3, 'library': 'Lib'})
         (self.instance / 'control').mkdir()
 
     def write_runner_state(self, ends):
         runtime_support.write_json(self.instance / 'runner/state.json', {
+            'schema': 3,
             'sessions': {sid: {'id': sid, 'job': 'job-' + sid, 'status': status, 'cli': None}
                          for sid, (status, _, _) in ends.items()},
             'jobs': {'job-' + sid: {'pipeline': 'pipe-' + sid, 'status': status}
@@ -224,7 +225,7 @@ class CleanupTests(BrokerFixture):
         # that compile's output. The compile of the finished session that waited for it is gone, and what Lean
         # said of the import is still to be read where the table says.
         verdict = runtime_support.read_json(self.paths.calibration)['entries'][ids['closure rejected']]['failed']
-        self.assertIn('see its stdout.log in runner/lean/jobs/' + ids['calibration rejected'], verdict['reason'])
+        self.assertIn('Check stdout.log and stderr.log in runner/lean/jobs/' + ids['calibration rejected'], verdict['reason'])
         self.assertIn('unknown module', (self.paths.jobs / ids['calibration rejected'] / 'stdout.log')
                       .read_text(encoding='utf-8'))
 
@@ -251,20 +252,21 @@ class CleanupTests(BrokerFixture):
             self.assertIn(reason, shown['error'])
             self.assertEqual(self.held(), before)
 
-        refused('new dispatch is not stopped')
+        refused('Run stop first to pause new sessions and further turns.')
         (self.instance / 'control/STOP').touch()
         # A session in a turn: it has no end check that says it waits behind the stop.
         turn = {'id': 'sturn', 'job': 'job-sheld', 'status': 'running', 'cli': None}
         runtime_support.write_json(state_file, {**state, 'sessions': {**state['sessions'], 'sturn': turn}})
-        refused('CLI turns are still running: sturn')
+        refused('Cannot confirm that these active sessions are paused: sturn')
         # A session whose work waits for publication, a publication under way, and one that waits in the queue.
         runtime_support.write_json(state_file, {**state, 'sessions': {**state['sessions'],
                                                                       'sturn': {**turn, 'status': 'publishing'}}})
-        refused('a publication is under way or waits in state.publish_queue, for the sessions sturn')
+        refused('A publication is in progress or queued. Check state.publication and state.publish_queue. '
+                'Sessions awaiting publication: sturn')
         runtime_support.write_json(state_file, {**state, 'publication': {'stage': 'build'}})
-        refused('a publication is under way')
+        refused('A publication is in progress or queued. Check state.publication and state.publish_queue.')
         runtime_support.write_json(state_file, {**state, 'publish_queue': [{'kind': 'questions'}]})
-        refused('a publication is under way')
+        refused('A publication is in progress or queued. Check state.publication and state.publish_queue.')
         runtime_support.write_json(state_file, state)
         # A compile that has not ended, and a build that has not.
         for kind in ('jobs', 'builds'):
@@ -276,7 +278,8 @@ class CleanupTests(BrokerFixture):
         # A dry run names the condition and still says what would go.
         (self.instance / 'control/STOP').unlink()
         code, shown = self.command('--dry-run')
-        self.assertEqual((code, shown['conditions']), (0, ['new dispatch is not stopped; run stop first']), shown)
+        self.assertEqual((code, shown['conditions']),
+                         (0, ['Run stop first to pause new sessions and further turns.']), shown)
         self.assertEqual(shown['removable']['cache']['entries'], 1)
         self.assertEqual(self.held(), before)
 
@@ -330,7 +333,7 @@ class CleanupTests(BrokerFixture):
         self.assertEqual(code, 0, done)
         # The reason names the missing version. It does not say that the canon's modules are absent from the
         # cache, which an operator would read as a canon that has to be built again.
-        self.assertIn('holds no Lean version', done['cache_skipped'])
+        self.assertIn('The broker has not recorded the Lean version yet', done['cache_skipped'])
         self.assertNotIn('no complete entry', done['cache_skipped'])
         self.assertEqual((self.names(self.paths.cache), done['removed']['cache']), (cache, NOTHING['cache']))
         self.assertFalse((self.paths.builds / ids['build sdone']).exists())  # the folders went all the same
@@ -579,7 +582,8 @@ class CleanupTests(BrokerFixture):
         with patch.object(cleanup, 'end_broker', end_a_broker_that_has_registered_a_build):
             code, shown = self.command()
         self.assertEqual(code, 1, shown)
-        self.assertIn('took up work while the command began', shown['error'])
+        self.assertIn('The conditions for cleanup changed while the command was starting, so nothing was removed.',
+                      shown['error'])
         self.assertIn('Lean compiles are queued or running: ' + registered, shown['error'])
         self.assertEqual(self.held(), before)
         with runtime_support.InstanceLock(self.paths.lock, 'Lean broker'):
@@ -608,7 +612,7 @@ class CleanupTests(BrokerFixture):
                 patch.object(cleanup, 'sweep', under_the_lock(cleanup.sweep)):
             code, done = self.command()
         self.assertEqual(code, 0, done)
-        self.assertEqual(refusals, ['This instance already has a running Lean broker'] * 2)
+        self.assertEqual(refusals, ['The Lean broker lock is already held.'] * 2)
         self.assertEqual(done['removed']['cache']['entries'], 1)  # and the cleaning went on under it
 
     # -- the broker, the repository and an instance without compiles ----------------------------------------
@@ -670,7 +674,7 @@ class CleanupTests(BrokerFixture):
         (self.instance / 'control/STOP').touch()
         code, done = self.command()
         self.assertEqual((code, done['removed'], done['left']['count']), (0, NOTHING, 0), done)
-        self.assertIn('the canon holds no module', done['cache_skipped'])
+        self.assertIn('Cleanup found no Lean modules in the canon', done['cache_skipped'])
         self.assertNotIn('repository', done)  # this fixture has no repository
 
 
