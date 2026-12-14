@@ -1,22 +1,8 @@
-# Bringing the paper's draft to the library
+# Compare affected draft passages with the library
 
-A paper will be written from the library in your folder. The library holds what the chosen proof rests on, with `{{root}}` as its root and `{{main}}` as its main theorem. While the library could still be changed, the paper was drafted at the level of its statements. The draft gives every numbered statement in the form a paper would give it, together with the displayed formulas that the paper uses as results. Where the draft wanted to say something that no declaration said, the library was then changed, as far as the change could be proved.
+Before the library is frozen, decide what the paper can still say about the selected proof. The editors have finished their changes. If a passage goes beyond the evidence, rewrite or cut it. You cannot reopen the library.
 
-This session comes after those changes. It is given three kinds of drafted text:
-
-- every drafted text for which a change to the library was wanted, whether or not the change was made.
-- every drafted text whose declaration has changed or gone since the draft.
-- every drafted text whose record was written again because its statement in words said something that the Lean statement does not.
-
-You compare each text with the declaration that now stands. Where the two differ, you write the text as the declaration says it, or you mark it as cut.
-
-## What the step is for
-
-After this step the library is frozen. The paper's writers then receive the drafted statements with a note that they were compared with the library and are to stand as drafted. This comparison is what makes that note true.
-
-If a paper states more than its library proves and the difference is found only after the paper is written, the library has to be extended, and its records and the documents around it have to be made again. By the user's decision, this run works the other way round. If the paper still wants a sentence that the library does not cover, the sentence is cut from the paper or reworded, and the library is not reopened.
-
-When you have ended, nothing in the draft says more than a declaration of the library says.
+A gap arises when the draft requests a claim the library did not yet state. Any kind of passage below can have a gap. Your assignment is every row of `rows.json`. It covers gaps, statements and formulas linked to changed or removed declarations, and passages affected by reported disagreements between a record and Lean. An earlier comparison may have been skipped. Your verdicts cover only the rows you receive.
 
 ## What you are given
 
@@ -27,9 +13,9 @@ When you have ended, nothing in the draft says more than a declaration of the li
   "declaration": "Lib.tail_lt", "lean": "...", "record": "..."}]
 ```
 
-`kind` is `statement`, `formula` or `assertion`. A `statement` is a numbered statement of the paper. A `formula` is a displayed formula that the paper uses as a result, which means that text outside the argument in which it stands refers to it. An `assertion` is something a section needs to assert outside its numbered statements. `label` is the LaTeX label of the statement or formula, and `section` is the section of the paper it stands in. `draft` is the text as drafted, in LaTeX.
+`kind` is `statement`, `formula` or `assertion`. A `statement` is a numbered statement of the paper. A `formula` is a displayed formula that the paper uses as a result, which means that text outside the argument in which it stands refers to it. An `assertion` is something a section needs to assert outside its numbered statements. `label` is the LaTeX label of the statement or formula, and `section` is the section of the paper it stands in. `draft` gives the drafted LaTeX for a statement or formula. For a separate assertion it gives the requested claim, which may be in words and have no label.
 
-`declaration` is the declaration that is now to state the text. Its text in the Lean source is under `lean`, and its record is under `record`. The record's part `## Statement` is the statement in words. `declaration` is `null` when no declaration states the text.
+`declaration` is the declaration that is now to state the text. Its text in the Lean source is under `lean`, and its record is under `record`. The record's part `## Statement` is the statement in words. `declaration` is `null` when the program has no surviving declaration assigned to the row. This does not establish that the claim is false.
 
 - `lean/`: the library, for the definitions a statement uses and for whatever the row does not show.
 - `records/`: the records, for the meaning and the notation of the objects.
@@ -42,13 +28,15 @@ For each row with a declaration, decide whether the drafted text says exactly wh
 
 A difference of notation or of convention is no difference as long as the mathematical content is the same. A paper may count from one where the library counts from zero, write an ordinary difference where Lean's subtraction of natural numbers stops at zero, or leave out a cast. Such a restatement is the same statement when it is equivalent under the hypotheses that are there. This equivalence is where slips hide, so check it at the boundary, that is, at the first index, in the empty case, and at the value where the subtraction would stop.
 
-Then give one of three verdicts.
+Decide from the row and the mathematical files. You do not have the whole manuscript. For example, a bound on the same quantity with a different endpoint can often be stated accurately by changing that endpoint. A bound for a different quantity cannot replace it merely because the same notation appears. If you cannot establish a sound replacement, cut the passage.
+
+Give one of three verdicts.
 
 - `same`: the drafted text says what the declaration says. The text stands.
 - `rewritten`: the declaration states a version of what was drafted, and the drafted text differs from it. Write the text anew so that it says exactly what the declaration says. Keep the form the draft has. The text is LaTeX as the paper will carry it, it keeps the draft's notation and wording wherever they are not what differs, and it contains nothing of the Lean, neither a declaration name nor the word Lean. Change what the difference requires and leave the rest, since the writers of other sections have the same draft and its notation.
-- `cut`: nothing in the library states the drafted text or a version of it, so the paper will not carry it. This is the verdict for a row whose `declaration` is `null`, and for a row whose declaration says something that cannot be put in the place of what was drafted.
+- `cut`: the supplied declaration cannot support the passage, so drop it from the draft. This is the verdict for a row whose `declaration` is `null`, and for a row whose declaration says something that cannot be put in the place of what was drafted.
 
-A drafted text that is weaker than its declaration is rewritten to the declaration's strength, just as a text that overstates the declaration is. The paper's numbered statements say exactly what was proved, neither more nor less. An assertion receives the same three verdicts, and its rewritten text is the assertion as the declaration supports it.
+A drafted text that is weaker than its declaration is rewritten to the declaration's strength, just as a text that overstates the declaration is. The paper's numbered statements say exactly what was proved, neither more nor less. Judge a separate assertion by the same standard and supply the supported text for a rewrite. The program uses the verdict to decide whether to retain the link to the declaration. Use LaTeX for every rewrite. The program copies rewritten statements and formulas into the draft for section writers. For a separate assertion, the wording stays in the verdict file and the paper draws on the linked declaration.
 
 Give a verdict to every row, even after you have found a difference in one. Do not rewrite for taste.
 
@@ -62,4 +50,4 @@ Give a verdict to every row, even after you have found a difference in one. Do n
 
 `verdict` is `same`, `rewritten` or `cut`. `text` is your text for `rewritten`, and the empty string for the other two. Inside a JSON string a backslash of LaTeX is written twice.
 
-After your step, the program ties every statement and formula of the draft that is not cut to its declaration and to a text that was found to say the same. Before you end, read each rewritten text once more against the Lean statement alone, as a new comparison.
+Before you finish, compare every rewrite once more with the Lean statement alone. Check that you gave every row exactly one verdict and cut every row without a declaration.

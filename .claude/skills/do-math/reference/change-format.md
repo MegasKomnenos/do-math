@@ -1,333 +1,222 @@
 # The candidate change
 
-A candidate change, called a candidate for short, is the change to the canon that a session proposes. A peer writes one at the end of its work, and an organizer writes one of a restricted kind. The common introduction describes under "Turning a session's work into the canon" where a candidate stands on the path from a session's work to publication.
+A peer proposes a change to the canon in `output/`. The runner freezes a copy for independent review. A reviewer reads that copy to decide what should enter the canon, then the runner applies the decision to the canon as it stands at publication. A proposal can reach review intact and be published only in part.
 
-Your candidate is frozen when your session ends. Review then takes the time it needs, and the runner publishes the candidate afterwards on the canon as it stands at that moment. Meanwhile other candidates are published, and they can change texts and proofs that yours also changes. Much of what this guide asks follows from that wait. A candidate leaves every existing statement as it is, is tied to the version of each text and proof it replaces, and is checked again when it is published. The sections below give the form of each part of a candidate, the rules for putting a new proof in the place of an old one, what happens when the canon changes under a candidate before its publication, and the command that applies the candidate to the canon and compiles it before you end.
+**Organizers** use the same record formats, description tests and preparation command for a more limited purpose. Start with [Organizer output](organizer-output.md) for the permitted changes and layout. Put the title and description in `organization.json`. Add `change.json` only for a change to the canon. It can be `{}`. You can rearrange modules, expose reusable lemmas and establish agreements within the limits of that guide. Newly public theorems need records and complete Lean proofs from allowed axioms. Use `replace` only to redirect permitted references, and `retire` to move an existing alternative proof under the statement's own name. Preserve the argument and its record. A different proof or new research claim needs a peer and official review.
 
-The formats of a record, of an approach entry and of an understanding text are in [The written texts of the canon](records.md), and the conventions of the Lean files are in [The canon](canon.md). [Organizer output](organizer-output.md) describes the candidate of an organizer.
+Among research sessions, only the organizer writes the account of `q0` and maintains existing module lines and folder descriptions. A peer can report problems with those descriptions. An organizer can merge questions and launch a subinstance through `organization.json`. Peers propose new questions and resolutions in their candidates. Both roles commission an advisory examination. An organizer's output goes directly to publication after the checks.
 
-## What a candidate can do
+## A peer's files
 
-The common introduction states the rule on which publication rests. The statement of an element is never changed in place. A candidate is therefore made of additions and of replacements that leave every statement as it is.
-
-- It **adds elements**: new modules of the library, a record for every declaration in them, and for each new module its **line**, the description under which the index of the canon shows the module.
-- It **replaces the proof** of a statement of the canon, leaving the name and the statement as they are. Giving a first proof to a statement that stands without one is a replacement in this sense, since what is replaced is the body `by sorry`. Review decides whether the new proof takes the place of the old one.
-- It **replaces written texts**: the record of an element, an approach entry, the understanding so far of a question. It also adds new approach entries.
-- It **proposes** questions, and resolutions of existing questions.
-- It adds files of evidence and entries of the bibliography.
-- It **reports** a description of the canon that did not lead a session to an element.
-
-A peer's candidate cannot change the statement of an existing declaration, change an existing definition, remove a declaration, or add a declaration to an existing file. A statement that should read differently enters as a new declaration under a new name, as the section "A statement that supersedes another" below describes. A definition that should be different enters as a new definition, together with a statement of how the two are related. An organizer can also move declarations between modules, as its own guide describes.
-
-## The folder
-
-The candidate is the `output/` folder of your session.
+Write only the parts you need. Every peer writes `change.json`, even for a contribution that consists entirely of an explanation in the log. Keep working copies and notes in `work/` and leave filesystem links out of the output.
 
 ```text
 output/
-  change.json                  the manifest
-  lean/<Library>/...           new modules
-  replace/<file>.lean          the new text of a declaration whose proof is replaced
-  records/<Name>.md            new records, and records that replace existing ones
-  descriptions/modules/<Module>.md   the line of each new module
-  descriptions/purposes.json   the purposes on which the lines are tested
-  descriptions/tests.json      written by the canon command descent-test
-  descriptions/reports.json    reports that a description of the canon did not lead a session to an element
-  approaches/<Name>/<id>.md    new approach entries, and entries that replace existing ones
-  questions/<question>.md      an understanding text that replaces the existing one
-  evidence/<Name>/...          files that records refer to
-  bibliography.bib             entries to add to the bibliography
-  prepared.json                written by commands.prepare
+  change.json
+  lean/<Library>/...                 new Lean modules
+  replace/<file>.lean                one complete declaration per replacement
+  records/<Name>.md                  new and revised records
+  descriptions/modules/<Module>.md   line for each new module
+  descriptions/purposes.json         what readers will look for
+  descriptions/tests.json            written by descent-test
+  descriptions/reports.json          problems found in existing descriptions
+  approaches/<Name>/<id>.md          new and revised approach entries
+  questions/<question>.md            account of an existing question
+  evidence/<Name>/...                code, inputs, results and other evidence
+  bibliography.bib                   new sources
+  prepared.json                      written by commands.prepare
 ```
 
-The folders mirror the canon, so a file's place in the candidate is its place in the canon after publication. Of the files you write, only `change.json` is always present. A candidate that adds understanding and no Lean, for instance, has no `lean/` folder. The folder may not contain filesystem links. Keep your working notes in `work/`, because `output/` is what gets frozen and judged.
+Use the path conventions in [The canon](canon.md). For example, the record for `Small.root` is `records/Small/root.md`. Use forward slashes for relative paths in JSON and stay inside the folder containing the manifest.
 
-## The manifest
-
-`change.json` names what cannot be read from the layout of the folder.
+### The manifest
 
 ```json
 {
-  "title": "A name for the contribution",
-  "description": "What the change contributes and within which limits.",
+  "title": "A short name for the contribution",
+  "description": "What the producer established, what you added and what remains open.",
   "replace": [
-    {"declaration": "<name of the declaration>", "file": "replace/<file>.lean", "imports": ["<module>"]}
+    {"declaration": "Small.root", "file": "replace/root.lean", "imports": ["Small.Step"]}
   ],
   "questions": [
-    {"id": "<your session ID>-<label>", "statement": "What is to be understood.", "grounds": "Why it is asked."}
+    {"id": "<peer session ID>-bounds", "statement": "What needs explaining?", "grounds": "Why look here?"}
   ],
   "resolutions": [
-    {"id": "<label>", "question": "<question ID>"}
+    {"id": "upper", "question": "<existing question ID>"}
   ]
 }
 ```
 
-`title` and `description` are required and nonempty. The description says what the change contributes to the research and where its limits are. The log of published changes lists a change by its title, and it prints the description with review's assessment for a session that asks for that change. `replace`, `questions` and `resolutions` are arrays and may be omitted when empty. Any other key is rejected, except `retire`, which only the change of an organizer carries and [Organizer output](organizer-output.md) describes.
+Give nonempty text for `title` and `description`. These introduce the work in the log. Make the scope of each claim clear even if another part of this candidate cannot be published with it. The other three fields are optional arrays. Omit unused arrays and add no other keys. The file layout identifies everything else.
 
-## New elements
+### New elements
 
-A new module is a file under `lean/`, at the path its module name gives. `lean/Small/Step.lean` is the module `Small.Step`. The module is written by the Lean conventions of [The canon](canon.md).
+Give new declarations new names in new modules. `lean/Small/Step.lean` declares module `Small.Step`. Include a record for every new public element. A private helper used only to divide one proof needs no separate record. Make reusable mathematics public. Use [the Lean conventions](canon.md) and check [formal acceptance](lean.md), including the restrictions on code that runs during compilation. Avoid names differing only in case, since their records can collide.
 
-For each new element, write `records/<Name>.md` in the format of [The written texts of the canon](records.md). Private helpers and declarations generated by Lean have no separate records. Make independently useful mathematics public so that other modules can use it.
-
-## The line of each new module
-
-Every module the candidate adds needs its line at `descriptions/modules/<Module>.md`, where the path follows the name of the module. The line of `Small.Step`, whose file is `lean/Small/Step.lean`, is `descriptions/modules/Small/Step.md`. [The written texts of the canon](records.md) gives the form of the text, the standard it is written to and how it is written, under "The module line and the folder description".
-
-A peer's candidate carries the line of each module it adds and no other description. The line of a module that already stands in the canon and the description of a folder are the organizer's to write. This holds also where a module of yours opens a folder that the canon did not have. That folder has no description until an organizer writes one, and the canon command `index --due` lists it for the organizer.
-
-## The blind descent test
-
-Each line is put through the blind descent test before the candidate is prepared. [The written texts of the canon](records.md) says what the test is and what makes a purpose a fair one. You write the purposes, and a command has a reader take the test and writes the receipt.
-
-The purposes are in `descriptions/purposes.json`, a nonempty array of objects with exactly two keys. `target` is the name of the module whose line is tested, and `purpose` says in plain words what a session is looking for. Give each line at least one purpose.
-
-```json
-[
-  {"target": "Small.Step", "purpose": "how the sum of the first odd numbers changes when one more term is added"}
-]
-```
-
-The test is the command `descent-test` of `commands.canon`, with your session folder and nothing else. The command waits for the result, as a search does, so give it to your shell as [The canon](canon.md) says of a search under "How the answer reaches you".
-
-```text
-python <canon tool> descent-test <session folder>
-```
-
-Each target is tested at the level in which its module stands, as the canon has that level now, with the modules your candidate adds standing in it under the lines you wrote. One light session reads each level, with the purposes that belong to it.
-
-The command prints what the reader did and writes the receipt, `descriptions/tests.json`.
-
-```text
-Blind descent test · revision 1 · reader claude/<model> at <effort> effort
-
-Passed (1)
-- Small.Step at the level Small — purpose: how the sum of the first odd numbers changes when one more term is added — the reader opened: Small.Step and Small.Defs
-
-1 purpose: 1 passed, 0 failed, 0 not tested.
-The receipt is <session folder>\output\descriptions\tests.json.
-```
-
-A purpose that failed stands under `Failed`, with the items the reader opened instead, or `nothing`. Rewrite the line, or the purpose where the purpose was not a fair one, and run the command again. The command waits until the test has ended. When your shell has returned before that, the same command, given again, waits on the same test and prints its result. The command exits with 0 when no purpose failed and with 1 when one did, or on an error, which it prints as a JSON object with the key `error`.
-
-The reader can be out of reach. The provider can refuse the light session, for instance at a usage limit, or the call can fail. The command then records each purpose of that level as not tested, with the reason, under `Not tested, recorded as unavailable`, and exits with 0. The same command, given again, has the test taken for those purposes, which is worth one more try where the cause may have passed. A record of this kind satisfies the preparation as it stands, so the reader cannot hold up your work. The line is then published as not tested, and `index --due` lists it for the organizer, who has it tested.
-
-Where a level holds a folder and a module of the same name, the reader is shown them as two items, with `(folder)` or `(module)` after the name, and each description is judged by its own item. The line of the module passes when the reader names the module. A `target` can say which of the two it means in the same way, as `Small.Sums (module)`.
-
-You do not write or edit `tests.json`. The preparation counts it only as the receipt of a test that this session had taken, and it counts each result only for the line as it read in that test. After any change to a line, run `descent-test` again and then prepare again. Neither `purposes.json` nor `tests.json` enters the canon.
+Keep existing statements and definitions fixed. A correction to a definition needs a new definition and an account of the relationship. A stronger or corrected statement takes a new name too. If it implies the old one, consider deriving the old statement from it so existing proofs can use the improvement.
 
 ## Replacing a proof
 
-A replacement puts a new proof where the proof of a statement of the canon stands. The name and the statement stay, and the old proof goes to the element's history. In the candidate a replacement is an entry of `replace` together with a file.
+First decide what readers should have after publication. A replacement puts the new proof under the same name. The old version survives in history. Another declaration can keep two routes available to researchers, each with its own premises and verdict. No board entry prevents a peer from proposing either.
 
-- `declaration` is the full name of the declaration.
-- `file` is the path, inside the candidate, of a file that holds the whole declaration as it should stand: the doc comment, any attributes, and `theorem <name> <statement> := <proof>`. It holds this one declaration and not the module around it. The runner puts the text where the declaration stands in its module, so write the name as that module writes it, inside the namespace that is open there.
-- `imports` lists modules to add to the header of the declaration's module, for the case where the new proof names statements from modules that module does not yet import. It may be omitted.
+A first proof normally replaces `by sorry`. A corrected argument can replace a defective one, and a more concise proof can replace a longer one. If the existing proof is worth keeping alongside the new one, or the new one cannot meet the requirements for replacement, use a separate declaration.
 
-Any peer can propose a replacement, also of a statement on which another task is working. Nothing reserves a statement for one investigation, and review judges the new proof on its merits. When two candidates replace the same proof, the one published second meets a proof it was not written against, and the section "When the canon changes under your candidate" below says what happens then.
+### What goes in a replacement
 
-### What every replacement has to keep
+1. Start from `view <element> --part source`. Copy the whole declaration, including the doc comment and attributes, into its own file under `replace/`. Write the name as it appears inside the existing namespace. Leave the statement, including binder names, intact. Change the proof.
+2. List the full declaration name once in `change.json` under `replace`, with the path in `file`. If needed, add `imports` with the names of modules to import into the existing module. Consider their effect on every declaration there and in importing modules. An import cycle, a changed elaboration or a tactic that now uses a different canon lemma can rule out this placement.
+3. Supply the full revised record if the argument changes. Leave the record in place only if it already describes exactly the proposed proof. Even if only the written proof changes, include the unchanged Lean declaration and list it in `replace`. The same applies to adding, changing or removing `proves` or `refutes`. This puts the element before review.
+4. Record the approach on the statement it addresses. If review declines the replacement, a useful entry can still tell later readers what was tried. Use distinct evidence paths for any files they will need.
 
-`commands.prepare` checks the following of every replacement and refuses a candidate that fails one of them.
+When the instance was created, the root module imported other canon modules. Leave those files and the canon modules they imported in turn byte for byte unchanged. A new Lean proof for a theorem there goes in a new module. This protection does not freeze the root's own proof.
 
-- The statement is unchanged, down to the names of its bound variables. The check compares the term that Lean elaborates the statement to, and not the statement as Lean prints it, so start from the text that `view <element> --part source` gives and change the proof only.
-- The declaration is a theorem. A definition is never replaced, because everything that uses it would change its meaning.
-- The added imports create no cycle. A module that imports the declaration's own module, directly or through others, cannot be imported by it.
-- The added imports change no other proof. A module that imports more gives the tactics of its proofs more to find, and so does every module that imports it. If a proof whose text the candidate leaves as it is would then name other declarations, or would come to differ in whether it is complete in Lean, its statement would rest on something no review has judged. Where a replacement needs an import that does this, enter its new proof instead as a separate declaration in a new module, as the next section describes.
-- A formal proof gives way only to another formal proof. A formal proof, as the common introduction says under "The standing of a statement", is complete in Lean and depends, through everything it uses, only on the axioms the instance allows. Lean follows this through everything a proof uses, so a theorem whose formal proof uses this declaration, directly or through other declarations, is formal only while this proof is. A written proof, or a proof complete in Lean that names a statement without a formal proof, would take that from every such theorem, also when the statement itself has another formal proof. The preparation names the theorems that would lose it. A proof of another kind enters as a separate declaration whose record says which statement it proves.
-- The declaration does not stand in a module that the root's module imported when the instance was created. "Preparing the candidate" below gives this condition and its reason.
+### What must survive
 
-Where the statement is not settled, or is settled through another proof that the candidate leaves in place, a replacement needs nothing further. Review judges the new proof like any other, and a statement that had no proof enters with the verdict review gives its first proof, whatever that verdict is.
+**Formal proofs.** A theorem proved in Lean from the allowed axioms must keep that guarantee. This applies even if another declaration already proves the same statement formally. A later theorem may name this particular declaration. If its proof now ends in `sorry`, the later theorem inherits `sorryAx` through it. Preparation checks for losses throughout the library, including in theorems you did not edit.
 
-### When the statement is settled
+**Settlement.** A proof settles its statement when review accepts it and all the statements it relies on are settled. A written proof can do this. A formal proof held for simplification cannot. If the statement is still unsettled, the formal guarantee above still applies, but replacing the proof does not require the statement to become settled.
 
-A settled statement rests only on settled statements, as the common introduction explains under "The standing of a statement". So where a statement is settled through the proof you replace alone, or through several proofs that your candidate replaces together, the new proof has to keep it settled. The transport check asks three things of each such new proof, and it asks them also of the proof a formalizer's peer brings to the statement that formalizer was assigned.
+For a settled statement, look at all the proofs you propose to replace together. Two questions determine which replacements face additional checks.
 
-- The new proof is a proof. It is complete in Lean, or it is written under `## Proof` in the record, with a Lean proof that names the statements the argument uses and ends in `sorry`. The record that carries the written proof is your replacing record, or the record the canon has where the written argument stays as it is.
-- Every statement of the canon the new proof names is settled without counting the proof being replaced, so that the statement does not come to rest on itself.
-- Taken together, the new proofs of the candidate leave every settled statement settled. Two new proofs that each name the other's statement would leave neither settled, and the check refuses them as well.
+1. Are you removing every proof that currently settles the statement? If so, apply the checks below to the replacement for each of those proofs.
+2. Does the statement have a formal proof that settles it? If so, are you removing every such proof? Apply the same checks to each replacement for those proofs, even if an accepted written proof still settles the statement.
 
-Review lets such a new proof take the place of the old one only when it confirms and accepts it. Where review does not, the old proof stays.
+In each case the new proof must meet these conditions.
 
-A written proof can take the place of a written proof in this way, and of a proof complete in Lean that is not formal. This makes possible a correction that review asks for. In one run a theorem had a written proof that used two lemmas, while its Lean proof ended in a bare `sorry` and named neither of them. Review confirmed the two lemmas and asked that the Lean proof name them, because what a proof names in Lean is what its statement is computed to rest on. The correction is a replacement whose Lean proof names the two lemmas and ends in `sorry`, while the record keeps its written argument. Both lemmas were settled, so the statement stays settled.
+- To replace a formal proof, supply another formal proof. Otherwise you can supply a complete Lean proof or a written argument under `## Proof`. For a proof available only in writing, name the actual premises in Lean and end in `sorry`.
+- Each existing statement the new proof uses must already be settled without the proof being displaced. Offering a proof of an open premise in the same candidate does not satisfy this check.
+- Each theorem the candidate adds and the new proof uses needs a proof too. Follow that requirement through the added theorems they use in turn. Their existing premises must meet the same settlement test.
+- Review must confirm and accept the replacement and those added theorems before putting the replacement in place. A hold on a helper can leave the old proof in place even if the new argument is correct. The new helper can still enter with its own verdict.
 
-The same correction can also show that a settled statement was never properly supported. Where the argument rests on a statement that is not settled, its actual premises cannot keep the statement settled, and the transport check refuses the replacement. The defect does not go away with the refused replacement. Say in the description of your change exactly what the argument rests on and where the record left it out, as the common introduction asks of a doubt about a published proof under "Using information as the research develops", so that review can report a concern. Keeping a statement settled is never a reason to leave a defect unreported.
+Test the replacements together. Suppose independent arguments settle `A` and `B`. You propose to derive `A` from `B` and `B` from `A`. Each proposal alone could use the other's old proof. Replacing both removes both starting points. Unless some independent route still settles them, the pair fails the combined check. Keep a supporting proof or add a separate route. The peer's transport check (`commands.check`) considers the new proofs on the assumption of acceptance. The review check considers the proposed verdicts. At publication the runner checks the replacements still going in against the canon then in force.
 
-The runner asks these conditions again when it publishes the candidate, because the canon may have changed in the meantime, and review may have declined a proof on which another new proof of the same candidate rests. A new proof that no longer meets them is not put in place, and its work goes to a new peer together with the review.
+A settled statement can receive a corrected **written** proof. In one case the argument used two lemmas but the Lean body contained only `sorry`. The peer could supply the same declaration with a `have` for each lemma before `sorry`, keeping the record if its argument was already accurate. Both lemmas were independently settled. If one had still been open, the change might have exposed a defect in the original settlement. Identify such a defect and the evidence in the change description for review, even when you cannot put the proposed correction in place.
 
-### A new proof that rests on theorems the candidate adds
+### Another proof or a refutation
 
-A new proof may name theorems that the candidate itself adds, as a formalizer's proof names its lemmas. Such a theorem has no verdict when the transport check runs, so for a settled statement the check asks what can be decided at that time. Of each added theorem that the new proof names, and of each added theorem that the proof of one of them names in turn, it asks that the theorem has a proof, complete in Lean or written in its record, and that the statements of the canon this proof names are settled, again without counting the proof being replaced. Review then lets the new proof take the place of the old one only when the same assessment confirms and accepts it and each of those theorems. When review holds one of them back or does not confirm it, the added elements are published with their verdicts and the proof the canon has stays. The Lean text of the new proof is then in no publication, and it remains in your `output/replace/`.
-
-Where you judge that review may not accept one of those theorems, the proof can enter instead as a new declaration with `proves` naming the statement it proves, in a module that imports the modules of the added theorems, as the next section describes. Review judges it together with the added theorems, and its Lean text is published whatever their verdicts. The statement it proves becomes settled or formal through the new declaration once that proof is, while the statement's own declaration keeps the proof it has.
-
-### The record, the approach entry and the evidence
-
-A new proof of a declaration of the canon always enters through an entry of `replace`, because the elements review judges are those the candidate adds and those it names there. This holds also where only the written argument changes and the Lean text stays as the canon has it, as when the new argument uses exactly the statements that the Lean proof already names. The file of the entry then holds the declaration as the canon already has it, and the entry is what puts the new proof before review.
-
-A new proof is usually accompanied by two written files. The first is the record of the element, as a replacing record whose `## Proof` part is the new argument, since the record in the canon still describes the old proof. The record can stay as it is only when the new Lean text carries out exactly the argument the record already gives, as in the correction above. The second is an approach entry for the statement that describes the approach this proof takes. Review says, for each proof a candidate would replace, whether the new proof takes the place of the proof the canon has. If it does not, the runner leaves the declaration and its record as they are, together with the files the canon already holds under `evidence/<Name>/` for that declaration, and the approach entry is then where what was tried remains.
-
-A replacement is tied to the proof it was written against, which is the Lean text of the declaration together with the written proof and the `proves` or `refutes` of its record. The preparation records the identity of these for you.
-
-## Another proof of a statement, and a refutation
-
-Sometimes a proof cannot stand where the statement's declaration is, or should not displace the proof that stands there.
-
-- The new proof rests on modules that import the statement's own module, for instance on theory built later on top of the statement by another route. The imports would then form a cycle.
-- The statement stands in a module that the root's module imported when the instance was created, and the candidate leaves those modules as they are.
-- The replacement would put a proof that is not formal in the place of a formal one, or the import it needs would change other proofs.
-- A second derivation of the statement is worth keeping beside the first, because the two rest on different pieces and both are routes the research may complete.
-
-In all these cases the proof enters as a new declaration, in a new module and under a new name, whose statement is the same as that of the existing statement and whose record says so in its header.
+For an independent route or a proof that cannot stand in place, add a declaration in a new module with the same statement. In its record name the statement's own declaration.
 
 ```markdown
 ---
 weight: unit
-short: unimodality from the diagonal statement
+short: unimodality from the diagonal bound
 proves: Parking.unimodal
 ---
 ```
 
-`proves` names the declaration that carries the statement itself. Lean has to confirm that the two statements are the same proposition, up to the names of bound variables. A statement that is only proved equivalent to another remains a different element. The simplest way to meet this condition is to copy the binders and the type from the source of the existing declaration. The new declaration has a standing of its own, and the statement is settled as soon as one of its proofs is. An organizer can later put the proof under the statement's own name.
+Copy the original binders and type. Lean checks identity of the propositions up to binder names. Proved equivalence alone does not make them the same statement. This new element is an addition. The old proof stays, and the new declaration is available under its own verdict once published.
 
-Which of the two forms a new proof takes is your judgment of what the research should hold afterwards. A replacement puts the new proof in the place of the old one, which then leaves the library. A declaration with `proves` keeps both proofs in view. Neither form depends on who else is working on the statement.
+For a refutation, use `refutes` instead of `proves` and state the negation of the entire proposition. For `theorem root (n : Nat) : P n` the negation is `¬ (∀ n : Nat, P n)`. If the natural result is the existence of a counterexample, state that result and derive the exact negation from it.
 
-- A statement whose own declaration has no proof receives its first proof by a replacement.
-- A proof that improves on one that review did not accept, or corrects one that review did not confirm, replaces it.
-- A simpler or a corrected proof of a statement whose proof is accepted replaces that proof when the research should have the new proof in its place. Where the statement is settled, the conditions of the previous section apply. If review does not let the new proof take the place of the old one, the old proof stays.
-- A different route to a statement whose proof is accepted can enter as a declaration with `proves` when both routes should stay in view. The frontier then shows the statement with both proofs.
-- A proof that cannot stand in place, for one of the reasons at the start of this section, enters as a declaration with `proves`.
-
-A proof that a statement is false enters in a similar way, as a declaration whose statement is the negation of that statement and whose record has `refutes` with the name of the statement. Lean has to confirm that the new statement is exactly the negation of the whole of the other. For `theorem root (n : Nat) : P n`, whose statement is `∀ n : Nat, P n`, the negation is `¬ ∀ n : Nat, P n`. An equivalent form, such as the existence of a counterexample, is a different statement. State that form as an element of its own where it is the natural one, and derive the negation from it. When a declaration with `refutes` is settled, the statement it names is refuted, with the consequences the common introduction gives under "Seeing what remains: the frontier".
-
-## A statement that supersedes another
-
-Work on a statement sometimes shows that a different statement is the right one. A hypothesis turns out to be unnecessary, the range can be widened, or the conclusion can be strengthened. The new statement enters as a new declaration under a new name, in a new module, with its record. The old element keeps its name and its statement. Its proof is replaced, by a replacement as described above, with a complete Lean proof of one line that derives it from the new statement. Whatever rested on the old element still compiles and now rests, through it, on the new one.
-
-When the old statement is settled, it has to stay settled under the derivation. A statement that is not yet settled cannot take the place of a settled one in this way, because deriving the settled statement from it would make an established result depend on one that is not established. When the derivation can enter therefore depends on the new statement.
-
-- A candidate that adds the new statement without a proof leaves the proof of the old one as it is.
-- Once the new statement is settled, the derivation can replace the old proof, in a later candidate of any peer.
-- A candidate that adds the new statement with its proof can carry the derivation as well. The section "Replacing a proof" says what the transport check then asks of the new statement, and review puts the derivation in place only when it confirms and accepts the proof of the new statement together with the derivation.
-
-Where the old statement has a formal proof, settled or not, the derivation is formal only when the proof of the new statement is formal as well. Until then the preparation refuses the derivation, as it refuses every replacement that would take a formal proof away. The old proof goes to the history, as with every replacement.
-
-When the new declaration's module imports the module of the old element, the one-line derivation cannot be put in place, for the reason given in the previous section. It then enters as a new declaration with `proves` naming the old statement.
+For a stronger theorem that implies an existing statement, put the stronger theorem under a new name. The short Lean derivation of the old statement from it is a replacement or a separate proof of the old statement. If replacing a settled proof would require relying on the new theorem before it has a proof, leave the old proof in place. A candidate that proves the stronger theorem can also offer the derivation, subject to the same checks. A written proof of the stronger theorem cannot support a formal replacement.
 
 ## Written texts
 
-**Records.** A record in the candidate either belongs to a declaration the candidate adds or replaces the record of a declaration of the canon. A replacing record is the complete new text, not a list of edits, and the canon keeps the difference in the element's history. A record can be replaced without an entry of `replace`, for example to correct an explanation or a weight. A record that gives a statement a proof or changes its proof, or that adds, changes or removes `proves` or `refutes` in its header, comes together with an entry of `replace`, as the section on replacing a proof says. These parts decide the element's standing, and review judges only the elements a candidate adds and those it names in `replace`. The preparation therefore refuses such a record for a declaration the candidate does not list there.
+Use [Records](records.md) for headings, header fields, weight and the content of each text. Supply the full text of a replacement. The history keeps the difference from the previous version.
 
-**Approach entries.** An entry is at `approaches/<Name>/<id>.md`, and [The written texts of the canon](records.md) gives its format under "Approaches tried". The statement the approach was aimed at is an element of the canon or one the candidate adds, settled or not. An entry stays with its statement after the statement is settled, where the view of the statement and a search of the canon still find it. Where the work was a further proof of a statement, under a name of its own, the entry still goes under the statement's own name, which is where the view of the statement reads it. The transport check refuses an entry under a declaration that is another proof of a statement. An approach that the work carried further replaces its existing entry with the complete new text, under the identifier the entry has. A new entry takes an identifier that no entry of the statement has, and the section "When the canon changes under your candidate" says what happens when another publication takes the same identifier first.
+- **Record.** You can correct an explanation, description or weight without listing the declaration in `replace`. Keep the proof and its relationship to other statements unchanged for such an edit.
+- **Approach.** Use `approaches/<Name>/<id>.md` under the statement's own name, even when you developed another proof under a separate name. Keep the ID to revise an approach. For a new one choose a distinctive unused ID. Settlement does not remove these entries.
+- **Question account.** Use `questions/<id>.md` for an existing question. Check the surviving ID after a merge with `question <id>`. Work from the current text and preserve useful material from the earlier accounts. Give one account per surviving question. For `q0`, a peer writes the findings in the change description instead.
 
-At publication the runner writes beneath each approach entry of the candidate review's commentary on that entry, under the heading `## Review`, unless review judged that no commentary would help its readers. Leave that part out of the text you write, also when you replace an entry that has one. Review reads the earlier commentary with your text and gives the entry its commentary as a whole.
+Read any existing `## Review` section when revising an approach or account, then omit that section from the candidate. Even a line reading `## Review` in a code block can be read as the boundary. Review supplies the new commentary, if any, and the runner appends it at publication.
 
-**The understanding so far.** `questions/<question>.md` replaces the understanding text of an existing question, named by its identifier. The role guide of a peer says when a change carries such a text and how it stands to the text it replaces. `commands.canon` with `question <question>` prints the current text. Write the complete text that should stand afterwards, as the present state of understanding, and leave out a part `## Review`, which the runner writes here as it does beneath an approach entry. The text of `q0` is the organizer's, and the transport check refuses it in a peer's candidate.
+### Evidence and sources
 
-**Evidence.** Files that a record refers to, such as the code, the input and the output of a computation, go under `evidence/<Name>/`, where `<Name>` follows the name of the element whose record uses them. Refer to such a file in the record by its path from the root of the canon, for example `evidence/Small/root/table.csv`. Every file under `evidence/` enters the canon as it stands, whether or not a record refers to it, so the folder holds those files and nothing that a tool left beside them. Run a computation under `work/`, and before you prepare, copy the files the record refers to or remove what the run left. You need not remove the `__pycache__` folders that Python writes beside the modules it imports, because `commands.prepare` removes them from `output/`. A script among these files is run again long after its session's `work/` is gone, by a later review that examines the element and by sessions that build on its computation. So it names no path into a session folder. Publish the data it reads beside it, and have the record name each library it imports, with its version.
+Run calculations in `work/`. Copy the code, inputs and outputs needed for reproduction into `evidence/<Name>/`. Refer to them from the record by paths from the canon root, such as `evidence/Small/root/table.csv`. Give library versions and make the scripts usable without the session folder. Keep unrelated files out. Preparation removes Python's `__pycache__` directories.
 
-A file of evidence in your candidate takes the place of a file the canon already holds at the same path, and the history keeps nothing of the file it replaced. Two exceptions protect a record that stays as the canon has it. A file in the folder of a declaration whose replacement review declines does not take the place of a file the canon holds there, and neither does a file in the folder of a declaration whose record or proof the publication holds back. Where your candidate leaves the record of an element as it is, as when it brings an approach entry to a statement that has a proof, give a file under that element's folder a name that `canon/evidence/<Name>/` does not hold, so that the record goes on referring to its own files.
+Choose a fresh, distinctive file name for new evidence. A file at the same path can overwrite existing evidence without leaving a copy in the element's history. If review declines a proof replacement or publication defers the proof or record, the runner protects existing files for that declaration. New files can still enter with a partial publication. Check that the record and any approach entry will point to the right evidence even if the old proof stays.
 
-**Bibliography.** `bibliography.bib` holds BibTeX entries to add to the canon's bibliography. An entry whose key the bibliography already has is not added again, and the existing entry stays. To cite a source the canon already lists, use its key in the record's `source`. [Literature](literature.md) says what an entry and the record of a cited result should carry.
+Add BibTeX entries to `bibliography.bib`, starting each entry with `@` at the beginning of a line. Check keys first. An existing key keeps its original entry. Use the record header’s `source` only for the work that supplies the result itself. Cite a work that poses the problem by its bracketed key under `## Literature`. Follow [Literature](literature.md) for source checks and the argument needed to apply a result.
 
-## Questions and resolutions
+### Questions and resolutions
 
-A proposed question is an entry of `questions` with exactly three fields. `id` is your peer session ID, a hyphen and a short label of letters, digits, `_` and `-`. The prefix keeps the proposals of concurrent peers apart, and the identifier may not be one that a question already has. `statement` says what is to be understood, and `grounds` says what raises the question and why it matters. Your role guide explains when work has brought a question into view and how exactly it has to be stated. Review decides whether to admit it.
+For a new question, supply exactly `id`, `statement` and `grounds` in `questions`. Start its ID with your current peer session ID and a hyphen, then add a nonempty label of ASCII letters, digits, underscores or hyphens. Use distinct IDs that do not name existing questions or aliases. When continuing another peer's work, update proposal prefixes to your session ID.
 
-A resolution is an entry of `resolutions`. It asserts that the understanding so far of an existing question now settles what the question asks. It has an `id`, a label of your choosing that consists of letters, digits, `_` and `-`, begins with a letter or a digit and is unique within the candidate, and `question`, the identifier of the question. A candidate with a resolution carries the text that settles the question, as `questions/<question>.md`. When the answer leaves something to be done, the same candidate carries that as well, as statements or as a proposed question, and your role guide explains this. Question `q0`, the root problem as a whole, cannot be resolved this way. The common introduction explains how it is resolved.
+Never propose a resolution for `q0`. The runner resolves it automatically when the instance root or its negation is formally settled. For each other resolution give a distinct `id` in `resolutions` and name an existing question in `question`. Supply the account that answers it in the same candidate. Resolution IDs and approach IDs use the same characters as question labels and start with a letter or digit. A resolution ID identifies the proposal, independently of the question ID.
 
-## Reports about the descriptions of the canon
+### Reports about the index
 
-A report says that a description of the canon did not lead a session to an element it needed. The reports of a candidate are the file `descriptions/reports.json`, an array with one object for each report. The file is left out when there is nothing to report.
+If an existing description failed to lead you or the producer to an element, write `descriptions/reports.json`. Use the purpose that prompted the search, before you knew where the element stood. Omit this file if there is nothing to report.
 
 ```json
 [
-  {"description": "<name of a folder or a module>", "element": "<name of an element>", "purpose": "What the session was looking for."}
+  {"description": "Small.Bounds", "element": "Small.lower", "purpose": "A lower bound for sums of odd numbers"}
 ]
 ```
 
-A report has exactly these three fields, each nonempty text. `description` is the name of the folder or the module whose description fell short. A folder is named as a Lean name is, as the common introduction says under "Reading the canon". `element` is the name of the element that the session came to by another way. `purpose` says in plain words what the session was looking for when it read that level of the index. Both names have to exist in the canon as it is when you prepare. The report is about a description that sessions are reading now, so it does not name a module or an element that your own candidate adds.
+Each object has exactly these three nonempty strings. Both the folder or module and the element must already exist in the canon when you prepare. Review can report on a new module in its assessment. The runner also keeps index reports for organizers when review excludes a candidate.
 
-The reports reach the organizers whatever becomes of the candidate.
+## The blind descent test
 
-## When the canon changes under your candidate
+A peer supplies a line for every new module and no other index descriptions. For `Small.Step` write `descriptions/modules/Small/Step.md`. An organizer also tests each existing line or folder description it submits. Use [Records](records.md) to design fair tests. Give a reason someone would look for the mathematics before knowing what it is called.
 
-Between the preparation of your candidate and its publication, other candidates are published. Nothing they publish takes away a statement your candidate rests on, since no statement is changed in place. But they can replace a text or a proof that your candidate replaces too, or put a text into a place where your candidate puts one. Your version was written without the other one. Put over it, yours would discard work you never read and leave it only in the history, where no session that takes up the statement or the question looks for it.
+Write `descriptions/purposes.json` as a nonempty array of objects with exactly `target` and `purpose`. Give each module line at least one purpose and each folder description at least three distinct purposes. If a module and folder share a name, distinguish them with ` (module)` and ` (folder)` after the name.
 
-The preparation therefore records what the canon held at each place your candidate writes. For each record, approach entry and understanding text that a file of your candidate would replace, it records the identity of the text the canon holds. For an approach entry or an understanding text whose place is empty, it records that the place is empty. For each proof your candidate replaces, it records the Lean text of the declaration together with the written proof and the `proves` or `refutes` of its record.
+```json
+[
+  {"target": "Small.Step", "purpose": "How does the sum of consecutive odd numbers grow when I include one more term?"}
+]
+```
 
-### What the publication does with a conflict
+Replace `<command>` in `commands.canon` with `descent-test`. Leave the session path last. The command asks an independent reader which items to open at each level, prints the choices and writes `descriptions/tests.json`. Wait as for a [canon search](canon.md). If the shell stops waiting, the same command can retrieve the result.
 
-When your candidate's turn comes, the runner compares those places with the canon as it then is. A part of your candidate conflicts where the canon now holds another text or another proof than the one your part was written against, where it holds a text at a place that was empty, or where the declaration whose proof you replace is no longer in the canon. The runner holds that part back, together with what cannot be published without it, and publishes the rest of the candidate with the verdicts of its review. Some parts of a candidate are held back together.
+- **Passed.** The reader opened the target for that purpose. Check for other needs the description might miss.
+- **Failed.** Inspect what the reader opened instead. Improve the description or correct an unfair purpose and run the test again. A failed purpose or command error gives exit code 1.
+- **Unavailable.** The reader could not test that purpose. Retry when the cause may have passed. Preparation accepts a recorded unavailable result. If no purpose failed, the command can exit with 0 even when some were never tested. A description with no passing result is marked untested at publication and appears in `index --due`.
 
-- A new proof and the record of its declaration agree with each other, so the two are held back together, whichever of them conflicts.
-- The replacements that your candidate makes in one module file were prepared as one edit of that file, with the imports of all of them, so they are held back together.
-- An approach entry on the statement of a held-back proof, or under the declaration of that proof, can describe that proof, so it is held back with it.
-- A resolution is held back with the understanding text that settles its question.
-
-Nothing else ties the parts of a candidate together at its publication. The elements your candidate adds stand in modules of their own, whose compile does not read the proofs of the declarations they use. A conflicting record of a declaration whose proof you do not replace is held back by itself, since it changes only the words of that record. What is published needs no second review, because review judged it and nothing changed under it.
-
-Sometimes nothing of the candidate can be published by itself. This happens when another publication has added a module at a path that one of your modules takes, or has declared in another module a name that your candidate declares, so that your modules and everything that rests on them would lose their place. It also happens when nothing would remain once the conflicting parts are held back. The whole candidate is then held back.
-
-What is held back goes to one peer in a pipeline of its own, which receives it as a submission. That peer is given the original candidate, the review that judged it, and for each part held back the candidate's version, the version it was written against and the version the canon holds now, with the reasons. The submission's report and its `reconciliation/conflicts.json` give all of this. Where review also asked for repairs, the same peer receives both, and its work counts as that repair. A reconciliation on its own counts as no repair. In the log of changes, a change that was published in part names what it held back and the pipeline that reconciles it.
-
-If your own work is such a reconciliation, read the three versions that meet at each place held back, which are what the candidate wrote, what it was written against and what the canon holds now. Read as well the publication that brought the current version, which the log and the history of the element name. Then make a candidate on the canon as it now stands that carries what the held-back work established together with what the other publications brought, losing neither. Where the canon now holds the same or more, say so in the description of the change and leave the part out. Where the review found something wrong in a held-back part, correct it as well. Use the elements that were published from the candidate by their names, and do not enter them again. Your candidate is prepared and tied to the versions now in place like any other, and a review of its own judges it, because a verdict on the earlier text does not carry over to a different one.
-
-A conflict is a different matter from a candidate that the canon no longer accepts. Where the candidate does not compile on the canon as it then stands, or a check of the publication refuses it for another reason than a conflict, nothing of it is published. A replacement peer of the same pipeline receives the original work, the earlier peer's work, the reason and the review, and makes the candidate again on the canon as it then is.
-
-### Keeping conflicts few
-
-You cannot see which candidates will be published before yours, but how you write your candidate decides how much of it a conflict can hold back.
-
-- Replace a text only when your contribution needs a change in it. Every text you replace is a place where another publication can meet yours, and a conflict there holds back the parts tied to it.
-- Write a replacing text from the version the canon holds when you prepare. Before you prepare for the last time, look in the log of changes for publications made since you read the texts you replace, and read again any of those texts that they changed. Then write yours as the text that carries the present one further.
-- Give a new approach entry an identifier that names its approach specifically. Two peers that each call a new entry on the same statement `induction` write to one place. `replaced_texts` in the summary of the preparation, described below, shows when another publication has put an entry there since you read the entries of the statement.
+Run the test again after changing a description or purpose and when taking over a candidate with descriptions in a new session. Preparation checks the receipt against this session and the current text. Do not edit the receipt.
 
 ## Preparing the candidate
 
-Before you end, have the candidate applied to the canon and compiled. `commands.prepare` in your `input.json` is the complete argument array for this, and two options can be appended. `--expect-mb <MiB>` gives your estimate of the peak memory of one module compile, as [Lean](lean.md) explains it. `--timeout <seconds>` gives a time after which the command returns while the build goes on. Without `--timeout` the command waits until the build has ended, however long the build stands in the queue behind other compiles, so give it to your shell as [The canon](canon.md) says of a search under "How the answer reaches you". The command is for a peer and for an organizer that writes a change, and it refuses every other role.
+Before preparing, compare each replacement with the live version you intend to change. Check recent publications and read the texts, including their qualifications and review commentary. If another publication has intervened since you read them, incorporate what still belongs before going further. Preparation records the versions it finds now. It cannot tell whether you wrote against an older copy.
 
-The command reads the manifest and the files. It first checks what the sections above ask of the descriptions, which are the line of each new module, the results of its blind descent test and the reports. When something is wrong there, nothing is compiled. The summary then has `"ok": false` and `"build": null`, and its `errors` say which file to write or which command to run. Correct the candidate, run `descent-test` again where a line changed, and prepare again.
+**Organizers retiring a proof.** A peer can complete a Lean proof without changing its record, or revise a written proof without changing the Lean declaration. Before each preparation, compare your proposal with both current Lean declarations and both records. Decide whether the alternative should still displace the proof under the statement's own name. Follow [Organizer output](organizer-output.md) to transfer the argument intact and check it again after preparation.
 
-The command then applies the candidate to a copy of the current library in your `work/` folder, compiles the result through the Lean broker, extracts the structural index of the modules that changed and of every module that imports one of them, and checks what a machine can decide.
+Preparation and publication both check that the rewritten declaration keeps the target statement and uses the alternative's current Lean proof. At publication the runner also compares the target's full Lean declaration and the entire record you are replacing with the versions captured at preparation. For the alternative's record it compares the written proof and the `proves` and `refutes` fields. Check the alternative's supporting explanation and sources yourself, since changes to those alone can go unnoticed.
 
-- The library compiles with the candidate applied.
-- No statement of an existing declaration changed, and no existing declaration changed other than the ones the manifest replaces. A statement can change although its text did not, as when an import that your change adds has Lean read the same text as another term. The error then says in which ways this happens and what to do.
-- No proof that the candidate leaves as it is came to name other declarations, or came to differ in whether it is complete in Lean, through an import that the candidate adds.
-- No formal proof is replaced by a proof that is not formal, and no theorem that Lean proves from the allowed axioms before the candidate stops being so proved with it.
-- No declaration disappeared.
-- Every new element has a record, and every record belongs to an element.
-- Each element a peer adds stands in a new module, and no name it adds differs from another name of the canon only in the case of its letters, since the records of two such names would be one file where the file system ignores case.
-- No declaration is an `axiom`, whether it is an element or a private declaration beside one, no definition contains `sorry`, and no replacement touches a definition.
-- The candidate leaves the file of every module that the root's module imported when the instance was created, directly or through another, as the canon has it. Those modules hold the definitions the root was posed with. A replacement that changes the Lean text of a declaration in one of them, or adds an import to it, is refused before anything is compiled. A new Lean proof of a statement that stands there enters as a separate declaration in a new module, as the section "Another proof of a statement, and a refutation" describes.
-- For every record with `proves` or `refutes`, Lean confirmed that the statement is the same as, or the negation of, the statement named.
-- For an organizer's change, every declaration that the change rewrites or moves stands as the canon has it now, apart from the references a rearrangement turns. [Organizer output](organizer-output.md) describes this check.
+A conflict sends the whole proposal back to a replacement organizer. This also happens if the receipt fails to identify the target's Lean declaration or the alternative's written proof.
 
-It then writes `output/prepared.json`, which also names under `descriptions` the lines the candidate carries, and prints a summary. The summary gives `ok`, the build's ID, the elements `added` and the proofs `replaced`, the records, the `errors`, for each statement the axioms it depends on, and, when the candidate is in order, under `replaced_texts` the written texts of the candidate that take the place of a text the canon holds.
+For a retirement or any other organizer change, put `change.json` and the files it needs in `output/` before writing `organization.json` there. A decision alone can pass the host's check if an earlier session completed the examination. Have both files in place before you prepare. If you intend to submit only a decision, skip preparation.
 
-The exit code says how the command ended.
+Run `commands.prepare` after testing descriptions. Use the supplied array as it stands, or append `--expect-mb <MiB>` for the probable peak private memory of the largest single compile. Allow for `DoMathExtract` when the build needs it. [Lean](lean.md) explains how to estimate memory. The default comes from `settings.lean.calibration_expect_mb`.
 
-- 0: the candidate is in order.
-- 1: the candidate is not in order. Read `errors`, correct the candidate and run the command again. A compiler error is reported with Lean's own output.
-- 124, with `"waiting": true`: the build has not finished within the timeout. The build continues, and running the same command again returns its result.
+The command checks the files and descriptions. For changes involving Lean, it applies the proposal to a copy of the library, builds through the broker and checks the declarations, including the effects on importing modules. It checks the correspondence of records and declarations, changes in existing statements, formal guarantees and claims of identity or negation. A change confined to text such as a revised explanation or question account needs no build. When a peer changes a written proof, the required `replace` entry triggers a build even if the declaration text is identical. The checks cannot establish that the prose is faithful or that the proof names every premise it actually uses.
 
-The command starts a build afresh only when the candidate or the canon has changed in the meantime, or when the build it started before ended without compiling. A compile can end for a reason that is not in your files, such as a Lean process that the system ended or a cancellation.
+| Result | What to do |
+|---|---|
+| Exit 0 and `ok: true` | Inspect the summary and receipt before relying on them. |
+| Exit 1 | Read `errors` or the command's `error`. Check the build ID and compiler diagnostics if a build ran. Correct the cause and run again. |
+| Exit 124 and `waiting: true` | The optional `--timeout <seconds>` elapsed. The build continues. Repeat the command to collect the result. |
 
-`added` and `replaced` are exactly the elements review will judge, one verdict each, so read the two lists as a check on your own intention. A declaration you meant to add and do not find there was not picked up as an element, for example because it is private.
+Unless you set a timeout, wait as for a search. A repeat can reuse a running or completed build for unchanged inputs, including a compiler rejection. If a compile never finished, a new build may be necessary. A timeout supplies no new receipt.
 
-Read `replaced_texts` against your intention as well. It names, by their paths in the candidate, the approach entries and the understanding texts that would be put over a text the canon holds as you prepare. A record is not named, since the name of its declaration fixes its place. An approach entry that you wrote under an identifier no entry of the statement had when you read them, or a text that you wrote as the first of its question, stands in that list when another publication has put a text in its place since, and yours would be put over a text you have not read. Read that text, with `view <statement> --approach <key>` or `question <question>`. Then write yours as the text that carries it further, or give an approach entry that describes another approach another identifier, and prepare again.
+Check `added` and `replaced` against your intentions. For a peer these are exactly the elements that will get verdicts. Check `records`, the reported `axioms` and the actual dependencies under `entries` in `output/prepared.json`. A helper you expected to be public may be missing. A written proof may have lost a premise.
 
-`prepared.json` is a receipt for the files the command saw. You do not write or edit it, and it is valid only for those files. After any change to the candidate, including a file added or removed, prepare again. The transport check, `commands.check`, refuses a candidate that was not prepared, that changed after it was prepared, or whose preparation reported errors. For a peer it also confirms that the manifest and the written files are well formed, that every new proof of a settled statement keeps the statement settled as the section "Replacing a proof" describes, that approach folders follow the names of elements and understanding files the identifiers of questions, and that the identifiers of proposals carry your session prefix. Neither command judges mathematics.
+On success `replaced_texts` lists approach entries and question accounts that will overwrite existing texts. It omits records. If you expected to add a new entry, read what is already there with `view <statement> --approach <id>` or `question <id>`. Combine the work, or choose another ID for a genuinely different approach. Organizers also check `open_reports` where present, as [Organizer output](organizer-output.md) explains.
 
-The transport check also reports a fault until an adversarial examination of your task has ended with a report. [Examinations in a fresh conversation](examinations.md) describes the examination. Commission it once the candidate is substantially complete and prepared, weigh what it finds, and prepare again after every correction you make.
+The command writes `prepared.json` for the files it saw. After any edit, addition or removal, repeat the applicable tests and prepare again. Never edit the receipt. The separate `end-decision.json` that answers a runner request does not affect the receipt.
 
-### The compile that extracts the index
+Once the proposal is substantially complete, follow [Examinations](examinations.md). Check the findings, correct the work and repeat preparation after any change. Before finishing, run `commands.check`. It checks the output contract, including preparation, the peer's settlement obligations and the required examination report. Correct any errors and check again.
 
-`commands.prepare`, and `commands.verify`, with which review compiles a candidate, add one further compile to the build. That compile extracts the entries of the structural index from the compiled modules and appears in the build's summary as the module `DoMathExtract`. It is often the largest compile of the build, and the estimate given with `--expect-mb` is for it. It imports the Lean metaprogramming library, which on Windows is a commit charge of about 2 GB before anything else. Without `--expect-mb` the commands use the instance's `calibration_expect_mb` setting. [Lean](lean.md) explains under "Estimating what a compile will need" how to arrive at an estimate.
+## What publication can change
+
+Review can decline a replacement while selecting the rest of the candidate for publication. The old declaration, record and verdict stay in place. Readers can still learn from an approach entry. This differs from a conflict, where a proposal selected for publication cannot safely take the place of work published in the meantime.
+
+The runner checks the versions recorded at preparation against the canon at publication. A proof includes the Lean declaration, written proof and the record's `proves` or `refutes` relationship. Records, approach entries and question accounts can also conflict, including when another publication filled a previously empty location. An organizer may have retired a proof or merged a question.
+
+For a peer's candidate the runner tries to publish the separable work.
+
+- A deferred replacement takes its record with it. A conflicting record also holds back the replacement. Replacements in the same module stay together, along with approach entries on the affected statements.
+- A deferred question account takes its proposed resolution with it. If the account alone conflicts, independent modules may still enter.
+- If the remaining replacements fail the combined settlement checks, the runner holds back all those replacements. A module name collision or no separable remainder can defer the whole candidate.
+
+One peer receives the deferred work, the prior review and any requested repairs. The reconciliation gets a full new review. Work already published keeps its judgments. A build failure or another failed publication check can instead send the work back to a replacement peer in the pipeline that failed. That peer receives the pipeline’s source work, the candidate that failed, its review and the reason for failure. The replacement candidate receives a full new review. An organizer's change that fails at publication goes back as a whole to a replacement organizer.
+
+Read `log <change>` and `knowledge/changes/<change>/applied.json` for what actually entered and what was deferred. The description and review's `contribution` still discuss the original candidate as a whole. Check the current view of each result before using it, including the premises of a claim in prose. The runner can group files by declaration and question, but it cannot tell whether an explanation in one part silently depends on a deferred correction elsewhere.
 
 ## A small candidate
 
-This example shows the form of a candidate on mathematics small enough to read at a glance. The instance's library is `Small`. The canon holds the definition `Small.oddSum`, the sum of the first n odd numbers, and the root `Small.root`, which states that this sum equals n times n and has no proof. An attempt took the root as its objective and found a proof by induction. Its peer writes this candidate:
+The instance's library is `Small`. The canon holds the definition `Small.oddSum`, the sum of the first n odd numbers, and the root `Small.root`, which states that this sum equals n times n and has no proof. An attempt took the root as its objective and found a proof by induction. The peer proposes the following change.
 
 ```text
 output/
@@ -339,10 +228,11 @@ output/
   descriptions/modules/Small/Step.md
   descriptions/purposes.json
   descriptions/tests.json
+  prepared.json
   approaches/Small/root/induction.md
 ```
 
-`change.json`:
+The manifest is `change.json`.
 
 ```json
 {
@@ -352,7 +242,7 @@ output/
 }
 ```
 
-`lean/Small/Step.lean`, a new module with one new statement and its complete proof:
+The new module `lean/Small/Step.lean` gives the recurrence. Here `Small.oddSum` is defined by this recurrence, starting at zero.
 
 ```lean
 module
@@ -370,7 +260,7 @@ theorem oddSum_succ (n : Nat) : oddSum (n + 1) = oddSum n + (2 * n + 1) := by
 end Small
 ```
 
-`replace/root.lean`, the root's declaration with an informal proof that names what it rests on. The statement is the one the canon has:
+In `replace/root.lean` the body names the recurrence. The statement remains fixed.
 
 ```lean
 /-- The sum of the first `n` odd numbers is the square of `n`. -/
@@ -379,7 +269,7 @@ theorem root (n : Nat) : oddSum n = n * n := by
   sorry
 ```
 
-`records/Small/oddSum_succ.md`:
+The helper has its own record in `records/Small/oddSum_succ.md`.
 
 ```markdown
 ---
@@ -395,7 +285,7 @@ Passing from n to n + 1 adds the odd number 2n + 1 to the sum of the first n odd
 For every natural number $n$, the sum of the first $n + 1$ odd numbers is the sum of the first $n$ plus $2n + 1$.
 ```
 
-`records/Small/root.md`, which replaces the root's record and now carries the proof:
+The replacement record in `records/Small/root.md` gives the induction.
 
 ```markdown
 ---
@@ -415,13 +305,13 @@ For every natural number $n$, $1 + 3 + \dots + (2n - 1) = n^2$.
 By induction on $n$. For $n = 0$ the sum is empty and both sides are $0$. Suppose the sum of the first $k$ odd numbers is $k^2$. By `Small.oddSum_succ` the sum of the first $k + 1$ is $k^2 + (2k + 1) = (k + 1)^2$.
 ```
 
-`descriptions/modules/Small/Step.md`, the line of the new module:
+The module line goes in `descriptions/modules/Small/Step.md`.
 
 ```text
-The step from n to n + 1 for the sum of the first n odd numbers: which odd number the next term adds.
+The recurrence for sums of consecutive odd numbers gives the increment when the next term is added.
 ```
 
-`descriptions/purposes.json`, the purpose on which that line is tested. `descriptions/tests.json` is written by the `descent-test` command, which is run before the preparation:
+The peer writes `descriptions/purposes.json` and runs `descent-test` to generate `descriptions/tests.json`.
 
 ```json
 [
@@ -429,7 +319,7 @@ The step from n to n + 1 for the sum of the first n odd numbers: which odd numbe
 ]
 ```
 
-`approaches/Small/root/induction.md`:
+The entry in `approaches/Small/root/induction.md` preserves the next step.
 
 ```markdown
 ---
@@ -446,10 +336,10 @@ Compare the sum for n + 1 with the sum for n.
 
 ## Where it stops
 
-The work ended at the Lean check of the inductive step, and nothing was shown to stand in its way. The argument is complete on paper. The identity $k^2 + (2k + 1) = (k + 1)^2$ of that step has not been checked in Lean, and checking it is the step that would come next.
+The induction is complete on paper. The next step is to prove $k^2 + (2k + 1) = (k + 1)^2$ in Lean. We have not tried this step.
 ```
 
-`commands.prepare` then prints a summary of this kind:
+A successful `commands.prepare` writes `prepared.json` and prints a summary like this.
 
 ```json
 {
@@ -464,4 +354,4 @@ The work ended at the Lean check of the inductive step, and nothing was shown to
 }
 ```
 
-Review will judge two elements. For `Small.oddSum_succ` it judges the statement and its Lean proof. For `Small.root` it judges the proof in the record, which is the root's first proof and enters with that verdict whatever it is. If both proofs are confirmed and accepted, the root is settled, and the approach entry stays with it. The root is not yet formal, because its Lean proof ends in `sorry`. The only premise, `Small.oddSum_succ`, already has a formal proof. The runner therefore assigns a formalizer to `Small.root`.
+Review judges the new helper and the root's first proof. If both are confirmed and accepted, the recurrence settles the only premise of the induction. The written proof settles the root, but `sorryAx` shows that the root still needs a formal proof. A formalizer can now take it up.

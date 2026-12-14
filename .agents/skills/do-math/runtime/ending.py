@@ -18,6 +18,7 @@ from retention import (codex_transcripts, context_limit, conversation_identity, 
                        refusal)
 from runtime_support import (alive, file_stamp, popen_options, process_identity, read_json, replace_file,
                              terminate_process, write_json, write_text)
+from settings import PRODUCERS
 
 # A review and an organizer end with their output, an assessment or an organization, and write an end
 # decision only to hand their task over (CONTEXT_MESSAGE). When a turn of theirs ends without such a
@@ -27,9 +28,8 @@ from runtime_support import (alive, file_stamp, popen_options, process_identity,
 OUTPUT_ROLES = ('review', 'organizer')
 OUTPUT_LIMIT_NOTICE = (
     'Your previous turn ended because one response exceeded the output-token limit '
-    '(CLI message: "{message}"). That response was discarded: nothing it was producing is in this '
-    'conversation, and nothing of it was saved. Your files, your earlier messages '
-    'and the results of your earlier tool calls remain; continue your work from them.')
+    '(CLI message: "{message}"). The CLI discarded that response. Continue from your files, earlier '
+    'messages and earlier tool results, which are still available.')
 # The bases on which a decision of the session itself ends it (end_decision). The first two are the session's
 # judgment of its work under its role guide. HANDED_OVER says that the work is to go on: the conversation is
 # nearly full, and the runner continues the task in a new session of the role (Runner.hand_over). It answers
@@ -39,90 +39,48 @@ HANDED_OVER = 'handed_over'
 # The basis of the host's own authorization when a turn ended at the limit of the context window and the session
 # had written no valid decision in it (retention.context_limit). The runner continues the task all the same.
 CONTEXT_LIMIT = 'context_limit'
-# What the host sends a session, once in its life, when the context of the session's own requests reaches the
-# size at which a session of its CLI is told (MEASURES, run_turn). It is a request to decide the ending and
-# carries the ID of that request; a resumed turn that follows it unanswered is given the same text
-# (request_prompt). The text stands here and nowhere else.
-# The session reads it in the middle of its work, and what it does next follows from this text. The text
-# therefore states the room that is left, what fills it and what happens at the limit, and what the room is for:
-# closing the work in the way that hands it over best, judged without haste. The answers come after that. Under
-# the line that names its sender the text has to stay within message_hook.WHOLE, the size up to which the CLI
-# hands a message over whole.
+# The hook can deliver this mid-turn. Include the ID and all instructions for answering it
+# even on the first turn. Repeat the same warning with an unanswered request on resumption.
+# The sender line and the entire message together must fit in message_hook.WHOLE.
 CONTEXT_MESSAGE = (
-    'When this message was sent, your conversation held about {size:,} tokens of context, and the window of your '
-    'model holds {window:,}{listed}. The conversation is not shortened on the way there, so this session ends within the '
-    'room that is left, and this message is the request to decide how it ends. Its request ID is {request}. The '
-    'message is sent at this size, and not closer to the limit, so that the session can close its work with care, '
-    'and nothing in it presses you for time. What it asks for first is that you close the work in the way that '
-    'hands it over best, and that you think through and judge what to do and how, calmly and with patience. '
-    '"Handing a task over to a new session" in context/reference/retained-work.md describes what follows, and '
-    'this message holds what you need.\n\n'
-    'The room you have is the difference between those two figures, less what the conversation has gained since '
-    'the message was sent. Each response of yours adds what it holds, its reasoning as well as the text and the '
-    'files it writes{response}. Each tool call adds what it returns. '
-    'Waiting for something that is running adds only the calls that wait. That room is the one bound on this '
-    'turn. No clock runs on the turn, and the answer to this request is the last thing you write in it, after the '
-    'work is closed. {limit} Where that '
-    'happens before you have answered, the task goes on in a new session of your role from your files as they '
-    'stand at that moment, so what the limit takes is what no file of yours holds by then.\n\n'
-    'So begin by taking stock of what you have in hand, and judge of each part of it which leaves the session '
-    'that takes the work up after you better placed: that you finish it here, or that you hand it on as it '
-    'stands and say exactly how it stands. Measure each against the room '
-    'you have. What can be brought to its end within it is worth finishing here, such as a check that takes a '
-    'few calls, a wait, or the last pieces of work that is nearly complete. A line of work whose end you cannot '
-    'see from here, or one that you have not started, belongs to the session after you.\n\n'
-    'Write down first the mathematics that no file of yours holds yet, such as an argument, a proof, a statement '
-    'you settled on or the reason an approach failed. A result that you have reached and not checked, such as a '
-    'proof you have not read a second time, a Lean proof that has not been compiled or a bound you quote from '
-    'memory, can be checked here by the session that knows how it was found. The session after you has to '
-    'establish an unchecked result again before it builds on it. What you hand on '
-    'unchecked is still worth having when the report says that it is unchecked and what the check would be. A '
-    'computation, a compile or a sub-agent that is still at work ends with this session: the broker '
-    'cancels a compile that is under way, and on Windows every process this session started ends with it. Its '
-    'result can still be had by waiting for it, which is worth the wait where the result bears on what is done '
-    'next and its end is in sight. One that you stop, or that ends with the session, can be repeated only from '
-    'what the report says of it: the command, its input and how far it got. {waiting}\n\n'
-    'If the work you took on is complete, or you judge under your role guide that you cannot carry it '
-    'further, end as your role ends. An attempt, an explorer, a formalizer and a peer write '
-    'output/end-decision.json in this turn, with this request ID and the basis task_completed or '
-    'no_way_forward. That decision ends the session, and no turn follows in which the judgment is asked '
-    'again. The judgment that you cannot carry the work further is therefore the one such a turn asks for: a '
-    'conclusion reached through sustained, serious mathematical effort, including possibilities beyond the '
-    'approaches that failed. Being able to explain the difficulties or to list what was tried is not itself '
-    'a ground for ending, and neither is the fact that the work is hard or that you expect to fail at it. Do not '
-    'give the work up easily. Work in which a meaningful direction is left is work that is to go on, however '
-    'hard or long that direction is. '
-    'A review and an organizer write no decision: the session ends when their output passes '
-    'the transport check.\n\n'
-    'If the work is to go on, it goes on in a new session of your role. The runner launches that session on '
-    'the same assignment once you hand the task over. Your description of your work stays on the board and your '
-    'question stays held for it, nothing of your work goes to a peer or to review in between, and its assignment names your '
-    'session folder. It has your files and not your conversation. '
-    'So bring your report to the state from which the work can go on without you. What it '
-    'needs for that is what your work has produced and no file holds yet, such as the statements you settled '
-    'on, the proofs that closed and how far each is checked, the results of computations, the lines of attack '
-    'you pursued and where each stopped (at an obstacle you have shown, or where your work on it ended), the '
-    'argument in hand as far as it goes and the point at which it is '
-    'still open, and what you would do next and why. '
-    'Of the files of this task the new session reads your report and your output/, and not the reports and the '
-    'notebook files of the sessions before you, so what of their work the task still needs in order to go on and '
-    'stands only there, such as an argument still under work, has to stand in your report or your own file. '
-    'Where you are an attempt, an explorer or a formalizer and your own assignment carries continues, what your '
-    'work has produced is written out in your own file under output/notebook/, with the passages that you carry '
-    'there from the files of the earlier sessions, and the report says where the task as a whole now stands and '
-    'where each thing is written; the files that the earlier sessions left in the notebook stay as they are. '
-    'The new session is likely to begin with what you would do '
-    'next, so that judgment is worth the same thought as any other in the work, and the report says what it '
-    'rests on and how far that has been examined. The new session has a whole conversation of its own ahead of '
-    'it and is no more pressed for time than you are, so leave to it how far it pursues a direction and when it '
-    'ends. '
-    'A peer, a review and '
-    'an organizer, whose output is not a report, write this to work/report.md. When the report stands, read what '
-    'you wrote for the hand-over once as the new session will read it, with your files and without this '
-    'conversation. Then write '
-    'output/end-decision.json as {{"request_id": "{request}", "decision": "end", "basis": "handed_over", '
-    '"explanation": "<what is done and what remains>"}} and end the turn. Handing the task over ends this '
-    'conversation and not the research.')
+    'Your conversation is filling up. The runner is asking how this session should end. Its request ID is '
+    '{request}.\n\n'
+    'Take time to leave the work in the best shape you can for the next researcher. There is no deadline on '
+    'this turn. The limit is how much more the conversation can hold.\n\n'
+    'When the runner first issued this warning, the conversation held about {size:,} tokens. {window_note} '
+    'Allow for everything added since that measurement, including this message. Responses, including '
+    'reasoning and file contents you write, and tool results all take space. {response}Waiting costs only the '
+    'messages and tool calls involved in the wait. {limit} The conversation won’t be shortened. If the '
+    'conversation fills before you leave a valid decision file, another session of your role will have to '
+    'recover the work from your files and whatever record survives.\n\n'
+    '## What to finish here\n\n'
+    'First save the mathematics that still exists only in this conversation. Consider what you can finish or '
+    'check within the space left. You may be able to verify a proof or collect a result that your successor '
+    'would otherwise have to reconstruct. If an investigation needs more space than you have left, let the '
+    'next session take it up. For anything unchecked, say what the check would involve.\n\n'
+    '{waiting} The broker cancels outstanding compiles when your session ends. To make an unfinished job '
+    'reproducible, record the command, inputs, progress and any results you recovered.\n\n'
+    'A detached computation can outlive your session. On Windows, check `process-job.json` in your session '
+    'folder. If it says `"contained": true`, Windows ends processes in the session’s job when the host exits. '
+    'Stop only your own unneeded work. Use the process ID for a shell computation and the broker’s cancel '
+    'command with the job ID for a Lean job.\n\n'
+    '## If you can finish under your role guide\n\n'
+    'The space left in this conversation says nothing about whether your task is complete. {finish}\n\n'
+    '## If the task needs another conversation\n\n'
+    'Hand the unfinished task to a new session of your role. You can do this before the output passes '
+    '`commands.check`. Your successor receives a new pack and the path to your folder. {continuity}\n\n'
+    'The new session starts with your report and `output/`. A retained transcript may help recover omissions, '
+    'but the conversation itself doesn’t resume. Say where the task stands, what you established and how far '
+    'you checked it. Include any unfinished argument up to the open step. Distinguish a demonstrated obstacle '
+    'from a point where you stopped. Identify the files and results the next researcher will need and any '
+    'checks still due. Explain what you would try next and why, leaving the choice to your successor.\n\n'
+    '{report}\n\n'
+    'Read the handover once as your successor would. Then write `output/end-decision.json` and end the turn.\n\n'
+    '{{"request_id": "{request}", "decision": "end", "basis": "handed_over", "explanation": "<what is done '
+    'and what remains>"}}\n\n'
+    'Use exactly these four fields and give your own explanation. Make the decision your last edit. A valid '
+    'handover ends this conversation even if the output is incomplete.'
+)
 
 
 # What CONTEXT_MESSAGE says of the CLI the session runs on, where the two differ: whose figure the window is,
@@ -137,34 +95,80 @@ CONTEXT_MESSAGE = (
 # ended by the CLI, which exits at once (seen on CLI 0.173.0).
 CONTEXT_PARTS = {
     'claude': {
-        'listed': '',
-        'response': ', and one response can hold up to {response:,} tokens',
-        'limit': 'At the limit the CLI refuses the next request and the turn ends at that point.',
-        'waiting': ('The session itself does not end, '
-                    'though, while a command that you left running in the background of your shell tool, or a '
-                    'sub-agent, is still at work: the process of the CLI stays until each of them has ended or has '
-                    'been stopped at its time limit, which can take more than an hour, and only then is your '
-                    'answer read and the new session launched. Leaving one at work is therefore the same as '
-                    'waiting for it, so stop what you have judged not worth the wait before you answer, a '
-                    'computation by its process ID.')},
+        'window_note': 'Your context window holds {window:,} tokens.',
+        'response': 'On this CLI one response can hold up to {response:,} tokens. ',
+        'limit': 'At the limit the CLI refuses the next request and the turn ends.',
+        'waiting': ('Your session runs on Claude. Its CLI can stay open for background commands and sub-agents after '
+                    'you return, delaying the handover until they finish or time out. Wait here for results '
+                    'worth collecting and stop work you no longer need before you answer.'),
+    },
     'codex': {
-        'listed': ", by the list of its provider",
+        'window_note': 'Your provider lists a window of {window:,} tokens. Larger requests have sometimes '
+                       'succeeded, but you can’t count on that.',
         'response': '',
-        'limit': ('The provider has taken requests somewhat larger than that window, and you cannot count on '
-                  'it. Where it refuses a request, the turn ends at that point.'),
-        'waiting': ('A command that your shell tool is still running is ended as well when you end the turn, '
-                    'because the CLI exits at once. So wait, before you answer, for what you have judged worth '
-                    'the wait, and stop the rest, a computation by its process ID.')},
+        'limit': 'If the provider refuses the next request for lack of space, the turn ends.',
+        'waiting': ('Codex exits when you end the turn, stopping commands still running in its shell. '
+                    'Wait here for results worth collecting before you answer.'),
+    },
 }
 
 
-def context_message(request, provider='claude'):
-    """CONTEXT_MESSAGE for a request that carries, as `context`, the size at which the message was sent, in
-    the words for a session of the provider's CLI. The request of a Codex session carries its window as well,
-    which is the one its provider's list gave the model when the message was sent (send_context_message)."""
-    parts = {key: text.format(response=MAX_OUTPUT_TOKENS) for key, text in CONTEXT_PARTS[provider].items()}
-    return CONTEXT_MESSAGE.format(size=request['context'], window=request.get('window', CONTEXT_WINDOW),
-                                  request=request['id'], **parts)
+# A warning can be the first and only request. Give the recipient the complete
+# procedure here, even if no ordinary resumption message preceded it.
+FINISH_WITH_DECISION = (
+    'Complete your output and run `commands.check`. Write `output/end-decision.json` as your last edit and '
+    'end the turn. For a completed task, use this form with your own explanation.\n\n'
+    '{{"request_id": "{request}", "decision": "end", "basis": "task_completed", "explanation": "<what '
+    'completes the task>"}}\n\n'
+    'For an unresolved ending, change the basis to `no_way_forward` and explain why sustained effort and a '
+    'serious search for alternatives leave no meaningful direction you can pursue.'
+)
+
+HANDOVER_BY_ROLE = {
+    'attempt': 'Any description you wrote stays on the board. Explain how your latest result affects the route to the root.',
+    'explore': 'Your task keeps any question you hold. Explain what became clearer and what still interests you.',
+    'formalizer': 'The assigned statement stays the same. Identify the remaining obligations and any change of argument.',
+    'peer': ('Your candidate stays a draft. Any board description carries over. Identify what you developed '
+             'from the source and what still needs work.'),
+    'review': 'Explain the scope of your checks and the status of each independent sub-review.',
+    'organizer': 'Give your account of the research as a whole and the grounds for your proposals.',
+}
+
+
+def context_message(request, provider='claude', *, role):
+    """Render the same request at the hook and on resumption using its original measurements."""
+    parts = {key: text.format(response=MAX_OUTPUT_TOKENS, window=request.get('window', CONTEXT_WINDOW))
+             for key, text in CONTEXT_PARTS[provider].items()}
+    if role in OUTPUT_ROLES:
+        required = ('both independent sub-reviews and complete your own examination'
+                    if role == 'review' else 'the advisory examination and address its findings')
+        finish = (f'Wait for {required}. Complete your output, run `commands.check` and correct any errors. '
+                  'End the turn without `output/end-decision.json`. The host ends this session when the output passes.')
+    else:
+        finish = FINISH_WITH_DECISION.format(request=request['id'])
+        if role == 'peer':
+            finish = ('To end the task here, you need a completed advisory examination. Check its findings '
+                      'and prepare the candidate again after edits. ' + finish)
+        elif role in ('attempt', 'explore'):
+            finish = ('If you qualify for `no_research` under `context/reference/retained-work.md`, '
+                      'write that outcome, run `commands.check` and end without a decision file. '
+                      'Otherwise use the following procedure.\n\n' + finish)
+
+    continuity = HANDOVER_BY_ROLE[role]
+    if role in PRODUCERS:
+        continuity += ' Any parts already submitted continue through their own peers and reviews.'
+        report = ('Use `output/report.md`. If `task.continues` in `input.json` lists earlier sessions, you '
+                  'inherited this task at launch. In that case put the full mathematics in your own file '
+                  'under `output/notebook/` and point to it from the report. Keep earlier notebook files '
+                  'intact and copy forward the passages needed to continue. Your successor starts with '
+                  'your account, leaving older entries to the comparison in `context/reference/taking-over.md`.')
+    else:
+        report = ('Use `work/report.md`. Identify the originals you read by folder and file, and say what '
+                  'you haven’t read yet. Give the location and findings of each completed report, its author '
+                  'or model and how you handled the findings. Include the earlier passages needed to continue, '
+                  'since your successor starts with your account.')
+    return CONTEXT_MESSAGE.format(size=request['context'], request=request['id'], finish=finish,
+                                  continuity=continuity, report=report, **parts)
 
 
 def turn_directory(session, number):
@@ -229,7 +233,7 @@ def request_prompt(request, role, guidance_dir, *, snapshot=None, provider='clau
     if 'context' in request:
         # The session has been sent CONTEXT_MESSAGE and has not answered it. The message is handed over with
         # the results of tool calls and may still wait, so the prompt of this turn ends with the same text.
-        prompt += '\n' + context_message(request, provider) + '\n'
+        prompt += '\n' + context_message(request, provider, role=role) + '\n'
     if snapshot is not None:
         snapshot = Path(snapshot)
         snapshot.mkdir(parents=True, exist_ok=True)
@@ -382,7 +386,7 @@ def send_context_message(session, data, rest, state, provider='claude', result=N
             state['request'] = request
             write_json(session / 'end-check.json', state)
             write_json(session / 'end-request.json', request)
-            send_message(session, 'runner', context_message(request, provider))
+            send_message(session, 'runner', context_message(request, provider, role=state['role']))
             return True, b''
     return False, rest
 
@@ -491,7 +495,7 @@ def supervise(session, launch):
     """Run the initial turn and at most the configured number of resumption turns."""
     session = Path(session)
     policy = launch['end_check']
-    state = {'status': 'running', 'maximum': policy['maximum'], 'resumptions': 0,
+    state = {'status': 'running', 'role': policy['role'], 'maximum': policy['maximum'], 'resumptions': 0,
              'conversation_id': None, 'request': None, 'authorization': None}
     write_json(session / 'end-check.json', state)
     command = launch['command']

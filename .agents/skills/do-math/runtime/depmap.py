@@ -34,13 +34,13 @@ it. The root's card says that the root is disproved, each settled refutation is 
 weight, the default scope starts from the refutations as well as from the root, and so the map
 shows what is reached from the refutation as well.
 
-Edges. An edge runs from what is used to what uses it, and there is at most one for a pair.
+Edges. A dependency runs from what is used to what uses it. Alternatives and negations have separate links.
     direct       the proof of the target names the source (for a definition: its body does)
     contracted   the proof reaches the source only through folded items; `via` lists every folded
                  item on some such path, and the drawing names or counts them on the line
     mention      the statement of the target mentions the source (for a definition: its type does), itself or
                  through folded definitions
-    alternative  the source is another proof of the target statement; the two proofs are separate arguments, not joint inputs
+    alternative  the source declares the same statement as the target, with its own proof status
     refutation   the source is a statement whose record says that it refutes the root and that Lean
                  confirmed as the root's negation; the root is refuted once that statement is settled
 A folded item passes on everything it rests on: what each of its proofs names and what its
@@ -232,6 +232,9 @@ def derive(model, everything=False):
             unit.update(standing=element['standing'],
                         settled=element['statement_settled'] if role == 'statement' else element['settled'],
                         formal=any(elements[p]['formal'] for p in proofs),
+                        # A statement can be settled by one proof and have a different, unaccepted formal proof.
+                        # Preserve the individual facts for the selected declaration as well as the aggregate pair.
+                        proof_settled=element['settled'], proof_formal=element['formal'],
                         # Where it stands, in the words the views use, which the card shows (knowledge.status_parts).
                         status=status(element, role == 'statement'), words=status_parts(element, role == 'statement'))
         if element.get('source'):
@@ -304,12 +307,13 @@ def say(text, stream=None):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='Draw the dependency map of a research instance from its canon.')
-    parser.add_argument('source', help='an instance folder, or a dependency_map.json to draw again')
-    parser.add_argument('--out', required=True, help='the folder the map is written into')
+    parser = argparse.ArgumentParser(description=(
+        'Draw the dependencies of the root and any settled refutations. Follow all proof routes, including '
+        'unaccepted ones, and references in statements and definitions. Smaller steps can be folded into lines.'))
+    parser.add_argument('source', help='a research directory containing instance.json, or a saved dependency_map.json to redraw')
+    parser.add_argument('--out', required=True, help='write or replace dependency_map.html, .svg and .json in this folder')
     parser.add_argument('--all', action='store_true',
-                        help='every unit of the canon, not only the units reached from the root through what proofs '
-                             'and the bodies of definitions name and what statements and definitions mention')
+                        help='include every unit of the library (research directory only). Steps still fold into lines.')
     args = parser.parse_args(argv)
     source = Path(args.source)
     try:

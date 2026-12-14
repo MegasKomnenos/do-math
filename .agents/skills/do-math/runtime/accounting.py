@@ -115,7 +115,7 @@ def external_sources(instance):
             if not (isinstance(identity, str) and identity and isinstance(provider, str) and provider
                     and isinstance(model, str) and model and isinstance(line.get('purpose'), str) and line['purpose']
                     and isinstance(line.get('tokens'), dict) and type(line.get('reported')) is bool
-                    and (line.get('cost_usd') is None or number(line['cost_usd']) is not None)):
+                    and 'cost_usd' in line and (line['cost_usd'] is None or number(line['cost_usd']) is not None)):
                 unreadable += 1
                 continue
             # A second turn of the same conversation may be interrupted. Count the last cumulative

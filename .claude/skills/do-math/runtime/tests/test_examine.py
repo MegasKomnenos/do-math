@@ -166,6 +166,11 @@ class AdversarialTests(ExaminationCase):
         output = (session / 'output').as_posix()
         self.assertNotIn(output, first['prompt'])
         self.assertNotIn('second line of work', first['prompt'])
+        self.assertIn('publication without an official review', first['prompt'])
+        for guide in ('organizer-output.md', 'q0-account.md'):
+            self.assertIn((session / 'context/reference' / guide).as_posix(), first['prompt'])
+        self.assertIn(f'--session {session.name}', first['prompt'])
+        self.assertIn(json.dumps(read_json(session / 'input.json')['commands']['lean']), first['prompt'])
         self.assertIn('c1, c2', first['prompt'])
         self.assertIn('form your own understanding', first['prompt'])
         # The output follows in the same conversation, with the organizer's briefing.

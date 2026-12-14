@@ -13,19 +13,19 @@ paper could not be rebuilt as recorded.
 
 How a source becomes one file:
 
-  * the main file is the LaTeX file of the archive that has \\documentclass
-    and \\begin{document};
-  * every \\input and \\include that names a .tex file of the archive is
-    replaced by the content of that file, recursively; commands inside
-    comments are left alone;
-  * where \\bibliography{...} stands and the archive has the .bbl file, the
-    content of the .bbl replaces the command;
+  * main_candidates looks for a class or style and the start of the document.
+    build prefers a title or abstract, then the longest candidate, then name;
+  * a recognised \\input or \\include that resolves to a source in the archive is
+    replaced by the content of that file, recursively; this pass skips the portion of a line
+    after an unescaped percent sign;
+  * pick_bbl selects the matching or sole .bbl file, if any. Its contents
+    replace the first recognised \\bibliography command;
   * what the authors commented out is left out: every line whose first
     character that is not a blank is %, and every comment environment from
     \\begin{comment} to \\end{comment}; a % after text on a line stays, and
     so does everything inside verbatim, lstlisting and similar environments;
   * everything after \\end{document} is dropped;
-  * nothing else is changed.  The text is written as UTF-8 with LF line ends.
+  * these are text transformations, not a TeX interpreter. The text is written as UTF-8 with LF line ends.
 
 An archive is untrusted data.  It is unpacked in memory only, member names
 with an absolute path or a ".." are refused, and nothing from it is executed.
@@ -357,9 +357,9 @@ def sha256(data):
 # -------------------------------------------------------------------- main
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Fetch the exemplar papers from arXiv.")
-    parser.add_argument("--only", action="append", metavar="KEY", help="rebuild this paper only")
-    parser.add_argument("--to", metavar="FOLDER", default=HERE, help="folder for the .tex files")
+    parser = argparse.ArgumentParser(description="Fetch missing or mismatched papers from arXiv. Write only files that match the SHA-256 in manifest.json.")
+    parser.add_argument("--only", action="append", metavar="KEY", help="select a manifest key (repeat for more papers)")
+    parser.add_argument("--to", metavar="FOLDER", default=HERE, help="check and write .tex files here (default: beside fetch.py)")
     args = parser.parse_args(argv)
 
     with open(os.path.join(HERE, "manifest.json"), encoding="utf-8") as handle:

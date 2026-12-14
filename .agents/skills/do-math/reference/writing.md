@@ -1,45 +1,39 @@
-# Writing mathematics another session can use
+# Writing mathematics another researcher can use
 
-Your role guide identifies the work you will leave for another reader. This guide explains how to make that work understandable without the conversation in which it was produced. To continue from what you established, the reader needs to recognize the objects, follow the argument and judge what its evidence supports.
+A researcher may first meet your work in a single line of the index. A colleague who takes over your task may have your files but none of the conversation that gave a formula its meaning. Write so that each reader can tell what you found, follow the argument and decide how far to rely on it. Your role and output guides specify where that information belongs.
 
-An omitted condition can change the meaning of a correct result. An unexplained formula can force the next session to reconstruct an argument you already completed. Writing is therefore part of preserving the mathematics. Develop the explanation that makes the result and its limits available.
+## Start with what the reader needs to know
 
-What you write is read by later sessions and, in the end, by the user who runs the research. This guide is about making the mathematics usable by the next session. [How this user likes to be written for](user-writing-preferences.md) is about how the same writing reaches that user. Where your starting context holds that guide, as it does for every role but the formalizer, both apply to what you write.
+Decide what the passage should help someone do. A researcher choosing whether to open a lemma needs to recognize the objects, the conclusion and any restriction that matters for its use. A reader checking a proof needs to see how the lemma applies. Give the result its Lean name and say what it supplies at that point in the argument.
 
-This guide applies to every text you leave for others. Later sessions meet the texts of the canon through the views of the canon, usually one element at a time and often only its first lines. What is particular to those texts is in [The written texts of the canon](records.md) under "Writing the texts of the canon", which peers, reviewers and organizers receive. What a producing session's report should supply for them is in [Retained work](retained-work.md) under "The report".
+Introduce an object before reasoning about its properties. Use ordinary mathematical language, define unfamiliar terms and keep names and notation consistent. When a passage could be read on its own, give it enough context to work there. A reviewer's reason for withholding acceptance, for example, should identify the step and explain the proposed improvement even to someone who has never seen the rest of the review.
 
-## Develop the explanation around the reader's work
+Let the structure show what matters. If several methods fail for the same reason, explain that reason where readers can see the methods together. A list of the methods in the order you tried them can hide the connection. Give each paragraph one point and develop it in natural sentences. Say how each step leads to the next. When examples illustrate a broader idea, explain what they show and leave room for other possibilities.
 
-Before drafting a passage, decide what its reader needs to understand and why. A proof may need to show how a construction leads to a theorem. A review may need to explain exactly why one argument fails while another result survives. A self-description needs only to say, in a line or two, what an element is. Those purposes require different explanations and different lengths.
+## Explain the step on which the argument depends
 
-Establish the subject before reasoning about it. Define an object before using a special property of that object, state the result before assessing its proof, and explain a proposed correspondence before transferring results across it. Arrange the parts in the order a new reader needs those ideas. Where the order in which you found things is useful, it belongs in your retained work. The account you write for others can arrange the resulting mathematics more clearly.
+You can often state a familiar theorem briefly and cite it. The difficult part may be showing that its hypotheses hold here. Give that step room. Explain what the difficulty is, what suggests the idea that addresses it, and why the idea works. Write out the inference even when it occupies only a small part of a longer argument.
 
-Give each paragraph one main point and develop it with the reasoning, conditions or example it needs. Make the actor, object and consequence explicit when describing a procedure or judgment. Use one term consistently for one concept. When a sentence can refer to several statements, name the statement rather than asking the reader to infer which "result" you mean.
+Suppose you want to show that every term of a real sequence is positive. You prove that for each $n$ there is a bound $b_n$ with $0 < b_n \le a_n$. This proves positivity. If the next step needs one positive lower bound for the whole sequence, the words “so the terms are bounded away from zero” conceal a new obligation.
 
-Accuracy, fidelity to the user's purpose and consistency are prerequisites. Among formulations that satisfy them, prefer clarity, sufficient information, simple structure and concision, in that order. Concision removes material that does not help the reader understand or act. It does not remove the hypothesis, exception or proof step on which the conclusion depends.
+For example, the sequence $a_n = 1/(n+1)$ for natural numbers $n$ has a positive lower bound for each term taken separately. Yet for any proposed common bound $b > 0$, choosing $n+1 > 1/b$ gives $a_n < b$. The distinction is whether the bound may depend on $n$. It matters in the Lean statement, in the proof and in a sentence describing the result to someone looking for a uniform estimate.
 
-## Explain the mathematical difficulty
+If the argument reaches only the first conclusion, state that conclusion precisely. Identify the stronger estimate as a remaining step if the proof needs it. A proof outline is useful when readers can see which steps are missing. For a conjecture, give the observations or reasoning that suggest it and explain what is still uncertain.
 
-Spend the explanation where the argument could fail. A long list of standard facts followed by "a routine modification proves the result" leaves the reader without the substantive step. Identify the obstacle, explain the idea that addresses it, and give the reasoning that makes the idea work. If the idea arose from a failed approach, explain what that failure revealed when it helps the reader see why the new construction is appropriate.
+## Preserve what the evidence shows
 
-For example, a decrease in a sequence defeats an attempt to prove positivity through monotonicity. It does not defeat positivity itself. A useful account identifies the stronger sufficient condition, gives the admissible values that contradict it, and then explains any structure that still supports the original target. Merely recording "monotonicity failed; try another method" preserves much less of what the calculation teaches.
+When translating between Lean and ordinary mathematics, compare the domains, boundary conventions, hypotheses and quantifiers. If a recurrence represents an object defined another way, identify the result connecting the two and the range on which it applies. When a proof changes, check that the explanation follows the argument now in use.
 
-Develop a difficult step fully enough for the intended mathematical reader to follow it. If the development exposes a missing argument, state the remaining obligation and the scope already established. Distinguish a completed proof from a proof outline, a conjecture with grounds, and computational evidence. Smooth prose must preserve those differences.
+When reporting a computation, describe the inputs, range and arithmetic. Preserve the code and actual output where a reader can reproduce the result. Say what the calculation establishes over that range and what the data merely suggest. If the range is the last case of a proof, show how the other cases cover the rest. In a problem about all $n$, extending a table alone leaves the general difficulty open. The same table might reveal where a bound is nearly sharp. A reader can develop that observation if you describe which cases come close, what they share and how far you checked the pattern.
 
-The same care applies to the Lean form of the mathematics. Explain how a Lean statement corresponds to the mathematical one, including which declarations stand for which objects and where the Lean form differs from the usual one in its conventions. A reader must be able to compare domains, boundary conventions, hypotheses and quantifiers. When a definition uses a recurrence or another representation than the one the mathematics usually takes, name the element that connects it to the intended object and the scope that element covers.
+When using a published theorem, locate it precisely, say what you checked in the source and show how its definitions and assumptions correspond to yours. Distinguish a source that poses the problem from one that proves a premise. Limit claims of novelty to what the search supports.
 
-## Preserve the evidence and its limits
+Describe a failure just as precisely as a success. A counterexample to a stronger claim can leave the original one open. Check that the example meets the hypotheses of the claim it refutes. If an approach stopped because nobody tried the next step, say which step. If a check failed to run or its output was lost, say what remains unchecked. A later researcher deciding where to begin needs to know which possibilities are still open.
 
-State what a computation actually established, with its inputs, range, arithmetic, code and output, and how to reproduce it. An exact calculation for a finite range proves that finite statement. A pattern in the results can motivate a conjecture, but extending it to all inputs requires further reasoning. Check that a proposed counterexample satisfies the assumptions of the statement it is meant to refute.
+## Read the finished text from its entry point
 
-When using literature, state the definitions and the theorem with the assumptions needed for this use. Explain the correspondence to the present objects and retain the source location. A citation lets the reader check the account against its source. It does not supply the argument that applies the source's theorem here, so that argument must be written out. Follow [Literature](literature.md) when searching or taking a result from a source.
+Start where the reader will start and use only the information available there. Can you recover the claim, the evidence for it and the limits of the conclusion? Follow the references. Make sure they reach the right version of the argument and that the reader can access the files you name.
 
-Describe failures with their mathematical scope. A gap in a proof, a counterexample to a proposition, an unavailable library and a process whose result was not recovered need different continuations. Name which occurred and what evidence supports that description. Do not let an unperformed check read as a negative result, or a successful format check or compile read as mathematical verification.
+When revising or reporting someone else's work, compare in both directions. For each claim you make, find its support and distinguish your additions and judgments from the original findings. Then look back at the source for anything the reader still needs. A lost hypothesis can strengthen a statement. If you omit the reason an approach failed, another session may have to repeat the investigation.
 
-## Allocate attention deliberately
-
-Develop the contributions and obstacles that change the next researcher's understanding. Standard background can be cited or stated briefly for a reader who knows it. A new construction or a difficult inference needs its actual explanation, even when it is only a small part of the final result. Do not give every artifact equal space merely because it exists.
-
-## Read back what you are handing on
-
-Before finishing an output, read from its actual entry point and follow the explanation and evidence as a new reader would. Check that essential definitions and premises are available before they are used, that references lead to the material claimed, and that the conclusion has the stated scope. Compare a reconstruction with its source in both directions. Preserve important source content, and support every statement the reconstruction adds.
+If the text is hard to follow, try changing the order of the explanation before shortening the sentences. Cut repetition and details that serve no purpose for this reader. Keep the conditions, exceptions and reasoning that make the conclusion true.

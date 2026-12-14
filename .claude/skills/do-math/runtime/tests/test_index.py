@@ -356,6 +356,7 @@ class PeerDescriptionTests(IndexCase):
         self.assertNotIn('open_reports', read_json(output / 'prepared.json'))
         self.assertEqual(sorted(printed), ['added', 'axioms', 'build', 'errors', 'ok', 'records', 'replaced',
                                            'replaced_texts'])
+        self.examined(peer)
         self.assertEqual(check_session(peer), [])
 
         # Published, the line is in the canon and in its summary. Its revision is that of the canon it was
@@ -1023,6 +1024,7 @@ class ReportTests(IndexCase):
             files['descriptions/reports.json'] = json.dumps(list(reports))
         output = self.fill(peer / 'output', files, replace=[])
         self.assertEqual(self.prepare_command(peer)[0], 0)
+        self.examined(peer)
         self.assertEqual(check_session(peer), [])
         return output
 

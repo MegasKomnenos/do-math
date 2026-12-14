@@ -1,81 +1,75 @@
-# Checking a stretch of the history
+# Check the timeline against the archive
 
-The package contains a history of the research that led to its result. The history is a timeline of short entries. Each entry says what happened at one point of the research and points to the record of the research that it condenses. Those records are in an archive that is part of the package. Another session has written the entries for one stretch of the research. This session reads each of them beside the record it points to, and returns it as it stands or corrected.
+Read every assigned entry against its record. A visitor should be able to tell what happened and decide whether to open that record. Check for omissions as well as unsupported statements. Even an accurate account needs editing if it retells the proof and makes the event hard to find.
 
-## What the check is for
-
-The user asked for the history as "a somewhat more digestible version, than just reading them directly, of the research records timeline". The reading agreed with the user has three parts.
-
-- The timeline is the research's own reviewed record in time order, made easier to read.
-- Each entry says in plain words what happened and points to the record it condenses.
-- An entry makes no claim of its own and does not retell the mathematics.
-
-An entry can say what its record does not say. The timeline has no authority of its own, so a reader of the package who opens the record behind an entry must find there what the entry told. A session that writes about research is drawn to add to the record. It says which step was decisive, connects two events, or states a judgment as a fact. Such additions read well and are in no record, and nobody reviewed them.
-
-An entry can also be true and no easier to read than its record. The reader of the timeline wants to follow the course of the research: what was added and when, whose work it was, how it was judged, what was tried on a statement, which question was opened or answered. With that the reader decides which record to open, and the record gives the mathematics, complete and reviewed. An entry therefore reports the event, and the content of the record stays in the record.
-
-A session that condenses a record is drawn to retell it, because the record is full of mathematics that is true and reviewed, and every sentence repeated from it is faithful. A check that compares each sentence with the record finds nothing to correct in an entry written so. An entry of this kind is returned corrected, however exactly it agrees with its record.
-
-You are placed as the package's reader will be, with the entries and the records they point to and nothing else, and your reading is the one check the history receives.
-
-You judge the entries. You do not judge the research, its mathematics or its reviews, and you do not improve on the record. An entry that reports a reviewing session's judgment faithfully stands, whatever you think of the judgment.
+You are checking the account of the research. Preserve the judgments that the record attributes to others, even when you disagree. Do not reassess the mathematics, add a judgment of your own or infer connections with other events.
 
 ## What you are given
 
-- `entries.json`: the entries, in the order of the research, in this form.
+- `entries.json` contains the entries in timeline order. Here is a sample publication.
 
 ```json
-[{"event": 17, "date": "2026-11-22", "text": "...",
-  "list": [{"group": "", "items": ["`Lib.x`: the sum of a block of consecutive odd numbers"]}],
+[{"event": 17, "date": "2026-11-22", "by": "explore", "text": "...", "list": [],
   "record": "knowledge/changes/<id>/change.json"}]
 ```
 
-`text` is the entry. `list` holds the elements of a publication that has many, one item for each element, in groups. It is an empty array in every other entry.
+The program supplies `event`, `date`, `by` and `record`. The writer supplies `text` and `list`. `list` holds the elements of a publication that has many, one item for each element, in groups. It is an empty array in every other entry.
 
 - `archive/`: the records the entries point to. `record` is a path inside the package's archive, and the same file lies in your folder under `archive/<that path>`. In these files the account name of the machine's user was replaced by `<account>` inside paths of that user's home folder, as intended.
 
 You compile nothing.
 
-The path shows which sort of entry you have before you. A path under `knowledge/` belongs to a publication, which is something that entered the research's library or its records at one time, with a number in the order of the research, `event`, and a date. The record of a publication is the whole folder in which the named file lies. The files beside that file say which elements the publication added or replaced, and what it held back, where it held back anything. They hold the reviewing session's judgment of the change as a whole, its judgment of each element with its remarks in detail, and its comments on the approach and question texts that the change wrote.
+For a publication, `record` points to one file under `knowledge/`. Read the whole folder containing that file. The surrounding files can show what was applied, what was deferred and which judgments were made. The path here is an archive reference. A mathematical record attached to a Lean declaration serves a different purpose.
 
-A path under `canon/approaches/` is the research's text about one way that was tried on one statement. The text stays there after the statement is settled, that is, after the statement has an accepted proof that rests on no statement still open. A path under `canon/questions/` is the research's text on what was understood of one question. Either text can end with a section headed `## Review`, which is the comment of the reviewing session that judged the change which last wrote the text. Some approach texts were written by the program itself, for a proof that a reviewing session declined to put in the place of the proof the library had. The title of such a text says so, and its account of where the proof stops is the reviewing session's reason.
+For an approach under `canon/approaches/` or a question under `canon/questions/`, read the named file. These are snapshots. A stopped approach can remain even after a different proof succeeds. Attribute a closing `## Review` to the reviewer. If a reviewer declined a replacement proof and the peer’s proposed change included no approach entry for that statement, the program could create one. Its title identifies the declined proof and `## Where it stops` gives the reviewer’s reason for keeping the original.
 
 The records name the sessions of the research in the research's own words. The timeline's reader has not learned these words, and an entry says in plain words who is meant.
 
 | The record's word | Who that is |
 |---|---|
-| attempt | A session that chose a statement and worked on proving or refuting it. |
+| attempt | A researcher pursuing a solution to the problem or an independent part of it. |
 | explore, explorer, exploration | A session that investigated a question about the problem. |
-| formalizer | A session that wrote the Lean proof of a statement that was already proved in words. |
-| peer | The second session, which prepared a change for publication from the work of the first or, for a submission, from the work that was handed in. Every change had one. |
+| formalizer | A researcher working on a Lean proof of an assigned statement. |
+| peer | A researcher who developed the work and prepared a candidate for publication. |
 | review | The reviewing session that judged a change as a whole before it was published, and could comment on each approach text and question text that the change wrote. Also a reviewing session that examined published proofs once more, whose result is a publication of its own. |
 | organizer | A session that studies what was published, writes the account of the problem as a whole, joins what is the same, makes private lemmas that are useful elsewhere into elements of their own, rearranges the library and keeps the descriptions of its modules and folders current. |
-| subinstance | Sessions that the research keeps at one open statement, the goal, until it is settled or refuted. An organizer launches a subinstance, and the launch opens a question about the goal. The name of that question is `goal-` followed by the goal's name with a hyphen in the place of each dot. |
+| subinstance | A separate investigation of one open statement, the goal chosen by the organizer. |
 | operator | The person or agent who runs the research. |
-| submission | Work that was handed in to a peer to be prepared for publication. It can be work that the operator handed in, work that an attempt, an exploration or a formalizer handed in while its task went on, repairs that a reviewing session asked for, or reviewed work that was held back and then reconciled with the library, as described below. In the record of the publication, the file `provenance.json` says which, under `submission`. For repairs `role` there is `review`, and for reconciled work it is `reconciliation`. Where one peer made repairs and a reconciliation together, `role` is `review`, and a field `reconciliation` stands beside it. Where reconciled work was itself a repair, `repair` is true. |
+| submission | Work handed to a peer. Read `submission` in `provenance.json` for its origin. |
 
-Some reviewed work reached the library in two publications, or only in a later one. While a change waited to be published, other publications could change the part of the library where it wrote. The program then published the part of the change that did not conflict with them and could stand without the rest, where there was such a part, and held back the rest. A peer reconciled the held-back work with the library as it had become, together with any repairs that the reviewing session had asked for. A reviewing session judged the result, and it was published as a publication of its own. The title and description of a publication that held work back were written for the whole work, so they can describe more than it published.
+When `by` is `submission`, read the `submission` object in `provenance.json`. Its own `by` field identifies an operator submission when the value is `operator`. Otherwise `role` can identify a researcher who submitted part of a continuing task. With `role: review`, a reviewer requested repairs. A `reconciliation` field alongside that request means the peer also had to resolve a conflict with intervening work. With `role: reconciliation`, the conflict alone prompted the submission. In that case `repair: true` means the deferred work was itself a repair.
 
-The program lays the entries out in one file, in three parts: the publications, what was tried on each statement, and what was understood of each question. Over each entry it puts a heading, which gives the number, the date and the kind of a publication, the statement and the title of an approach, or the name of a question, and under the entry a line with the path of its record. An entry therefore carries neither its number nor its date nor the path of its record, and the entry of an approach or of a question does not repeat what its heading names. A reader who has looked up one heading reads the entry under it by itself.
+For a reviewed change, start with `applied.json` for additions and replacements. Check `withheld` in `applied.json` before using the title, description or assessment. Those texts can include work deferred because of another publication. Reconciliation gives that work another chance at review. Only a later publication can establish what then entered the library.
+
+In `assessment.json`, match `elements` by name and check `correct` and `accepted` separately. Look under `findings` for `reopens`. Distinguish confirmation, acceptance and publication. A proof may have been published without acceptance, or accepted and then deferred. Check admissions and resolutions against the proposals that remain in the published `change.json`. Do not count withheld resolutions. Where the files give a question's ID and action without its subject, keep those facts and leave the subject open.
+
+The program lays the entries out in one file, in three parts: the publications, what was tried on each statement, and what was understood of each question. Over each entry it puts a heading, which gives the number, the date and the kind of a publication, the statement and the title of an approach, or the name of a question, and under the entry a line with the path of its record. The `text` field should therefore omit the number, date and archive path, and the entry of an approach or of a question does not repeat what its heading names. A reader who has looked up one heading reads the entry under it by itself.
 
 ## What an entry has to be
 
 An entry is two to four sentences.
 
-**The entry of a publication** says what was published and whose work it was, names each element, and gives the reviewing session's judgment. Where the publication proposed a question that the reviewing session admitted, resolved a question with a resolution that the reviewing session accepted, or opened, reopened or merged a question, it names the question between backticks, by the name the record gives it, and says in a few words what the question asks.
+**A publication** describes what was published. It identifies the contributors and reports the reviewer's judgment as far as the supplied evidence allows. For each admitted proposal, accepted resolution, opening, reopening or merger, give the question name in backticks and the subject if known.
 
-- *Whose work it was* is said in plain words, as in the table above. Of repairs, the entry says that a reviewing session asked for them. Of reconciled work, it says that the work had been reviewed before, was held back because other publications had changed the library where it wrote, and was then reconciled with the library, and it says that the work was a repair where `repair` is true. That a second session prepared the change holds for every change and is not repeated.
-- *Each element* that the publication added or replaced is named by its Lean name between backticks, with one clause in words that says what the element is: what a definition defines, what a statement asserts. The clause is a name that a mathematical reader understands without the library, such as "the triangular numbers" or "that two sequences with the same first value and the same increments are equal". It is not the statement in full, whose hypotheses, constants and exact form are in the record. A formula stands in a clause only where words cannot name the statement, which is the case when a clause in words would fit a neighbouring statement equally well. In a publication that is the result of a review of published proofs, the elements are those whose proofs that review found valid or invalid. In a publication by which an organizer rearranged the library, the elements are those that were added. A declaration whose proof was changed only to name another declaration in the place of one that the organizer removed is not one of them. In a publication that held work back, the elements are those it published, and the entry says in a few words, as the record does, that the rest was held back.
-- *The judgment* is one sentence that says what the reviewing session decided: whether it found the proofs correct, whether it accepted them, and what, in its judgment, the publication changed for the research. Where the judgment has reservations, the sentence says how many there are and of what kind, and the record has them one by one. In a publication that is itself the result of a review of published proofs, the entry says what that review found. Where the record of a publication holds no judgment of a reviewing session, the entry has no such sentence.
+For a subinstance, check the goal under `subinstances` in `organization.json`. The program derives a question ID from the goal’s name. It starts with `goal-` and joins the components of the name, as encoded for file names, with hyphens. For example, `Lib.bound` gives `goal-Lib-bound`.
+
+The program creates a question about the goal only if the ID is unused. An existing question keeps its wording and grounds, even if it concerns something else. The organizer’s `reason` explains the choice of goal.
+
+Give the goal and the derived ID in backticks. If the assignment is your only evidence, reporting it with those two names is enough. In that case, remove claims about the creation or subject of the question.
+
+- *Whose work it was.* Describe the role in plain words. For a submission, distinguish who handed in the work from who did it, as far as the files allow. The operator can submit work left by researchers. For repairs, say that a reviewer requested them. For reconciliation, explain that the work had already been reviewed, was deferred because of an intervening change to the same material and was then reconciled with the library. Mention any repair involved. Omit routine preparation by the peer.
+- *Which names to check.* For a reviewed change, include the additions and replacements actually published. Mention any deferral without listing withheld elements as published. For an organizer's work, count only additions. A proof edited solely to update a reference after a removal does not count. For a review of published proofs, include each name in `validates` or `invalidates`.
+- *What to say about each element.* Give the exact Lean name between backticks and a brief clause describing what it defines or asserts, such as “the triangular numbers”. Use a formula only if words alone would fit a neighboring statement equally well. If the folder does not say what the declaration means, keep its name and use the clause to report the action and the limit of the evidence. For example, a review might confirm a proof without stating the bound it proves. A name alone cannot supply that bound.
+- *Review.* If the record gives a judgment, attribute it to the reviewer in one sentence. Include the recorded conclusions on correctness, acceptance and contribution, with the number and kind of reservations where given. For a review of published proofs, report the findings themselves. `validates` confirms a proof and `invalidates` withdraws confirmation. Without `accepted`, a validation leaves the previous acceptance decision unchanged. If the record does not tell you what it was, leave it open. Omit the sentence when there is no judgment.
 - *Few elements, or many.* A publication with up to three elements names them in its sentences, and its list is empty. A publication with more names them in the list, and its sentences say what was published as a whole. They may refer to an element of the list by its name. Each item of the list is the element's Lean name between backticks, a colon, and the one clause. Items that a reader would look for together stand in one group, whose name says in a few words what they have in common. A list that is not divided is one group without a name.
 
-**The entry of an approach** says in a clause of words what was tried and what the record says the approach established. It then says how the approach ended, that is, whether it led to the proof that was accepted or stopped, and at which step it stopped. Its list is empty.
+**An approach** names the idea, says what was tried and reports what the record says it established. Check how far the work got. A calculation may have finished and yielded only an identity that imposes no restriction. If the work stopped, say where. Claim acceptance only if the record establishes it. Leave `list` empty.
 
 **The entry of a question** says what the question asks, whether the record gives an answer and which, and what the record names as not understood or not done. Where the record is a long account of the mathematics, the entry says in a few words what the account is about. Its list is empty.
 
-**No entry explains.** The record has how a proof goes, why a statement holds, which picture or idea lies behind it, how one result follows from another, which axioms a proof uses, and what the reviewing session remarked on single points. The entry has none of this. Where a record says "induction on n, where the defining step oddSum (n + 1) = oddSum n + (2n + 1) meets the identity (n + 1)^2 = n^2 + (2n + 1)", an entry says that a proof by induction was added. A proof may be called by the name of its method in this way, where the record names the method.
+**Keep the focus on the event.** Leave the argument, its motivation, proof steps, axioms and detailed review comments in the archive. If the record describes an induction and gives the identity used in the induction step, for example, the entry can say that a proof by induction was added.
 
-**Every entry is in plain words.** It says what took place: that a proof of a statement was added, that it was found correct and was not yet accepted because it could still be made simpler, that an earlier proof was replaced, that an approach stopped at a named step. The words that the common text defined for the sessions of this run are working vocabulary as well. In an entry the root is the proposition the research set out to settle, and elements are definitions and statements.
+Use ordinary words for the roles and the mathematics. Visitors have not read the session instructions. Write about the proposition the research set out to settle, for example, instead of calling it the root. Describe elements as definitions or statements.
 
 ## What to check, for every entry
 
@@ -83,16 +77,16 @@ Open the record at the entry's path and read it. Then read the entry sentence by
 
 Against the record:
 
-- **Is every statement of the entry in the record?** Check what was added, replaced, tried, asked or resolved, which elements were named and whether exactly by their names, what each clause says an element is, which judgment the reviewing session gave, and what it said the publication changed for the research. A statement that the record does not make is taken out, whether or not it is likely to be true.
-- **Does the entry say what happened, and not something near it?** A proof that was found correct and held back was not accepted. A proof that the reviewing session could not confirm was not found correct. A statement that was added without a proof was not proved. An approach that stopped was not refuted. Work that a publication held back was not published by it. The record's own distinctions are kept.
+- **Does the evidence support each statement?** Check the actions, names, descriptions and judgments against the record. Use the supplied `by` field for the source role. Remove unsupported details even if they seem likely.
+- **Does the entry say what happened, and not something near it?** A reviewer can find a proof correct while withholding acceptance. A delay in publication does not itself imply such a verdict. A proof that the reviewing session could not confirm was not found correct. A statement that was added without a proof was not proved. An approach that stopped was not refuted. Work that a publication held back was not published by it. The record's own distinctions are kept.
 - **Are judgments given as the judgments of their source?** An assessment stands in the entry as what the reviewing session found or what the publication says of itself, and not as a fact stated by the timeline. This holds as well for what an approach text or a question text says under `## Review`.
-- **Is it right whose work the publication was?** The publication's own description and the reviewing session's remarks usually say what kind of session the work came from. The writer also had this from the program, which took it from a part of the research's record that is not in your folder. Where your files do not say it, the entry's statement stays. Where they say otherwise, put it right.
+- **Is the attribution supported?** Use `by` for the source role. Where it says `submission`, check `provenance.json` for operator contributions, work handed in during a continuing task, requested repairs or reconciliation. Distinguish the submitter from the author. Do not supply a role from guesswork if the record is silent.
 
 Against what an entry has to be:
 
-- **Does the entry report the event and leave the mathematics in the record?** Look for what "No entry explains" excludes, for a statement given in full where a clause would name it, and for a formula where words name the statement. Each of these may agree with the record exactly, and each is taken out.
-- **Is each element named, with a clause that says what it is?** An element of the publication that the entry names neither in its sentences nor in its list is missing, and so is the clause where an element is named nowhere but by its bare name.
-- **Is the reviewing session's judgment there, in one sentence?**
+- **Can a visitor find the event quickly?** Remove proof details, full statements and unnecessary formulas. Keep the reasons a visitor needs to understand a decision or deferral.
+- **Is every required name present?** Check that each clause describes the element or, when the record gives too little detail, reports the action and what the record leaves unspecified.
+- **If the record gives a review judgment, does the entry summarize it in one sentence?**
 - **Has the entry its form?** It has two to four sentences. More than three elements stand in the list, grouped where they belong together, and are not strung together in the sentences. Each item is a name, a colon and one clause.
 - **Is it in plain words?** Where the entry leaves a working term unexplained, put it in plain words.
 - **Does it carry anything it should not?** Look for a path of a machine, an identifier of a session, of a build or of a change, a mention of the package or of how the timeline was made, and a reference to another entry of the timeline. The name of a question stays whole, also where it begins with the identifier of a session, because the timeline's heading for the question and the question's file in the archive carry that name.
@@ -105,9 +99,9 @@ Where an entry passes, it stands, also where you would have chosen other words. 
 
 Where an entry does not pass, correct it, and keep what the writer wrote wherever it serves.
 
-- Take out what the record does not say, and put right what the entry says wrongly.
-- Cut an entry that retells its record back to what happened. Take out the proofs, the reasons and the explanations. Put a clause in words where a formula or a full statement stood. Bring the reviewing session's judgment into one sentence. Where the sentences name more than three elements with their clauses, move these into the list. Where little of the writer's text is left after this, write the entry anew from the record, in the form described above.
-- Supply what is missing, such as an element that was not named or the judgment, from the record and in the record's sense.
+- Preserve supported facts, including the source role supplied in `by`. Correct errors and remove unsupported claims.
+- Cut proof details. Keep the reasons needed to understand decisions or deferral. Group the names and clauses in `list` if there are more than three elements. If little of the text survives, rewrite the entry from the evidence.
+- Restore missing names and any recorded judgment. If a necessary detail is absent from the record itself, explain that limit where the detail would go.
 - Reword what a reader could not follow.
 
 A corrected entry is held to the same standard as a written one.
@@ -123,6 +117,6 @@ A corrected entry is held to the same standard as a written one.
 
 `verdict` is `stands` or `corrected`. A corrected entry has `text` and `list` as the timeline is to carry them, both complete, also where only one of them changed. In `list`, `group` holds the name of a group. A list that is not divided has one group with an empty `group`, and `list` is an empty array where the sentences name the elements themselves.
 
-The program counts as a word whatever stands between two spaces. It refuses a corrected `text` of more than 120 words and a corrected item of more than 30 words. Both numbers are ceilings, and neither is a length to reach.
+Apply the same limits to original and corrected entries. The program counts words separated by whitespace. It refuses a corrected `text` of more than 120 words and a corrected item of more than 30 words. Both numbers are ceilings, and neither is a length to reach.
 
-The program requires a verdict for every entry. A verdict of `stands` on an entry whose record you did not read would pass an unchecked text into the package.
+Return a verdict for every readable record, even if it omits a statement or judgment. Use `stands` if the entry passes all the checks above. Otherwise return `corrected` with the complete replacement. Only if you cannot read the record itself should you omit the verdict. The program will reject the incomplete check.

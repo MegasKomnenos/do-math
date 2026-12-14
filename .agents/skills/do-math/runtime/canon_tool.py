@@ -17,7 +17,7 @@ from canon import (BESIDE_CANDIDATE, EXTRACTION, PREPARED, Canon, CanonError, ap
                    required_pairs, sha256_text, split_review, start_build, text_bases, tree_hash, update_index,
                    wait_build, with_importers, with_review, written_base)
 from coordination import board
-from knowledge import (REMAINS, canonical_question, frontier_lines, frontier_notes, is_statement, line_standing,
+from knowledge import (REMAINS, canonical_question, question_aliases, frontier_lines, frontier_notes, is_statement, line_standing,
                        look_from, question_lines, question_outcome, question_proposal_lines, replay,
                        resolved_question_lines, root_words, status_parts)
 from runtime_support import LEAN_DEFAULTS, read_json, write_json
@@ -245,11 +245,15 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
         carried = verdict.get('later_review') or verdict.get('change')
         if verdict.get('later_review') and verdict.get('change'):
             carried += '; the proof came with ' + verdict['change']
-        lines.append(f"verdict       for statement {element['statement_hash']}: review {judged} ({carried})")
+        # An organizer's new theorem enters on Lean's check, without an official review.
+        if not verdict.get('later_review') and any(item['id'] == carried for item in model['passes']):
+            attribution = f"added by the organizer ({carried})"
+        else:
+            attribution = f"review {judged} ({carried})"
+        lines.append(f"verdict       for statement {element['statement_hash']}: {attribution}")
         lines.append(f"              {verdict.get('reason', '')}")
-    if element['contested']:
-        lines.append('contested     both it and its negation have been proved, so one of the proofs is wrong; nothing '
-                     'rests on either until a comprehensive review finds the error')
+    if is_statement(element) and statement['contested']:
+        lines.append('contested     neither side can settle another statement until review resolves the conflict')
     if element['refuted_by']:
         lines.append(f"disproved by  {with_standing(model, element['refuted_by'])}")
     asking = sorted(qid for qid, question in model['questions'].items()
@@ -342,9 +346,9 @@ def question_view(instance, model, qid, history=False):
     if body or review:
         lines += ['## Understanding so far', '', body.strip(), '']
         if review:
-            lines += ['## Review of the work that wrote it', '', review, '']
+            lines += ['## Review of this account', '', review, '']
     else:
-        lines += ['No understanding has been written for this question yet.', '']
+        lines += ['No current account is available for this question.', '']
     # What review and the organizers wrote for the sessions that read this question later (knowledge.new_model).
     for item in model['resolution_verdicts']:
         if canonical_question(model, item['question']) == qid:
@@ -354,10 +358,18 @@ def question_view(instance, model, qid, history=False):
         if canonical_question(model, item['into']) == qid:
             lines += [f"Question {item['from']} was merged into this one by {item['organization']}: "
                       f"{item['reason'].strip()}", '']
-    folder = canon.history / 'questions' / qid
-    earlier = sorted(folder.glob('*.md')) if folder.is_dir() else []
+    # A merge moves only the account, leaving earlier files under the former IDs. In a chain processed
+    # in reverse order an account can even remain under an alias. It is no longer the current account.
+    earlier = []
+    for key in [qid, *question_aliases(model, qid)]:
+        folder = canon.history / 'questions' / key
+        earlier.extend(folder.glob('*.md'))
+        if key != qid and (path := canon.questions / (key + '.md')).is_file():
+            earlier.append(path)
     if history:
-        lines += ['## Earlier texts', '', '\n\n'.join(p.read_text(encoding='utf-8') for p in earlier) or 'None.', '']
+        texts = [f"### {path.relative_to(canon.root).as_posix()}\n\n" + path.read_text(encoding='utf-8')
+                 for path in sorted(earlier, key=lambda path: path.name)]
+        lines += ['## Earlier texts', '', '\n\n'.join(texts) or 'None.', '']
     elif earlier:
         lines += [canon_index.plural(len(earlier), 'earlier text') + ' of this understanding '
                   'can be read with --history.', '']
@@ -604,12 +616,13 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
             # for the changed candidate in any case.
             result['errors'] = refused
             return result
-    # Taken with the index above, before any build is waited for: the proofs this candidate was written against,
-    # and what the canon holds where its records, approach entries and understanding texts would stand. An
-    # understanding text stands at the question its name stands for now, since a question that an organizer
-    # merged into another has no text of its own (Runner.join_question_texts), so the research is read where
-    # the candidate carries such a text.
-    written_before = {item['declaration']: written_base(canon, item['declaration']) for item in change['replace']}
+    # Capture the current proofs before waiting for the build. A retirement carries the target's record,
+    # but the verdict follows the alternative's proof. Its written argument can change while Lean stays the same.
+    proof_names = [item['declaration'] for item in change['replace']]
+    if organizer:
+        proof_names.extend(item['alternative'] for item in change['retire'])
+    written_before = {name: written_base(canon, name) for name in proof_names if name in index['entries']}
+    # A merged question's account goes to the surviving question (Runner.join_question_texts).
     if change['understanding'] and model is None:
         model = replay(instance, index)
     texts_before = text_bases(canon, change, lambda qid: canonical_question(model, qid))
@@ -683,13 +696,15 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
         record = by_name.get(name) or read_record(canon, name)
         return bool(record and record['sections'].get('Proof'))
 
+    # A retirement displaces the destination's Lean proof even when only a module rewrite changes it.
+    lean_names = checked['replaced'] + [item['into'] for item in checked['retired']]
     result.update(ok=not checked['errors'], errors=checked['errors'], added=checked['added'],
                   replaced=checked['replaced'], records=checked['records'], retired=checked['retired'],
                   entries={name: entry_info(new_index, name, written(name))
                            for name in checked['added'] + checked['replaced'] if name in new_index['entries']},
-                  bases={name: index['entries'][name]['source_sha'] for name in checked['replaced']
+                  bases={name: index['entries'][name]['source_sha'] for name in lean_names
                          if name in index['entries']},
-                  written_bases={name: base for name, base in written_before.items() if name in index['entries']},
+                  written_bases=written_before,
                   text_bases=texts_before)
     return result
 
@@ -784,16 +799,17 @@ def main(argv=None):
         if name == 'view':
             p.add_argument('element')
             p.add_argument('--part', choices=('statement', 'explanation', 'proof', 'literature', 'approaches',
-                                              'history', 'source'))
-            p.add_argument('--full', action='store_true')
+                                              'history', 'source'),
+                           help='print just one part. Use source for Lean and proof for the written argument.')
+            p.add_argument('--full', action='store_true', help='include the record sections and approach entries')
             p.add_argument('--approach', action='append', metavar='KEY',
                            help='one approach entry of the statement, whole, by its key; may be given several times')
         if name == 'list':
             group = p.add_mutually_exclusive_group()
             group.add_argument('--module', help='every element of a module, or of the modules under a prefix')
-            group.add_argument('--uses', metavar='ELEMENT', help='what the proof of an element names')
-            group.add_argument('--used-by', metavar='ELEMENT', help='the elements whose proofs name an element')
-            group.add_argument('--about', metavar='ELEMENT', help='every element that mentions a definition or uses a statement')
+            group.add_argument('--uses', metavar='ELEMENT', help='declarations used in this proof or definition body')
+            group.add_argument('--used-by', metavar='ELEMENT', help='proofs and definition bodies using this declaration')
+            group.add_argument('--about', metavar='ELEMENT', help='direct references in statements, types, proofs or bodies')
             group.add_argument('--remaining', action='store_true', help='the work that remains for the root')
             p.add_argument('--deep', action='store_true', help='follow --uses or --used-by all the way')
             p.add_argument('--units', action='store_true', help='only the units of the proof')
@@ -812,7 +828,7 @@ def main(argv=None):
             # is a choice and rests on no measurement; a reader that needs more gives `--last`.
             p.add_argument('change', nargs='?', help='the ID of a change, to print that change whole')
             p.add_argument('--last', type=int, default=20)
-            p.add_argument('--full', action='store_true', help='print every change whole')
+            p.add_argument('--full', action='store_true', help='show details of each selected change (default selection is the last 20)')
         if name == 'checkout':
             p.add_argument('target', type=Path)
         if name in ('prepare', 'verify'):

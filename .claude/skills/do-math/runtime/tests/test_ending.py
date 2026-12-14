@@ -53,9 +53,12 @@ print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message',
 # In a turn that idle_at names the session writes nothing under output/, as in a turn that is cut off before
 # the session has taken its work up again; in every other turn it writes its report anew.
 idle = number in config.get('idle_at', [])
-if not idle:
-    (session / 'output/report.md').write_text(f'Research through turn {number}.', encoding='utf-8')
 inp = json.loads((session / 'input.json').read_text(encoding='utf-8'))
+if not idle and inp['role'] != 'organizer':
+    (session / 'output/report.md').write_text(f'Research through turn {number}.', encoding='utf-8')
+if inp['role'] == 'organizer' and not idle:
+    (session / 'output/organization.json').write_text(json.dumps({
+        'title': 'A pass', 'description': 'The account needs no change.'}), encoding='utf-8')
 if inp['role'] == 'peer' and not idle:
     sys.path.insert(0, sys.argv[1])
     from canon_tool import build_candidate
@@ -64,8 +67,9 @@ if inp['role'] == 'peer' and not idle:
                                                 'description': 'A developed contribution.'})
     write_json(session / 'output/prepared.json', build_candidate(
         inp['instance'], inp['session'], session / 'output', session / 'work/prepare', 64, None, 'peer'))
+if inp['role'] in ('peer', 'organizer') and not idle:
     if not config.get('unexamined'):
-        # Before it ends, a peer has its candidate examined by the command it is given (examine.py); the
+        # Before it ends, a peer or organizer has its output examined by the command it is given (examine.py). The
         # examiner is the stand-in tests/examiner_cli.py, which the settings of the session name as each CLI.
         import subprocess
         (session / 'work/brief.md').write_text('The context of the candidate.', encoding='utf-8')
@@ -204,6 +208,8 @@ class EndingTests(InstanceCase):
             # A comprehensive review, unless the test gives the assignment of a candidate's review.
             key = engine.enqueue('review', task or {'kind': 'comprehensive', 'concerns': [], 'conflicts': [],
                                                     'purpose': 'Examine the questioned proof.'})
+        elif role == 'organizer':
+            key = engine.enqueue('organizer', {})
         else:
             key = engine.producer('attempt' if role == 'peer' else role,
                                   {'element': 'Small.root', 'previous_changes': []} if role == 'formalizer' else None)
@@ -340,6 +346,25 @@ class EndingTests(InstanceCase):
         _, job = self.collected(engine, sid, directory)
         self.assertEqual(job['status'], 'done')
         self.assertEqual(len([j for j in engine.state['jobs'].values() if j['role'] == 'review']), 1)
+
+    def test_an_organizer_finishes_with_its_organization_and_uses_an_end_decision_only_to_hand_over(self):
+        # The first turn omitted the organization. The resumed turn submits it with no change to the canon.
+        _, _, folder = self.prepare(role='organizer', config={'idle_at': [0]})
+        state = self.run_host(folder)
+        self.assertEqual((state['resumptions'], state['authorization']['basis']), (1, 'output_checked'))
+        prompt = (folder / 'turns/0001/prompt.txt').read_text(encoding='utf-8')
+        self.assertIn('organization.json', read_json(folder / 'turns/0001/request.json')['previous_error'])
+        self.assertIn('`output/end-decision.json`', prompt)
+        self.assertEqual(read_json(folder / 'output/organization.json')['title'], 'A pass')
+        self.assertFalse((folder / 'turns/0001/submitted-end-decision.json').exists())
+
+        # An unfinished pass can instead answer the warning and leave the organization for its successor.
+        _, _, folder = self.told(role='organizer', config={'idle_at': [0], 'context_at': [0],
+                                                           'context_basis': 'handed_over'})
+        state = self.run_host(folder)
+        self.assertEqual((state['resumptions'], state['authorization']['basis']), (0, 'handed_over'))
+        self.assertEqual(read_json(folder / 'submitted-end-decision.json')['request_id'], state['request']['id'])
+        self.assertFalse((folder / 'output/organization.json').exists())
 
     def test_a_review_that_never_leaves_its_assessment_goes_to_a_new_session_at_the_limit(self):
         engine, sid, directory = self.prepare(maximum=1, role='review', config={'assess_at': 9})
@@ -818,8 +843,7 @@ class EndingTests(InstanceCase):
         # The resumed turn returned another conversation identity, which the host records as resume_unavailable
         # and not as an interruption. The session had ended its first turn with the outcome of a normal ending
         # and wrote nothing in the resumed turn, and its task goes on in a new session all the same, as after
-        # every resumption that could not be made (reference/operations.md, Session hosts and continuation
-        # turns).
+        # every resumption that could not be made (operator/recovery.md).
         self.assert_continued(self.cut_off_producer({'change_identity_at': 1, 'idle_at': [1]}, self.FINISHED,
                                                      basis='resume_unavailable'))
 
@@ -926,7 +950,7 @@ class EndingTests(InstanceCase):
                 self.assertEqual(len(restarted.active()), 1)
                 # The runner's state carries the record of a host that still holds its session, and `status`
                 # returns that state: the wait behind the stop and the count of resumed turns show there
-                # (reference/operations.md, Session hosts and continuation turns).
+                # (operator/recovery.md).
                 self.assertEqual(read_json(restarted.state_path)['sessions'][sid]['end_check']['status'],
                                  'waiting_dispatch')
                 self.assertFalse(any(j['role'] == 'peer' for j in restarted.state['jobs'].values()))
@@ -1230,7 +1254,7 @@ class EndingTests(InstanceCase):
         # The pack tells the new session where the report of the session before it is, a session that handed the
         # task over and was not cut off.
         self.assertIn(str(directory / 'output/report.md'), (successor / 'pack.md').read_text(encoding='utf-8'))
-        self.assertNotIn('The last of them was cut off', (successor / 'pack.md').read_text(encoding='utf-8'))
+        self.assertIn('The last session handed the task over to you.', (successor / 'pack.md').read_text(encoding='utf-8'))
         # The guide to taking a task over is among the guides of the pack of a session that continues one.
         self.assertIn('<!-- begin reference/taking-over.md -->', (successor / 'pack.md').read_text(encoding='utf-8'))
         # The task is handed over a second time. It then lists both folders, oldest first, and the session
@@ -1343,10 +1367,10 @@ class EndingTests(InstanceCase):
                 # a review writes only to hand its task over (context.assemble).
                 self.assertTrue(self.relaunch(engine, lambda: engine.dispatch(job['id'])))
                 pack = (engine.session_dir(job['session']) / 'pack.md').read_text(encoding='utf-8')
-                self.assertIn(f'The last of them was cut off. Its report, {directory / "output/report.md"},'
+                self.assertIn('The last session was cut off.', pack)
+                self.assertIn(f'Start with the latest available report, `{directory / "output/report.md"}`.'
                               if role == 'attempt' else
-                              'The last of them was cut off before its folder held a report, so no file stands at '
-                              f'{directory / "work/report.md"},', pack)
+                              f'The last folder has no report at `{directory / "work/report.md"}`.', pack)
 
     def test_a_decision_written_before_the_turn_met_the_limit_of_the_window_ends_the_session(self):
         # The session answered the message with an ending, and the request after its answer no longer fitted.
@@ -1399,7 +1423,7 @@ class EndingTests(InstanceCase):
         self.assertTrue(self.relaunch(engine, lambda: engine.dispatch(job['id'])))
         pack = (engine.session_dir(job['session']) / 'pack.md').read_text(encoding='utf-8')
         self.assertIn(str(directory / 'work/report.md'), pack)
-        self.assertNotIn('The last of them was cut off', pack)
+        self.assertIn('The last session handed the task over to you.', pack)
 
     def test_a_codex_session_is_sent_the_message_and_hands_its_task_over(self):
         # The host reads the size of a Codex session's requests from the CLI's own record of the conversation,
@@ -1420,8 +1444,7 @@ class EndingTests(InstanceCase):
         (message,) = (directory / 'messages').glob('*.json')
         text = read_json(message)['text']
         self.assertIn('Its request ID is ' + state['request']['id'], text)
-        self.assertIn(f'about 791,234 tokens of context, and the window of your model holds {CODEX_LISTED:,}, by the '
-                      'list of its provider.', text)
+        self.assertIn(f'about 791,234 tokens. Your provider lists a window of {CODEX_LISTED:,} tokens.', text)
         s, job = self.collected(engine, sid, directory)
         self.assertEqual((s['status'], job['status'], job['retries'], job['not_before']), ('ended', 'pending', 0, 0))
         self.assertEqual(job['task']['continues'], [str(directory)])
@@ -1441,7 +1464,7 @@ class EndingTests(InstanceCase):
         self.assertEqual((request['context'], request['window'], request['round']), (791_234, CODEX_LISTED, 1))
         self.assertIn('Its request ID is ' + request['id'], text)
         self.assertTrue((directory / 'turns/0001/prompt.txt').read_text(encoding='utf-8').endswith(text + '\n'))
-        self.assertIn('by the list of its provider', text)
+        self.assertIn(f'Your provider lists a window of {CODEX_LISTED:,} tokens.', text)
 
     def codex_limit(self, ending):
         """A Codex session whose first turn ends at the limit of its window in the way `ending` names, run and
@@ -1458,7 +1481,7 @@ class EndingTests(InstanceCase):
         self.assertEqual(job['task']['continues'], [str(directory)])
         self.assertEqual(engine.state['blocks'], {})
         self.assertTrue(self.relaunch(engine, lambda: engine.dispatch(job['id'])))
-        self.assertIn('The last of them was cut off.',
+        self.assertIn('The last session was cut off.',
                       (engine.session_dir(job['session']) / 'pack.md').read_text(encoding='utf-8'))
         return directory
 
@@ -1532,6 +1555,7 @@ class EndingConfigurationTests(unittest.TestCase):
                 self.assertIn((guidance / (role + '.md')).read_bytes().decode('utf-8-sig').strip(), prompt)
                 self.assertIn('Stale decision', prompt)
                 self.assertNotIn('current-request', prompt)
+                self.assertIn('Write `output/end-decision.json` only to hand over unfinished work.', prompt)
                 self.assertNotIn('{{', prompt)
             (guidance / 'peer.md').unlink()
             with self.assertRaises(FileNotFoundError):
@@ -1674,7 +1698,7 @@ while time.monotonic() < deadline and not list(Path('messages').glob('*.json')):
             (session / 'turns/0001').mkdir(parents=True)
             open_messages(session)
             # The host's record of a session in its first turn, which no request started.
-            state = {'request': None, 'resumptions': 0}
+            state = {'role': 'attempt', 'request': None, 'resumptions': 0}
             # A request of a sub-agent above the size and a request of the session just below it send
             # nothing. The message is sent for the session's own request and states the size of that one.
             waiting = self.turn(session, session, [[900_000, 'toolu_1'], [839_999, None], [852_345, None]], 30,
@@ -1696,14 +1720,15 @@ while time.monotonic() < deadline and not list(Path('messages').glob('*.json')):
             self.assertIn('Its request ID is ' + request['id'], message['text'])
             self.assertIn('"request_id": "' + request['id'] + '", "decision": "end", "basis": "handed_over"',
                           message['text'])
-            # The message names a section of a guide, and the guide has a section of that title.
-            self.assertIn('"Handing a task over to a new session" in context/reference/retained-work.md',
-                          message['text'])
+            # The warning gives the procedure itself and points to the guides for both decisions.
+            self.assertIn('qualify for `no_research` under `context/reference/retained-work.md`', message['text'])
+            self.assertIn('`context/reference/taking-over.md`', message['text'])
+            self.assertIn('CLI can stay open for background commands and sub-agents', message['text'])
             guide = Path(__file__).resolve().parents[2] / 'reference/retained-work.md'
             self.assertIn('\n## Handing a task over to a new session\n', guide.read_text(encoding='utf-8'))
             # A session that continues a task writes what it worked out into the notebook of the task. The message
             # names that folder, and it is the folder that the guide to taking a task over gives the notebook.
-            self.assertIn('your own file under output/notebook/', message['text'])
+            self.assertIn('your own file under `output/notebook/`', message['text'])
             self.assertIn('the folder `output/notebook/`',
                           guide.with_name('taking-over.md').read_text(encoding='utf-8'))
             # Once in the life of the session. The hook has handed the message over, and a later turn with
@@ -1714,7 +1739,7 @@ while time.monotonic() < deadline and not list(Path('messages').glob('*.json')):
             resumed = Path(tmp) / 'resumed'
             resumed.mkdir()
             open_messages(resumed)
-            state = {'request': {'id': 'asked-at-the-resumption', 'round': 1, 'previous_error': None},
+            state = {'role': 'attempt', 'request': {'id': 'asked-at-the-resumption', 'round': 1, 'previous_error': None},
                      'resumptions': 1}
             (waiting,) = self.turn(resumed, resumed, [[845_000, None]], 30, state)
             self.assertIn('Its request ID is asked-at-the-resumption.', read_json(waiting)['text'])
@@ -1770,7 +1795,7 @@ while time.monotonic() < deadline and not list(Path('messages').glob('*.json')):
                 self.assertEqual(results[-1]['exit_code'], 0)
                 return sorted((session / 'messages').glob('*.json'))
 
-            state = {'request': None, 'resumptions': 0, 'conversation_id': None}
+            state = {'role': 'attempt', 'request': None, 'resumptions': 0, 'conversation_id': None}
             # Lines of the record that give no size of a request send nothing: a reading of the account's limits
             # alone, a count of nothing, an item of the conversation, and a line that is no JSON object. Nor does
             # a request just below the size. The message is sent for the first request at the size.
@@ -1784,15 +1809,15 @@ while time.monotonic() < deadline and not list(Path('messages').glob('*.json')):
             message = read_json(waiting[0])
             self.assertEqual(message['from'], 'runner')
             self.assertIn('about 791,234 tokens', message['text'])
-            self.assertIn(f'holds {CODEX_LISTED:,}, by the list of its provider', message['text'])
+            self.assertIn(f'Your provider lists a window of {CODEX_LISTED:,} tokens.', message['text'])
             # The result of the turn keeps the size of the request at which the host stopped reading.
             self.assertEqual(results[-1]['context_read'], 791_234)
             # The runner sets no cap on a response of the Codex CLI, so the message names none. It says what
             # happens at the limit of that CLI, and that a command its shell tool still runs ends with the turn.
             self.assertNotIn('one response can hold', message['text'])
-            self.assertIn('Where it refuses a request, the turn ends at that point.', message['text'])
-            self.assertIn('because the CLI exits at once', message['text'])
-            self.assertNotIn('the process of the CLI stays', message['text'])
+            self.assertIn('If the provider refuses the next request for lack of space, the turn ends.', message['text'])
+            self.assertIn('Codex exits when you end the turn, stopping commands still running in its shell.', message['text'])
+            self.assertNotIn('CLI can stay open', message['text'])
             request = read_json(session / 'end-request.json')
             self.assertEqual(request, state['request'])
             self.assertEqual((request['context'], request['window']), (791_234, CODEX_LISTED))
@@ -1820,8 +1845,8 @@ while time.monotonic() < deadline and not list(Path('messages').glob('*.json')):
             open_messages(session)
             codex_model_list('codex', 'codex/gpt-6.2-astra', session)
             identity = 'fedcba98-7654-7210-8edc-ba9876543210'
-            turn(session, [400_000], 0, {'request': None, 'resumptions': 0, 'conversation_id': None})
-            state = {'request': {'id': 'asked-at-the-resumption', 'round': 1, 'previous_error': None},
+            turn(session, [400_000], 0, {'role': 'attempt', 'request': None, 'resumptions': 0, 'conversation_id': None})
+            state = {'role': 'attempt', 'request': {'id': 'asked-at-the-resumption', 'round': 1, 'previous_error': None},
                      'resumptions': 1, 'conversation_id': identity}
             (session / 'turns/0001').mkdir(parents=True)
             (waiting,) = turn(session / 'turns/0001', [785_000], 30, state, announce=False)
@@ -1837,17 +1862,39 @@ while time.monotonic() < deadline and not list(Path('messages').glob('*.json')):
         with tempfile.TemporaryDirectory() as tmp:
             session = Path(tmp) / 'session'
             open_messages(session)
-            text = context_message({'id': 'f' * 32, 'context': CONTEXT_WINDOW})
-            send_message(session, 'runner', text)
-            handed = deliver(str(session))
-            self.assertTrue(handed.endswith(text))
-            self.assertLessEqual(len(handed), WHOLE)
-            # So does the text for a session on Codex, at the largest figures it can state.
-            text = context_message({'id': 'f' * 32, 'context': CONTEXT_WINDOW, 'window': CONTEXT_WINDOW}, 'codex')
-            send_message(session, 'runner', text)
-            handed = deliver(str(session))
-            self.assertTrue(handed.endswith(text))
-            self.assertLessEqual(len(handed), WHOLE)
+            for role in ('attempt', 'explore', 'formalizer', 'peer', 'review', 'organizer'):
+                for provider in ('claude', 'codex'):
+                    with self.subTest(role=role, provider=provider):
+                        request = {'id': 'f' * 32, 'context': CONTEXT_WINDOW, 'previous_error': 'Invalid answer'}
+                        if provider == 'codex':
+                            request['window'] = CONTEXT_WINDOW
+                        text = context_message(request, provider, role=role)
+                        send_message(session, 'runner', text)
+                        handed = deliver(str(session))
+                        self.assertTrue(handed.endswith(text))
+                        self.assertLessEqual(len(handed), WHOLE)
+                        self.assertIn('A detached computation can outlive your session.', text)
+                        self.assertIn('`process-job.json`', text)
+                        self.assertIn('If it says `"contained": true`', text)
+                        self.assertIn('Stop only your own unneeded work.', text)
+                        self.assertIn('process ID for a shell computation', text)
+                        self.assertIn('job ID for a Lean job', text)
+                        self.assertIn(request['id'], text)
+                        producer = role in ('attempt', 'explore', 'formalizer')
+                        self.assertEqual('output/notebook/' in text, producer)
+                        self.assertIn('`output/report.md`' if producer else '`work/report.md`', text)
+                        finish, handover = text.split('## If the task needs another conversation')
+                        self.assertEqual('End the turn without `output/end-decision.json`.' in finish,
+                                         role in ('review', 'organizer'))
+                        self.assertIn('write `output/end-decision.json`', handover)
+                        self.assertIn('"basis": "handed_over"', handover)
+                        self.assertEqual('"basis": "task_completed"' in text, role not in ('review', 'organizer'))
+                        self.assertEqual('both independent sub-reviews' in text, role == 'review')
+                        self.assertEqual('a completed advisory examination' in text, role == 'peer')
+                        self.assertEqual('the advisory examination and address its findings' in text, role == 'organizer')
+                        repeated = request_prompt(request, role, RUNTIME.parent / 'resume', provider=provider)
+                        self.assertIn('Invalid answer', repeated)
+                        self.assertIn(text, repeated)
 
     def test_a_message_that_cannot_be_written_leaves_the_turn_running_and_its_request_open(self):
         # The host looks at the stream inside the loop that keeps the turn. When the message cannot be written
@@ -1860,7 +1907,7 @@ while time.monotonic() < deadline and not list(Path('messages').glob('*.json')):
         with tempfile.TemporaryDirectory() as tmp:
             session = Path(tmp) / 'session'
             open_messages(session)
-            state = {'request': None, 'resumptions': 0}
+            state = {'role': 'attempt', 'request': None, 'resumptions': 0}
 
             def not_written(folder, sender, text):
                 (folder / 'messages/not-written.json').write_bytes(b'')

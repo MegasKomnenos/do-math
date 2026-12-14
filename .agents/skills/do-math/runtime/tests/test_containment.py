@@ -1,5 +1,4 @@
-"""A session host takes every process its session started with it when it exits, and nothing the
-session starts can leave its job; the Lean broker is therefore never started from inside one."""
+"""Windows session jobs, failure to create one and the separate lifetime of the Lean broker."""
 import os
 from pathlib import Path
 import shutil
@@ -119,6 +118,28 @@ class ContainmentTests(unittest.TestCase):
         script.write_text(COMPUTATION)
         command = ' '.join(f'"{Path(part).as_posix()}"' for part in (sys.executable, script, outcome))
         return [str(GIT_BASH), '-c', command + ' &']
+
+    def test_a_host_that_cannot_create_its_windows_job_records_the_failure_and_runs_the_session(self):
+        from runtime_support import session_host
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            launch = {'runner': process_identity(os.getpid())}
+            write_json(folder / 'launch.json', launch)
+            (folder / 'GO').touch()
+
+            def turn(session, job):
+                status = read_json(session / 'process-job.json')
+                self.assertIs(status['contained'], False)
+                self.assertTrue(status['reason'])
+                return {'exit_code': 0}
+
+            with patch('runtime_support._SESSION_JOB', None), \
+                    patch('runtime_support.WIN.CreateJobObjectW', return_value=None) as create, \
+                    patch('ending.supervise', side_effect=turn) as supervise:
+                self.assertEqual(session_host(folder), 0)
+            create.assert_called_once()
+            supervise.assert_called_once_with(folder, launch)
+            self.assertEqual(read_json(folder / 'exit.json'), {'exit_code': 0})
 
     def test_a_detached_computation_ends_with_its_session_host(self):
         contained, orphan = self.run_turn(self.python_shell('detached'))

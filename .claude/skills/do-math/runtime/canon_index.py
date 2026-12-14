@@ -484,8 +484,8 @@ def apply_descriptions(canon, descriptions, results, index, sequence, source, ag
     canon can have changed since the text was written. A description that is in the canon with the same
     text already is carried as well, which is how a description is confirmed. `results` are the results of
     the blind descent test that came with the texts, and a description is carried as tested when one of them,
-    taken on its present text, passed. None stands for the publication of an operator, whose texts were
-    tested before the command was given.
+    taken on its present text, passed. None stands for an operator publication, which marks descriptions as tested
+    without consulting a receipt.
 
     `sequence` is the sequence of the publication, under which a replaced text goes to the history.
     `against` is the revision of the canon that the texts were written or confirmed against, which can be

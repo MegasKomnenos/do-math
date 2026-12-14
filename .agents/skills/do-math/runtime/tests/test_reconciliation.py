@@ -226,6 +226,21 @@ class PartialPublicationTests(ReconciliationCase):
         pipeline['stage'] = 'done'
         self.assertIn('op-a', question_availability(self.instance, recovered.state, model)['free'])
 
+    def test_q0_is_free_when_the_change_description_is_published_even_with_a_deferred_entry(self):
+        path = 'Small/root/induction.md'
+        _, engine = self.publish(self.candidate(approaches={path: APPROACH}))
+        waiting = self.candidate(approaches={path: FURTHER, 'Small/root/pairing.md': PAIRING_APPROACH})
+        self.publish(self.candidate(approaches={path: PAIRING_APPROACH}), engine=engine)
+        cid, _ = self.publish(waiting, engine=engine, role='explore', question='q0')
+        self.assertIsNotNone(cid)
+        recovered = runtime.Runner(self.instance, self.skill)
+        pipeline, _, _ = self.one_reconciliation(recovered, waiting)
+        self.assertNotIn('held_question', pipeline['submission'])
+        self.assertEqual(recovered.model['changes'][cid]['question'], 'q0')
+        self.assertEqual(recovered.model['changes'][cid]['description'], read_json(waiting / 'change.json')['description'])
+        self.assertIn('q0', recovered.question_view()['free'])
+        self.assertFalse((self.canon().questions / 'q0.md').exists())
+
     def test_review_s_commentary_is_published_for_the_texts_published_alone(self):
         _, engine = self.publish(self.candidate(approaches={'Small/root/induction.md': APPROACH}))
         pairing = APPROACH.replace('Induction on the number of terms', 'Pairing each odd number with a gnomon')
@@ -266,6 +281,11 @@ class CombinedAndRepairTests(ReconciliationCase):
         report = (output / 'report.md').read_text(encoding='utf-8')
         self.assertTrue(report.startswith('Repair the record of the step: name the parity.'))
         self.assertIn('reconciliation/report.md', report)
+        self.assertIn('in one candidate', report)
+        handoff = (output / 'reconciliation/report.md').read_text(encoding='utf-8')
+        self.assertIn(f"knowledge/changes/{parent['record']}/applied.json", handoff)
+        self.assertIn('task.source', handoff)
+        self.assertIn('later changes', handoff)
         self.assertIn('approaches/Small/root/induction.md', (output / 'reconciliation/report.md').read_text(encoding='utf-8'))
         self.assertEqual([row['candidate'] for row in self.material(output)['texts']],
                          ['approaches/Small/root/induction.md'])
@@ -311,11 +331,28 @@ class WholeReconciliationTests(ReconciliationCase):
         material = self.material(output)
         self.assertEqual((material['change'], material['whole'], pipeline['submission']['change']), (None, True, None))
         self.assertIn(reason, ' '.join(conflict['reason'] for conflict in material['conflicts']))
-        self.assertIn('nothing of it was published', (output / 'report.md').read_text(encoding='utf-8'))
+        report = (output / 'report.md').read_text(encoding='utf-8')
+        self.assertIn('published none of this candidate', report)
+        self.assertIn('entire candidate', report)
+        self.assertIn('recommended publication', report)
+        self.assertIn('assessment.json', report)
+        self.assertNotIn('accepted the candidate', task['submission']['reason'])
         self.assertIsNone(engine.state['publication'])
         self.assertEqual(engine.state['publish_queue'], [])
         self.assertEqual(self.leftovers(), [])
         return material, output
+
+    def test_q0_stays_occupied_when_no_part_of_the_exploration_was_published(self):
+        path = 'Small/root/induction.md'
+        _, engine = self.publish(self.candidate(approaches={path: APPROACH}))
+        waiting = self.candidate(approaches={path: FURTHER})
+        self.publish(self.candidate(approaches={path: PAIRING_APPROACH}), engine=engine)
+        cid, _ = self.publish(waiting, engine=engine, role='explore', question='q0', expect=False)
+        self.assertIsNone(cid)
+        recovered = runtime.Runner(self.instance, self.skill)
+        pipeline, _, _ = self.one_reconciliation(recovered, waiting)
+        self.assertEqual(pipeline['submission']['held_question'], 'q0')
+        self.assertNotIn('q0', recovered.question_view()['free'])
 
     def test_a_module_whose_name_another_publication_took_meanwhile_sends_the_whole_candidate(self):
         first = self.candidate(modules={'Small/Step.lean': STEP}, records={'Small/oddSum_succ.md': STEP_RECORD})

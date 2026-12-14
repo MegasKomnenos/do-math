@@ -175,6 +175,18 @@ class AccountingTests(unittest.TestCase):
         self.assertEqual(shown['by_role']['peer']['cost_usd'], 1.75)
         self.assertBreakdownsAddUp(shown)
 
+    def test_an_absent_cost_is_unreadable_but_a_null_cost_preserves_the_reported_tokens(self):
+        entry = {'provider': 'codex', 'model': 'gpt-6.2-sol', 'purpose': 'subreview',
+                 'tokens': {'input_tokens': 3}, 'reported': True}
+        self.external('sreview', {**entry, 'invocation': 'missing'},
+                      {**entry, 'invocation': 'valid', 'cost_usd': None})
+        shown = usage(self.instance, self.state)
+        self.assertEqual(shown['external_invocations'], 1)
+        self.assertEqual(shown['tokens'], {'codex': {'input_tokens': 3}})
+        self.assertEqual(shown['gaps'], {'running': 0, 'unreported': 0, 'partial': 0,
+                                         'unpriced': 1, 'unreadable_lines': 1})
+        self.assertBreakdownsAddUp(shown)
+
     def test_external_use_is_counted_while_its_session_runs_and_after_the_session_was_collected(self):
         line = {'provider': 'claude', 'model': 'claude-opus-5-5', 'purpose': 'subreview',
                 'tokens': {'outputTokens': 5}, 'cost_usd': 0.5, 'reported': True}

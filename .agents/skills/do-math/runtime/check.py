@@ -530,14 +530,13 @@ def assessment_check(data, root, candidate, model, instance, sid):
                 withheld = unaccepted(model, receipt, rows, row['element'],
                                       [r['element'] for r in rows if r.get('replaces') is True]) if row['replaces'] else []
                 need(row['element'] not in withheld,
-                     f"{row['element']} holds the proof through which a settled statement is settled; a new proof takes "
-                     'its place only when you confirm and accept it, so answer "replaces": false otherwise')
+                     f"{row['element']}: this replacement must preserve settlement. You can put the new proof "
+                     'in place only if you confirm and accept it. With your verdict, set "replaces": false')
                 if withheld:
                     raise Invalid(
-                        f"{row['element']} holds the proof through which a settled statement is settled, and its "
-                        f'new proof rests on {withheld[0]}, which this candidate adds; the new proof takes the place '
-                        f'of the old one only when you confirm and accept {withheld[0]} as well, so answer '
-                        '"replaces": false otherwise')
+                        f"{row['element']}: this replacement depends on {withheld[0]}, a theorem added by the "
+                        'candidate. Preserving settlement requires confirmation and acceptance of that theorem '
+                        'too. Keep your judgment of the theorem and set "replaces": false for the replacement')
         else:
             need(row.get('replaces') is None,
                  f"{row['element']} is added by the candidate; \"replaces\" is asked only of a proof that would take "
@@ -604,9 +603,9 @@ def assessment_check(data, root, candidate, model, instance, sid):
     if not data['publish']:
         need(not any(v == 'admitted' for v in verdicts.values()) and not any(resolved.values())
              and not data.get('concerns') and not data.get('findings'),
-             'an excluded candidate changes nothing that is shared: with "publish": false, give each proposed question '
-             'the verdict "declined" or "revise" and each proposed resolution "resolved": false, and leave "concerns" '
-             'and "findings" empty')
+             'With "publish": false, decline each proposed question or return it for revision, give each '
+             'resolution "resolved": false and leave "concerns" and "findings" empty. You can still report '
+             'index problems and request a repair')
     for path in Path(root).iterdir():
         need(path.name.casefold() not in ('change.json', 'applied.json', 'provenance.json', 'verify.json'),
              'review output top-level names change.json, applied.json, provenance.json and verify.json are '
@@ -777,20 +776,16 @@ def repairs_check(data, output, rounds):
     if exception is not None:
         text(exception, 'assessment.repair_exception')
         need(rounds > 0,
-             'assessment.repair_exception is written only by the review of a repair, a candidate that a peer made '
-             'from what an earlier review wanted repaired; the work you review is no repair, so what you list under '
-             'output/repairs/ goes to a peer without it. Remove the field')
+             'assessment.repair_exception is written only by the review of a repair. Remove the field. '
+             'For this assignment, output/repairs/report.md requests the ordinary repair')
         need(wanted,
-             'assessment.repair_exception explains why a further peer is to repair what you found, and your output '
-             'holds no folder repairs/ for that peer; write output/repairs/report.md, or remove the field')
+             'assessment.repair_exception explains a further repair, but the output holds no folder repairs/. '
+             'Write output/repairs/report.md or remove the field')
     elif wanted and rounds:
         raise Invalid(
-            'the candidate you review is itself a repair'
-            + (f' (repair {rounds} of its line of work)' if rounds > 1 else '') + ', so the ordinary repair of the work it comes from has been made. output/repairs/ goes to a further '
-            'peer only where you find an outstanding defect serious enough to warrant one, as a missing essential '
-            'argument or a false mathematical assertion can be; then say in "repair_exception" of assessment.json '
-            'what that defect is and why it warrants another peer. Otherwise remove output/repairs/ and keep what '
-            'remains to be done in your feedback and in your reasons for the elements, where later sessions read it')
+            f'The candidate you review is itself a repair (round {rounds}). To request another, explain in '
+            '"repair_exception" in assessment.json what outstanding defect warrants a further peer and full '
+            'review. Otherwise remove output/repairs/ and keep the findings in your feedback and reasons')
 
 
 def output_json(output, name):

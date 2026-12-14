@@ -35,12 +35,11 @@ def readable(value):
     return json.dumps(value, ensure_ascii=False)
 
 
-PACK_READ = 'Left out here: what this call read of pack.md, which stands in this folder.'
-PACK_WHOLE = 'Left out here: the whole text of pack.md, which stands in this folder.'
-OUTPUT_READ = ('Left out here: lines {first} to {last} of {path}. The file held them as this call returned them '
-               'when this conversation was written, and its SHA-256 was then {digest}.')
-BYTES_OUT = ('Left out here: the bytes of a file (type {kind}), {size:,} characters of base64, which a reader of '
-             'text cannot use. The raw record holds them.')
+PACK_READ = 'For this read, see the requested range in pack.md in this folder.'
+PACK_WHOLE = 'For the full launch message, see pack.md in this folder.'
+OUTPUT_READ = ('See lines {first} to {last} of {path}. They matched this result at capture. '
+               'The file’s SHA-256 was {digest}.')
+BYTES_OUT = ('The raw record contains the omitted file bytes ({kind}, {size:,} characters of base64).')
 
 
 def output_read(path, returned, session):
@@ -134,20 +133,22 @@ def conversation(source, destination, native, *, append=False, label=None, note=
     # written as that escape (backslashreplace), so that one such character does not keep the rest from being retained.
     with Path(source).open(encoding='utf-8', errors='replace') as inp, Path(destination).open('a' if append else 'w', encoding='utf-8', errors='backslashreplace', newline='\n') as out:
         if not append:
-            out.write('# Retained conversation\n\nFull readable message and tool content follows, except the text of '
-                      'pack.md, which stands in this folder: it is left out where a message carried the whole of '
-                      'it and where the Read tool returned it. Left out as well is what the Read tool returned '
-                      'of a file under output/, in this folder or in the folder of another session that had '
-                      'ended, where that file held the same lines when this conversation was written. A '
-                      "session's output/ is not written to once the session has ended, so the lines are read "
-                      'there: the result names the file and the lines, and gives the SHA-256 that the file had, '
-                      'by which a reader can tell whether the file is still the same. The bytes of an image or '
-                      'of another file that a tool returned as base64 are left out as well, since no reader of '
-                      'text can use them: a line in their place gives the type of the file and the size, and '
-                      'where the Read tool returned them, its call names the file. Raw transport, which '
-                      'holds what is left out here, is in the '
-                      'named source files. They stand in this folder until the work of the session has finished '
-                      'processing, and from then on inside raw.tar.xz in this folder, under the same paths.\n\n')
+            out.write('# Retained conversation\n\n'
+                      'Each heading gives the source file, line number and event type. See `retention.json` '
+                      'for the files the runner captured and any limits it recorded.\n\n')
+            if not native:
+                out.write('No native transcript was available. This account uses the CLI stream. '
+                          'Messages and tool results may be missing.\n\n')
+            out.write('Open `pack.md` here for the launch instructions. A pointer replaces the full pack '
+                      'where it occurred in a message. For a `Read` call on that file, the call shows what '
+                      'was requested and a pointer replaces the result.\n\n'
+                      'Some results point to matching lines in an `output/` file. The path identifies the '
+                      'session that owns the file. If the instance moved, use that session’s folder under '
+                      '`sessions/` and the same path from `output/` onward. Compare the file’s SHA-256 with '
+                      'the recorded hash before relying on those lines.\n\n'
+                      'For the original events, including omitted binary data, look for the source files '
+                      'named in the headings. They are in this session folder or, after archiving, under '
+                      'the same paths in `raw.tar.xz`. The archive does not contain `output/`.\n\n')
             if note:
                 out.write(note + '\n\n')
         for number, line in enumerate(inp, 1):
@@ -430,12 +431,10 @@ def capture(session, provider):
     # A Claude transcript keeps only a preview of a large tool result and names the file in the operator's
     # profile that holds the rest; the readable conversation says where this session keeps its copy. The
     # subagents/ of that copy is the one part of it that the archiver packs (runtime_support.archive_subagents).
-    note = ("Where a tool result below shows only a preview, the full output is in the file it names, in the "
-            "Claude CLI's folder for this conversation. This session keeps a copy of that folder, with those "
-            "output files, as " + ', '.join(name + '/' for name in companions)
-            + '. The conversations of any sub-agents of the session are under subagents/ in that '
-            'copy until the work of the session has finished processing, and from then on inside '
-            'subagents.tar.xz in this folder, under the same paths.') if companions else None
+    note = ('For a Claude tool result shown as a preview, look for the named file in the retained '
+            'copy of the conversation folder here, under ' + ', '.join(name + '/' for name in companions)
+            + '. Look for sub-agent conversations under `subagents/` in that copy or under the same paths '
+            'in `subagents.tar.xz` after archiving.') if companions else None
     if sources:
         receipt['conversation_items'] = sum(conversation(source, session / 'conversation.md', bool(copied),
                                                         append=i > 0, label=source.relative_to(session).as_posix(),

@@ -179,7 +179,7 @@ class Derivation(MapCase):
         self.assertEqual(self.edge(data, 'Lib.lemma', 'Lib.notRoot')['kind'], 'direct')
         self.assertEqual(data['root_state'], 'informal_refuted')
         self.assertIn('disproved', draw.status_of(root))
-        self.assertIn('refutes the root', draw.status_of(against))
+        self.assertIn('negation of the root', draw.status_of(against))
         # A refutation that is not settled refutes nothing yet: the root is not marked, and the default map does
         # not start from it. With every unit in scope its card and its line are drawn when it is a unit.
         open_rows = [statement('Lib.root', 'unit', proof=None),
@@ -261,6 +261,9 @@ class Derivation(MapCase):
                          statement('Lib.rootInLean', proves='Lib.root', proof='formal', standing='held', module='Lib.Later')])
         root, other = self.unit(data, 'Lib.root'), self.unit(data, 'Lib.rootInLean')
         self.assertTrue(root['formal'] and other['formal'])
+        self.assertEqual((root['settled'], other['settled']), (True, False))
+        self.assertEqual((root['proof_settled'], root['proof_formal']), (True, False))
+        self.assertEqual((other['proof_settled'], other['proof_formal']), (False, True))
         # The card of the root says that it is proved, through the accepted proof, and that this proof is not yet
         # formally verified. The proof that Lean has checked is correct and held back: its card says that it proves
         # the statement and that a simpler or more explanatory proof is sought, and not that the root is formally
@@ -574,7 +577,7 @@ class Drawing(MapCase):
         self.assertIn(draw.COLOUR_WORDS, texts)
         self.assertIn(sample, svg.split('<g id="drawing"')[0])
         self.assertIn(draw.LIGHT_WORDS, guide)
-        self.assertIn('Lines that leave one card have one colour;', guide)
+        self.assertIn('Lines that leave one card have one colour.', guide)
         self.assertIn(sample, guide)
         self.assertIn(f'stroke="{draw.SAMPLE_COLOUR}" stroke-width="1.7" stroke-dasharray="{draw.LINES["mention"][0]}"', guide)
         # A heavy line has the colour of its kind, so on a map with a heavy line the sentence speaks of the thin ones.
@@ -584,7 +587,7 @@ class Drawing(MapCase):
         texts = [''.join(element.itertext()) for element in tree.iter(f'{SVG}text')]
         self.assertIn('thin ' + draw.COLOUR_WORDS, texts)
         self.assertNotIn(draw.COLOUR_WORDS, texts)
-        self.assertIn('Thin lines that leave one card have one colour;', draw.guide_of(wide))
+        self.assertIn('Thin lines that leave one card have one colour.', draw.guide_of(wide))
         heavy = [edge.get('stroke') for edge in tree.findall(f".//{SVG}g[@class='edge']") if edge.get('data-kind') == 'alternative']
         self.assertEqual(heavy, [draw.ALTERNATIVE_COLOUR])
         # The definition of that map is only mentioned, and its dotted lines have the colour of its card as well.
@@ -628,15 +631,16 @@ class Drawing(MapCase):
             self.assertNotIn(mark, page)
         guide = draw.guide_of(data, draw.proved_apart(data))
         self.assertIn(guide, page)
-        self.assertIn('<a href="#node=Lib.root">every row is unimodal</a>: the root is open.', guide)
-        self.assertIn('9 units, each a card, in 3 groups, joined by 15 lines. 1 smaller step has no card', guide)
+        self.assertIn('<div class="about" data-scope="the units reached from the root">', guide)
+        self.assertIn('Start with <a href="#node=Lib.root">every row is unimodal</a>. The root is open.', guide)
+        self.assertIn('9 cards in 3 groups and 15 lines. The lines include 1 folded step.', guide)
         # The short name of the root is text, whatever its record wrote in it: none of it is read as markup of the page.
         marked = draw.guide_of({**data, 'root_label': 'rows with k < n & "more"'})
-        self.assertIn('>rows with k &lt; n &amp; &quot;more&quot;</a>: the root is open.', marked)
+        self.assertIn('>rows with k &lt; n &amp; &quot;more&quot;</a>. The root is open.', marked)
         # The glossary explains the words on the cards of this map, and the two words the map is made of.
         said = {word for unit in data['units'] for word in draw.status_of(unit)}
         self.assertEqual(set(re.findall(r'<dt data-word="([^"]+)"', guide)), said | {'unit', 'step'})
-        self.assertNotIn('refutes the root', guide)
+        self.assertNotIn('negation of the root', guide)
         # The panel of a folded step names the kind of the step, so the glossary has that word where no card says it.
         through = self.map([statement('Lib.root', 'unit', mentions=['Lib.Shape']),
                             definition('Lib.Shape', uses=['Lib.base'], kind='inductive'), definition('Lib.base', 'unit')])
@@ -936,14 +940,15 @@ class Page(MapCase):
             browser = None
             for options in ({'channel': 'chrome'}, {'channel': 'msedge'}, {}):
                 try:
-                    browser = driver.chromium.launch(**options)
+                    browser = driver.chromium.launch(args=['--disable-background-networking',
+                                                           '--host-resolver-rules=MAP * ~NOTFOUND'], **options)
                     break
                 except Exception:
                     continue
             if browser is None:
                 self.skipTest('no browser that Playwright can start')
             try:
-                page = browser.new_page(viewport={'width': 1200, 'height': 800})
+                page = browser.new_page(viewport={'width': 1200, 'height': 800}, offline=True)
                 errors = []
                 page.on('pageerror', lambda error: errors.append(str(error)))
                 page.goto(address)
@@ -982,7 +987,7 @@ class Page(MapCase):
                 self.assertEqual(root['kept'], sorted(unit['id'] for unit in data['units']))
                 # The page announces the selection with the number of the other units that are kept.
                 self.assertEqual(page.text_content('#live'),
-                                 f"every row is unimodal selected; {len(data['units']) - 1} other units are kept on the map.")
+                                 f"every row is unimodal selected; {len(data['units']) - 1} other units are highlighted.")
                 # The panel names the two extents of the highlight and the way out.
                 page.locator('#content .extent button').nth(1).click()
                 near = page.evaluate(seen)
@@ -1061,8 +1066,8 @@ class Page(MapCase):
                 page.goto((Path(both.name) / 'dependency_map.html').resolve().as_uri() + '#node=Lib.root')
                 page.reload()
                 told = page.inner_text('#part-above + ul')
-                self.assertIn('mentioned in the statement, and reached through derived', told)
-                self.assertIn('named in the proof; mentioned in the statement', told)
+                self.assertIn('mentioned in this statement directly and via derived', told)
+                self.assertIn('used in this proof · mentioned in this statement', told)
                 # On the map of a refuted root each end of the refutation line says what the other end is to it.
                 against = self.map([statement('Lib.root', 'unit', proof=None), statement('Lib.notRoot', 'unit', refutes='Lib.root')])
                 other = tempfile.TemporaryDirectory()
@@ -1071,9 +1076,9 @@ class Page(MapCase):
                 refuted = (Path(other.name) / 'dependency_map.html').resolve().as_uri()
                 page.goto(refuted + '#node=Lib.notRoot')
                 page.reload()
-                self.assertIn('the root, which this statement refutes', page.inner_text('#part-below + ul'))
+                self.assertIn('the root, whose negation this card states', page.inner_text('#part-below + ul'))
                 # One other unit is kept, and the drawing of two cards is named with the number of its units.
-                self.assertEqual(page.text_content('#live'), 'notRoot selected; 1 other unit is kept on the map.')
+                self.assertEqual(page.text_content('#live'), 'notRoot selected; 1 other unit is highlighted.')
                 self.assertIn(': 2 units. ', page.get_attribute('#stage svg', 'aria-label'))
                 page.goto(refuted + '#node=Lib.root')
                 page.reload()
@@ -1082,6 +1087,31 @@ class Page(MapCase):
                 page.fill('#query', 'nowhere')
                 self.assertIn('The map holds the units reached from the root and from its refutation and the steps folded',
                               page.inner_text('#results'))
+                # A settled statement and an independently formal alternative need separate evidence.
+                mixed = self.map([statement('Lib.root', 'unit'),
+                                  statement('Lib.rootInLean', proves='Lib.root', proof='formal',
+                                            standing='held', module='Lib.Later')])
+                for legacy in (False, True):
+                    if legacy:
+                        for unit in mixed['units']:
+                            unit.pop('proof_formal')
+                            unit.pop('proof_settled')
+                    folder = tempfile.TemporaryDirectory()
+                    self.addCleanup(folder.cleanup)
+                    depmap.write(mixed, folder.name)
+                    location = (Path(folder.name) / 'dependency_map.html').resolve().as_uri()
+                    page.goto(location + '#node=Lib.root')
+                    text = page.inner_text('#content')
+                    self.assertIn('Proof in this declaration — accepted.', text)
+                    self.assertEqual('All premises are settled.' in text, not legacy)
+                    self.assertEqual('This declaration lacks a complete Lean proof' in text, not legacy)
+                    self.assertNotIn('The Lean proof is complete and uses only allowed axioms.', text)
+                    page.goto(location + '#node=Lib.rootInLean')
+                    page.reload()
+                    text = page.inner_text('#content')
+                    self.assertIn('Proof in this declaration — correct, awaiting improvement.', text)
+                    self.assertEqual('The Lean proof is complete and uses only allowed axioms.' in text, not legacy)
+                    self.assertNotIn('All premises are settled.', text)
                 # The drawing of a map that has one card is named with one unit.
                 alone = tempfile.TemporaryDirectory()
                 self.addCleanup(alone.cleanup)

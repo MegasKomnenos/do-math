@@ -1,5 +1,4 @@
-"""Take back the room that an instance holds for files no program reads again. See "Retention and archives" in
-../reference/operations.md.
+"""Reclaim space from files the instance no longer needs. See ../operator/recovery.md.
 
 The runner and the broker remove nothing from an instance, so it grows for as long as its research runs. What
 stands in it is of three kinds. A record is the one copy of something that happened: what a session said, wrote

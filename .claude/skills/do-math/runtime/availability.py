@@ -17,13 +17,13 @@ NO_NONDUPLICATIVE_WORK = 'no_nonduplicative_work'
 
 
 def availability_view(model, rows, epoch):
-    """The state against which an attempt judges that no worthwhile work remains that would not reproduce work
-    under way: the work that remains for the root, and the work under way. `rows` are the rows of the board
-    (coordination.board).
+    """Record the state an attempt uses to judge whether any worthwhile work remains that would avoid
+    duplicating work under way. The board rows come from coordination.board.
 
-    The work under way is each pipeline whose task has a description of its work, with its `objective` and
-    the session that wrote the description (`by`), and each pipeline of a formalizer, which the runner gave a
-    statement, with neither until a description is written for it."""
+    For each pipeline with a description, record its objective and the ID of the session folder that
+    supplied the description (`by`). An attempt can inherit the text unchanged from its predecessor.
+    Include formalizer pipelines with an assigned statement even before a peer posts a description.
+    Until then, both `objective` and `by` are None."""
     return {'epoch': epoch, 'remaining': sorted(model['remaining']),
             'work': {row['pipeline']: {'objective': row['work']['objective'] if row['work'] else None,
                                        'by': row['work']['session'] if row['work'] else None}

@@ -12,29 +12,24 @@ from runtime_support import file_stamp, read_json, write_json, write_text
 from settings import PRODUCERS
 
 
-RESEARCH_CONTEXT = ['what-research-is-for.md', 'user-writing-preferences.md']
-# Every role states mathematics in Lean and reads the canon, so each receives the canon and Lean guides.
-# A guide that only some roles act on goes to those roles: work.md to the roles that describe their work,
-# retained-work.md to the producing roles, records.md to the roles that write or judge the written texts of the
-# canon, examinations.md to the roles that launch an examination (EXAMINATION_COMMANDS). taking-over.md, which
-# only a session that continues a task acts on, goes to every such session, whatever its role (assemble).
+SHARED_REFERENCES = ['common.md', 'writing.md', 'canon.md', 'lean.md', 'tools.md']
 ROLE_REFERENCES = {
-    'attempt': RESEARCH_CONTEXT + ['literature.md', 'work.md', 'retained-work.md'],
-    'explore': RESEARCH_CONTEXT + ['literature.md', 'retained-work.md'],
+    'attempt': ['literature.md', 'work.md', 'retained-work.md'],
+    'explore': ['literature.md', 'retained-work.md'],
     'formalizer': ['retained-work.md'],
-    'peer': RESEARCH_CONTEXT + ['literature.md', 'work.md', 'records.md', 'change-format.md', 'examinations.md'],
-    'review': RESEARCH_CONTEXT + ['literature.md', 'records.md', 'change-format.md', 'review-output.md',
-                                  'examinations.md'],
-    'organizer': RESEARCH_CONTEXT + ['records.md', 'change-format.md', 'organizer-output.md', 'q0-account.md',
-                                     'examinations.md'],
+    'peer': ['literature.md', 'work.md', 'records.md', 'change-format.md', 'examinations.md'],
+    'review': ['literature.md', 'records.md', 'change-format.md', 'review-output.md',
+               'examinations.md'],
+    'organizer': ['records.md', 'change-format.md', 'organizer-output.md', 'q0-account.md',
+                  'examinations.md'],
 }
 # The command by which a role launches an examination in a fresh conversation of a CLI (examine.py): a peer and an
 # organizer commission an adversarial examination of their output, and a review gives an official sub-review to a
 # model that its own CLI cannot select.
 EXAMINATION_COMMANDS = {'peer': 'examine', 'organizer': 'examine', 'review': 'subreview'}
-# The operator's guides, to the instance and to its Lean broker, and the method of the paper command are read by the
-# operator and by the sessions of the paper command. A research session's folder gets no copy of them (assemble).
-OPERATOR_REFERENCES = ('operations.md', 'lean-broker.md', 'paper-method.md')
+# Snapshot every research guide even for roles that open it only on demand.
+# For instance, peers can consult retained-work.md without getting it inline.
+RESEARCH_REFERENCES = {'taking-over.md', *SHARED_REFERENCES}.union(*ROLE_REFERENCES.values())
 
 
 # For each index file from which this process has made a pack: the stamp the file then had, with the name of
@@ -77,22 +72,33 @@ def rebase_links(body, source, session, scope):
 
 
 def goal_section(goal, role):
-    """What the pack of a session of a subinstance says of its goal, with the goal's statement."""
-    return ['# The goal of your subinstance', '',
-            f"You work in a **subinstance**: a part of this research that is kept at one statement of the canon, its goal, "
-            f"until that statement is settled or refuted. The goal of yours is `{goal['name']}`.", '',
-            'The goal is your root. Where the guides speak of settling the root, of what the root rests on or of where it '
-            'is held up, they speak to you of the goal. The frontier below begins at it, `commands.canon` shows the '
-            'frontier and the work that remains from there, and the `root_state` that `commands.updates` returns is '
-            'the state of the goal. Everything else is the '
-            "research's: the canon, the board with the work of other sessions and the questions they hold, the user's "
-            'conditions, and the account of `q0`. What the sessions have come to understand of the goal is in the text '
-            f"of question `{goal['question']}`, which follows that account below."
-            + (' Your exploration holds that question.' if role == 'explore' else ''), '',
-            'Why the organizer chose this goal', '', goal['grounds'], '',
-            'In Lean: ' + goal['statement'], '',
-            *(['In words: ' + goal['words'].strip(), ''] if goal['words'] else []),
-            'The root of the whole research follows.', '']
+    """Introduce the goal separately from the question the runner associates with it."""
+    question = goal['question']
+    reason, grounds = goal.get('reason'), goal.get('grounds')
+    parts = ['# The goal of your subinstance', '',
+             f"You work in a **subinstance** devoted to `{goal['name']}`. The organizer chose this statement "
+             'for sustained attention until it is settled or refuted.', '',
+             'In Lean: ' + goal['statement'], '']
+    if goal['words']:
+        parts += ['In words: ' + goal['words'].strip(), '']
+    if reason:
+        parts += ['Why the organizer chose this goal', '', reason, '']
+    parts += ['Treat this goal as your local root when deciding what to investigate. The frontier below, '
+              '`frontier` and `list --remaining` in `commands.canon`, and `root_state` in `commands.updates` '
+              'all refer to this goal. You share the canon, board, questions and user conditions with the rest '
+              'of the research. Question `q0` still concerns the whole problem.', '',
+              f'The runner links this subinstance to question `{question}`. That ID may already have been '
+              'in use when the subinstance opened, or questions may have merged. '
+              f'Use `question {question}` in `commands.canon` to check the current wording and grounds. '
+              'If the question asks about something else, keep `task.goal` as your local root.', '']
+    if grounds and grounds != reason:
+        parts += [f'Grounds for question `{question}`', '', grounds, '']
+    if role == 'explore':
+        parts += ['The runner has already assigned you this question. No lease or take command is needed. '
+                  'Keep the question and flag any mismatch for your peer. Explore what interests you about '
+                  'the goal. Your exploration can finish while the goal remains open.', '']
+    return parts + ['After the section on `q0`, look for the account of this question, if one is available.', '',
+                    'Here is the root of the whole investigation.', '']
 
 
 def examination_commands(runtime, session, role):
@@ -106,18 +112,14 @@ def examination_commands(runtime, session, role):
 
 def assemble(skill, instance, session, role, task, pipeline, revision, settings, goal=None):
     """Make the pack of a session. `goal`, for a session of a subinstance, holds the `name` of its goal, the `statement`
-    in Lean and in `words`, the ID of the `question` about it, and the `frontier` that begins at it."""
+    in Lean and in `words`, the organizer's `reason`, the current `question` ID and its `grounds`, and the
+    `frontier` that begins at the goal."""
     skill, instance, session = map(Path, (skill, instance, session))
     context = session / 'context'
     (context / 'reference').mkdir(parents=True)
     (context / 'roles').mkdir()
-    # References are snapshots too: editing installed guidance does not change a
-    # running session's instructions when it follows a reference later. The documents of OPERATOR_REFERENCES are
-    # not copied: no guide of the pack names or links to them and no program reads a copy of them, so a copy
-    # would only add their size to every session folder.
-    for source in (skill / 'reference').glob('*.md'):
-        if source.name not in OPERATOR_REFERENCES:
-            shutil.copyfile(source, context / 'reference' / source.name)
+    for name in sorted(RESEARCH_REFERENCES):
+        shutil.copyfile(skill / 'reference' / name, context / 'reference' / name)
     shutil.copyfile(skill / 'roles' / (role + '.md'), context / 'roles' / (role + '.md'))
     inputs = []
     for path in sorted((instance / 'control/inputs').glob('*.txt')):
@@ -141,9 +143,8 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings,
     }
     if role in EXAMINATION_COMMANDS:
         commands.update(examination_commands(runtime, session, role))
-    documents = ['reference/common.md', 'roles/' + role + '.md', 'reference/writing.md', 'reference/canon.md',
-                 'reference/lean.md', 'reference/tools.md']
-    documents += ['reference/' + name for name in ROLE_REFERENCES[role]]
+    documents = ['reference/' + name for name in SHARED_REFERENCES + ROLE_REFERENCES[role]]
+    documents.insert(1, 'roles/' + role + '.md')
     if task.get('continues'):
         # Last, after the guides of the role, as the paragraph on `continues` below says.
         documents.append('reference/taking-over.md')
@@ -162,10 +163,12 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings,
     # The proposition and the assignment come before the guides, so that the guides are read with both in mind.
     parts = ['# Your do-math session', '',
              f'Role: {role}. Session: {session.name}. Instance: {instance}.', '',
-             'Read this complete context before working. It begins with the proposition this instance exists to settle '
-             'and with your assignment. The guides that explain your role follow; copies of their references are under '
-             'context/reference/ in your session folder. After the guides come the research as it stood at your launch, '
-             'the user conditions, the settings and the commands.', '']
+             'Read the whole pack before starting work. First locate the problem and your assignment. '
+             'The guides explain your responsibilities and how to use the tools. After them come the research '
+             'views, user conditions, settings and command arrays for this launch.', '',
+             'You can reopen your role guide in `context/roles/` and the research guides in `context/reference/`. '
+             'Guide links in this pack start from your session folder. Links in a guide you open separately '
+             'start from that guide’s folder.', '']
     parts += goal_section(goal, role) if goal else []
     parts += view('Root statement', instance / 'root.md')
     # instance.json names the root and its library, and its folder, the instance, is the base of the path
@@ -175,84 +178,63 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings,
     # compares (check.check_session reads them from input.json). A session has no use for them, and a candidate
     # can hold hundreds of files, so they are left out of what the session reads here.
     shown = {key: value for key, value in task.items() if key != 'candidate_hashes'}
-    omitted = ('' if len(shown) == len(task) else
-               ', without `candidate_hashes`, the hash of each file of the candidate, which the check of your '
-               'output compares')
+    omitted = ' without `candidate_hashes`' if len(shown) != len(task) else ''
     parts += ['# Your assignment', '',
-              f'This is `task` from input.json{omitted}. Your role guide explains its fields. Where it names no work, '
-              'your role chooses its own.', '',
+              f'This is `task` from `input.json`{omitted}. Read it with your role guide. '
+              'An empty assignment leaves the choice of work to you within that role.', '',
               '```json', json.dumps({'task': shown}, ensure_ascii=False, indent=2), '```', '']
     if role == 'review' and task.get('repair_round'):
-        # The runner gives what a review wants repaired to a peer without an explanation once in each line of work
-        # (Runner.repair_submission), and the check of this review's output holds it to that (check.repairs_check).
-        # The review learns it here, before the guides, since it changes what its folder of repairs does.
+        # A reconciliation preserves the repair count (coordination.repair_round, check.repairs_check).
         rounds = task['repair_round']
-        parts += ['The candidate you review is a repair: a peer made it from what a review wanted repaired'
-                  + ('' if rounds == 1 else f', and it is repair {rounds} of its line of work, each further one '
-                     'made because a review found an outstanding defect')
-                  + '. The ordinary repair of that work has therefore been made. Judge this candidate as fully as '
-                  'any other, and keep in your feedback and in your reasons for the elements everything you find, '
-                  'including what remains to be improved. A folder output/repairs/ goes to a further peer only where '
-                  'you find an outstanding defect serious enough to warrant one, as a missing essential argument or a '
-                  'false mathematical assertion can be, and say in `repair_exception` of your assessment what that '
-                  'defect is and why it warrants another peer. That severity is your judgment of the case. Without '
-                  'the explanation the check of your output refuses the folder.', '']
+        parts += [f'The candidate you review is a repair (round {rounds}). The ordinary repair has already '
+                  'taken place. Review the entire candidate and record all findings, including opportunities '
+                  'for improvement.', '',
+                  'Request another peer only for a serious outstanding defect that in your judgment warrants '
+                  'an exception, such as a false assertion or a missing essential argument. If you request one, '
+                  'explain the defect and why it warrants another peer in `repair_exception` in `assessment.json`. '
+                  'Put the request in `output/repairs/report.md`. If you request no further repair, omit '
+                  'both `repair_exception` and the `output/repairs/` folder.', '']
+    if task.get('previous_partial_sessions'):
+        parts += ['`previous_partial_sessions` lists earlier work to check against your assignment. '
+                  'Read `previous_error` for the reason this stage needed another session. Your role guide '
+                  'explains how to use this material.', '']
     if task.get('continues'):
-        # The job's last session handed the task over, its conversation reached the limit of its window, or it
-        # was a producing session that was cut off after it left work (Runner.hand_over, Runner.finish). The
-        # session reads here what `continues` is and where the work stands. Of a session that was cut off it
-        # reads that it was, and not what cut it off, which changes nothing in its work. The authorization
-        # in end-check.json says which it was. A task is continued on four bases, and only `handed_over` is a
-        # decision of the session. On the other three it was cut off: on `context_limit` its conversation
-        # reached the limit of its window before it had written a valid decision (ending.CONTEXT_LIMIT), and
-        # `interrupted` and `resume_unavailable` are the bases on which the runner continues the task of a
-        # producing session (Runner.finish). Such a session wrote no hand-over, so its report is as it last
-        # wrote it, or its folder holds none, and what it did after that is only in the files it wrote.
         chain = [Path(folder) for folder in task['continues']]
         place = 'output/report.md' if role in PRODUCERS else 'work/report.md'
+        parts += ['You are continuing the same task in a fresh conversation. `continues` lists the session '
+                  'folders for the handovers and interruptions on this task, oldest first. '
+                  'Use the conditions in your own pack. Earlier instructions explain the work you inherit.', '']
 
         def cut_off(folder):
             ended = read_json(folder / 'end-check.json') if (folder / 'end-check.json').is_file() else {}
             return (ended.get('authorization') or {}).get('basis') in ('context_limit', 'interrupted',
                                                                        'resume_unavailable')
 
-        report = chain[-1] / place
-        # The sessions at the end of the list that were cut off, one directly after another. Where the session
-        # after a cut-off one was itself cut off, nothing says that what the first left was checked and carried
-        # over, so the paragraph names the whole run (reference/taking-over.md, "Checking the hand-over against
-        # the earlier sessions").
+        # Consecutive interruptions can leave the work of several sessions unchecked.
         cut = 0
         while cut < len(chain) and cut_off(chain[-1 - cut]):
             cut += 1
-        also = ('' if cut < 2 else ' The session before the last was cut off as well.' if cut == 2 else
-                f' The {cut - 1} sessions before the last were cut off as well, one directly after another.')
-        # The last report of the task. A session that continues a task carries the report of the session before
-        # it over in its first minutes, and one that was cut off before that left none in its folder. The report
-        # to start from is then that of the last earlier folder that holds one, which a search of the canon
-        # reads for the same task (search.unpublished_work).
-        held = next((folder / place for folder in reversed(chain) if (folder / place).is_file()), None)
-        if not cut:
-            stands = (f'The state in which the last of them left the work is in its report, {report}, as far as that '
-                      'session came to write it.')
-        elif held == report:
-            stands = (f'The last of them was cut off. Its report, {report}, holds the work as it stood when that '
-                      'session last wrote it, which can be the report it took over from the session before it, '
-                      'unchanged. What the session did after that is in the files it wrote, as far as they hold '
-                      'it, and beyond them only in the record of its conversation, conversation.md in its folder.')
+        if cut:
+            notice = ('The last session was cut off.' if cut == 1 else
+                      f'The last {cut} sessions in `continues` were cut off in succession.')
+            parts += [notice + ' The working files and retained conversations of interrupted sessions '
+                      'can hold results that never reached a report.', '']
         else:
-            stands = ('The last of them was cut off before its folder held a report, so no file stands at '
-                      f'{report}, and what that session did is in the files it wrote, as far as they hold it, '
-                      'and beyond them only in the record of its conversation, conversation.md in its folder. '
-                      + (f'The last report of the task is {held}, which an earlier session left.' if held else
-                         'No folder of the task holds a report.'))
-        parts += ['You continue a task on which sessions of your role worked before you. Each of them ended while '
-                  'its work was not done: its conversation was nearly full, or it was cut off before it could hand '
-                  'the task over. `continues` in the assignment above lists their session folders, oldest first. '
-                  + stands + also
-                  + ' "Taking a task over from earlier sessions", the last of the guides below '
-                  '(context/reference/taking-over.md), describes where you start, which of their files you read '
-                  'yourself, what your sub-agents check before you take up work of your own, why the canon comes '
-                  'first here as well, and what your own report is to hold.', '']
+            parts += ['The last session handed the task over to you.', '']
+
+        # A valid end decision alone doesn't guarantee that a report was written.
+        report = chain[-1] / place
+        held = next((folder / place for folder in reversed(chain) if (folder / place).is_file()), None)
+        if held != report:
+            parts += [f'The last folder has no report at `{report}`.', '']
+        if held:
+            parts += [f'Start with the latest available report, `{held}`.'
+                      + (' It may be incomplete or unchanged from an earlier session.' if cut else ''), '']
+        else:
+            parts += ['No folder of the task holds a report. Use your current assignment and the files that survived '
+                      'to recover where the work stopped.', '']
+        parts += ['Follow the last guide in this pack, `context/reference/taking-over.md`, before starting '
+                  'your own investigation. It explains what to carry forward and how to check for omissions.', '']
     for name in documents:
         source = context / name
         body = source.read_text(encoding='utf-8-sig')
@@ -265,21 +247,21 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings,
                   None if understanding.is_file() else 'No organizer has written it yet.\n')
     if goal:
         understanding = understanding.with_name(goal['question'] + '.md')
-        parts += view(f"Understanding so far of the goal (question {goal['question']})", understanding,
-                      None if understanding.is_file() else 'No exploration has written it yet.\n')
+        parts += view(f"Understanding so far of question {goal['question']}", understanding,
+                      None if understanding.is_file() else 'No account of this question is available yet.\n')
     # The top of the index of the canon, and nothing below it: the whole index is several times a session's
     # context, and from this level every module and every element is reached by descent.
     folders = instance / 'knowledge/folders.md'
     parts += view('Index of the canon at launch: the folder level', folders,
-                  'This is the folder level of the index of the canon as it stood at your launch. Nothing below this '
-                  'level is in your context. The common introduction above says under "Building on what already '
-                  'exists" that a search of the canon comes before every piece of work, and under "Reading the '
-                  'canon" what this level holds and how the search and the descent reach what lies beneath it.\n\n'
+                  'This listing shows the top of the index. Use `commands.canon` with `index` and a folder or '
+                  'module name to see the next level. Use `commands.search` to find relevant work even when '
+                  'you don’t know its name or location.\n\n'
                   + folders.read_text(encoding='utf-8-sig'))
     parts += view('Board at launch', instance / 'knowledge/board.md')
     parts += ['# User conditions supplied at launch', '',
-              'The following inputs apply in listed order. Later conditions override earlier conditions on the same matter. '
-              'Mathematical suggestions remain suggestions; they do not certify claims.']
+              'Apply the user’s conditions in the order shown. A later condition takes precedence on the '
+              'same matter. Distinguish the user’s words from the operator’s explanation. A mathematical '
+              'suggestion still needs evidence.' if inputs else 'No user inputs were supplied at launch.']
     for item in inputs:
         parts += ['', '## ' + item['id'], '', item['text']]
     # The settings stand in the pack with the assignment, the user conditions and the commands, so that the pack
@@ -288,9 +270,8 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings,
               'These are `settings` from input.json, the settings of the instance in force at your launch.', '',
               '```json', json.dumps({'settings': settings}, ensure_ascii=False, indent=2), '```',
               '', '# Executable commands', '',
-              'These are `commands` from input.json. Its `role`, `session` and `instance` stand in the first lines '
-              'of this pack, and its `task`, `user_inputs` and `settings` are the assignment, the user-condition '
-              'snapshot and the settings that this pack shows.', '',
+              'Use the argument arrays below as described in `context/reference/tools.md` and the guide '
+              'for each operation.', '',
               '```json', json.dumps({'commands': commands}, ensure_ascii=False, indent=2), '```', '']
     # The pack is the session's first prompt: the session host gives pack.md to the CLI of the first turn on its
     # standard input (ending.run_turn). A pack holds hundreds of thousands of bytes: read from the file, it takes
@@ -301,10 +282,8 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings,
     # pack, and they say what holds whenever they are read. The Codex CLI takes a prompt of at most 1,048,576
     # characters and refuses a longer one before it makes any request (seen on CLI 0.173.0).
     opening = (f'You are a do-math {role} session. Your working directory is {session}.\n'
-               'This text is your pack, and it reaches you as your first message: it is your whole starting '
-               f'context, and it describes the role you are to carry out. {session / "pack.md"} holds the same '
-               'text, so you have no need to read that file at your launch.\n'
-               'The pack shows your assignment, the user conditions, the settings and the commands. '
-               f'{session / "input.json"} holds these four as data for the programs you call.\n')
+               f'This first message is your pack. A copy is saved in {session / "pack.md"}.\n'
+               'The programs you call read your assignment, user inputs, settings and commands from '
+               f'{session / "input.json"}.\n')
     write_text(session / 'pack.md', opening + '\n' + '\n'.join(parts))
     return inp

@@ -150,7 +150,11 @@ class FormalStatusTests(BothCompilers, InstanceCase):
         entry = Canon(self.instance).load_index()['entries']['Small.sumZero']
         self.assertEqual((entry['axioms'], entry['lean_proof']), ([], 'complete'))
         self.assertTrue(self.element('Small.sumZero')['formal'])
-        self.assertIn('proved in Lean from the allowed axioms', view(self.instance, replay(self.instance), 'Small.sumZero'))
+        shown = view(self.instance, replay(self.instance), 'Small.sumZero')
+        self.assertIn('proof form    complete in Lean; formally verified, with everything it rests on, '
+                      'from the allowed axioms', shown)
+        self.assertIn('review did not decide whether the proof is correct', shown)
+        self.assertFalse(self.element('Small.sumZero')['settled'])
         # The root has no proof: Lean reports `sorryAx` for it.
         root = self.element('Small.root')
         self.assertEqual((root['axioms'], root['lean_proof'], root['formal']), (['sorryAx'], 'sorry', False))
@@ -169,20 +173,27 @@ class FormalStatusTests(BothCompilers, InstanceCase):
         folder = self.candidate(replace={'Small.sumZero': ZERO}, records={'Small/sumZero.md': PROVED_ZERO_RECORD})
         # The module of `fromZero` is not changed by the candidate, and its index is taken again with it.
         self.assertEqual(read_json(folder / 'prepared.json')['changed_modules'], ['Small.Zero'])
-        # Review leaves the proof of the lemma undetermined at first, so the lemma is not settled and its proof
-        # can still be taken out again. What Lean reports for the theorem above follows the proof all the same.
+        # Review can leave the lemma unsettled. Both Lean proofs still retain their formal guarantees.
         unconfirmed = self.verdicts(folder, **{'Small.sumZero': {'correct': 'undetermined', 'accepted': False}})
         _, engine = self.publish(folder, unconfirmed)
         self.assertEqual(source.read_bytes(), before)
         above = self.element('Small.fromZero')
         self.assertEqual((above['axioms'], above['formal'], above['settled']), ([], True, False))
-        # And back: when the proof of the lemma is opened again, what rests on it is no longer formal.
-        folder = self.candidate(replace={'Small.sumZero': OPEN_ZERO}, records={'Small/sumZero.md': ZERO_RECORD})
-        self.publish(folder, engine=engine)
-        above = self.element('Small.fromZero')
-        self.assertEqual((above['axioms'], above['formal']), (['sorryAx'], False))
-        # A proof of the lemma that review confirms and accepts settles what rests on it as well.
-        folder = self.candidate(replace={'Small.sumZero': ZERO}, records={'Small/sumZero.md': PROVED_ZERO_RECORD})
+        # Returning to sorry would cost both declarations their formal proofs, even before settlement.
+        folder = self.candidate(replace={'Small.sumZero': OPEN_ZERO}, records={'Small/sumZero.md': ZERO_RECORD},
+                                prepare=False)
+        refusal = self.prepare(folder, expect_ok=False)
+        self.assertFalse(refusal['ok'])
+        direct, dependent = refusal['errors']
+        self.assertIn('Small.sumZero is proved in Lean from the allowed axioms, and its new proof is not: '
+                      'Lean reports sorryAx', direct)
+        self.assertIn('Lean proves Small.fromZero from the allowed axioms now and would not with this change: '
+                      'its proof reaches the new proof of Small.sumZero', dependent)
+        self.assertEqual(source.read_bytes(), before)
+        self.assertTrue(self.element('Small.fromZero')['formal'])
+        # Review can accept another complete proof and thereby settle both statements.
+        new = theorem('sumZero', SUM_ZERO, proof='exact rfl')
+        folder = self.candidate(replace={'Small.sumZero': new}, records={'Small/sumZero.md': PROVED_ZERO_RECORD})
         self.publish(folder, engine=engine)
         above = self.element('Small.fromZero')
         self.assertEqual((above['axioms'], above['formal'], above['settled']), ([], True, True))

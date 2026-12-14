@@ -1,18 +1,5 @@
-"""Live coordination information, the descriptions of the work under way, question leases, and session-owned
-declarations.
-
-An attempt or a peer describes the work of its task: the mathematical objective it has undertaken, what it is
-investigating now (its approach, current focus and intermediate aims, in free text), and the elements of the canon
-the work bears on. It writes the description with the command `work` and writes it again as the work develops,
-and the board shows the one a session of each pipeline wrote last. A description informs and holds nothing:
-several tasks can pursue the same mathematics, and whether one would reproduce another's is the judgment of the
-sessions that read the board. A question is an object of understanding that one explorer at a time occupies
-whole. Choosing a question is serialized per question: one session at a time holds its lease, takes the question
-and so passes the lease to the next waiting session, decided first-wins under one instance lock. A description
-and a question are kept in the declaration.json of the session that wrote or was assigned them, and stand on the
-board until that session's pipeline finishes review. Where a producing session's task is handed over, the runner
-copies the declaration to the session that continues it (Runner.dispatch), and the board reads it there. A
-producing session gives work it has established to a peer from here as well, while its task goes on (submit)."""
+"""Coordinate research with other sessions. Run updates to see the board, questions and messages.
+Use the command arrays in input.json. For example, commands.question_wait runs question-wait."""
 import argparse
 import json
 from pathlib import Path
@@ -92,10 +79,10 @@ def session_live(state, sid):
 
 
 def work_entry(instance, sid, model=None):
-    """The description of its work that one session wrote last (work), with the session's ID, or None.
+    """Return the work description stored in this session's folder, or None if no description is available.
 
-    With `model`, the elements that are no longer in the canon, which an organizer can have retired since, are
-    left out of it."""
+    The session ID identifies the folder that supplied the description. An attempt can inherit the text
+    from its predecessor. With `model`, omit elements that are no longer in the canon."""
     if not sid:
         return None
     # The runner draws the board on every pass; a declaration is read again only when it has changed.
@@ -128,11 +115,11 @@ def pipeline_sessions(pipeline):
 
 
 def pipeline_work(instance, pipeline, model=None):
-    """The current description of a pipeline's work: the one that its producer, an earlier peer or its present
-    peer wrote last, or None where none of them has written one.
+    """Return the description with the latest `at` timestamp among the producer and its peers, or None.
 
-    The description is one for the task, which several sessions carry on one after another; each writes it in
-    its own declaration, so the latest of them is the description that holds now."""
+    When an attempt changes hands, Runner.dispatch copies any existing declaration to the new producer's
+    folder, so the board can show the successor's ID for unchanged text. A peer's post stays in that peer's
+    folder and keeps the posting peer's ID across handovers until a newer description takes its place."""
     written = [entry for entry in (work_entry(instance, sid, model) for sid in pipeline_sessions(pipeline)) if entry]
     return max(written, key=lambda entry: entry['at']) if written else None
 
@@ -261,13 +248,13 @@ def leave(table, sid, keep=None):
 
 
 def work(session, request_file):
-    """Describe the work of the session's task, in place of the description the session wrote before.
+    """Save a new work description in this session's declaration, replacing any inherited or earlier entry.
 
     The request is a JSON object with the three fields of WORK_FIELDS: `objective`, the mathematical objective
     the task has undertaken; `investigation`, free text on its approach, its current focus and its intermediate
     aims; and `elements`, the names of the elements of the canon the work bears on, which can be none. The
-    description is one for the task: a session that continues a task carries the declaration of the session
-    before it (Runner.dispatch), and the board shows the description that a session of the pipeline wrote last
+    runner copies an attempt's declaration to its successor. A peer posts in its own folder, and the board
+    selects the latest description from the producer's and peers' declarations
     (pipeline_work). It holds nothing, so nothing of another session's work refuses it. The command refuses
     only what is no description: a field missing, empty or of the wrong kind, a field it does not know, and a
     name that is no element of the canon."""
@@ -348,14 +335,15 @@ def question_blocked(model, rows, table, question, pipeline, sid):
     holders = [r['session'] or r['pipeline'] for r in rows
                if r['pipeline'] != pipeline and r['question'] == question]
     if len(holders) == 1:
-        return 'Exploration ' + holders[0] + ' holds this question; one explorer at a time occupies a question.'
+        return (holders[0] + ' holds this question. See occupied_by for the active work and holders for leases. '
+                'Check the board for the exploration or reconciliation in progress and choose another open question.')
     if holders:
-        return ('Explorations ' + ' and '.join(holders) + ' hold this question; no further explorer occupies it '
-                'while either does.')
+        return (' and '.join(holders) + ' hold this question. See occupied_by for the active work and holders '
+                'for leases. Choose another open question '
+                'while any of them still holds it.')
     if (question != ROOT_QUESTION and model['questions'][ROOT_QUESTION]['state'] == 'open'
             and root_free(rows, table, sid)):
-        return ('Question ' + ROOT_QUESTION + ', the root problem as a whole, is free, and an explorer takes it '
-                'before any narrower question. Lease and take ' + ROOT_QUESTION + ' instead.')
+        return ('The question about the whole problem has priority. Lease and take ' + ROOT_QUESTION + ' instead.')
     return None
 
 
@@ -476,7 +464,7 @@ def question_wait(session, question, timeout=None):
             position = [w['session'] for w in table[question]['queue']].index(sid) + 1
         if deadline is not None and time.monotonic() >= deadline:
             return {'leased': False, 'waiting': True, 'position': position, 'timeout': True,
-                    'hint': 'Your place is kept; run commands.question_wait again, or choose another question.',
+                    'hint': 'You kept your place. Run commands.question_wait again or give it up with commands.question_release.',
                     **question_view(question, table, rows)}
         time.sleep(WAIT_POLL_SECONDS)
 
@@ -517,11 +505,12 @@ def question_take(session, question):
             return refuse("Take the question's lease with commands.question_lease or commands.question_wait before occupying it.")
         reason = question_blocked(model, rows, table, question, inp.get('pipeline'), sid)
         if reason:
-            return refuse(reason)
+            return refuse('You still have the lease. Release it with commands.question_release. ' + reason)
         path = Path(session).resolve() / 'declaration.json'
         data = read_json(path) if path.exists() else {'at': time.time()}
         if data.get('question'):
-            return refuse('This session already occupies question ' + data['question']['id'] + '; an explorer holds one question.')
+            return refuse('This session already occupies question ' + data['question']['id'] +
+                          '. Release the unused lease with commands.question_release and continue your exploration.')
         data['question'] = {'id': question, 'at': time.time(), 'by': 'session'}
         write_json(path, data)
         table[question]['holders'] = [h for h in table[question]['holders'] if h['session'] != sid]
@@ -545,13 +534,13 @@ def updates(session):
         snapshot = (retain_snapshot(session, availability_view(
             model, rows, state['attempt_availability_epoch']))
             if inp['role'] == 'attempt' else None)
-    # A message is sent to a session, and a description of work goes on naming the session that wrote it after
-    # that session has ended and another holds its work. What other sessions sent to the sessions that held this
-    # session's work before it is therefore returned with its own inbox, each message with the session it was
-    # sent to under `to`: the sessions that handed the task over (`continues` in the task of the pipeline's
-    # producing job), the producer whose work a peer took over, and the earlier peers. The notices of
-    # publications in their inboxes told those sessions that the canon had changed, and are left out. A review
-    # holds none of that work and is given its own inbox alone.
+    # Messages stay in the original inbox even when the board shows a successor's ID.
+    # Producers and peers can read messages sent to earlier producers listed in the producing job's
+    # `continues`. A peer can also read messages sent to the pipeline's producer or submission folder
+    # and to earlier peers. For messages from other inboxes, `to` identifies the original recipient.
+    # We skip publication notices in those inboxes because they describe changes announced to the
+    # earlier sessions. Only coordination messages have a `from` field.
+    # Reviewers and sessions without a pipeline see only their own inbox.
     inboxes = [(session / 'inbox', None)]
     if inp.get('pipeline') and inp['role'] != 'review':
         held = state['pipelines'][inp['pipeline']]
@@ -702,18 +691,16 @@ def submission_in_process(instance, state, task):
     for pid, pipeline in state['pipelines'].items():
         if (pipeline.get('submission') or {}).get('task') == task and pipeline['stage'] != 'done':
             return (f"your task already has a submission in process, the pipeline {pid}, at the stage "
-                    f"{pipeline['stage']}; a task has one submission in process at a time, so submit again once the "
-                    'board no longer lists that pipeline')
+                    f"{pipeline['stage']}. Continue your work. You can submit another part once that pipeline "
+                    'leaves the board.')
     seen = set(state['seen_requests'])
     for path in sorted((Path(instance) / 'control/requests').glob('*.json')):
         if path.name not in seen:
             request = read_json(path)
             if request.get('kind') == 'submission' and request.get('task') == task:
-                return (f'your task already has a submission that the runner has not collected yet, {path}; a task '
-                        'has one submission in process at a time. Once the runner has collected it, the board lists '
-                        'it under the role submission, as the entry whose session folder holds a submission.json '
-                        f'that names {path.name} under "request"; submit again once the board no longer lists '
-                        'that entry')
+                return (f'your task already has a submission that the runner has not collected yet, {path}. '
+                        'Keep working. Follow that request as described in context/reference/retained-work.md '
+                        'under "Following a submission" before sending another part.')
     return None
 
 
@@ -774,23 +761,36 @@ def submit(session, folder):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
-    for name in ('updates', 'work', 'message',
-                 'question-lease', 'question-wait', 'question-release', 'question-take', 'submit'):
-        p = sub.add_parser(name)
-        p.add_argument('session', type=Path)
+    help_text = {
+        'updates': 'Read the current research state, board, questions and messages.',
+        'work': 'As an attempt or peer, update your board description. Others can pursue the same problem.',
+        'message': 'Send a UTF-8 text file to a session inbox. Delivery does not confirm that it was read.',
+        'question-lease': 'As an explorer choosing a question, get the lease first. Then use question-take.',
+        'question-wait': 'As an explorer, wait in the queue for a lease. Use question-take once you have it.',
+        'question-release': 'As an explorer, give up a lease or queue place. A question already taken stays yours.',
+        'question-take': 'As an explorer with a lease, take one question for the exploration.',
+        'submit': 'As an attempt, explorer or formalizer, request a peer for a finished part and keep working.',
+    }
+    for name, description in help_text.items():
+        p = sub.add_parser(name, help=description, description=description)
+        p.add_argument('session', type=Path, help='your session folder')
         if name.startswith('question-'):
-            p.add_argument('question')
+            p.add_argument('question', help='question ID from the frontier or updates')
         if name == 'question-wait':
             # Without --timeout the command waits until the lease is its session's, the wait is refused, or a
             # later command of the session gives the place up (question_wait).
-            p.add_argument('--timeout', type=float, default=None)
+            p.add_argument('--timeout', type=float, default=None, metavar='SECONDS',
+                           help='return with exit code 124 and keep your place if the wait times out')
         if name == 'work':
-            p.add_argument('--file', required=True, type=Path)
+            p.add_argument('--file', required=True, type=Path,
+                           help='UTF-8 JSON with objective and investigation as text and elements as a list of '
+                                'Lean names in the canon (see context/reference/work.md)')
         if name == 'message':
-            p.add_argument('target')
-            p.add_argument('--file', required=True, type=Path)
+            p.add_argument('target', help='recipient session ID or the session field of an active submission row')
+            p.add_argument('--file', required=True, type=Path, help='file containing your message')
         if name == 'submit':
-            p.add_argument('--folder', required=True, type=Path)
+            p.add_argument('--folder', required=True, type=Path,
+                           help='self-contained folder inside your session with report.md at the top and no filesystem links')
     args = parser.parse_args()
     try:
         code = 0

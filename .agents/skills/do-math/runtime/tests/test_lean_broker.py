@@ -299,14 +299,17 @@ class SettingsTests(unittest.TestCase):
             settings["lean"], runtime_support.allowed_sessions(settings, state))
         with patch.object(runtime_support, "memory_status", return_value=(32 * 1024 ** 3, 8 * 1024 ** 3)), \
                 patch.object(runtime_support.os, "cpu_count", return_value=8):
-            config = derive(settings)
-        self.assertEqual(config["memory_budget_mb"], 32 * 1024 - 2048 - 512 * (3 + 1))  # and the place of a subinstance
+            fixed = derive(settings)
+            self.assertEqual((fixed["memory_budget_mb"], fixed["cpu_threads_budget"]), (10240, 4))
+            config = derive(self.load(memory_budget_mb=None, cpu_threads_budget=None))
+            # Three main slots and two reserved subinstances with two sessions apiece.
+        self.assertEqual(config["memory_budget_mb"], 32 * 1024 - 2048 - 512 * (3 + 2 * 2))
         self.assertEqual(config["cpu_threads_budget"], 16)
         self.assertEqual(config["derived"]["logical_cores"], 8)
         explicit = derive(self.load(memory_budget_mb=4096, cpu_threads_budget=3))
         self.assertEqual((explicit["memory_budget_mb"], explicit["cpu_threads_budget"]), (4096, 3))
         with patch.object(runtime_support, "memory_status", return_value=(1024 ** 3, 0)):
-            self.assertEqual(derive(self.load())["memory_budget_mb"], 1024)
+            self.assertEqual(derive(self.load(memory_budget_mb=None))["memory_budget_mb"], 1024)
         # A subinstance that runs counts with the sessions the operator gave it, a waiting one not yet, and a place
         # that `subinstances.max` leaves free with `subinstances.sessions` (runner.Runner.room).
         settings["subinstances"] = {"max": 2, "sessions": 1}
@@ -1149,13 +1152,14 @@ class BrokerTests(BrokerFixture):
         self.write_settings(memory_budget_mb=None)
         with patch.object(runtime_support, "memory_status", return_value=(32 * 1024 ** 3, 8 * 1024 ** 3)):
             self.start_broker()
-            self.assertEqual(self.broker.config["memory_budget_mb"], 32 * 1024 - 512 * (2 + 1))
+            self.assertEqual(self.broker.config["memory_budget_mb"], 32 * 1024 - 512 * (2 + 2 * 2))
             runtime_support.write_json(self.instance / "runner/state.json", {
                 "sessions": {}, "finished": False,
                 "subinstances": {"Small.goal": {"status": "running", "sessions": 4}}})
             self.broker.tick()
-        self.assertEqual(self.broker.config["memory_budget_mb"], 32 * 1024 - 512 * (2 + 4))
-        self.assertEqual((self.broker.sessions, self.broker.state["config"]["derived"]["max_sessions"]), (6, 6))
+        # The other subinstance retains its two reserved slots.
+        self.assertEqual(self.broker.config["memory_budget_mb"], 32 * 1024 - 512 * (2 + 4 + 2))
+        self.assertEqual((self.broker.sessions, self.broker.state["config"]["derived"]["max_sessions"]), (8, 8))
         # While an edit of settings.json is rejected, the runner goes on under its last valid settings and runs the
         # sessions the operator gives a subinstance all the same (runner.Runner.reload_settings), so the budget
         # follows them under the broker's last valid settings as well.
@@ -1168,7 +1172,7 @@ class BrokerTests(BrokerFixture):
                 "subinstances": {"Small.goal": {"status": "running", "sessions": 6}}})
             self.broker.tick()
         self.assertTrue(self.broker.config_error)
-        self.assertEqual(self.broker.config["memory_budget_mb"], 32 * 1024 - 512 * (2 + 6))
+        self.assertEqual(self.broker.config["memory_budget_mb"], 32 * 1024 - 512 * (2 + 6 + 2))
 
     def test_environment_change_fails_queued_jobs_and_calibrates_the_new_environment_anew(self):
         # An environment change reaches the broker through settings.json. A job queued under the earlier

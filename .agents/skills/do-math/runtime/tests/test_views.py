@@ -67,7 +67,8 @@ class ViewTests(ScenarioCase):
         before = self.stamps()
         knowledge.render(self.instance, model, [row])
         self.assertEqual(self.rewritten(before), ['board.md'])
-        self.assertIn('an entry does not say whether its session is running at this moment', self.view('board.md'))
+        self.assertIn('Each entry shows an unfinished pipeline as last recorded. Its session may no longer be running.',
+                      self.view('board.md'))
         self.assertIn('- p1 · producer: s1 · attempt · producing · elements: (not described yet)', self.view('board.md'))
         # The frontier counts the pipelines whose work names each element, so it follows a change of the work. A
         # row of the board is one pipeline and counts once.
@@ -139,6 +140,17 @@ class ViewTests(ScenarioCase):
         self.assertIn(f"Revision: {model['sequence']}\n", self.view('index.md'))
         self.assertIn(f"Research revision: {model['sequence']}\n", self.view('board.md'))
         self.assertNotIn('Small.sumZero', self.view('frontier.md'))
+        entry = saved['elements']['Small.sumZero']
+        self.assertEqual((entry['lean_proof'], entry['formal'], entry['settled']), ('sorry', False, True))
+        self.assertIn('- `Small.sumZero` · unit · proved; not yet formally verified in Lean — The empty sum is zero.',
+                      self.view('index.md'))
+        # Formalization changes what Lean establishes, while the statement remains settled.
+        self.replace_proof('Small.sumZero', theorem('sumZero', SUM_ZERO, proof='rfl'),
+                           'A sum without terms is zero.', description='The empty sum is zero.')
+        formal = knowledge.replay(self.instance)
+        knowledge.render(self.instance, formal, [])
+        self.assertTrue(formal['elements']['Small.sumZero']['formal'])
+        self.assertEqual(read_json(self.instance / 'knowledge/state.json'), formal)
         self.assertIn('- `Small.sumZero` · unit · proved; formally verified in Lean — The empty sum is zero.', self.view('index.md'))
 
     def test_the_frontier_view_shows_every_way_with_standings_reasons_approaches_and_holders(self):
@@ -149,9 +161,10 @@ class ViewTests(ScenarioCase):
         self.assertTrue(view.startswith('# Frontier\n\nRevision: 2 · Root: `Small.root` · State: open; follows from '
                                         '`Small.colA` and `Small.monoB`\n'))
         # The head says which lines are work that remains, in the words that the lines use.
-        self.assertIn('The work that remains is every line whose own proof is missing, has a gap or an error, is not yet '
-                      'confirmed, uses a statement disproved since, or is correct while a simpler or more explanatory '
-                      'proof of it is sought. A settled proof of the negation removes a statement from this work', view)
+        self.assertIn('The frontier stops at settled statements and settled refutations.', view)
+        self.assertIn('The remaining work includes each unresolved line whose own proof is missing, has a gap or '
+                      'error, awaits confirmation, uses a refuted premise or is held for a simpler or more explanatory '
+                      'argument.', view)
         self.assertEqual(view.split('\n\n')[3] + '\n', FRONTIER)
         # Nothing the frontier passes over is listed: the settled unit, the accepted step, the unused statement.
         for name in ('unitG', 'stepE', 'strayS'):
@@ -209,7 +222,8 @@ class ViewTests(ScenarioCase):
         self.ways()
         view = self.view('index.md')
         self.assertTrue(view.startswith('# Index of the canon\n\nRevision: 2\n'))
-        self.assertIn('This view is derived; nothing here is written by hand.', view)
+        self.assertIn('Each module lists its declarations with their descriptions and current standing.', view)
+        self.assertIn('An alternative proof has its own standing.', view)
         self.assertEqual([line for line in view.splitlines() if line.startswith(('## ', '- '))], [
             '## Small.Defs',
             '- `Small.oddSum` · unit · def — The sum of the first n odd numbers, defined by recursion on n.',
@@ -249,13 +263,15 @@ class ViewTests(ScenarioCase):
         knowledge.render(self.instance, runner.model, board(self.instance))
         view = self.view('board.md')
         self.assertTrue(view.startswith(f"# Research work under way\n\nResearch revision: {runner.model['sequence']}\n"))
-        self.assertIn('an exploration holds its question, until the review of the pipeline has ended.', view)
+        self.assertIn('Work descriptions help identify overlap and reserve no statement.', view)
+        self.assertIn('An exploration holds its question through publication or exclusion. If publication defers '
+                      'the account, look for the question on the submission that carries it forward.', view)
         pipelines = {sid: runner.state['jobs'][runner.state['sessions'][sid]['job']]['pipeline'] for sid in ('sa', 'sb', 'sc')}
         self.assertIn(f"- {pipelines['sa']} · producer: sa · attempt · producing · elements: Small.oddSum, Small.sumSucc\n"
-                      f"  Objective, as sa described it: {objective}\n"
+                      f"  Description source: session folder sa\n  Objective: {objective}\n"
                       '  Investigation: Unfold the definition of oddSum.\n\n  Then compare both sides by rewriting.\n', view)
         self.assertIn(f"- {pipelines['sb']} · producer: sb · attempt · producing · elements: Small.sumSucc\n"
-                      '  Objective, as sb described it: Prove the passage by a picture of nested squares.\n', view)
+                      '  Description source: session folder sb\n  Objective: Prove the passage by a picture of nested squares.\n', view)
         self.assertIn(f"- {pipelines['sc']} · producer: sc · attempt · producing · elements: (not described yet)\n", view)
         self.assertIn(f"- {formalizer} · producer: (not launched) · formalizer · queued · elements: Small.sumZero\n", view)
         self.assertNotIn('lease', view)
@@ -289,7 +305,7 @@ class ViewTests(ScenarioCase):
         knowledge.render(self.instance, knowledge.replay(self.instance), board(self.instance, runner.state))
         visible = self.view('board.md')
         self.assertIn('· explore · peer · question: (none)', visible)
-        self.assertIn('  Objective, as speer described it: State the obstruction the exploration found as a lemma.',
+        self.assertIn('  Description source: session folder speer\n  Objective: State the obstruction the exploration found as a lemma.',
                       visible)
 
     def test_render_command_rebuilds_the_views_only_while_the_runner_is_off(self):
@@ -335,9 +351,9 @@ class CanonToolTests(ScenarioCase):
         expected = FRONTIER.splitlines()
         expected[8] += ' · named by the work of 1 pipeline under way'
         self.assertEqual(lines[2:12], expected)
-        count = ('Elements of this view that are work that remains: 7. Each is a line whose own proof is missing, has a '
-                 'gap or an error, is not yet confirmed, uses a statement disproved since, or is correct while a simpler '
-                 'or more explanatory proof of it is sought.')
+        count = ('Elements of this view that are work that remains: 7. Each is a line whose own proof is missing, '
+                 'has a gap or error, awaits confirmation, uses a refuted premise or is held for a simpler or '
+                 'more explanatory argument.')
         self.assertIn(count, lines)
         # The questions follow, as in frontier.md: what the list shows, then each open question with its
         # statement, its state and its source.
@@ -753,16 +769,15 @@ class CanonToolTests(ScenarioCase):
             records={'Small/notZero.md': record_text('The empty sum is not zero.', weight='unit',
                                                      proof='A miscount of the empty sum.', refutes='Small.sumZero')})
         self.publish(folder)
-        contested = ('contested     both it and its negation have been proved, so one of the proofs is wrong; nothing '
-                     'rests on either until a comprehensive review finds the error')
+        contested = 'contested     neither side can settle another statement until review resolves the conflict'
         for name in ('Small.sumZero', 'Small.notZero'):
             self.assertIn(contested, self.tool('view', name).splitlines())
         self.assertNotIn(contested, self.tool('view', 'Small.root').splitlines())
         text = self.tool('frontier')
         self.assertIn('  - `Small.sumZero` — The empty sum is zero. — contested: both it and its negation have been '
-                      'proved\n', text)
-        self.assertIn('\nContested: both a statement and its negation have been proved, so one of the proofs is wrong, and '
-                      'nothing rests on either until a comprehensive review finds the error: `Small.sumZero`.\n', text)
+                      'proved; both sides excluded from settlement\n', text)
+        self.assertIn('\nContested: accepted proofs support both sides. Neither side can settle another statement '
+                      'until review resolves the conflict over `Small.sumZero`.\n', text)
         # Once the proof is withdrawn, the statement is refuted, and the proof above it names a refuted statement.
         self.event('v1', 'review', comprehensive([finding('The empty sum was miscounted.', invalidates=['Small.sumZero'])]))
         refuted = self.tool('view', 'Small.sumZero').splitlines()
@@ -777,8 +792,8 @@ class CanonToolTests(ScenarioCase):
                       'disproved\n', text)
         self.assertIn('  - `Small.sumZero` — The empty sum is zero. — disproved by `Small.notZero`\n', text)
         self.assertIn('\nElements of this view that are work that remains: 1. Each is a line whose own proof is missing, '
-                      'has a gap or an error, is not yet confirmed, uses a statement disproved since, or is correct while '
-                      'a simpler or more explanatory proof of it is sought.\n\n# Questions\n', text)
+                      'has a gap or error, awaits confirmation, uses a refuted premise or is held for a simpler or '
+                      'more explanatory argument.\n\n# Questions\n', text)
 
     def test_a_step_that_names_a_refuted_statement_and_a_refuted_step_are_not_passed_through(self):
         # The view passes through a step whose proof is accepted. Two such steps are shown all the same. The
@@ -906,7 +921,7 @@ class CanonToolTests(ScenarioCase):
     def test_question_prints_its_state_and_the_understanding_so_far_with_reviews_assessment(self):
         text = self.tool('question', 'q0')
         self.assertTrue(text.startswith('q0 · open\n\nThe root problem itself, taken as a whole.\n\nGrounds: An explorer holding'))
-        self.assertIn('No understanding has been written for this question yet.', text)
+        self.assertIn('No current account is available for this question.', text)
         self.questions('qops', [{'id': 'scale', 'statement': 'Why do the methods stall at the same scale?',
                                  'grounds': 'Several approaches stop there.'},
                                 {'id': 'block', 'statement': 'What does the common block say about the object?',
@@ -915,7 +930,7 @@ class CanonToolTests(ScenarioCase):
         head = '\n\nWhat does the common block say about the object?\n\nGrounds: The same obstruction recurs.\n'
         text = self.tool('question', 'block')
         self.assertTrue(text.startswith('block · open' + head))
-        self.assertIn('No understanding has been written for this question yet.', text)
+        self.assertIn('No current account is available for this question.', text)
         self.assertNotIn('## Understanding so far', text)
         folder = self.candidate(understanding={'wide.md': 'The sum grows by one odd number at a time.\n',
                                                'block.md': 'The block is the overlap of two squares.\n'},
@@ -923,18 +938,18 @@ class CanonToolTests(ScenarioCase):
         change, _ = self.publish(folder, role='explore', question='block')
         text = self.tool('question', 'wide')
         self.assertIn('## Understanding so far\n\nThe sum grows by one odd number at a time.\n', text)
-        self.assertIn(f'## Review of the work that wrote it\n\nChange {change} (revision 2): {ENTRY_REVIEW}\n', text)
+        self.assertIn(f'## Review of this account\n\nChange {change} (revision 2): {ENTRY_REVIEW}\n', text)
         text = self.tool('question', 'block')
         self.assertTrue(text.startswith('block · resolved' + head))
-        self.assertNotIn('No understanding has been written', text)
+        self.assertNotIn('No current account is available', text)
         # The statement, the understanding and review's assessment of the work that wrote it stand in that order.
         places = [text.index(part) for part in (head, '## Understanding so far', 'The block is the overlap of two squares.',
-                                                '## Review of the work that wrote it',
+                                                '## Review of this account',
                                                 f'Change {change} (revision 2): {ENTRY_REVIEW}')]
         self.assertEqual(places, sorted(places))
         # The command prints the view as the function that makes it returns it.
         self.assertEqual(text, canon_tool.question_view(self.instance, knowledge.replay(self.instance), 'block') + '\n')
-        self.assertIn('No understanding has been written', self.tool('question', 'scale'))
+        self.assertIn('No current account is available', self.tool('question', 'scale'))
         # A merged question answers under either name with the text of the one that remains.
         self.organize(batch=[change], merge_questions=[{'from': 'scale', 'into': 'block', 'reason': 'Both ask about the block.'}])
         merged = self.tool('question', 'scale')
@@ -1076,7 +1091,32 @@ class MathematicalWordsTests(unittest.TestCase):
         model = self.model([statement('Lib.root', 'unit'), statement('Lib.notRoot', 'unit', refutes='Lib.root',
                                                                        standing='held')])
         self.assertEqual(model['contested'], [])
-        self.assertEqual(knowledge.root_words(model), 'contested: both it and its negation have been proved')
+        self.assertIn('only the statement is settled', knowledge.root_words(model))
+
+    def test_opposing_correct_proofs_show_which_side_is_settled(self):
+        from test_depmap import statement, write_canon
+        for proof, refutation, state, wording in (
+                ('accepted', 'held', 'informal_proved', 'only the statement is settled'),
+                ('held', 'accepted', 'informal_refuted', 'only the negation is settled'),
+                ('held', 'held', 'unresolved', 'neither side is settled'),
+                ('accepted', 'accepted', 'contested', 'both sides excluded from settlement')):
+            with self.subTest(proof=proof, refutation=refutation):
+                temp = tempfile.TemporaryDirectory()
+                self.addCleanup(temp.cleanup)
+                instance = write_canon(temp.name, [statement('Lib.root', standing=proof),
+                                                   statement('Lib.notRoot', refutes='Lib.root', standing=refutation)])
+                (instance / 'runner').mkdir()
+                write_json(instance / 'runner/state.json', {'pipelines': {}})
+                model = knowledge.replay(instance)
+                self.assertEqual(model['root_state'], state)
+                self.assertEqual('Lib.root' in model['contested'], state == 'contested')
+                full = canon_tool.view(instance, model, 'Lib.root', full=True)
+                short = knowledge.line_standing(model['elements']['Lib.root'])
+                self.assertIn('contested', short)
+                self.assertNotIn(wording, short)
+                for text in (knowledge.root_words(model), knowledge.frontier_lines(model)[0], full):
+                    self.assertIn('contested', text)
+                    self.assertIn(wording, text)
 
 
 class DependencyMapTests(ScenarioCase):

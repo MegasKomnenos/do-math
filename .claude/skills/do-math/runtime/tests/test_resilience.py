@@ -499,6 +499,8 @@ class PeerRecoveryTests(InstanceCase):
         support.write_json(folder / 'input.json', {
             'instance': str(self.instance), 'session': 'speer', 'role': 'peer', 'pipeline': pipeline, 'task': {},
         })
+        self.examined(folder)
+        self.assertEqual(runtime.check_session(folder), [])
         engine.state['sessions']['speer'] = session_record(
             'speer', 'peer', key, started_at=1, exit_code=0, retained=True,
             retention={'cli_activity': True, 'native_activity': False})
@@ -512,6 +514,7 @@ class PeerRecoveryTests(InstanceCase):
 
         def finish():
             engine.finish('speer', engine.state['sessions']['speer'])
+            self.fail('the peer never reached the injected failure')
 
         with patch(operation, side_effect=PermissionError('injected persistent failure')), \
                 patch.object(engine, 'tick', side_effect=finish) as tick, \
@@ -606,8 +609,7 @@ class RecordedFailureTests(InstanceCase):
 
 class MemoryReserveTests(InstanceCase):
     def test_lack_of_memory_pauses_every_pass_until_free_memory_returns(self):
-        # Running out of memory does not end the runner (reference/operations.md, Restarts, runner
-        # failures and installation updates). It releases its reserve and makes no pass while free memory
+        # When memory runs out (operator/recovery.md), the runner releases its reserve and waits while free memory
         # stays below 512 MiB; once free memory reaches 512 MiB it takes the reserve back, reloads its
         # saved state and the published research, and continues without recording last_error. What the
         # 512 MiB have to cover is said where Runner.run compares free memory with them. Runner.run is the
@@ -893,7 +895,7 @@ class HeldCanonFileTests(InstanceCase):
 class LoadedAtStartTests(unittest.TestCase):
     def test_a_process_started_from_the_runner_script_holds_every_module_its_functions_import(self):
         # The runner and a session host keep for hours the modules they loaded at their start
-        # (reference/operations.md, Restarts, runner failures and installation updates). An import inside a
+        # (operator/recovery.md). An import inside a
         # function is carried out when the function first runs, for a host when it checks its session's output
         # at the end. A module first loaded then comes from the installed files as they have become, and fails
         # where it names something that the modules loaded at the start do not have. So a fresh process that

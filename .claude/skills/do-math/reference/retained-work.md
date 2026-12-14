@@ -1,115 +1,143 @@
-# Retaining a session's work
+# Retaining your work
 
-An attempt, an exploration or a formalizer leaves its work for a peer, which takes the same line of work over and writes the change to the canon. When the conversation of such a session fills before the work is done, it leaves the work for a new session of its role instead. What the session leaves is material for them to work from, and a peer reads all of it, including the conversation. Two things make that material usable. One is a report that says where everything is and what it means. The other is a set of Lean files in which the session's definitions and statements are written and, as far as possible, compiled.
+As an attempt, explorer or formalizer, leave enough for another researcher to pick up the mathematics. A successor can continue your task when a conversation fills or is interrupted. When the task ends, a peer studies the work afresh, develops it and prepares a candidate for publication. You can also send a finished part to a peer while you keep working. That peer gets only the part you send.
+
+Your report guides the reader to the mathematics and its evidence. Keep it current as you work. A colleague searching for unpublished work can find your report long before a peer sees it. Once the work is published, later searches find what entered the canon.
+
+**Peers** use the last two sections of this guide to answer the runner and hand over a task. Your output is the candidate. Keep your working report in `work/report.md`.
 
 ## The report
 
-Use `output/report.md` as the entry point to your retained work. Start it while you research and keep it current. While you are at work, the report is the only text of your mathematics that another session's search of the canon reads, as the report stands when that search begins. A session about to build what you are building therefore learns of your work from what the report says by then, since the board shows others only the brief description of your task's work. And if your session is cut off, the report and your other files are all that the session taking your task up has of your work.
+Start `output/report.md` when research begins. Put the current state of the task first. A colleague who reads only this file should be able to tell what you have established, what you are investigating and where an independent contribution would help. Search can read this report while you work, but it does not read your notebook, scratch files or conversation.
 
-The sections below make the important information findable. Add mathematical subsections or companion files wherever the argument needs them.
+Use these sections to make the work easy to find. Develop the arguments in the report or in files it identifies by path and passage.
 
-| Section | What the next researcher needs |
+| Section | What the next reader needs |
 |---|---|
-| Current work | What your task undertook and what you are investigating now, with the Lean names of the statements concerned. For an attempt these are the objective and the investigation that its description on the board states in brief, for an exploration the question it holds, and for a formalizer the statement it was given. Then the current approach, with the argument in hand as far as it goes and the point at which it is still open. |
-| Lean definitions and statements | Where your Lean files are. For each declaration you wrote, what it is meant to say, whether it compiles and against which revision of the canon, and, if it does not compile yet, what stopped it. |
-| Mathematics | Arguments and completed intermediate steps, each with the elements of the canon it uses, by name. Computations with their interpretation. Literature used, with its application. |
-| Results and evidence | What was established, with its scope and evidence, and what remains observed, conjectural or unchecked. |
-| Approaches and where they stopped | For each approach, the idea, what it established, and where it stops. A stop can be an obstacle you have shown, with what shows it and what that failure actually excludes. It can also be the place where your work on the approach ended, with the step that would come next. |
-| Remaining work and artifacts | What you would do next and why, what you saw and did not pursue with what would decide it, remaining obligations, and the paths to code, data, logs and notes. |
-| Where the index did not lead | Each element of the canon that you needed and that the descriptions you had read did not lead you to. Name the folder or the module whose description fell short, the element, and what you were looking for when you read that level. Leave the section out when there was no such case. |
+| Current work | An attempt explains the objective and how it bears on the root or local goal. An explorer names the question and a formalizer the assigned statement. Give the relevant Lean names, your current approach, the argument so far and the point you have reached. |
+| Lean definitions and statements | For each declaration, what it means, how it represents the mathematics, its file and imports, and what the latest build showed. Identify the working copy and its canon revision. |
+| Mathematics | The arguments, including intermediate steps. Name each premise where you use it and explain what it gives. Include computations and sources with their applications. |
+| Results and evidence | What you proved and under which assumptions, what you observed or suspect and why, and what you could not check. For an insight, explain what became clearer, what led you to it and where the explanation still falls short. |
+| Approaches and where they stopped | For each approach, give the idea, the result and the reason you stopped. Identify any earlier entry you repeated or advanced. |
+| Remaining work and artifacts | Open obligations, the next step you would take and why, leads you saw but did not try and what could decide them. Point to the relevant files, including search answers and any submissions. |
+| Where the index did not lead | If you found a needed element another way after a description failed to lead you to it, name the folder or module, the element and what you were looking for when you read that description. Omit this section if it never happened. |
 
-The last section answers what the common introduction asks under "Reading the canon". Give your purpose as you had it when you read that level, before you knew the element, because the organizer who repairs the description tests the new text against that purpose.
+Take care over what a failed approach rules out. Suppose your bound falls short by a factor of two. Give the bound and the step where it loses that factor. If you have an example attaining the bound under the hypotheses you used, explain why no better bound follows from those hypotheses alone. If you left a sharper estimate untried, say where to begin. An approach can also run to completion and yield only a known fact. Each account gives the next researcher a different reason to return to the work or move on.
 
-The peer turns this material into a candidate. It enters the cases of that last section as reports with its change. Your Lean definitions and statements become elements, each with a record that the peer writes, and your arguments become the proofs in those records. Your account of each approach becomes an entry among the approaches tried on the statement it was aimed at, and what an exploration came to understand enters the understanding so far of its question. Once your work is published, no search reads your report, as the common introduction says under "Turning a session's work into the canon". What you leave unfinished then reaches later sessions through these texts alone. A thing that you mention in passing is carried on only if your sentence gives the peer enough to enter it, which means what the thing is, exactly, what you did with it, and whether you showed that it leads nowhere or left it at a step you did not take. You write no records or entries yourself. For each thing you found, you can still leave what its record will need, which is what the statement says in words, why it holds, how its Lean form corresponds to the mathematics, and which elements its proof rests on. [The written texts of the canon](records.md), which your peer receives, describes those formats.
+If your assignment includes `continues`, follow [Taking a task over](taking-over.md) before doing your own research. Preserve the earlier notebook files. Write the full development and the passages needed to continue it in your own numbered file under `output/notebook/`. Keep the sections above in the report for the **whole task**, with concise findings, qualifications and precise pointers. The next session starts from your handover. It cannot depend on reading each earlier report for itself.
 
-State mathematical dependencies where the argument uses them. Identify an element of the canon by its Lean name and explain how you use it. A reference given for motivation or history is different from a premise.
+### Keep the evidence with the work
 
-Keep scratch work in `work/` and what the peer should treat as your results in `output/`, and link both from the report. Preserve corrected calculations and abandoned arguments when they explain what was learned. For a long computation, keep its inputs, its code, its outputs and the actual result of its execution. For Lean, name the folder of your working copy and the files you added or changed, and say of each file what its last build returned. Do not call a compilation successful merely because a wait command returned.
+Use `work/` for scratch work and `output/` for the results you hand on. Link both from the report, including corrections and abandoned arguments that explain what changed. Identify the session folder for any earlier working file you cite. Keep a copy of files you still need, since the runner can archive a finished session's `work/`.
 
-## Working Lean files
+Before running or delegating a mathematical computation, follow [Tools](tools.md) under “Weighing a computation before you run it”. Preserve the cost estimate and comparison of alternatives even if you decide against running it. Keep the code, inputs, commands, outputs and actual execution result. Explain the range and arithmetic, what the computation tells you and what remains unchecked. A wait that returned without a result leaves the check open.
 
-You write and compile your own Lean in a copy of the canon's library, as [Lean](lean.md) describes under "Building against the canon and your own modules". To try a new proof of a statement that already exists, change the body of its declaration in your copy and leave its statement as it is.
+For a source, distinguish a premise from motivation or the origin of a problem. Give the precise location, what you read and what you could verify. Show how the definitions and assumptions match and how the result applies. Point to the search log described in [Literature](literature.md).
 
-When a publication adds something you need, check the canon out again and carry your own files over. Say in the report which revision your files were last built against.
+### Working Lean files
 
-Hand on each new module as its file, copied into `output/lean/` at the path its module name gives. Hand on each new proof of an existing statement as a file in `output/replace/`, one file for each declaration and named after it, as `output/replace/col_sign.lean` is for a declaration `Parking.col_sign`. The file holds the whole declaration as it is to stand in its module and nothing of the module around it. That is the doc comment, any attributes, and `theorem <name> <statement> := <proof>`. Write the name as that module writes it, inside the namespace that is open there, because the text is put where the declaration stands in that module. Say in the report which imports the declaration's module gains with it. List all of these files in the report. The working copy stays in `work/`. The peer assembles the candidate from these files and has it compiled as a whole on the current canon. Producing sessions do not prepare candidates, and the command for it refuses them. A declaration that does not compile yet is still worth handing on, with what stopped it.
+State definitions and mathematical claims in Lean as you work. Keep your working copy under `work/` and build through the broker as [Lean](lean.md) describes. For each file, give the last build's result, your memory estimate and the measured peak and duration where available. Explain significant differences and keep the compiler output, including axiom checks. Mark partial sources and untested edits explicitly.
+
+* For a new module, copy the file into `output/lean/` at its module path. For example, `Tri.Bounds` goes in `output/lean/Tri/Bounds.lean`. A separate proof under a new name goes in a new module too.
+* For a replacement proof, change only the proof in your copy and add any necessary imports. Put the whole declaration in a file of its own under `output/replace/`, for example `output/replace/col_sign.lean` for `Parking.col_sign`. Include its doc comment and attributes and write its name as it appears in the surrounding namespace. Leave out the surrounding module. Give the full declaration name, file and additional imports in the report.
+
+Hand on useful unfinished files as well, with the exact error or missing step. Your peer decides how to present the results in the canon, writes the records and runs `commands.prepare` on the whole candidate.
 
 ## Submitting a part of your work while the task goes on
 
-A task can last longer than its results should wait. Until a result is published, it stands only in your report. Another session's search can read of it there, but no proof can rest on it, since a proof names elements of the canon. So a task does not have to end for a part of its work to be published. You can submit that part and go on with the task.
+When you have a result others could use independently, you can give it a peer of its own. A proved lemma, a reusable definition, a counterexample or a completed investigation of why an approach fails can stand on its own. So can a line you have decided to leave, if you can say exactly how far it got. Pick a coherent part that one peer can assess and develop. Keep material you are still revising with you.
 
-Submitting a part does not complete the task. Your task is the mathematical problem you undertook, and a result on the way can deserve publication while that problem remains open. In one research, an attempt asked whether every fifteen-point drawing with no five points forming a cup or a cap could be extended to twenty points while keeping its order type and those bounds, and found a drawing that could not. The motivating difficulty concerned drawings without a convex hexagon, and the counterexample contained one. The drawing refuted the claim that every drawing with those bounds extends, and left open whether every such drawing without a convex hexagon does. The counterexample was worth submitting, and the work on the difficulty that motivated it went on. After a submission, return to that difficulty and ask what the submitted result has changed there.
+Send a ready part while you know the details. If you inherit one, check what has already been submitted and finish the handover checks first. A missing hypothesis or a later correction can change what is ready to send.
 
-**What a submission is.** A submission is a folder that you prepare under `work/` and lay out as your `output/` is laid out. `report.md` stands at its top, the Lean files of the part stand under `lean/` at the paths their module names give, as "Working Lean files" above describes, and the folder holds the files of evidence that a record will rely on. Where the arguments of the part stand in your notebook, the folder can hold copies of those notebook files as well, under `notebook/`. Keep the folder to what the part needs, since it is copied whole. `commands.submit`, given that folder, hands a copy of it to the runner, and the runner launches a peer on the copy. That peer makes a candidate from it, a review judges the candidate, and what the review finds worth keeping is published, all as for the work of a session that has ended. Your own task is not touched by any of this. Your description of the work stays on the board, your question stays held, your report and your files stay as they are, and your session goes on. What you change in the folder afterwards changes nothing in the copy. The command refuses a session whose role is not attempt, explore or formalizer, a folder outside your session folder, a folder without a `report.md` that holds text, and a folder that holds a filesystem link.
+1. Make a folder under `work/` with `report.md` at its top. Include the relevant Lean files under `lean/` or `replace/` as above, together with the evidence and any notebook passages needed to check the argument. Use ordinary files and folders without filesystem links.
+2. Write the report for a peer who has no access through this submission to the rest of your work. Identify the task and the part's place in it. Supply the relevant material from “The report” in full, including statements in words and Lean, proofs, dependencies, checks, limitations and unfinished steps. Point only to files in the copy for your own evidence. For an exploration, the account of the question stays with the whole task.
+3. Run `commands.submit` with the folder path in place of `<folder>`. Success returns a request path and a file count. The command copies the folder, so later edits to your files cannot correct the copy. If the command refuses the folder, fix the reported problem before submitting.
+4. Record the request filename, submitting session, date, declarations and scope in your own report. Continue the investigation. Your objective, assignment or question stays with you.
 
-**What to submit, and when.** Submit what stands without the rest of your work. That can be results that are proved, with their proofs, a definition that later work will use, a counterexample or a refutation, or an approach that has run to a stop you have shown, or that you have left and will not take up again. What is still moving under your hands stays with you until it has come to rest. The time to submit a part is when it has come to rest, in the session that brought it there and knows it best. A session that takes a task over and finds results at rest that were never submitted submits them. Where it makes the check of the hand-over that [Taking a task over](taking-over.md) describes, it submits them after that check, which can bring a hypothesis of such a result, or a correction of it, that the hand-over lacks. A submission is one part that hangs together, of a size that one peer can check and state in one piece of work. What else is at rest follows in the next submission.
+### Following a submission
 
-**The report of a submission.** The report of a submission is written for a peer that is given nothing else of yours. That peer has no conversation of yours to read, and your own report and the other files of your task are not its source. So the folder holds in full what the table above asks for each thing in it, in the report itself or in a notebook file of the folder that the report names with the place. For each thing in it, the folder gives the statement in words and in Lean, the argument, the elements of the canon it uses by name, how far it is checked, and for an approach where it stops and of which kind that stop is. Say in the report as well what the part belongs to, which is the objective of your task or the question it holds, so that the peer can tell what the results are for.
+Only one direct submission from a task can be in progress at a time, including while the runner has yet to collect its request. If the command names a pending request or active pipeline, keep the next part until that one finishes. A repair or reconciliation can continue separately after the first pipeline ends.
 
-**After you submit.** Your own report then says what you submitted and when, with the names of its declarations. From that line the session that takes your task on after you learns what has already gone to a peer. One submission of a task is in process at a time, and the command refuses a second one while the board still lists the first.
+A request can be waiting even when the board shows no submission. To identify yours, use the rows with role `submission` in `commands.updates`. Under the instance folder, `sessions/<row session>/submission.json` gives the request filename in `request`, the submitting session in `by` and the parent pipeline in `task`. Keep the matching pipeline ID. When the row disappears, check what actually reached the canon.
 
-The board lists your submission under the role `submission` from the moment the runner has collected it until its change is published or its review has decided that nothing of it is published. `commands.updates` returns the board as it stands, with the runner's notice of each publication among its `messages`. The board can list several submissions at once, and an entry does not say who submitted it. Yours is the entry whose `session` names a folder under `sessions/` of the instance in which the file `submission.json` gives, under `by`, the session of your task that submitted it and, under `request`, the name of the request file that `commands.submit` printed. The runner makes that folder when it collects the request, and the folder stays after the board no longer lists the entry. Where the runner could not take a submission up, it makes no such folder, and you submit the part again. Where the folder is there and the board no longer lists the entry, the submission has been dealt with. Its change is published, or its review has decided that nothing of it is published.
+If you missed the row or need to distinguish a wait from a refusal, read the instance's `runner/state.json` without changing it. Until `seen_requests` includes the filename, collection is pending. Once it does, check `pipelines` for submissions whose `submission.task` is your pipeline. Match the request filename in the `submission.json` of the folder named by `producer`. If the runner processed the request but created no matching pipeline, it refused the copy. Look for the request in `last_error` and correct the cause before resubmitting. If you cannot establish what happened, keep the part and flag the uncertainty in your report.
 
-**Using what was published.** Until the submission is published, your own files stay as they are. Once it is published, its results are elements of the canon, under the names and in the modules that its peer gave them, which need not be yours. The log of changes, which `commands.canon` prints with `log`, lists the change with the role `submission`, `log <change>` prints its description and the elements it added, and `provenance.json` in the folder of that change under the instance's `knowledge/changes/` names under `submission` the session that submitted it. From then on you use those results as you use any element. Check the canon out again as "Working Lean files" says, name the published declarations in your own files, and take the declarations you submitted out of what you hand on at the end, since a candidate that adds a declaration the canon already holds is refused. Where review did not confirm a proof of the submission, or held it back, the element stands in the canon with that verdict and its reason, and the statement is work that remains like any other.
+For a finished pipeline in `runner/state.json`, `record` gives the published change ID or is null if that pipeline published nothing. Use `log <change>` with `commands.canon` to see the contribution and the names that entered the canon. Review's assessment and `provenance.json` are in `knowledge/changes/<change>/` under the instance.
 
-A review can find that part of a submission needs repair, and a publication can hold a part back because the canon changed in the meantime. Such a part goes to a further peer of its own, and a change that was published in part names in the log what it held back and the pipeline that reconciles it. Do not submit that part again. When your task ends, the runner launches the peer of the whole task only once every submission of the task, with what followed from it, has been dealt with. That peer is told what each submission published, builds on what the canon then holds of it, and enters the rest of the task's work.
+Compare the description with the actual additions and replacements. A correct proof held for improvement can be published and used, but that proof cannot settle its statement. Material deferred because of a conflict has yet to enter the canon. Follow a repair requested by review or a reconciliation of conflicting versions through its own pipeline. Its `submission.task` identifies the pipeline it follows. Do not resubmit work already with a follow-up peer.
 
-**The peer of a submission.** A submission carries no description of work and no question. Its peer works as any peer does. It adds new declarations with their records, enters approaches on the statements they were aimed at, repairs texts, and can propose a new proof of an existing statement, as [The candidate change](change-format.md) describes. The understanding so far of the question that an exploration holds is written from the exploration's work at its end, and a submission leaves that text as it is.
+Once you use a published result, check out a fresh copy and use its actual name and module. Remove duplicate declarations from what you propose to hand on. Preserve the work that did not enter, with any corrections and review findings.
 
-## Handing a task over to a new session
-
-Hours of work fill the context that your conversation can hold, and a conversation that is full cannot go on. Your work then goes on from your files alone, so the mathematics of your session has to stand in them. Its definitions and statements stand in Lean, and its arguments, proofs and results are written out in your report.
-
-The runner tells a session when its conversation is nearly full, by a message of the kind that [Tools and working files](tools.md) describes. The conversation is not shortened on the way. The message is a request to decide how your session ends, like the request of a resumed turn under "Continuing an attempt, exploration, formalization or peer session" below, and it states the request ID. Answer it in the turn in which it arrives, as the last thing you write in that turn. Two of the possible answers are the endings that section describes, judged as it describes. The third is for work that is to go on, which is the basis `handed_over`.
-
-On that answer the runner launches a new session of your role on the same task. That session has a folder of its own and receives the pack of your role as it then stands, with the same assignment. The task keeps its description of the work on the board, and an exploration keeps its question. Nothing goes to a peer or to review in between. The new session continues the task you undertook, with the same responsibility for it. Its assignment lists under `continues` the folders of the sessions that worked on the task before it, yours last. It has your files and not your conversation, so it starts from your report. Of the files of the task it reads your report and your `output/`, and it does not read the reports and notes of the sessions before you, also where your `output/` holds copies of them. [Taking a task over](taking-over.md) describes what it does.
-
-When you answer with `handed_over`, your Lean files are handed on as "Working Lean files" describes, and the runner's message says what your report then has to hold.
-
-## The outcome
-
-When you finish normally, write `output/outcome.json`:
-
-```json
-{"summary": "Explain what this session established and where its work stopped.",
- "report": "report.md", "remaining": ["State a concrete remaining obligation, if any."]}
-```
-
-For a session that undertook research, this small manifest makes the endpoint easy to find. It is neither a certificate of success nor a condition of publication.
-
-## Continuing an attempt, exploration, formalization or peer session
-
-For an attempt or an explorer that undertook research, a formalizer or a peer, ending a turn of the CLI does not by itself close the session. After every turn that you end without a decision to end the session, the runner resumes the same conversation, up to the limit given below, and asks you to apply the criteria your role guide gives for completing or ending your work.
-
-If your judgment is that the session should continue, continue the mathematical work in that turn. No decision file is needed for that. If your judgment is that the session should end, write `output/end-decision.json` with the request ID that the resumption message gives, which also stands in `end-request.json` in your session folder beside `input.json`. A decision counts only as the answer to such a request. One written before any request, in your first turn, is set aside unread, and the session is resumed once to ask. So when your work is done, run the transport check and end the turn, and write the decision when you are asked:
-
-```json
-{
-  "request_id": "<the current request ID>",
-  "decision": "end",
-  "basis": "no_way_forward",
-  "explanation": "The grounds for ending, from the work actually undertaken."
-}
-```
-
-Use exactly these fields. `basis` is `task_completed` when the work you took on is complete, or `no_way_forward` when your investigation justifies an unresolved ending under your role guide. A third basis, `handed_over`, answers only the runner's message that your conversation is nearly full, and says that the work is to go on in a new session, as "Handing a task over to a new session" above describes. The explanation gives the grounds for your judgment, or, with `handed_over`, what is done and what remains. Write the decision only when you have made that judgment for the current ending. A peer's decision with `task_completed` or `no_way_forward` counts only once an adversarial examination of its output has ended with a report, as [Examinations](examinations.md) describes. Until then the runner treats it as not given and tells the peer why.
-
-The number of these resumptions is limited by the configuration of the instance, `settings.max_end_resumptions` in your `input.json`. At the limit the session ends and its work is handed on without a decision of yours. Neither that ending nor one by your decision changes the standing of any statement, since the peer and the independent review still assess the retained work. A submitted `output/end-decision.json` is no part of the role's output. It is taken out of `output/` when the turn ends, so a later turn in which you continue the work starts without it, and a peer's candidate does not contain it. The receipt of `commands.prepare` leaves the decision file out of what it records as the candidate, so writing the decision after you have prepared a candidate calls for no new preparation.
-
-Processes that the session starts belong to it. In a Claude session a command that you leave running in the background of your shell tool goes on after your turn ends, and your next turn begins only when that command has ended or has been stopped at its time limit, because the CLI process stays until then. In a Codex session a command that the shell tool is still running when a turn ends is ended with that turn. On Windows every process of the session ends when the session ends, so results that a computation has not written to your files by then are lost. A peer's candidate is frozen only after its logical session ends, so resumed turns can still develop its output before the independent review.
-
-A turn that is cut off is not resumed. That is a turn in which the provider or the model refused a request, a safeguard of the AI system stopped you, the execution failed or the operator cancelled the session. A decision that you had written for the current request before a refusal or a failure stands as your answer. Without one, the work goes on from what the session retained.
+You need not wait to finish your task. The runner waits for the submissions and their follow-ups before launching the peer for the whole task. It gives that peer their outcomes in `task.submitted`, so the peer can build on the publications and take up what they left out.
 
 ## Ending before research starts
 
-An attempt may read the research context, the frontier and the board, and find no work that it judges worth taking on, for instance because every direction it sees as worthwhile would reproduce essentially the same mathematics as work under way. An explorer launched without an assigned question may find, after reading the questions and the board, that every open question is already held, or that it leaves every free one because its answer for each is not yes to the question the common introduction asks under "Working directly on the central difficulty". Such an assessment does not itself begin research. To end a session in which you have made only that assessment, in which you have written no description of work and occupy no question, write this to `output/outcome.json`:
+Only an attempt still assessing available work or an explorer still choosing a question can end without research. Reading the canon and the board to decide what is available can be part of that assessment. Once any session of the task has investigated the mathematics, even unsuccessfully, preserve the work for a peer. Testing a conjecture or developing a counterexample counts even if nobody posted a description or left a report.
+
+If your role guide calls for an ending at this stage, write `output/outcome.json` as follows.
 
 ```json
 {"disposition": "no_research"}
 ```
 
-No report is required. Run `commands.check`, correct any errors it reports, and exit. After a successful exit, the runner retains your files and your conversation and closes the pipeline without a peer or a review. That decision is final for this session, and later changes in the available work do not reopen it. An attempt can add to this outcome its report that no worthwhile work remains that would avoid reproducing work under way, in the form its role guide gives. The runner then holds further attempts back until the work under way or the work that remains for the root changes, or the operator asks for a reconsideration.
+An attempt in the main research may include the separate availability report described in its role guide. An explorer leaves it out. You cannot use `no_research` if your task has a work description or holds a question. The runner also refuses it when any folder in `task.continues` contains `output/report.md`. Check the work itself too. The runner cannot detect every investigation from files alone.
 
-Use this outcome only for a session that never began mathematical investigation. Reading the canon to understand the statements and questions, what is established about them and what other sessions are doing can be part of choosing work. Developing or testing your own mathematical approach is research, also before you write a description of your work. That includes developing an argument, investigating a counterexample, running a mathematical computation, and writing definitions and statements of your own in Lean, even without a successful result. Preserve that work for a peer. A session that has written a description of its work or occupies a question cannot end through this outcome. `commands.check` refuses it, and a session whose turn ends with it is resumed and told why.
+Release any unused question lease. Run `commands.check`, correct any errors and end the turn without an end decision. No report is required. On a successful exit the runner closes this pipeline without a peer or review. A later change in availability does not reopen it.
 
-A session whose assignment carries `continues` does not use the `no_research` outcome either once a session before it on the task began research, also when it holds no description and no question. That research reaches a peer only when this session ends as one that undertook research, with its report of the task as a whole. Where a folder under `continues` holds a report, `output/report.md`, the runner does not accept the outcome, and `commands.check` says so. Where a session before it began research and left no report, the runner would accept the outcome, and the session does not use it all the same. A session that was cut off can have ended before it began any research. Where no folder under `continues` holds research in this sense, the outcome is open to you as it is to a session that starts a task.
+## Finishing a producer's work
+
+When your role's work ends, update your report and files. Write `output/outcome.json` for this session, including any work still open.
+
+```json
+{
+  "summary": "What the investigation established and where it ended.",
+  "report": "report.md",
+  "remaining": ["A specific obligation still open."]
+}
+```
+
+Use an empty array when nothing remains. Omit `disposition`. Run `commands.check` and fix any errors before ending the turn. A successful producer check tells you that the output passed the file checks. It cannot tell you whether a reader will find the mathematics or whether a proof is correct.
+
+### If you resume work after writing an outcome
+
+Update `output/report.md` when you return to the investigation. Suppose you wrote your own outcome naming a report and ended the turn successfully. The runner then asks you to reconsider in the same conversation. If you are interrupted before answering, the runner can send the work straight to a peer when no timestamp in `output/` shows a change since that request. Work saved only under `work/` and copies that preserve old timestamps can escape that check.
+
+This exception applies to an ordinary request to reconsider. If the runner warned that the conversation was nearly full, reaching the context limit without a decision passes the task to a successor. Other interruptions without a decision normally pass retained research to a successor as well. Operator cancellation can send it directly to a peer. An interruption says nothing about the mathematics.
+
+## Continuing an attempt, exploration, formalization or peer session
+
+Ending a turn can bring you back to the same conversation. Read the current request, check for updates and apply your role guide to the task as a whole. If you continue in this conversation, do the work without writing an end decision. A request that says the conversation is nearly full calls for an answer in this turn, as described below.
+
+When your work is done, finish your role's output and run `commands.check`. A peer must also have obtained the required [adversarial examination](examinations.md) report and dealt with its findings. If you have no request yet, end the turn. A decision written before a request does not count. When asked, write `output/end-decision.json` last, with exactly these fields.
+
+```json
+{
+  "request_id": "<current request ID>",
+  "decision": "end",
+  "basis": "task_completed",
+  "explanation": "What the task called for and why this ending is justified."
+}
+```
+
+Use the ID in the current message. It is also the `id` in `end-request.json` beside `input.json`. An ordinary resumption brings a new ID. A warning that the conversation is nearly full can arrive even on the first turn. If the runner repeats that warning, it keeps the same ID.
+
+* Use `task_completed` when you have completed the work your role describes. An exploration can be complete with its question still open.
+* Use `no_way_forward` for a justified unresolved ending. Explain what you pursued and why you see no meaningful way to continue under your role's criteria.
+* Use `handed_over` only when the runner warns that the conversation is nearly full and the task should continue in a new session.
+
+A peer's first two choices require a completed examination report. The runner removes the decision file after the turn, so the decision stays out of the candidate. Writing the decision alone does not require the peer to run `commands.prepare` again. If a decision is refused, read the problem in the next prompt and answer the current request. At `settings.max_end_resumptions`, the session can end without your decision. A producer's retained work then goes to a peer. A peer's candidate still has to pass the output checks to reach review.
+
+## Handing a task over to a new session
+
+When the runner warns that your conversation is nearly full, decide what you can usefully finish in the space left. If the task is complete or you have grounds to end it unresolved, finish in the usual way and answer the warning in this turn. Otherwise prepare for another session of your role to continue the same task.
+
+Preserve what the files do not yet show. Include the argument in progress, exact hypotheses, checks still needed and where to pick up the work. Give the next researcher your best lead and its grounds. Retrieve results you need before ending the turn. For any job left unfinished, record the command, inputs and how far it ran. See [Tools](tools.md) for what happens to running work when a turn ends.
+
+**Producers** bring `output/report.md` and their Lean files up to date. If you have a notebook, make sure your own entry contains the passages the next session needs to continue, including any active argument buried in earlier files. Identify submitted parts and their status. The session that finishes the task writes `output/outcome.json`.
+
+**Peers** leave the candidate in `output/` and the handover in `work/report.md`. Identify the source files you read in full and those still to read. Describe the candidate and explain your decisions. Say what preparation showed and what remains to be done. You can hand over the task before the advisory examination begins or finishes.
+
+* If an examination is unfinished, give the path to the briefing and identify the version of the candidate you asked the examiner to check. Report any progress you can confirm and what remains unchecked. Only the session that commissioned it can use its number with `--resume`. If the task still needs an examination, the next peer commissions one in the new session once the candidate is substantially complete and prepared.
+* For each completed examination, give the path to the report, the examiner's model, the findings and your response. A completed examination counts for the same task across sessions. Explain what changed afterward so the next peer can judge whether to commission another. See [Examinations](examinations.md) for how to use an earlier report.
+
+Read the handover as someone starting without this conversation. Then answer the current request in the four-field format above with `basis` set to `handed_over`. Explain what is done and what remains. The successor gets a fresh launch pack and the earlier folders under `task.continues`. The board description and any question stay with the task. Previously submitted parts continue independently. The successor takes your place on the same task. The handover starts no separate peer assignment or review.

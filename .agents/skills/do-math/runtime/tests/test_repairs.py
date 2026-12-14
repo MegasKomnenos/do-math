@@ -101,7 +101,7 @@ class LimitTests(SubmissionCase):
     def test_the_review_of_a_repair_sends_no_further_peer_without_an_explanation(self):
         engine, key, review = self.review(repaired=True)
         fault, = check_session(review)
-        self.assertIn('the candidate you review is itself a repair', fault)
+        self.assertIn('The candidate you review is itself a repair', fault)
         self.assertIn('"repair_exception"', fault)
         # The runner gives the folder by the same rule, should it meet one that the check did not hold back.
         self.assertIsNone(engine.repair_submission('sreview', engine.state['jobs'][key]))
@@ -191,8 +191,9 @@ class LimitTests(SubmissionCase):
         first = lead('sfirst', 1)
         self.assertIn('The candidate you review is a repair', first)
         self.assertIn('`repair_exception`', first)
-        self.assertNotIn('repair 1 of its line of work', first)
-        self.assertIn('repair 2 of its line of work', lead('ssecond', 2))
+        self.assertIn('a repair (round 1)', first)
+        self.assertIn('only for a serious outstanding defect', first)
+        self.assertIn('a repair (round 2)', lead('ssecond', 2))
 
 
 if __name__ == '__main__':

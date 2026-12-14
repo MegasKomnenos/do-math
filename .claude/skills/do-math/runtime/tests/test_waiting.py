@@ -8,7 +8,9 @@ These tests fix what callers rely on: what is returned, that a job which ends is
 seen, that the timeout is kept exactly, and how seldom the state is read. They run on a stand-in clock,
 so they take no real time and do not depend on the load of the machine; no broker is started.
 """
+import json
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
@@ -45,7 +47,7 @@ class AwaitRecord(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.instance = Path(folder.name)
+        self.instance = Path(folder.name) / 'instance with spaces'
         self.paths = lean_broker.Paths(self.instance)
         self.paths.ensure()
         self.clock = Clock()
@@ -159,6 +161,16 @@ class AwaitRecord(unittest.TestCase):
             lean_broker.await_record(self.paths, JOB, timeout=600)
         self.assertLess(sum(self.clock.sleeps), 4)
 
+    def retry_arguments(self, errors, kind, identifier):
+        answer = json.loads(errors.getvalue())
+        self.assertIs(answer['timeout'], True)
+        self.assertEqual(answer[kind], identifier)
+        match = re.search(r'\b(wait) "([^"]+)" ([jb][0-9a-f]{32})\b', answer['hint'])
+        self.assertIsNotNone(match, answer)
+        command, instance, job = match.groups()
+        self.assertEqual((Path(instance), job), (self.instance, identifier))
+        return [command, instance, job]
+
     def test_wait_reports_the_timeout_and_then_the_ended_job(self):
         import contextlib
         import io
@@ -166,11 +178,10 @@ class AwaitRecord(unittest.TestCase):
         errors = io.StringIO()
         with contextlib.redirect_stderr(errors):
             self.assertEqual(lean_broker.wait(self.paths, JOB, timeout=1), 124)
-        self.assertIn('"timeout": true', errors.getvalue())
-        self.assertIn(f"run wait {JOB} again", errors.getvalue())
+        retry = self.retry_arguments(errors, 'job', JOB)
         self.end(JOB, exit_code=7)
         with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(lean_broker.wait(self.paths, JOB, timeout=1), 7)
+            self.assertEqual(lean_broker.main(retry), 7)
 
     def test_wait_reports_a_build_that_goes_on_under_the_key_of_a_build(self):
         # A build's ID stands under `build` in every other line the client prints for it: the receipt, the summary
@@ -181,8 +192,10 @@ class AwaitRecord(unittest.TestCase):
         errors = io.StringIO()
         with contextlib.redirect_stderr(errors):
             self.assertEqual(lean_broker.wait(self.paths, BUILD, timeout=1), 124)
-        self.assertIn(f'"build": "{BUILD}"', errors.getvalue())
-        self.assertIn(f"the build continues; run wait {BUILD} again", errors.getvalue())
+        retry = self.retry_arguments(errors, 'build', BUILD)
+        self.end(BUILD, modules={'Example': {'status': 'finished', 'exit_code': 7}}, targets=[])
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(lean_broker.main(retry), 7)
 
     def test_wait_build_refuses_an_unknown_build_times_out_and_returns_the_outcome(self):
         with self.assertRaisesRegex(canon.CanonError, "unknown build"):

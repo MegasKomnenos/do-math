@@ -1,20 +1,21 @@
-"""Turn a finished do-math research into a package under solved/.
+"""Prepare a local publication package from a formally proved do-math instance.
 
     python finalize.py <instance> --name <name> [--config <file>]
 
-<instance> is a finished do-math instance whose root is proved formally. The package ends as
-<repository>/solved/<name>/, where <repository> is the repository that holds this skill. The run keeps
-everything that is not the package in <repository>/.skill-workspace/finalize-<name>/, and started again
-with the same arguments it continues the run that this folder holds. It asks nothing while it runs.
+A new run reads the instance at its current Git commit. It requires a formally proved root.
+The command runs unattended and can launch many AI sessions. It writes solved/<name>/ in
+the repository containing this skill and updates the repository README. It does not submit,
+commit or push the package.
 
-Exit codes: 0 the package is in place; 1 the command refused before any work; 2 a stage could not
-meet its exit condition, and report.md in the work folder says which and why.
+Work and reports live under .skill-workspace/finalize-<name>/ in the same repository.
+Repeat the command to continue a stopped run at the commit saved on its first start,
+even if the instance has moved on. Keep the instance, name, authors, licence and human
+review unchanged. You can change parallel and tex. On success the run normally keeps
+only report.md, decisions.md and log.json in the work folder.
 
-This program conducts: it holds the order of the stages and their exit checks, and no session decides
-either. A step writes into folders of its own, records the hashes of its products in state.json when
-its exit check has passed, and compares the hash of every product it reads before it reads it. What
-needs no session is in package.py; the sessions are launched as the paper command launches them
-(command_sessions.Sessions), from the instruction files under <skill>/finalize/.
+Exit 0 means the package is in place. Read report.md and decisions.md for limitations
+and remaining work. Exit 1 means the command refused to proceed. Exit 2 can indicate
+invalid arguments (usage on stderr) or a stopped run (see the report path on stderr).
 """
 import argparse
 import hashlib
@@ -167,13 +168,28 @@ def given_digest(prompt, files):
     return digest.hexdigest()
 
 
-def partly_opened(rows, uses):
-    """The works that the paper cites in the place of a proof, or of a part of one, and that were not opened in full.
+def records_format():
+    """Only the two self-contained sections that package writers and comparers use.
 
-    `rows` are the verified entries of sources.json, and `uses` pairs of the key of such a work and the declaration
-    it is cited for. A work is left out when one of its entries says that the full text was opened. Each other is
-    named with how much of it was opened, with its declarations: what sources.json says of it goes with the work
-    folder, so the decisions and the report name it in these words."""
+    The record example itself contains level-two headings. Start looking for the
+    end of the excerpt only after the weight heading.
+    """
+    text = package.read_text(SKILL / 'reference' / 'records.md')
+    start = text.find('\n## The record\n')
+    weight = text.find('\n## Weight: units and steps\n')
+    if start < 0 or weight <= start:
+        raise Stop('reference/records.md must contain “The record” followed by “Weight: units and steps”.')
+    end = text.find('\n## ', weight + 1)
+    return text[start + 1:end if end >= 0 else None].rstrip() + '\n'
+
+
+def partly_opened(rows, uses):
+    """Group uses of works for which no retained source check records full access.
+
+    `rows` are the verified entries retained in sources.json. A recheck can replace earlier evidence.
+    `uses` pairs each key with a declaration whose record names it or for which the draft proposes
+    a specialization. One retained full reading covers the key for this warning. Otherwise, report
+    the last retained access value and the declarations before cleanup removes sources.json."""
     in_full = {row['key'] for row in rows if row.get('opened') == 'full'}
     opened = {row['key']: row.get('opened') for row in rows}
     found = {}
@@ -287,7 +303,8 @@ class Run:
         """`finalize/common.md` followed by the instruction file, with every `{{name}}` replaced.
 
         An instruction of WITHOUT_LEAN is given the common text without its LEAN_SECTIONS, and any other
-        instruction that is not of COMPILING with the first of them alone. A section runs from its heading
+        instruction that is not of COMPILING with the first of them alone. The visitor gets only the
+        introductory workspace instructions preceding the research context. A section runs from its heading
         to the next line that begins with `## `."""
         folder = SKILL / 'finalize'
         common = package.read_text(folder / 'common.md')
@@ -295,12 +312,15 @@ class Run:
         if left_out:
             common = re.sub(r'^## (?:' + '|'.join(map(re.escape, left_out)) + r')\n.*?(?=^## |\Z)', '',
                             common, flags=re.M | re.S)
+        # A visitor should have to learn the result and the package layout from the package itself.
+        if instruction == 'package-read':
+            common = common.split('## The result and its history\n', 1)[0]
         text = common + '\n' + package.read_text(folder / (instruction + '.md'))
         source = self.settings['lean']['cwd']
         values = {'work': self.work.as_posix(), 'skill': SKILL.as_posix(), 'python': Path(sys.executable).as_posix(),
                   'library': self.library, 'root': self.root, 'main': self.state.get('main') or '',
                   'imported_source': source if source else
-                  'There is none: the library imports nothing beyond what Lean itself brings.',
+                  'There is no project path configured. Use the supplied files and do not search for another checkout.',
                   'expect_mb': str(self.expect_mb),
                   'allowed_axioms': ', '.join(f'`{axiom}`' for axiom in self.allowed) or 'none', **(names or {})}
 
@@ -834,12 +854,14 @@ class Run:
         lines += [f"- {o['id']}: `{o['main']}`. For: {package.sentence(o['for'])} Against: {package.sentence(o['against'])}"
                   for o in decision['options']]
         lines += ['', 'The runner-up: ' + (decision.get('runner_up') or 'none, there was one option') + '.']
-        lines += [f"- The independent reading corrected a claim about option {c['option']}: {package.sentence(c['correction'])}"
-                  + (' This changed a ground of the comparison, and the selection decided once more.'
-                     if c['changes_comparison'] else
-                     ' The claim stood in a text that later steps take as the decision has it, and the selection '
-                     'decided once more.'
-                     if c['printed'] else '') for c in wrong]
+        if wrong:
+            lines += ['', 'The independent reader flagged these claims in the first decision. '
+                      'Option IDs below refer to that decision.', '']
+            lines += [f"- Option {c['option']}, claim: {package.sentence(c['claim'])} "
+                      f"Reader’s finding: {package.sentence(c['correction'])}" for c in wrong]
+            if any(c['changes_comparison'] or c['printed'] for c in wrong):
+                lines += ['', 'A finding affected the comparison or text used later. The selector made '
+                          'the decision above. The independent reader did not check that second decision.']
         registry = decision['registry']
         lines += ['', f"For the registry the result is recorded as {registry['origin']}. "
                   + registry['novelty'].strip()]
@@ -1021,9 +1043,9 @@ class Run:
             back, files, deleted = self.task('restore', given, read, self.sessions.writer)
             # The work folder goes at the end, so the lines that the session deleted are kept in the decisions.
             self.decide('Step 1: the take', '\n'.join([
-                ('The library did not build after the take' if problems else
-                 'The library built after the take and held declarations that are no element with an open proof')
-                + ', and these removed elements were put back: '
+                ('The reduced library initially failed to build.' if problems else
+                 'The reduced library compiled but retained unfinished proofs outside its public declarations.')
+                + ' The repaired library built successfully. Restored declarations: '
                 + (', '.join(f'`{name}`' for name in back) or 'none') + '.',
                 *(['', 'A theorem that the research left without a proof, or a definition that uses one, is not put '
                    'back, and no declaration of the package keeps an open proof. The session deleted these lines '
@@ -1375,7 +1397,7 @@ class Run:
                  if name in index['entries'] and name not in due and (records / (name_path(name) + '.md')).is_file()]
         groups = package.batches(todo, package.WRITER_BATCH, key=lambda item: PurePosixPath(item['file']).parent.as_posix())
         library = tree('lean/', lean)
-        reference = SKILL / 'reference'
+        format_guide = records_format()
         confirmed = index['pairs']
 
         def parsed(output, item, problems):
@@ -1398,8 +1420,7 @@ class Run:
         def write(number, group):
             given = {**library, 'todo.json': as_json(group), **tree('records/', records),
                      'bibliography.bib': bibliography.read_bytes(),
-                     'records-format.md': (reference / 'records.md').read_bytes(),
-                     'user-writing-preferences.md': (reference / 'user-writing-preferences.md').read_bytes()}
+                     'records-format.md': format_guide}
 
             def read(output):
                 problems, texts = [], {}
@@ -1421,7 +1442,7 @@ class Run:
         def compare(number, group):
             given = {**library, 'todo.json': as_json([{**item, 'record': 'records/' + name_path(item['declaration']) + '.md'}
                                                       for item in group]),
-                     **tree('records/', records), 'records-format.md': (reference / 'records.md').read_bytes()}
+                     **tree('records/', records), 'records-format.md': format_guide}
 
             def read(output):
                 verdicts = {v.get('declaration'): v for v in Sessions.load(output / 'verdicts.json', list)
@@ -1450,6 +1471,19 @@ class Run:
 
         def written_and_compared(groups):
             """The records of these groups written, and then each compared by a session that did not write it."""
+            # A rewrite can be due for several reasons. The first reason alone cannot tell
+            # the writer whether Lean confirmed the record's existing relation in this index.
+            for _, group in groups:
+                for item in group:
+                    if not item['record']:
+                        continue
+                    try:
+                        meta = parse_record(package.read_text(target / item['record']))['meta']
+                    except CanonError:
+                        continue  # no usable header to preserve
+                    for key, kind in (('proves', 'same'), ('refutes', 'negation')):
+                        if key in meta:
+                            item['confirmed'] = bool(confirmed.get(f"{kind}|{item['declaration']}|{meta[key]}"))
             written = self.sessions.side_by_side([lambda n=n, g=g: write(n, g) for n, g in groups])
             for texts, found in written:
                 findings.extend(found)
@@ -1610,10 +1644,9 @@ class Run:
                 self.decide(f'Step {step}: records that no longer name a source', '\n'.join([
                     'The session that checked the sources took the header key `source` out of these records: the work '
                     'that the key named was not found, could not be opened, or does not state the result in the form '
-                    'the library has. The paper does not cite a work in the place of a proof of these results. It '
-                    'proves them from the proof in words of the record, so a record among them that was not written in '
-                    'this step was written again from the Lean and compared by a session that did not write it.', '',
-                    *[f'- `{name}`' + (': written again and compared' if name in rewritten else '') for name in lost]]))
+                    'the library has. For older records this triggered a rewrite from Lean and a request for '
+                    'comparison. See the report for skipped checks and the comparison notes here for any limits.', '',
+                    *[f'- `{name}`' + (': written again' if name in rewritten else '') for name in lost]]))
             gone = [row for row in sources if row.get('status') == 'removed']
             if gone:
                 # The session says in `note` where it searched for a work that it did not find. The work folder goes at
@@ -1648,7 +1681,7 @@ class Run:
         corrected = [verdict for verdict in verdicts
                      if verdict['verdict'] == 'corrected' and is_text(verdict.get('difference'))]
         if corrected:
-            self.decide(f'Step {step}: what the comparison of the records corrected', '\n'.join(
+            self.decide(f'Step {step}: record corrections and limits of comparison', '\n'.join(
                 f"- `{verdict['declaration']}`: {collapsed(verdict['difference'])}" for verdict in corrected))
         return findings
 
@@ -1734,8 +1767,8 @@ class Run:
                 'result': request['result']})
             if free:
                 item['gap'] = f'c{number}'
-        # A result that is an instance of a general theorem which a source states: the paper will state the result,
-        # cite the theorem and give the specialisation as its proof (compare_draft decides which of these stand).
+        # The source reader proposes applications of general theorems. compare_draft filters them
+        # before the paper command assigns the surviving applications to section writers.
         draft['instances'] = [
             {'element': request['declaration'], 'result': request['result'],
              **{key: answers[request['declaration']]['instance'][key].strip()
@@ -1841,10 +1874,15 @@ class Run:
                                 'The part was discarded, so the library keeps the form it had.'})
         write_json(folded / 'index.json', new)
         write_json(folded / 'foldback.json', {'items': outcome, 'merged': merged, 'discarded': discarded})
-        lines = [f"- {item['id']} ({item['from']}, `{item['declaration']}`): "
-                 + ('closed' + (' by ' + ', '.join(f'`{name}`' for name in item['declarations'])
-                                if item['declarations'] else '') if item['closed']
-                    else 'not closed') + (f". {item['note'].strip()}" if item['note'].strip() else '') for item in outcome]
+        lines = []
+        for item in outcome:
+            result = ('closed' + (' by ' + ', '.join(f'`{name}`' for name in item['declarations'])
+                                   if item['declarations'] else '') if item['closed'] else 'not closed')
+            lines.append(f"- {item['id']} ({item['from']}, `{item['declaration']}`): {result}."
+                         + (f" {item['note'].strip()}" if item['note'].strip() else ''))
+            if not item['closed']:
+                # This request otherwise disappears during cleanup, leaving only an ID and a reply.
+                lines.append('  - Request: ' + collapsed(item.get('wanted') or item['detail']))
         self.decide('Step 6: the fold-back', '\n'.join(lines) or 'Nothing was to be folded back.')
 
     def records_again(self):
@@ -1877,18 +1915,10 @@ class Run:
             gap, note = gaps.get(name), f" {answer['note'].strip()}" if is_text(answer.get('note')) else ''
             instance = answer.get('instance') if isinstance(answer.get('instance'), dict) \
                 and answer['instance'].get('key') in verified else None
-            # What the paper does with a result that a cited general theorem contains, when the library keeps its form.
-            specialised = (f" {instance['key']} states a general theorem of which the result is an instance "
-                           f"({collapsed(instance['where'])}). The paper states the result in the library's form, cites "
-                           'that theorem and gives the specialisation as its proof; the library proves the result by '
-                           'an argument of its own.') if instance else ''
             if answer.get('found'):
-                lines.append(f"- `{name}`: cited from {answer.get('key')}.{note}")
-            elif gap is None and instance:
-                lines.append(f'- `{name}`: no source found that states it in the form the library has.{specialised}{note}')
+                lines.append(f"- `{name}`: the search reported an exact match in {answer.get('key')}.{note}")
             elif gap is None:
-                lines.append(f'- `{name}`: no source found that states it in the form the library has; the paper proves '
-                             f'it.{note}')
+                lines.append(f'- `{name}`: no exact match was reported.{note}')
             else:
                 item = outcome.get(gap['id'], {})
                 said = (f"- `{name}`: {gap['source']} states a stronger or more general form ({gap['where']}): "
@@ -1896,42 +1926,38 @@ class Run:
                 if item.get('closed'):
                     new = item['declarations'][0]
                     checked = entered.get(new, {})
-                    lines.append(f'{said} The fold-back gave the library that form as `{new}`. ' + (
-                        f"Where the paper states it, the paper cites it from {checked.get('key')} and does not prove it."
-                        if checked.get('found')
-                        else 'The check of the source did not find that it states the declaration as it now is, so '
-                             'where the paper states it, the paper proves it.'
-                             + (f" {checked['note'].strip()}" if is_text(checked.get('note')) else '')))
-                elif instance:
-                    lines.append(f'{said} The library could not be brought to that form, so it keeps its own. '
-                                 + package.sentence(item.get('note', '').strip() or 'The fold-back did not take the gap up.')
-                                 + specialised)
+                    lines.append(f'{said} The library now states this form as `{new}`. ' + (
+                        f"The source reader reported an exact match in {checked.get('key')}."
+                        if checked.get('found') else 'The source reader did not confirm an exact match.'
+                        + (f" {checked['note'].strip()}" if is_text(checked.get('note')) else '')))
                 else:
-                    lines.append(f'{said} The library could not be brought to that form, so it keeps its own, and the '
-                                 f'paper proves `{name}`. '
-                                 + package.sentence(item.get('note', '').strip() or 'The fold-back did not take the gap up.')
-                                 + ' A reader who knows the source will ask why the paper does not cite it; this is '
-                                   'the answer.')
+                    lines.append(f'{said} The request remains open. '
+                                 + package.sentence(item.get('note', '').strip() or 'No change was made.'))
+            if instance:
+                lines.append(f"  - The source reader also identified a possible specialization of "
+                             f"{instance['key']} ({collapsed(instance['where'])}).")
         if lines:
-            self.decide('Step 6: the sources the draft asked for', '\n'.join(lines))
-        # The paper cites a work in the place of a proof where it states a result whose record names the work in its
-        # header. Where such a work was not opened in full, the decisions name it, and the state keeps it for the report.
+            self.decide('Step 6: the sources the draft asked for', '\n'.join([
+                'These are search results and proposed uses before the freeze. Later edits can change the '
+                'declarations or citations. Check the final paper and `paper/correspondence.json` for actual uses.',
+                '', *lines]))
+        # Record the scope of the evidence behind header citations before cleanup.
+        # The finished paper can use a different set of citations.
         rows = [row for row in read_json(folded / 'sources.json') if row.get('status') == 'verified']
         partly = partly_opened(rows, [(item['key'], record['declaration'])
                                       for item in package.cited(folded / 'records', index, {row['key'] for row in rows})
                                       for record in item['records'] if record['header']])
         if partly:
-            self.decide('Step 6: sources that were not opened in full', '\n'.join([
-                'The header of each of these records names a work as the source of its result, and where the paper '
-                'states such a result it cites the work in the place of a proof. No session that checked the sources '
-                'reported that it opened the full text of these works, so what the records say of a work was held '
-                'against no more than what was opened of it.', '',
+            self.decide('Step 6: limits on source access for the final records', '\n'.join([
+                'The headers of the records below name these works. The source checks retained for the final '
+                'records do not show that the full texts were opened. Treat each attribution as supported only '
+                'to the extent of the text checked. See the final paper for actual citations.', '',
                 *[f'- {work}: ' + ', '.join(names) for work, names in partly.items()]]))
         if disagreeing:
             self.decide('Step 6: records whose statement said more than the Lean statement', '\n'.join([
                 'The comparison of the draft found that the statement in words of these records asserts something that '
-                'the Lean statement does not. Each was written again from the Lean and compared by a session that did '
-                'not write it. A remark that is true and worth keeping stands in the explanation of the record.', '',
+                'the Lean statement does not. The writers revisited those records. See the comparison notes '
+                'for corrections and limitations, and the report for any skipped checks.', '',
                 *[f'- `{name}`: {collapsed(text)}' for name, text in sorted(disagreeing.items())]]))
         if late:
             self.decide('Step 6: what the writers of the records found after the fold-back', '\n'.join([
@@ -2038,18 +2064,16 @@ class Run:
         cut = [verdict['id'] for verdict in verdicts if verdict['verdict'] == 'cut']
         rewritten = [verdict['id'] for verdict in verdicts if verdict['verdict'] == 'rewritten']
         if cut or rewritten:
-            self.decide('Step 6: the draft brought to the library', 'Cut from the draft, because no declaration states '
-                        'it: ' + (', '.join(cut) or 'nothing') + '. Restated as the declaration says it: '
+            self.decide('Step 6: the draft brought to the library', 'Cut from the draft: '
+                        + (', '.join(cut) or 'nothing') + '. Rewritten in the comparison: '
                         + (', '.join(rewritten) or 'nothing') + '.')
-        # A proof of the paper also rests on the work of a general theorem from which the paper proves a result by a
-        # specialisation, and no header names such a work (records_again names the works that a header names).
+        # A draft can propose an application even when the record has no header citation.
+        # Report these uses separately so the operator can check them in the finished paper.
         partly = partly_opened(sources, [(entry['key'], entry['element']) for entry in draft['instances']])
         if partly:
-            self.decide('Step 6: general theorems whose work was not opened in full', '\n'.join([
-                'The paper proves each of these results from a general theorem of a work by a specialisation, and '
-                'cites the work for the theorem. No session that checked the sources reported that it opened the full '
-                'text of these works, so the theorem as the paper cites it, and what the records say of the work, '
-                'were held against no more than what was opened of it.', '',
+            self.decide('Step 6: limits on source access for proposed specializations', '\n'.join([
+                'The draft proposes using a general theorem from each work below. The retained source checks '
+                'do not show that the full texts were opened. Check the final paper for actual uses.', '',
                 *[f'- {work}: ' + ', '.join(names) for work, names in partly.items()]]))
         return {'partly_opened_theorems': list(partly)}
 
@@ -2101,7 +2125,7 @@ class Run:
                          self.config['licence'], models, self.library, compared, record,
                          {name: entries[name]['module'] for name in compared}, toolchain,
                          {name: ((records.get(name_path(name)) or {}).get('sections') or {}).get('Statement')
-                          for name in compared},
+                          or entries[name]['statement'] for name in compared},
                          sorted({axiom for name in (self.root, main) for axiom in entries[name]['axioms']})))
                      + '\n'}
             for name, text in texts.items():
@@ -2161,7 +2185,7 @@ class Run:
                         f'`{main}` names declarations outside the definition modules ('
                         + ', '.join(f'`{used}`' for used in named
                                     if used not in entries or entries[used]['module'] not in self.definitions)
-                        + '), so it cannot be stated in Challenge.lean. It is named in formalization.yaml only.')
+                        + '), so it cannot be stated in Challenge.lean. Check.lean still prints the main theorem and its axioms.')
         if compared == [self.root]:
             measure = package.challenge_measure(registry(compared))
             failed = built(compared)
@@ -2246,8 +2270,10 @@ class Run:
         written = self.sessions.side_by_side([lambda n=n, g=g: write(n, g) for n, g in groups])
 
         def check(number, group, entries):
-            given = {'entries.json': as_json([{key: entry[key] for key in ('event', 'date', 'text', 'list', 'record')}
-                                              for entry in entries]), **given_members(group)}
+            # The event's producer role can be absent from the publication folder.
+            given = {'entries.json': as_json([
+                {**{key: entry[key] for key in ('event', 'date', 'text', 'list', 'record')}, 'by': row['by']}
+                for row, entry in zip(group, entries)]), **given_members(group)}
 
             def read(output):
                 found = {v.get('event'): v for v in Sessions.load(output / 'verdicts.json', list) if isinstance(v, dict)}
@@ -2337,15 +2363,14 @@ class Run:
             shutil.copyfile(out / name, target / name)
         closed = end.get('closed') or []
         if closed:
-            self.decide('Stage 4: what the paper lost so that it says no more than the library', '\n'.join([
-                'The bounded repairs of the paper command left these open, and it closed them without asking. A passage '
-                'that was removed asserted mathematics that no declaration of the library states, or it said of a '
-                'cited work something that the words copied from that work do not show. Whether the library should '
-                'have had the mathematics is a question about the research; the paper cannot say more than the '
-                'library, nor more about a work than was read.'
-                + (' A passage that stays is the one exception: the comparison that reported it came after a repair '
-                   'of the typesetting, and no repair follows that comparison.'
-                   if any(entry['kind'] == 'uncovered' for entry in closed) else ''), '',
+            self.decide('Stage 4: changes and remaining findings after paper repairs', '\n'.join([
+                'The closing pass can remove unsupported claims or restate numbered results. The entries below '
+                'also record any findings that remain unresolved.', '',
+                *(['Several findings can concern the same passage. The running text includes the abstract and '
+                   'the text outside numbered statements and proofs. A displayed formula inside a proof also '
+                   'counts if something outside the proof refers to it. Deleting the references can therefore '
+                   'clear a finding while leaving the formula in the proof.', '']
+                  if any(entry['kind'] in ('removed', 'uncovered') for entry in closed) else []),
                 *package.closed_lines(closed)]))
         kept = end.get('kept') or []
 
@@ -2399,6 +2424,7 @@ class Run:
         fails = freeze['fails']
         introduction = self.work / 'paper' / 'parts' / (plan['sections'][0]['id'] + '.tex')
         given = {'facts.json': as_json(facts), 'account.md': self.proof_account(index),
+                 'declarations.md': package.declarations_text(index),
                  'introduction.tex': introduction.read_bytes(),
                  'timeline.md': (self.package / 'history' / 'timeline.md').read_bytes()}
 
@@ -2464,9 +2490,8 @@ class Run:
         # A finding in one of the two prose sections is corrected by a session. Any other finding is in a sentence
         # that the program writes or that an earlier stage fixed, which no session of this stage may rewrite: it is
         # reported to the user with the package, and the run goes on.
-        whole = collapsed(' '.join(texts.values()))
-        findings = [{**f, 'in_prose': bool(f['quote'].strip()) and f['file'].endswith('README.md')
-                     and collapsed(f['quote']) in whole} for f in findings]
+        findings = [{**f, 'in_prose': f['file'] == 'README.md' and bool(f['quote'].strip())
+                     and any(collapsed(f['quote']) in collapsed(text) for text in texts.values())} for f in findings]
         write_json(self.work / 'findings.json', findings)
         inside = [{key: f[key] for key in ('file', 'quote', 'problem')} for f in findings if f['in_prose']]
         outside = [f for f in findings if not f['in_prose']]
@@ -2476,9 +2501,10 @@ class Run:
                         for name in ('outline.md', 'obtained.md')}}
             texts = self.task('readme-write', again, prose, self.sessions.writer, label='correction')
             compose(texts)
-            self.decide('Stage 5: the documents', 'The reader of the package found '
-                        f"{package.counted(len(inside), 'fault')} in the two prose sections of the README; a session "
-                        'corrected the prose.')
+            self.decide('Stage 5: the documents', 'The visitor reported the following issues. The writer returned '
+                        'both the proof outline and the history section of the README. The visitor did not read '
+                        'the replacement text again.\n\n'
+                        + '\n'.join(package.finding_lines(inside)))
         if outside:
             self.decide('Stage 5: what the reader of the package found and the run did not correct', '\n'.join([
                 'These passages stand in the package as they are. The program writes them, or an earlier stage fixed '
@@ -2513,11 +2539,12 @@ class Run:
             # refused, which can leave a part of the package in each place, and it moves the package into a folder
             # that already stands at the destination.
             rename_directory(self.package, self.solved)
-        package.add_solved_entry(REPOSITORY / 'README.md', self.name,
-                                 f"- [{facts['title']}](solved/{self.name}/README.md): {collapsed(decision['sentence'])} "
-                                 + package.release_of(freeze['toolchain'])
-                                 + (f", {freeze['requires']}" if freeze['requires'] else '')
-                                 + f"; root `{self.root}`.")
+        added = package.add_solved_entry(
+            REPOSITORY / 'README.md', self.name,
+            f"- [{facts['title']}](solved/{self.name}/README.md): {collapsed(decision['sentence'])} "
+            + package.release_of(freeze['toolchain'])
+            + (f", {freeze['requires']}" if freeze['requires'] else '')
+            + f"; root `{self.root}`.")
         fails = freeze['fails']
         fill = []
         if not self.config['authors']:
@@ -2529,28 +2556,21 @@ class Run:
         listed = package.provenance(registry, self.solved / 'lean' / 'formalization.yaml')['sources']
         if registry['origin'] != 'original' and not any(
                 work.get('relationship') in ('formalizes', 'adapts', 'independently-proves') for work in listed):
-            fill.append('`sources` in `lean/formalization.yaml`: the selection recorded the result as known, and '
-                        'neither the selection nor the record of the root names a work that has it. The registry '
-                        'requires at least one source with the relationship `formalizes`, `adapts` or '
-                        '`independently-proves`.')
+            fill.append('The result is marked source-based, but `sources` in `lean/formalization.yaml` has no '
+                        'qualifying relationship. Check the evidence before adding `formalizes`, `adapts` or '
+                        '`independently-proves`. A matching statement alone does not establish how the proofs relate.')
         fill += [f'{rule}. The registry will not accept the package as it is.' for rule in fails]
-        fill.append('What the result is in the literature. '
-                    'Under "Where the result comes from" the README says what the research\'s records hold: whose '
-                    'question the result settles, where that was posed, and on what grounds the result is recorded '
-                    'as original or as known. '
-                    "The registry's review rejects a result for which it cannot identify a research area and a "
-                    'reader, and it marks down a claim of novelty that has no search of the literature behind it. The '
-                    'run adds no such claim of its own. '
-                    'Read that part, and add what you know and the records do not, each with its source.')
+        fill.append('Review “Where the result comes from” in the README. Check the stated publication history '
+                    'and source relationships. Document any additional claims with evidence, including the scope '
+                    'of any search for earlier work. Explain the research area and intended readership.')
         if registry['origin'] == 'original':
             fill.append('`sources` in `lean/formalization.yaml`: an earlier public account of the result that the '
                         "research's records do not name belongs there, your own included, such as a preprint, a note "
                         'or a deposited record of earlier work. With such an account the result may be source-based '
                         'and no longer original.')
         if not registry['related_formalizations']:
-            fill.append("`related_formalizations` in `lean/formalization.yaml` is empty: the research's records name no "
-                        'earlier formal proof of the result, and the run did not search for one. Add each one you '
-                        'know, with how this library relates to it.')
+            fill.append("`related_formalizations` in `lean/formalization.yaml` is empty. The packaging run did not "
+                        'search for earlier formal proofs. Add any you know and explain their relationship to this work.')
         if facts['registry_sources'] > (registry['origin'] == 'original'):
             fill.append('`author_endorsement` of each source in `lean/formalization.yaml`: whether the authors of a '
                         'source took part, were contacted or answered is known to you alone, so the field is not '
@@ -2578,85 +2598,86 @@ class Run:
         self.stop_broker()
         write_text(self.work / 'report.md', '\n'.join([
             f'# Report of the run: {self.name}', '',
-            f"The package is in place: `solved/{self.name}/`. The repository's README lists it under \"Solved problems\". "
-            'Nothing was committed and nothing was pushed.', '',
+            f"The package is in place: `solved/{self.name}/`. "
+            + ('The command added a link under “Solved problems” in the repository README.' if added else
+               'The repository README already linked to this package. Check that its description is still current.')
+            + ' Nothing was committed or pushed.', '',
             '## What was made', '',
-            f"- `lean/`: the library `{self.library}`, {package.counted(facts['modules'], 'module')}, "
-            f"{package.counted(facts['lines'], 'line')}, {package.counted(facts['declarations'], 'public declaration')}; "
-            "the build files; `Check.lean`; the registry's files.",
+            f"- The library `{self.library}` in `lean/` has {package.counted(facts['modules'], 'module')}, "
+            f"{package.counted(facts['lines'], 'line')} and {package.counted(facts['declarations'], 'public declaration')}. "
+            "The folder also contains the build files, `Check.lean`, `Challenge.lean`, `Solution.lean`, "
+            "the comparator configuration (`comparator.json`) and the registry metadata (`formalization.yaml`).",
             f"- `records/`: {package.counted(facts['records'], 'record')} and the bibliography "
             f"({package.counted(facts['sources'], 'entry', 'entries')}).",
             '- `dependency-map/`, `paper/`, `history/timeline.md`, `knowledge/` with the archive and its manifest, '
             '`README.md`, `LICENSE`, `MANIFEST.sha256`.', '',
             '## The checks, and what each established', '',
             f"- The research was read at the commit `{self.state['run']['commit']}`; its root was formally proved there.",
-            '- Every step that wrote Lean: each file a module of at most 10,000 lines; the definition modules byte for '
-            'byte those of the first commit, apart from the form of their line endings; the build of all modules '
-            'through the run\'s compile service.',
-            f"- The freeze: `lake build` ended with exit code 0; Lean reports for `{self.root}`: {facts['axioms_root']}; "
-            f"for `{self.state['main']}`: {facts['axioms_main']}; the root has the statement that was posed, by the "
-            f"term Lean elaborates; Challenge.lean states the compared theorems ({facts['compared']}) as the library does.",
-            '- The records: each parses; each record that was written was compared by a session that did not write it; '
-            'every cited source is in the bibliography and was verified by the sources session.',
-            '- The draft: every drafted statement and formula has a declaration that states it.',
-            '- The paper command ended with exit code 0: typeset, every numbered statement compared with its element, '
-            + ('the running text compared with the declarations, which cover it except for the passages listed under '
-               'what was not verified.' if count('uncovered') else 'the running text covered by declarations.')
-            + (' To end so, it '
-               + ' and '.join(text for text in (
-                   f"took {package.counted(count('removed'), 'passage')} out of the paper (asserting what no "
-                   'declaration states, or saying of a cited work what the words copied from it do not show)'
-                   if count('removed')
-                   else '', f"restated {package.counted(count('restated'), 'statement')} "
-                   + ('as its declaration says it' if count('restated') == 1 else 'as their declarations say them')
-                   if count('restated') else '') if text)
-               + '; `decisions.md` has each, with the declaration that came nearest where it names one.'
-               if count('removed') or count('restated') else ''),
-            '- The history: every entry points to a member of the archive and was read by a session that had only the '
-            'entries and those records; the archive has the SHA-256 its manifest states.',
-            '- The final check: every relative link resolves inside the package; no file and no member of the archive '
-            'holds the name of the account or of its home folder inside a path of a home folder, each read by its '
-            'bytes and one that is a gzip, bz2 or xz stream also in its unpacked content, with no other compressed '
-            'content unpacked, as `knowledge/MANIFEST.md` of the package describes; no document the pipeline wrote '
-            'holds the path of the work folder or a drive path written with a slash, and `MANIFEST.sha256`, '
-            '`lean/lean-toolchain` and `lean/lakefile.toml` hold none written with a backslash either; every text '
-            'file ends its lines with LF; `lean/` and `records/` have the hashes of the freeze; every line of '
-            '`MANIFEST.sha256` holds.', '',
+            '- The run checked the library module format and the 10,000-line limit per file. '
+            + package.import_check(self.root, self.library),
+            f"- The staged Lake build succeeded. The root `{self.root}` has the original elaborated statement. "
+            f"Lean reports these axioms for it: {facts['axioms_root']}."
+            + (f" For the main theorem `{self.state['main']}` it reports: {facts['axioms_main']}."
+               if self.state['main'] != self.root else '')
+            + f" The run compared the elaborated statements in `Challenge.lean` with the library for {facts['compared']}.",
+            '- Each public declaration has a record that parses. Rewritten records were assigned for separate '
+            'comparison against Lean. See any record corrections and limits of comparison in `decisions.md` '
+            'and skipped checks below. Inherited records and later citation edits may have had no such comparison.',
+            '- Record citations recognized by the program match bibliography entries marked verified. That status '
+            'identifies a work in a registry. It does not establish that the full text was available or that every '
+            'attribution is correct.',
+            '- Each retained draft statement and formula names a declaration in the library. The final draft comparison '
+            'targets gaps, changed declarations and reported disagreements. It does not repeat every earlier check.',
+            '- The paper was typeset. See `paper/correspondence.json` for each numbered statement and its comparison '
+            'status. Running-text checks used source quotations only when the draft supplied them. See the exceptions '
+            'below and any findings retained in `decisions.md`.'
+            + (f" No comparison is recorded for {package.counted(facts['statements_uncompared'], 'numbered statement')}."
+               if facts.get('statements_uncompared') else '')
+            + (f" The removal check cleared {package.counted(count('removed'), 'finding')} because it found no "
+               'match for the quoted material in the running text. Several findings can concern one passage.'
+               if count('removed') else '')
+            + (f" The closing pass restated {package.counted(count('restated'), 'statement')} to address reported "
+               'differences.' if count('restated') else ''),
+            '- Each timeline entry points to an archive member. A separate reader was assigned to compare entries '
+            'with their records. The archive matches the SHA-256 in its manifest.',
+            '- The final check resolved the relative file targets it detected in Markdown and HTML. It skipped '
+            'external URLs and did not verify anchors. The frozen library and records matched their hashes. '
+            'The file list and hashes in `MANIFEST.sha256` matched the package, and the checked text files used LF.',
+            '- The path scan found no matching home-directory account name within its scope. See '
+            '`knowledge/MANIFEST.md` for limits on compressed content. The run also checked selected documents '
+            'for the work path and drive paths with forward slashes. It checked backslash drive paths only in '
+            '`MANIFEST.sha256`, `lean/lean-toolchain` and `lean/lakefile.toml`.', '',
             '## What was not verified', '',
             "- The classification codes were checked for their form, not against the registry's lists.",
             "- The registry's verifier and Lean's comparator were not run on the package.",
             '- No second complete check of the frozen library was made beyond the Lake build and the axioms Lean reports.',
-            '- No person read the Lean statement against the proposition, unless the configuration says so.',
-            *(['- No session that checked the sources reported that it opened the full text of these works: '
-               + ', '.join(partly) + '. A record names each as the source of its result, and where the paper states '
-               'such a result it cites the work in the place of a proof; `decisions.md` names the records.']
+            '- Human review is reported from the configuration. The run did not verify it independently.',
+            *(['- For the final records, the retained source checks do not show full access to '
+               + ', '.join(partly) + '. See `decisions.md` for the affected records '
+               'and the final paper for actual uses.']
               if partly else []),
-            *(['- No session that checked the sources reported that it opened the full text of these works: '
-               + ', '.join(theorems) + '. Each states a general theorem from which the paper proves a result by a '
-               'specialisation, and the paper cites the work for the theorem; `decisions.md` names the results.']
+            *(['- For proposed specializations, the retained source checks do not show full access to '
+               + ', '.join(theorems) + '. See `decisions.md` for the results '
+               'and check the final paper for actual uses.']
               if theorems else []),
-            *[f"- In the paper, {entry['number']} was restated as the declaration `{entry['element']}` says it, and the "
+            *[f"- In the paper, {entry['number']} was restated to match `{entry['element']}`, but the "
               'restated text was not compared with the declaration.'
               if entry['kind'] == 'restated' and entry['verdict'] == 'not compared' else
               f"- In the paper, {entry['number']} still differs from the declaration `{entry['element']}` that it states: "
               + collapsed(entry.get('difference_after') or entry['difference']) for entry in differing],
-            *([f"- In the paper, the running text keeps {package.counted(count('uncovered'), 'passage')} asserting what "
-               'no declaration states, or saying of a cited work what the words copied from it do not show. The '
-               'comparison that reported this came after a repair of the typesetting, and no repair follows it; '
-               '`decisions.md` has each.']
+            *([f"- The comparison of the running text after typesetting repairs reported "
+               f"{package.counted(count('uncovered'), 'finding')} about unsupported claims or attributions. "
+               'The closing pass leaves these findings unresolved. See `decisions.md` for details.']
               if count('uncovered') else []),
             *([f"- The typeset paper has {package.counted(count('wide'), 'line')} wider than the text block; "
                '`decisions.md` names each.']
               if count('wide') else []),
-            *(['- Some of the checks that the list above describes were not made. A safeguard of the AI system stopped '
-               'the session that had the task. The run started the session again with the same prompt, as often as it '
-               'allows for a task, and each time the session was stopped; the run then recorded the check as not done '
-               'and went on. The README of the package names these checks as well, and `paper/correspondence.json` '
-               'those of the paper. They are:', *['  - ' + what + '.' for what in unmade]] if unmade else []), '',
+            *(['- A safeguard stopped every attempt at the following checks. The README lists these skips. '
+               'See `paper/correspondence.json` for those belonging to the final paper.',
+               *['  - ' + what + '.' for what in unmade]] if unmade else []), '',
             *(['## What the reader of the package found and the run did not correct', '',
-               'One session read the package as a visitor who has nothing else. What it found in the two prose sections '
-               'of the README was corrected. What it found elsewhere is listed here and stands in the package as it '
-               'is: the program writes those sentences, or an earlier stage fixed them. Judge each. A fault of the '
+               'A visitor read a copy without the research archive or the final checksum list. These findings were '
+               'outside the two README passages the writer could revise. Check each against the final files. A fault of the '
                "program is repaired in the program, for the next run. A file of this package that you correct by hand "
                'needs its line in `MANIFEST.sha256` written again, and under `lean/` and `records/` a change is a '
                'change to what was built and compared.', '', *package.finding_lines(uncorrected), '']
@@ -2671,7 +2692,7 @@ class Run:
                'line in `MANIFEST.sha256` written again.', '',
                *['- ' + place for place in words], ''] if words else []),
             '## What you fill in before a submission to the registry', '', *['- ' + item for item in fill], '',
-            '## The choices', '', 'Every choice the run made, with its reason, is in `decisions.md` beside this file.', '']))
+            '## The choices', '', 'See `decisions.md` beside this file for the selection, discarded changes, unresolved requests and findings.', '']))
         # The run is at its end here, so what cannot be deleted stops nothing and is named in the report. Windows
         # refuses to delete a file that another program holds open, and a folder that holds one.
         left, state_left = [], False
@@ -2702,9 +2723,8 @@ class Run:
         """report.md of a run that stops: the step, what the check found, and what the user does.
 
         `halt.step` is None where every step had passed and the end of the run could not be made (end)."""
-        todo = halt.todo or ('What the check found says what is in the way. Where it names something outside the run, '
-                             'such as a tool, a file that was changed, or the memory of the machine, put that right '
-                             'first. Where it names only what sessions wrote, nothing is to be repaired by hand.')
+        todo = halt.todo or ('Resolve any external problem named above, such as a missing tool or insufficient memory. '
+                             'If a saved product changed, restore the original. Do not edit session outputs by hand.')
         where = (f'at the step `{halt.step}`, which could not meet its exit condition' if halt.step
                  else 'at its end, after every step had passed')
         write_text(self.work / 'report.md', '\n'.join([
@@ -2712,8 +2732,8 @@ class Run:
             f'The run stopped {where}.', '',
             '## What the check found', '', halt.message.strip(), '',
             '## What to do', '', todo, '',
-            'The work folder is whole. The same command with the same arguments continues at '
-            + (f'the step `{halt.step}`' if halt.step else 'the end') + '; the steps that passed are not made again.', '',
+            'The same command with the same arguments continues at '
+            + (f'the step `{halt.step}`' if halt.step else 'the end') + '. The program reuses completed steps.', '',
             'The steps that passed: ' + ', '.join(f'`{sid}`' for sid in self.state['steps']) + '.', '']))
 
     def end(self):
@@ -2830,8 +2850,8 @@ class Run:
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('instance', type=Path, help='a finished do-math instance')
-    parser.add_argument('--name', required=True, help='the name of the package: solved/<name>/')
+    parser.add_argument('instance', type=Path, help='instance with root state formal_proved at the selected Git commit')
+    parser.add_argument('--name', required=True, help='package name matching [a-z0-9][a-z0-9-]*')
     parser.add_argument('--config', type=Path, help='a JSON file with authors, licence, human_review, parallel, tex')
     args = parser.parse_args(argv)
     try:

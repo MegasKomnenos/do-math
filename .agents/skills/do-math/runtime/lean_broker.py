@@ -1,4 +1,4 @@
-"""The Lean broker of a do-math instance: every Lean process is a scheduled job. See ../reference/lean-broker.md.
+"""Schedule Lean compiles for research sessions and return their results.
 
 Four roles live in this file.
 
@@ -266,14 +266,17 @@ def module_key(environment, name, source_sha256, read):
     bytes, and `read` a list of (module, identity) for every local module the compile reads, the
     ones it imports directly and the ones it reaches through them (`needs` in discover_modules).
     The identity is a hash of that module's compiled output (output_identities), not of its source:
-    the public one when the keyed module is a `module` file, the full one otherwise.
+    the public one for a `module` file without `import all`, the full one otherwise (reads_of).
 
-    So the key follows what the compiler reads. A proof replaced in a module changes that module's
-    own key, and the keys of the `module` files above it only if its public output changed with
-    it. The modules reached through others are in the key because their output is read as well:
-    with Lean 4.32.0, a changed statement in E left the files of D, which imports E without using
-    the statement, byte-identical, while M, which imports D and uses the statement, no longer
-    compiled. The same sources built by two sessions get the same keys and the same files."""
+    The full identity is conservative for mixed imports. A change in any of the emitted files
+    can force a rebuild, even if only one import needs private data. Replacing a proof changes
+    its module's own key. For ordinary public imports that edit matters to an importer only if
+    it changes public output.
+
+    Include transitive imports because the compiler reads them too. With Lean 4.32.0, a changed
+    statement in E left the files of D, which imports E without using the statement, byte-identical.
+    M imports D and uses the statement from E. It no longer compiled. The root path is absent
+    from the key so sessions can reuse the same compiled modules across checkouts."""
     digest = hashlib.sha256()
     for part in [environment, name, source_sha256] + [f"{module}={identity}" for module, identity in read]:
         digest.update(part.encode("utf-8"))
@@ -290,8 +293,8 @@ def emitted_files(olean):
 def output_identities(files):
     """The two identities of a compiled module, from its emitted files as emitted_files gives them.
 
-    `public` is a hash of the .olean and .ir files, which are all that a `module` file reads of
-    a module it imports; `full` is a hash of every emitted file."""
+    `public` is a hash of the .olean and .ir files, which are all that a `module` file reads
+    on an ordinary import; `full` is a hash of every emitted file."""
     def identity(chosen):
         digest = hashlib.sha256()
         for suffix, path in chosen:
@@ -653,15 +656,17 @@ class Library:
 # ------------------------------------------------------------------- admission
 
 def reservation(expect_mb, baseline_mb, cv, current_mb=None):
-    """(certain, mean, sd) in MiB for one job under the statistical-multiplexing rule (reference/lean-broker.md).
+    """Reserve a floor, expected excess and standard deviation in MiB for one compile.
 
-    The baseline is certain: a compile of the closure loads its imports as the compile that
-    measured it did (closure_key), and so reaches it. The estimate
-    is read as the 90th percentile of the job's peak, so the elaboration excess above
-    the baseline has mean m and spread cv*m with m + P90*cv*m = estimate - baseline;
-    cv is the closure's measured spread or the configured default. A running job's
-    measured memory replaces the certain part as it grows, and what the mean already
-    predicted of that growth is no longer owed."""
+    Charge the import baseline in full. This is a scheduling assumption. Even a measured
+    baseline can exceed a later peak (closure_key). With no baseline, charge the entire
+    estimate and allow a spread of a quarter of it.
+
+    Otherwise read the estimate as a 90th percentile. For the excess above the baseline
+    solve mean + P90 * sd = max(0, estimate - baseline), with sd = cv * mean. Broker.reserve
+    uses the measured coefficient of variation or default_spread if absent or zero.
+    As current use rises above the floor, count that memory in full and subtract it from
+    the remaining expected excess, leaving the spread unchanged."""
     if baseline_mb is None:
         certain, mean, sd = float(expect_mb), 0.0, 0.25 * expect_mb
     else:
@@ -681,7 +686,8 @@ def admission(running, candidate, budget_mb, z):
 
     Floors are reserved in full, expected excesses are summed, and the spreads are
     pooled: z * sqrt(sum of variances), so N uncertain compiles need about sqrt(N)
-    times one safety margin rather than N times."""
+    times one safety margin for equal spreads. This assumes independent excesses.
+    Correlated peaks can defeat the margin. Broker.fits also checks actual headroom."""
     rows = list(running) + [candidate]
     total = (sum(r[0] for r in rows) + sum(r[1] for r in rows)
              + z * math.sqrt(sum(r[2] ** 2 for r in rows)))
@@ -1345,7 +1351,7 @@ class Broker:
     # --- sampling and collection
 
     def sample(self, job):
-        """Read the private memory of the job's process tree; every poll, so short compiles are caught at their peak.
+        """Sample the job's process tree each poll. Short peaks can fall between samples.
 
         Which processes belong to the tree is found by listing every process of the machine, and that
         costs far more than reading the memory of a few known ones. So the tree is listed again only
@@ -1666,12 +1672,13 @@ class Broker:
         shared broker those of the other instances are among them.
 
         A job that exceeds a budget on its own still runs, alone: refusing it
-        forever would be a kill policy by another name (reference/lean-broker.md).
+        forever would strand it. Even then, the machine must have enough headroom.
 
         `free_mb` shows what each running compile has taken so far. One started a tick ago is
         still loading its imports, so the gate counts the rest of every running compile's certain
         part as taken already; otherwise compiles started a tick apart would each be admitted
-        against the same free memory."""
+        against the same free memory. Growth beyond the floor, including the cost of imports
+        reached through local modules, affects this check only as free memory falls."""
         config = self.config
         certain, mean, sd = self.reserve(job)
         ok, total = admission([row for _, row in running], (certain, mean, sd), config["memory_budget_mb"],
@@ -1725,7 +1732,7 @@ class Broker:
                     continue
                 # Only the external imports written in the file are calibrated: a local module's .olean exists in no
                 # calibration. What loading the local modules costs is measured as excess, and that takes in the
-                # library that they import in turn (reference/lean-broker.md).
+                # library that they import in turn.
                 calibration = self.calibration_job(job["closure"], job["external"], job["reads"])
                 pending_calibration[job["closure"]] = calibration["id"]
                 created.append(calibration)
@@ -2366,8 +2373,8 @@ def end_brokers(paths):
 
     For a command that leaves no broker behind in a folder it made: `init`, and the finalize pipeline for its
     work folder (runner.initialize, finalize.Run.stop_broker). Each broker is ended with the processes it
-    started, so a compile that still runs there ends as well; the broker of a running research is ended
-    alone instead, and its compiles go on (reference/operations.md). On Windows a virtual environment's
+    started, so a compile that still runs there ends as well; for an active instance stop_broker ends only
+    its service, leaving running compiles alone (../operator/recovery.md). On Windows a virtual environment's
     python.exe is a redirector, and the broker is its child process: a broker without a receipt is reached
     through the process that started it."""
     info, started = broker_alive(paths), started_brokers(paths)
@@ -2399,24 +2406,21 @@ def ensure_broker(paths):
         return info
     try:
         launch_broker(paths, breakaway=True)
-        missing = f"No Lean broker became ready; read {start_log(paths)}"
+        missing = f"No Lean broker became ready. Check {start_log(paths)}."
         if stopped_by_operator(paths):
-            missing = (f"The shared Lean broker that serves this instance, in {shared_folder(paths)}, has been "
-                       "stopped by the operator. Submit again once it runs; a job already submitted keeps its "
-                       "place, so wait on it again instead of submitting it anew.")
+            missing = f"The shared Lean broker in {shared_folder(paths)} was stopped by the operator."
     except PermissionError:
-        missing = (f"No Lean broker is alive, and none appeared within {READY_SECONDS:g} seconds. This process "
-                   "runs inside a job that nothing can leave, as every process of a session does, so it cannot "
-                   "start the broker; the runner starts the instance's broker while it runs. Submit "
-                   "again later; a job already submitted keeps its place, so wait on it again instead of "
-                   "submitting it anew.")
+        missing = (f"Permission to start the Lean broker was denied. In a confined session the runner starts "
+                   f"it for you. No broker appeared within {READY_SECONDS:g} seconds.")
     deadline = time.monotonic() + READY_SECONDS
     while time.monotonic() < deadline:
         info = broker_alive(paths)
         if info:
             return info
         time.sleep(0.1)
-    raise NoBroker(missing)
+    raise NoBroker(missing + " Check broker_alive in status for this instance. Once service resumes, "
+                   "retry the command if you have no ID. If you already have a job or build ID, "
+                   "wait on it again with the same instance.")
 
 
 def submit(paths, source, expect_mb, session):
@@ -2572,7 +2576,8 @@ def wait(paths, job_id, timeout=None):
     if not ended:
         kind = "build" if BUILD_ID.match(job_id) else "job"
         print(json.dumps({kind: job_id, "status": record["status"], "timeout": True,
-                          "hint": f"the {kind} continues; run wait {job_id} again"}), file=sys.stderr, flush=True)
+                          "hint": f'The {kind} continues. Use the same broker client with '
+                                  f'wait "{paths.instance}" {job_id}'}), file=sys.stderr, flush=True)
         return 124
     if BUILD_ID.match(job_id):
         return report_build(paths, record)
@@ -2703,33 +2708,53 @@ def version(paths):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description="Use build for local imports and run for a single file with only external imports. "
+                    "Keep the job or build ID to recover the result. See the skill's reference/lean.md for session commands "
+                    "and reference/lean-broker.md for operator procedures.")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("submit", "run", "build", "wait", "result", "status", "cancel", "version", "serve", "shared", "_job"):
-        sub = commands.add_parser(name)
+    actions = {
+        "submit": "Queue a single file and return its job ID.",
+        "run": "Submit a single file and wait for its result.",
+        "build": "Build targets and their local imports under one module root.",
+        "wait": "Wait for a job or build and relay the compiler output and summary.",
+        "result": "Print the current job or build record without waiting for completion.",
+        "status": "Show the broker and this instance's jobs and builds.",
+        "cancel": "Check the ID yourself. Cancel only work your session submitted. Use wait to check the outcome.",
+        "version": "Show the Lean version the broker read at startup or the error it encountered.",
+        "serve": "Internal command for a dedicated broker.",
+        "shared": "Manage a shared broker. Stopping it pauses queued work across all members. Running compiles continue.",
+        "_job": "Internal command for a compile host.",
+    }
+    for name, description in actions.items():
+        sub = commands.add_parser(name, help=description, description=description)
         if name == "shared":
-            sub.add_argument("action", choices=("start", "stop", "status", "serve"))
+            sub.add_argument("action", choices=("start", "stop", "status", "serve"),
+                             help="start brings the broker online and lifts a stop. status lists members with queued and running jobs. "
+                                  "stop prevents automatic restart. The broker uses serve internally.")
             sub.add_argument("folder", type=Path, help="the folder of the shared broker")
             continue
         if name == "_job":
             sub.add_argument("job_dir", type=Path)
             continue
-        sub.add_argument("instance", type=Path)
+        sub.add_argument("instance", type=Path, help="the research instance folder")
         if name in ("submit", "run"):
-            sub.add_argument("source", type=Path)
+            sub.add_argument("source", type=Path, help="a Lean file with only external imports")
         if name == "build":
             sub.add_argument("root", type=Path, help="the module root: <root>/Foo/Bar.lean is the module Foo.Bar")
             sub.add_argument("targets", type=Path, nargs="+", help="the files to compile, with everything they import under the root")
-            sub.add_argument("--fresh-targets", action="store_true", help="compile targets independently; reuse unchanged dependency modules")
-            sub.add_argument("--no-wait", action="store_true", help="print the build ID and return; wait <build> later")
+            sub.add_argument("--fresh-targets", action="store_true", help="compile the named targets afresh while allowing cached dependencies")
+            sub.add_argument("--no-wait", action="store_true", help="return the build ID immediately. Collect with wait <instance> <build ID>.")
         if name in ("submit", "run", "build"):
-            sub.add_argument("--expect-mb", type=int, required=True,
-                             help="your probable peak private memory of one compile in MiB (reference/lean.md)")
+            estimate = "probable peak private memory in MiB for one compile"
+            if name == "build":
+                estimate += ". Give the highest of the individual estimates."
+            sub.add_argument("--expect-mb", type=int, required=True, help=estimate)
             sub.add_argument("--session", required=True, help="your session ID, the `session` value in your input.json")
         if name in ("wait", "result", "cancel"):
             sub.add_argument("job", help="a job ID or a build ID")
         if name in ("run", "build", "wait"):
-            sub.add_argument("--timeout", type=float, help="seconds to wait before returning 124; the work continues")
+            sub.add_argument("--timeout", type=float, help="seconds to wait. A timeout returns 124 without cancelling the work.")
     args = parser.parse_args(argv)
     try:
         if args.command == "_job":

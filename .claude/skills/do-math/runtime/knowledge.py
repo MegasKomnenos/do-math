@@ -299,11 +299,11 @@ def organization_event(model, event, files):
             model['question_merges'].append({'from': source, 'into': target, 'organization': oid,
                                              'reason': merge['reason']})
     for item in data.get('subinstances', []):
-        # A subinstance is opened with a question about its goal, whose understanding so far is for the sessions
-        # of the subinstance what that of q0 is for all.
+        # Keep the organizer's reason with the goal. The question ID may already be taken,
+        # and a later merge can leave a different question's grounds in the launch pack.
         goal = item['goal']
         qid, statement = subinstance_question(goal)
-        model['subinstances'].setdefault(goal, {'goal': goal, 'question': qid})
+        model['subinstances'].setdefault(goal, {'goal': goal, 'question': qid, 'reason': item['reason']})
         model['questions'].setdefault(qid, {
             'id': qid, 'statement': statement,
             'grounds': item['reason'], 'source': oid, 'origin': 'organizer', 'resolutions': []})
@@ -953,15 +953,13 @@ WORDS = (PROVED, FORMAL, NOT_FORMAL, SOUGHT, SOUGHT_PART, PROVED_BY_OTHER, OPEN,
 STATUSES = ('proved', 'improvable', 'follows', 'open', 'uses_disproved', 'gap', 'unconfirmed', 'disproved', 'contested')
 # Which lines of the frontier are the work that remains (look_from), in these words. The frontier and the canon
 # command `frontier` both say it.
-REMAINS = ('whose own proof is missing, has a gap or an error, is not yet confirmed, uses a statement disproved '
-           'since, or is correct while a simpler or more explanatory proof of it is sought')
-FRONTIER_HEAD = ('Derived from the root downward along what each proof names. A statement that is proved, with '
-                 'every proof it rests on accepted by review, is not opened. Each line says where its statement '
-                 'stands and what its own proof does; an "other proof" line speaks of that proof alone, and '
-                 '"follows from" names the open statements beneath the line from which its proof derives it. The '
-                 'work that remains is every line ' + REMAINS + '. A settled proof of the negation removes a '
-                 'statement from this work. If a deduction is accepted and only its premises need work, '
-                 'follow those premises below it.')
+REMAINS = ('whose own proof is missing, has a gap or error, awaits confirmation, uses a refuted premise '
+           'or is held for a simpler or more explanatory argument')
+FRONTIER_HEAD = ('Follow the indentation from the root to the premises each proof needs. An “other proof” '
+                 'line starts a separate route to the same statement. The frontier stops at settled statements '
+                 'and settled refutations. It can skip intermediate steps and show their premises directly. '
+                 'The remaining work includes each unresolved line ' + REMAINS + '. For an accepted deduction '
+                 'with open premises, follow those premises below it.')
 
 
 def status(element, own=None):
@@ -1012,7 +1010,17 @@ def status_parts(element, own=None, mark=None, premises=()):
     names = lambda items: listed([mark + name + mark for name in items])
     lean = FORMAL if (element['statement_formal'] if own else element['formal']) else NOT_FORMAL
     if key == 'contested':
-        return [CONTESTED]
+        # The short label covers opposing confirmed arguments. Only opposing settlements block both sides.
+        # In detailed views say which side, if any, still counts for settlement.
+        if mark is None:
+            return [CONTESTED]
+        if element['contested']:
+            return [CONTESTED, 'both sides excluded from settlement']
+        if element['statement_settled']:
+            return [CONTESTED, 'only the statement is settled', lean]
+        if element['refuted_by']:
+            return [CONTESTED, 'only the negation is settled']
+        return [CONTESTED, 'neither side is settled']
     if key == 'disproved':
         if not element['refuted_by']:
             return [DISPROVED, SOUGHT_NEGATION]
@@ -1106,8 +1114,8 @@ def frontier_notes(model, investigation=None):
     once every proof it was raised about has been replaced (proof_changed)."""
     lines = []
     if model['contested']:
-        lines += ['', 'Contested: both a statement and its negation have been proved, so one of the proofs is wrong, '
-                  'and nothing rests on either until a comprehensive review finds the error: '
+        lines += ['', 'Contested: accepted proofs support both sides. Neither side can settle another statement '
+                  'until review resolves the conflict over '
                   + ', '.join('`' + s + '`' for s in model['contested']) + '.']
     pending = [(concern, [name for name in concern['targets'] if name not in concern['earlier']])
                for concern in model['concerns'].values() if concern['status'] != 'cleared']
@@ -1275,11 +1283,9 @@ def render(instance, model, board, research=True, state=None):
         described = canon_index.read_summary(instance)
         write_view(base / 'folders.md', canon_index.folder_level(model, described) + '\n')
         index = ['# Index of the canon', '', f"Revision: {model['sequence']}", '',
-                 'What each record says about its element, in the order of the Lean structure, with where each statement '
-                 'stands now: whether it is proved, disproved or open, and what its proof does. '
-                 'Under the heading of a module stands the line that describes it, where it has one. '
-                 'The folder level of the index, each folder with its description and its counts, is '
-                 '`knowledge/folders.md`. This view is derived; nothing here is written by hand.', '']
+                 'Each module lists its declarations with their descriptions and current standing. An alternative '
+                 'proof has its own standing. Use `view <element>` to compare proofs of the same statement. '
+                 'Start at `knowledge/folders.md` to browse by subject.', '']
         by_module = {}
         for name, element in elements.items():
             by_module.setdefault(element['module'], []).append(element)
@@ -1293,10 +1299,10 @@ def render(instance, model, board, research=True, state=None):
             index.append('')
         write_view(base / 'index.md', '\n'.join(index) + '\n')
     board_lines = ['# Research work under way', '', f"Research revision: {model['sequence']}", '',
-                   'One entry for each pipeline as the saved state of the runner has it; an entry does not say '
-                   "whether its session is running at this moment. A pipeline's work stands here as one of its "
-                   'sessions last described it, with the elements it names and the statement a formalizer was '
-                   'given, and an exploration holds its question, until the review of the pipeline has ended.', '']
+                   'Each entry shows an unfinished pipeline as last recorded. Its session may no longer be running. '
+                   'Work descriptions help identify overlap and reserve no statement. An exploration holds its '
+                   'question through publication or exclusion. If publication defers the account, look for the '
+                   'question on the submission that carries it forward.', '']
 
     def text(label, value):
         # The lines of a description after the first stay inside the entry: indented, as a list item continues.
@@ -1313,7 +1319,8 @@ def render(instance, model, board, research=True, state=None):
                                                     and row['stage'] in ('producing', 'queued') else '(none)')
             board_lines += [f"- {row['pipeline']} · producer: {producer} · {row['role']} · {row['stage']} · elements: {holds}"]
         if row['work']:
-            board_lines += text(f"Objective, as {row['work']['session']} described it: ", row['work']['objective'])
+            board_lines.append(f"  Description source: session folder {row['work']['session']}")
+            board_lines += text('Objective: ', row['work']['objective'])
             board_lines += text('Investigation: ', row['work']['investigation'])
     write_view(base / 'board.md', '\n'.join(board_lines) + '\n')
     if not research:

@@ -1,19 +1,15 @@
-# Reading the selection against the canon
+# Check the factual basis of the selection
 
-A session before this one compared the ways in which the research's result can be presented and chose one, consisting of a main theorem and a proof of the root that rests on it. The whole package is built from that choice, and no later step returns to it. Before it is fixed, it is read once by a session that did not make it. You are that session.
-
-You check the facts on which the comparison rests. You do not check the choice. Which option shows more insight or is more elegant is a judgment, and it belongs to the session that decided. What each option proves, what it rests on, how large it is and what speaks against it are statements about the library. A comparison built on a wrong one is a wrong comparison however well it is argued.
-
-The session that wrote these statements read a great deal in one sitting and may have delegated the reading of single routes. A summary written that way tends to be believed by its author. You have the same canon and one question for each statement of fact, which is whether the canon bears it out.
+Read the selection independently. Check every factual claim, including claims about options the selector passed over. If a correction could change the comparison or affects text used downstream, the selector gets one more decision. The choice and the relative merits of insight, elegance and brevity remain the selector's.
 
 ## What you are given
 
 - `decision.json`: the decision. Read it in full.
-  - Its `options` each have `id`, `main` (the main theorem), `route`, `proves`, `rests_on`, `size`, `for` and `against`. `route` is `present` when the proof of the root is the one the root's declaration carries, and `derivation` when the session wrote a new proof of the root from the main theorem.
+  - Each option gives `id`, `main` (the main theorem), `route`, `proves`, `rests_on`, `size`, `for` and `against`. A `present` route uses the root's existing proof. A `derivation` proposes a new proof of the root from the main theorem.
   - Then come `choice`, `runner_up`, `reasons`, `sentence` (the result in one sentence), `account` (an account of the chosen proof as a whole) and `registry`.
-  - `registry` holds the subject classifications, and under `origin` whether the result is original, with the grounds for that under `novelty`. Under `settles` it says what the result is and whose question it settles. It lists each source and each earlier formalization with its relationship to the result and a note. Under `divergences` it says where the Lean statement departs from the words, and under `stated_in` it gives the places where the session says these statements stand.
-- `derivations/`: for each option whose route is a derivation, `<option id>.lean`, the root's module with the root proved on that route. The program has compiled each derivation and gives you those it accepted, and you read them. Where the file of such an option is missing, the program did not accept its derivation, and the option cannot be presented. That the decision compares it as an option is then a claim that does not hold.
-- `digest.md`: the program's overview of the candidates. For each declaration whose proof settles the root, it gives the number of elements, modules and lines counted for that declaration together with everything it rests on, with the main results among them. It also lists the settled theorems that the root's proofs do not rest on. Read it in full.
+  - `registry` holds the subject classifications, and under `origin` whether the result is original, with the grounds for that under `novelty`. Under `settles` it says what the result is and whose question it settles. It lists each source and each earlier formalization with its relationship to the result and a note. Under `divergences` it says where the Lean statement departs from the words, and under `stated_in` it gives the evidence for the publication history, notes and earlier formalizations.
+- `derivations/<option id>.lean` contains the root module for a replacement proof the program compiled and accepted. Read every supplied file. If an option claims a `derivation` but its file is missing, flag the route as unavailable for comparison. The program did not accept a derivation for it. You cannot tell from the absence whether a file was submitted or compilation was attempted. Continue checking the claims you can verify independently.
+- `digest.md`: the program's overview of the candidates. For each declaration whose proof settles the root, it gives the number of elements, modules and lines counted for that declaration together with everything it rests on, with the main results among them. A record marks a result `unit` for its role in the argument, regardless of size. The digest identifies those units whose proofs the research counts as both settled and formal, including a separate list outside those routes. Read it in full.
 - `root.md`: the root in words, as posed.
 - `index.json`: under `entries`, for each element by name, its `kind`, `module`, `file`, `statement` (the Lean statement as text), `statement_uses` and `uses` (what its statement mentions and its proof names), `lean_proof` and `axioms`.
 - `canon/`: the library under `lean/`, the records under `records/`, the research's understanding of its questions under `questions/`, the approaches tried under `approaches/`, and `bibliography.bib`.
@@ -32,23 +28,41 @@ A judgment of value is not a claim. Leave those out, and where a sentence mixes 
 
 Check a claim on the text it is about.
 
-- What an option proves: read the Lean statement of its `main` in the library, with the definitions it uses, and the record of that element. For a derivation, read the file and see that it derives the root from that theorem and from nothing the decision does not mention.
-- What it rests on: follow `uses` in `index.json` downward from the main theorem and from the proof of the root, and read the records of the results the claim names.
-- Its size: count from `index.json` and the files, or compare with the digest.
+- What an option proves: read the Lean statement of its `main` in the library, the definitions it uses and its record. For each supplied derivation, check that the replacement proves the root from that theorem and that the decision accounts for everything else the proof uses.
+- What it rests on: follow both `uses` and `statement_uses` from the main theorem and the root. Read the records of the named results. For a replacement proof, start with the actual derivation and trace its dependencies in the index. The root entry in `index.json` still describes the original proof.
+- Its size: start with the root on this route. Count distinct index entries and their modules. Sum `span[2] - span[0] + 1` over those entries. Do not count private helpers separately. For a derivation, substitute the new root declaration for the old one in the total and also check its own line count separately. Use the digest only for the routes it actually describes.
 - What speaks against it, and facts stated elsewhere: read the passages of the library and the records that the statement is about. A claim about how a proof goes is checked by reading that proof, in its record and where needed in the Lean, and not by counting what it uses.
-- The registry values: read what `root.md`, the records' parts on literature, the questions and `bibliography.bib` say about where the result comes from.
-  - `origin` is `original` wherever those files do not show that the result was known and published. So it holds also where they leave open whether the result is new.
-  - For `divergences`, compare the Lean statement of the root and the definitions it uses with the proposition in `root.md` yourself. A departure that the field names and that is none is a claim the canon does not bear out, and so is a departure that the field does not name. So is a sentence there that says why the theorem holds, which the field is not for.
-  - `settles`, `novelty`, the notes of the sources and `related_formalizations` are printed in the package for the registry's reviewer. Their rule is that they say only what `root.md`, the records, the questions and the bibliography say. For each of their statements, open the place that `stated_in` names and see that it says so. A statement for which no place is named, or whose place does not say it, does not hold.
-  - The decision is told, however, to say where those files leave something open, such as who first posed the result, whether it is new, or what the research did not look into. Such a statement names no place, and it holds unless one of those files says otherwise.
-  - A sentence that calls the result new, interesting or important, or that names who would read it, does not hold either, unless one of those files says exactly that.
-  - An empty `related_formalizations` does not hold when one of those files names an earlier formal proof of the result.
 
-A claim holds when the canon bears it out. When the canon shows something else, write what it shows. When you could not check a claim, because it concerns something the canon does not contain or you did not reach it, it does not hold either. Say in the correction that it was not checked, and why.
+## Check the registry claims and omissions
 
-For each claim that does not hold, decide whether the correction changes a ground of the comparison. It does when a reason the decision gives for ranking one option above another no longer stands with the corrected fact, or stands the other way round, or when the correction means that an option is not what the decision took it to be. It does not when the corrected fact leaves every such reason as it was, as with a count that is off by a little, a name misspelt, or a detail of a proof that no reason mentions. This judgment matters, because one `true` sends the decision back to be made once more with your corrections, and nothing reads the selection after that. Mark as `true` what a careful decider would want to reconsider, and not every slip.
+Use `root.md`, the records, the questions and `canon/bibliography.bib` to check the publication history. Check what the files establish without conducting a new priority search. Leave the choice of subject classifications to the selector.
 
-Of each claim that does not hold, a second thing is recorded, namely whether it stands in a text that later steps take as the decision has it. `sentence` and the texts under `registry` go into the package as they are, into the README and into the file the registry reads. `account` is read by the sessions that plan the paper and write the README, as their description of the proof as a whole. No later step rewrites any of them. A wrong statement there is therefore sent back to be corrected whether or not it touches the comparison, and you mark it `printed`.
+**Which result was published?** The value of `origin` is `source-based` if the files show that the result was known and published, even if the proof is new. Otherwise it is `original`, which includes cases where the files leave novelty open. If the main theorem is stronger than the root, check that `settles` and `novelty` distinguish their histories. When those histories differ, the decision should say which result underlies the classification and flag the difference in `reasons`. Publication of the corollary alone says nothing about prior publication of the stronger theorem.
+
+**Which works belong in `sources`?** Check for every bibliography entry that bears on the result itself, including a work that poses the problem. Exclude works used only for technical lemmas. An empty list is appropriate only when no entry qualifies. A record’s `source` header attributes the statement to a work. It does not establish that the work proves the statement or that the library follows its proof.
+
+Check each `key` and `note` against the evidence for what the work states or proves, where it does so and how it relates to the result. Use these meanings for `relationship`.
+
+- `formalizes` means the library formalizes the source’s proof.
+- `adapts` means the library follows the source and changes or extends its result.
+- `independently-proves` means the source proves the same result and the library’s proof does not come from it.
+- `background` covers the problem statement or context. Use `other` for a relationship outside these categories.
+
+An `original` result allows only `background` and `other`. For `source-based`, the registry asks for at least one of the first three relationships to a work that published the result. If the bibliography lacks such a source, check that `reasons` flags the missing attribution for the user. Keep an otherwise supported classification and flag any unsupported relationship.
+
+**Which formal proofs came earlier?** Check `related_formalizations` for earlier formal proofs of the result or any part of it. Include every such proof named in the files, whatever the proof assistant. Exclude imported libraries. Check the identifier as written and the note about what was proved. The library may use the earlier work (`builds-on`), change or extend it (`adapts`), prove the same result independently (`independent`), supersede it (`supersedes`) or have another relationship (`other`). Check for omissions even in a nonempty list.
+
+**What supports the wording?** For each positive assertion in `settles`, `novelty`, the source notes and `related_formalizations`, open the place named in `stated_in`. Flag any missing reference or claim the named passage does not support. Check the attribution of claims about novelty, interest, importance or audience without judging the merits. Distinguish literature searches reported in the files from the selector's inspection of those files. A statement about what the files leave open can hold without a positive citation if your inspection bears it out.
+
+For `divergences`, compare the root’s Lean statement and its definitions with the proposition in `root.md` yourself. Flag missing or invented differences and any proof explanation in this field.
+
+## Report each claim and its consequences
+
+A claim holds when the relevant supplied evidence supports it. If the evidence contradicts it, give the correction. When you could not check a claim, because it concerns something the canon does not contain or you did not reach it, it does not hold either. Say in the correction that it was not checked, and why.
+
+For each failed claim, reassess the comparison with the corrected fact or, for an unchecked claim, without relying on it. Decide whether a ground of the comparison changes. It does when a reason the decision gives for ranking one option above another no longer stands with the corrected fact, or stands the other way round, or when the correction means that an option is not what the decision took it to be. It does not when the corrected fact leaves every such reason as it was, as with a count that is off by a little, a name misspelt, or a detail of a proof that no reason mentions. This judgment matters, because one `true` sends the decision back to be made once more with your corrections, with no second independent fact check. Mark as `true` what a careful decider would want to reconsider, and not every slip.
+
+Set `printed` independently of `changes_comparison`. For a failed claim, set it to `true` anywhere in `sentence`, `account` or `registry`, including supporting fields. The program uses this flag even for text that guides another writer or supports a registry entry without appearing verbatim. One true flag of either kind triggers a fresh decision. Other corrections go to the run's decisions file.
 
 ## What you write
 
@@ -60,7 +74,7 @@ Of each claim that does not hold, a second thing is recorded, namely whether it 
 ```
 
 - `option`: the id of the option the claim is about. For a claim of `reasons`, `sentence`, `account` or `registry`, the id of the chosen option.
-- `claim`: the claim in the decision's own words, short enough to be recognized there.
+- `claim`: quote enough of the decision to locate the claim. For an omission, identify the field and state what is missing.
 - `holds`: `true` or `false`.
 - `correction`: empty when the claim holds. Otherwise what the canon shows in its place, with the element or file where you saw it, or that the claim was not checked and why.
 - `changes_comparison`: `false` when the claim holds, and otherwise as decided above.

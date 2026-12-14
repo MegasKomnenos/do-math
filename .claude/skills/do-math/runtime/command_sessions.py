@@ -18,25 +18,21 @@ from settings import load_settings
 SESSION_ATTEMPTS = 2   # sessions for one task before the command gives up on output it can read, unless the caller says otherwise
 PARALLEL = 4           # sessions side by side, unless the caller says otherwise; a session mostly waits on the network
 LIMIT_WAITS = 12       # times one session is started again after its provider refused it (Sessions.launch)
-NO_OUTPUT = ('Nothing is to be repaired by hand: the reasons named above say what was wrong with the output that the '
-             'sessions left, and a new session may do better. Start the command again. If it stops in the same '
-             'way, the reasons say what the task asks and the sessions could not do.')
-# What a person does when the CLI of every session of a task ended with an error before the session wrote anything.
-DIED = ('Nothing that a session wrote is in question: the CLI of each session ended with an error before the session '
-        'wrote anything, as when the network or the provider fails. The `session` events of log.json name the folders '
-        'of these sessions, and cli.stderr.log and cli.stdout.jsonl there hold what the CLI said. Where that names '
-        'something of this machine, such as the network, the login of the CLI or its memory, put it right first. '
-        'Then start the command again.')
-# What a person does when a safeguard of the AI system stopped every session of a task that the run needs.
-STOPPED = ('Nothing is to be repaired by hand. Start the command again: it starts the session again, with the '
-           'same prompt and the same files. The folders of the stopped sessions, which are named above, hold what '
-           'each session was given and what the CLI answered.')
-# What a person does when a provider refused a session through every wait (Sessions.launch).
-REFUSED = ('Nothing is to be repaired by hand, and no output of a session is in question: the provider did not take '
-           'the session. The reason named above is usage_limit for a usage limit of the account or of that model alone, '
-           'model_capacity for a model for which the provider has no capacity, and model_requires_usage_credits for a '
-           'model that asks for usage credits. Start the command again when the provider takes sessions of that model '
-           'again.')
+NO_OUTPUT = ('Leave the session files intact and continue the run to retry the task. If it fails again, use '
+             'the session entries in log.json to locate the last session folder for this task. Compare the '
+             'reported problems with the requirements in that session’s prompt.txt. Check output/ in that '
+             'session folder for missing or incomplete files.')
+DIED = ('Use the session entries in log.json to locate the folders for this task. Check cli.stderr.log and '
+        'cli.stdout.jsonl there. Resolve any reported login, network or memory problem before continuing the run.')
+STOPPED = ('Inspect prompt.txt and the CLI logs in the session folders listed above. Leave the files intact. '
+           'Continuing the run retries this required task.')
+REFUSED = ('Wait until the provider can run this model again before continuing. The command did not '
+           'evaluate output from the refused attempts.')
+REFUSAL_REASONS = {
+    'usage_limit': 'the account or model reached a usage limit',
+    'model_capacity': 'the provider lacked capacity for the model',
+    'model_requires_usage_credits': 'the model requires usage credits',
+}
 # The tools by which a session of the Claude CLI can arrange to be called again later. Sessions.launch
 # withholds them from every session. The command reads a session's output when its process has ended, and
 # the CLI does not exit while such a call is pending: a session that has written its output and ended its
@@ -45,16 +41,32 @@ REFUSED = ('Nothing is to be repaired by hand, and no output of a session is in 
 SELF_SCHEDULING = ('ScheduleWakeup', 'CronCreate', 'CronDelete', 'CronList', 'Monitor')
 AGAIN = '''
 
-A session before this one had the same task, and what it left could not be used. Each line below names a fault of \
-what it left, or states a requirement that it did not meet:
+## Retrying this task
+
+The program could not use the previous output. Check these points when you try again.
 
 {problems}
 
-{left} Do the task again so that what you leave has none of these faults and meets each of these requirements.
+{left} Complete the original assignment in this folder. Check the entire result against the instructions above, \
+including the required file names and formats.
 '''
-# What AGAIN says of the files of that session: where they are, or that there are none, as after a CLI that ended
-# with an error before its session wrote anything.
-LEFT = {True: 'What it left is in `previous-output/`.', False: 'It left no file in its `output/`.'}
+# Assessor tasks include source and draft checks that cannot be skipped. Keep independence
+# separate from the check argument, which determines whether the run can proceed without a result.
+INDEPENDENT_READINGS = {
+    'read', 'likeness', 'changes', 'compare', 'cover', 'place',
+    'selection-read', 'records-compare', 'sources', 'draft-compare', 'history-read', 'package-read',
+}
+READ_AGAIN = '''
+
+## Retrying this task
+
+The program could not use the previous response. Make your own assessment from the materials specified above. \
+Before you finish, check that every required file is in `output/`, follows the specified format and covers \
+the full assignment.
+'''
+LEFT = {True: 'The `previous-output/` folder contains text copies of the files in `output/` from that attempt. '
+              'You can consult these copies to diagnose the errors. Check any claims against the original inputs.',
+        False: 'That attempt left no files in `output/`.'}
 
 
 class Stop(Exception):
@@ -88,7 +100,7 @@ class Unmade(Stop):
     """No session of a task left output that the script can use, and the script read what at least one of them left.
 
     `died` is true when nothing that a session wrote was read: the CLI of every such session had ended with
-    an error before the session wrote anything. A caller that discards a piece of work for what its
+    an error and an empty output folder. A caller that discards a piece of work for what its
     sessions wrote does not discard it then."""
 
     def __init__(self, message='', todo=None, died=False):
@@ -306,17 +318,20 @@ class Sessions:
                     raise Stop('the command was interrupted')
                 if left <= 0:
                     break
-        raise Refused(f'the provider refused the {kind} session' + (f' of {section}' if section else '')
-                      + f" with the model {choice['model']} each of the {LIMIT_WAITS + 1} times it was started, the last "
-                      f"time for this reason: {refused['reason']} ({folder.relative_to(self.out).as_posix()} holds what "
-                      'the CLI answered)', todo=REFUSED)
+        task = kind + (f' ({section})' if section else '')
+        count = ('the only attempt' if not LIMIT_WAITS else 'both attempts' if LIMIT_WAITS == 1
+                 else f'all {LIMIT_WAITS + 1} attempts')
+        raise Refused(f"The provider refused {count} to start {task} on {choice['model']}. "
+                      f"The last refusal was {refused['reason']} ({REFUSAL_REASONS[refused['reason']]}). "
+                      f"See the CLI logs in {folder.relative_to(self.out).as_posix()}.", todo=REFUSED)
 
     def session(self, kind, prompt, files, read, choice, section=None, attempts=SESSION_ATTEMPTS, servers=None,
                 check=None):
         """Launch sessions for one task until one leaves output that `read` accepts; returns what `read` returns.
 
         `read` is given the folder `output` of the session and returns what the caller wants, or raises
-        Unusable with the reasons, which the next session is told.
+        Unusable with the reasons. Production retries get those reasons and copies of rejected files.
+        An independent reader gets neither, since a diagnostic can reveal an earlier verdict.
 
         A session that a safeguard of the AI system stopped (stopped_by_safeguard) is another case. Its
         output is not read, and the session is started again as it was: with the same prompt and the
@@ -331,14 +346,16 @@ class Sessions:
         problems, previous, stopped, died = None, {}, [], 0
         provider = provider_for_model(choice['model'])
         for _ in range(attempts):
-            text = prompt if problems is None else prompt + AGAIN.format(
-                problems='\n'.join('- ' + p for p in problems), left=LEFT[bool(previous)])
+            text = prompt
+            if problems is not None:
+                text += READ_AGAIN if kind in INDEPENDENT_READINGS else AGAIN.format(
+                    problems='\n'.join('- ' + p for p in problems), left=LEFT[bool(previous)])
             folder = self.launch(kind, text, {**files, **previous}, choice, section, servers)
             if stopped_by_safeguard(folder, provider):
                 stopped.append(folder.relative_to(self.out).as_posix())
                 self.event('safeguard', folder=stopped[-1], kind=kind, section=section)
                 continue
-            # A CLI that ended with an error before its session wrote anything left no work of the session to judge.
+            # A CLI that failed with empty output/ gives us no submitted files to judge, even if it edited inputs.
             # Its exit code is in the `session` event that `launch` wrote for this folder.
             name = folder.relative_to(self.out).as_posix()
             with self.lock:
@@ -350,26 +367,31 @@ class Sessions:
             except Unusable as exc:
                 problems = exc.problems
             except (TypeError, KeyError, AttributeError, UnicodeDecodeError) as exc:
-                problems = [f'the output does not have the form the prompt describes ({type(exc).__name__}: {exc})']
+                problems = [f'Could not read the output ({type(exc).__name__}: {exc})']
             else:
                 if check is not None:
                     self.record_undone(kind, section, check, None)
                 return result
             self.event('check', check='output of the ' + kind + ' session', problems=problems)
+            if kind in INDEPENDENT_READINGS:
+                # The operator can inspect the detailed diagnostics in the run log.
+                continue
             previous = {'previous-output/' + path.relative_to(folder / 'output').as_posix():
                         path.read_text(encoding='utf-8', errors='replace')
                         for path in sorted((folder / 'output').rglob('*')) if path.is_file()}
         if len(stopped) < attempts:
             died = died == attempts - len(stopped)
-            raise Unmade(f'no {kind} session left output the script can use, in {attempts} attempts'
-                         + (f', of which a safeguard of the AI system stopped {len(stopped)}' if stopped else '') + ': '
-                         + '; '.join(problems)
-                         + ('. The CLI of every session that was read had ended with an error before the session '
-                            'wrote anything' if died else ''), todo=DIED if died else NO_OUTPUT, died=died)
+            task = kind + (f' ({section})' if section else '')
+            detail = f' A safeguard stopped {len(stopped)} of these attempts.' if stopped else ''
+            if died:
+                detail += ' For every attempt checked, the CLI exited with an error and output/ was empty.'
+            raise Unmade(f'No usable output for {task} after {attempts} attempts.{detail}\n'
+                         + '; '.join(problems), todo=DIED if died else NO_OUTPUT, died=died)
         if check is None:
-            raise Stop(f'a safeguard of the AI system stopped every {kind} session' + (f' of {section}' if section else '')
-                       + f', in {attempts} attempts, before it had finished (' + ', '.join(stopped) + '). The run needs '
-                       'what this session makes, so it cannot go on without it', todo=STOPPED)
+            task = kind + (f' ({section})' if section else '')
+            count = 'both attempts' if attempts == 2 else f'all {attempts} attempts'
+            raise Stop(f'A model safeguard stopped {count} at {task}. The CLI reported a refusal. '
+                       'The run needs this result to continue. See ' + ', '.join(stopped) + '.', todo=STOPPED)
         self.record_undone(kind, section, check, attempts)
         self.event('not done', kind=kind, section=section, checks=list(check.values()), attempts=attempts, sessions=stopped)
         return None
@@ -438,5 +460,5 @@ class Sessions:
         except ValueError as exc:
             raise Unusable([f'output/{path.name} is not JSON: {exc}'])
         if not isinstance(data, kind):
-            raise Unusable([f"output/{path.name} holds a JSON {'object' if kind is dict else 'array'}"])
+            raise Unusable([f"output/{path.name} must contain a JSON {'object' if kind is dict else 'array'}"])
         return data

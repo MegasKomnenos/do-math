@@ -1,108 +1,145 @@
 # Tools and working files
 
-Your role guide explains the mathematical work you own. This guide explains the means that serve that work. It covers the commands you run, the files of your session folder, the messages that reach you during a turn, coordination with other sessions, computations and delegation, and the check you run before you finish. The commands that read and search the canon are described in [The canon](canon.md), and the service that compiles Lean is described in [Lean](lean.md).
+Work in your session folder. The last section of your pack gives the commands for this session, including the paths and identifiers you need. Use them to find out what has changed, coordinate with other researchers and check what you leave for the next reader.
 
-## The commands
+## Running a command
 
-Every command you run is an entry of `commands` in your `input.json`. Your pack shows all of that file, so take the values from the pack. The file itself is data for the programs you call. Each entry is an argument array that holds the actual locations of the interpreter and the script together with your own identifiers, and the forms shown in the guides explain what the commands do. Pass the entries of an array to the process as separate arguments, replace a placeholder such as `<file>` or `<question>` with your value, and append any further arguments after the last entry.
+Each entry in `commands` is an array of arguments. You can read it directly from `input.json`. Keep the arguments separate and in order, replace placeholders such as `<command>` and `<file>`, and append any extra arguments at the end. Keep paths containing spaces in a single argument. In Bash, use forward slashes or quote paths so the shell preserves the backslashes.
 
-The table says which entry serves which purpose, which roles use it and where it is described. A command given by a role it does not serve is refused with the reason.
+For example, to read an element, replace `<command>` in `commands.canon` with `view`. Keep the session folder immediately after `view` and append the element’s name and any options. In a Python script run from your session folder, you could do this as follows.
 
-| Entry | Who uses it | What it does | Where it is described |
-|---|---|---|---|
-| `updates` | every session | Returns the current revision, the board, the questions, the concerns and your messages. | "Current research and coordination" below |
-| `canon` | every session | Reads the canon. It prints the frontier, the view of an element, the listings and the index, the questions and the log of changes, makes a copy of the library to build against, and runs the blind descent test. | [The canon](canon.md) |
-| `search` | every session | Searches by meaning the canon and the work that is not yet published, and writes a separate answer for each question you ask. | [The canon](canon.md), "Searching the canon by meaning" |
-| `lean` | every session | Compiles Lean through the broker of the instance. | [Lean](lean.md) |
-| `work` | attempt, peer | Writes the description of your task's work that the board shows. | [Describing your work on the board](work.md) |
-| `question_lease`, `question_wait`, `question_take`, `question_release` | explorer | Takes the lease of a question, waits for it, takes the question, or gives up the place. | the explorer's role guide |
-| `message` | every session | Sends a coordination message to another session. | "Messages" below |
-| `submit` | attempt, explorer, formalizer | Gives a finished part of your work to a peer while your task goes on. | [Retained work](retained-work.md) |
-| `prepare` | peer, organizer | Applies your candidate to a copy of the current canon, compiles it and writes the receipt. | [The candidate change](change-format.md), and for an organizer [Organizer output](organizer-output.md) |
-| `verify` | review of a candidate | Compiles the frozen candidate on the current canon. | the review's role guide |
-| `examine` | peer, organizer | Commissions the adversarial examination of your output in a fresh conversation. | [Examinations](examinations.md) |
-| `subreview` | review | Runs an official sub-review on a model that your own CLI cannot select. | [Examinations](examinations.md) |
-| `check` | every session | Checks the structure of your output before you finish. | "Checking and ending" below |
+```python
+import json
+import subprocess
+from pathlib import Path
+
+commands = json.loads(Path("input.json").read_text(encoding="utf-8"))["commands"]
+view = ["view" if arg == "<command>" else arg for arg in commands["canon"]]
+subprocess.run([*view, "Tri.two_mul_tri", "--full"], check=True)
+```
+
+Use a name from your own canon in place of `Tri.two_mul_tri`. Some arrays appear even for roles that can’t use them. Follow the scope of your assignment.
+
+| To do this | Use | Where to look |
+|---|---|---|
+| Check what changed or contact another session | `updates`, `message` | “Current research and coordination” below |
+| Read the canon, follow dependencies or check out a working copy | `canon` | [The canon](canon.md) |
+| Ask about published and unpublished work in your own words | `search` | [Searching the canon by meaning](canon.md) |
+| Compile Lean through the broker and recover the result | `lean` | [Lean](lean.md) |
+| Describe your work as an attempt or a peer | `work` | [Describing your work on the board](work.md) |
+| Choose and take a question as an explorer | `question_lease`, `question_wait`, `question_take`, `question_release` | Your explorer guide |
+| Submit a finished part while continuing an attempt, exploration or formalization | `submit` | [Retained work](retained-work.md) |
+| Prepare a change as a peer or organizer | If the change includes module or folder descriptions, first run `commands.canon` with `descent-test`. Use `commands.prepare` for the change itself. | [The candidate change](change-format.md) and [Organizer output](organizer-output.md) |
+| Commission an advisory examination as a peer or organizer | `examine` | [Examinations](examinations.md) |
+| Obtain an official sub-review when you can’t delegate it on the required model | `subreview` | [Examinations](examinations.md) |
+| Compile the frozen candidate as its reviewer | `verify` | [Review output](review-output.md) |
+| Check your output | `check` | “Checking and ending” below |
 
 ## Files you work with
 
-**Your session folder.** Use `work/` for scratch mathematics, Lean files under development, computations and intermediate artifacts. Use `output/` for what the next reader of your work receives, which is the retained report of a producing session or the output of your role. Your role's guides give the entry file and the fields of that output. Keep your files, and any caches that your programs generate, inside your own session folder. The runner preserves `pack.md`, which is your starting context, `input.json`, the copies of the guides under `context/`, and your CLI conversation as far as it is available. `inbox/` receives the coordination messages sent to you. The folder also holds files that the runner writes and you leave as they are, such as `GO`, `launch.json` and `process.json`, through which the runner starts and watches your session. Once you have run `examine` or `subreview`, it also holds `external-usage.jsonl`, in which those commands record what the conversations they launched used, and which you do not write either.
+Keep notes, computations, working copies, intermediate files and caches under `work/`. Put what your role hands on in `output/`. A producer (attempt, explorer or formalizer) keeps a report there. A peer leaves a candidate, a reviewer an assessment and an organizer an organization decision with any proposed change. These last three roles keep their working reports in `work/report.md`.
 
-**Messages during a turn.** The runner can hand you a message while a turn is running. The message arrives together with the results of your tool calls, where the CLI presents it as additional context from a hook. Its first line says whether it comes from the runner or from the operator of this research. The runner keeps such messages in `messages/`, and you receive each one without opening that folder.
+**Reviewers and organizers.** When you recover files from a handover or a failed session, keep the copies under `work/` while you check them. The host can finish your session on the strength of what it finds in `output/` at the end of a turn. Put a review there only when it’s ready to submit. An organizer needs the proposal there earlier, for preparation and examination. Follow [Review output](review-output.md) or [Organizer output](organizer-output.md) for your files and [Examinations](examinations.md) for the reports you need.
 
-The runner sends two kinds of message of its own. The first comes when your conversation is nearly full. It asks you to decide how your session ends and, where your work is to go on, to hand it over to a new session of your role. The message says what to write, and [Retained work](retained-work.md) describes the hand-over under "Handing a task over to a new session". The second comes when a search of the canon that was started from your session folder has ended after the command that started it was itself ended before it could print the result. That message says where the answers are, or with what error the search ended, and it asks nothing else of you. [The canon](canon.md) describes it under "How the answer reaches you".
+Leave the runner’s files alone. They include `pack.md`, `input.json`, the guides under `context/`, launch and process files such as `GO`, `launch.json` and `process.json`, and any `external-usage.jsonl` written by the examination commands. The runner retains what it can of your conversation.
 
-A message from the operator can carry something the user said after your launch. It may be a condition that the sessions launched from then on also receive as an input, or an instruction for your session alone. Where the message gives words of the user, marked as the user's, those words are from then on the latest of your user conditions. Follow them in the work you still do, and do not redo finished work for their sake. What the operator wrote around them explains them, as the common introduction says of a user condition under "Using information as the research develops". A message from the operator that holds no words of the user is information for your judgment.
+Work from copies of files that belong to another session. For example, a script you run in a frozen candidate can create a file beside it and invalidate the review. After processing, the runner may archive a session’s `work/` as `work.tar.xz`. Copy any working file you still need into your own `work/`. For a published result to remain usable, put the mathematics in the canon, supply the files its record needs as evidence, or cite a stable source. A path into a session folder won’t serve that purpose.
 
-**Reading a file in full.** Read every document that you are asked to read in full. A file-reading tool can return only part of a file while it reports success. A tool that shows a long output can show its beginning and its end with a marker between them that looks like the end, and leave out the middle. Any part of a document can hold the fact that decides your next step, so when a tool shortens what it returns, read the omitted ranges in consecutive portions before you treat the document as read. This holds for the guides, for a report you take over and for every answer of a search.
+**Read complete files when the task calls for them.** A tool can report success and show both ends of a file while omitting the middle. Check the ranges you received and read missing portions in order. This matters particularly for search answers, where a single qualification can rule out a result you meant to use.
 
-**Long texts and the shell.** A shell command that carries a long text can fail before any part of it runs. The tool then returns nothing but a single line, either `unexpected EOF while looking for matching` followed by a quotation mark, or `syntax error: unexpected end of file`. Commands that write a long file through a here-document have ended in this way. The message points at the quoting or at the syntax, but when a long command ends with such a line the cause is its length, and changing the quotes does not help. Write a long text, such as a Lean module, a script, the request files of a search or a part of your report, with your file-writing tool, and keep the shell command short. If a command ends with such a line, treat it as not run. The files it was to write are not there, and the search or the build it was to start has not started. When the command ran in the background, the line appears only in the file that holds its output.
-
-**Paths that later readers can use.** Working paths can be absolute when you invoke tools. What a later reader needs has to be in the canon. State the mathematics as elements, publish the files a record relies on as its evidence, or cite a stable published source. A producer's private working file cannot support the work of another session, because such a file is no part of the canon and later work rests on what is published. A path into the `work/` folder of a session does not last either. Once the work of a session that has ended has been processed, the runner packs that folder into `work.tar.xz` in the session folder and removes it. If your own work goes on using something from there, such as a script or its data, keep a copy in your own `work/`.
+**Write long texts with a file tool.** Passing a long script, Lean module or report through a shell command can truncate the command itself. A here-document may fail with `unexpected EOF while looking for matching` or `syntax error: unexpected end of file`. Check the actual file and any job receipt before trying again. For a background command, read its output file for the error. Put the content in a file and keep the command short.
 
 ## Current research and coordination
 
-`commands.updates` returns the research as it stands now, in these fields.
+Run `commands.updates` at natural pauses, before you write or revise a board description and before finishing. The board in your pack can predate even your own assignment. Use the live information to decide what new work bears on yours.
 
-- `revision` is the revision of the canon, and `root_state` the state of the root.
-- `board` is the work under way. Each row is a pipeline that has not finished, with its role and stage, its producing session, the current description of its work under `work`, the elements the work bears on, and for an exploration the question it holds. A description gives the `objective`, the `investigation`, the `elements` it names and the `session` that wrote it.
-- `questions` gives each question with its state, the sessions that hold it and whether it is free, and `question_leases` the leases of questions.
-- `availability_snapshot`, for an attempt, is the token that the attempt's role guide explains.
-- `concerns` are the reported challenges to proofs, and `comprehensive_reviews` the comprehensive reviews that wait or are at work.
-- `messages` are described under "Messages" below.
+* `revision` identifies the current publication state. `root_state` reports settlement of the root, or of your local goal if your assignment has `goal`. Use `commands.canon` with `frontier` to see which premises still need work. Use `log` for recent published changes and read the affected elements.
+* `board` lists unfinished pipelines by `pipeline`, producing `role` and `stage`. Before launch, `session` can be null. Otherwise it gives the ID of the producing session or the name of a submission folder under `sessions/`. The latest description under `work`, when present, gives the objective, current investigation and relevant elements. The row’s `elements` also includes any statement assigned to a formalizer.
+* `questions` shows each current question’s `state`, who holds it under `occupied_by` and whether it is `free`. If another publication changed the same question’s account of what is understood, a peer may need to reconcile the two versions. The board shows which pipeline still holds the question while that work goes through review and publication. `question_leases` shows who holds or is waiting for a lease. A lease gives an explorer a turn to take that question. Taking the question is a separate action.
+* For an attempt, `availability_snapshot` identifies the state you assessed. Use that token if you report that every worthwhile direction would duplicate work under way. Your role guide gives the procedure.
+* `concerns` lists challenges to published work. Check `earlier` for challenges to superseded proofs. `comprehensive_reviews` lists pending and running investigations.
+* `messages` returns inbox entries, including ones you’ve already seen.
 
-Ask for updates at natural pauses in your work, before you write or rewrite the description of your work, and before you finish.
+On the board, `work.session` tells you which session folder supplied the description. When an attempt changes hands, the runner copies the description unchanged. Both `session` and `work.session` can then name the successor before it has even read the plan. If a peer updates the description, `work.session` names that peer while `session` still identifies the producer or submission.
 
 ### Messages
 
-To coordinate with another session, write a short message file in your session folder and run `commands.message` with the recipient's session ID and that file. Delivery creates a file in the recipient's inbox. It does not establish that the recipient has read it.
+When two investigations may produce essentially the same mathematics, or when you see a way for them to help each other, compare the board descriptions and the unpublished reports that search finds. Researchers pursuing the same objective may be taking quite different routes. Two apparently different investigations may be developing the same theory.
 
-The board, the unpublished work that a search reads, and these messages together let you judge whether the work you are doing, or are about to begin, would reproduce essentially the same mathematics as another investigation. A description on the board reserves nothing, and two sessions can fruitfully pursue the same objective. When you find that two lines of work are heading toward the same mathematics, for instance the same auxiliary theory under different names, tell the other session and agree how to proceed, such as who develops which part. Record the agreement in what you leave, and write your description again where it changes your investigation. An organizer that sees a genuine opportunity for two sessions to help each other can bring them together in the same way.
+To coordinate, write a short UTF-8 message in your folder. In `commands.message` replace `<recipient>` with the session ID and `<file>` with the path of your message. While a submission is with a peer or in review you can address its folder by the name in `session`. Its peer can read the inbox through `commands.updates`. Record any agreement in what you leave, and update your board description if your work changes. Use messages for coordination and pointers. An unpublished result can help you avoid repeating work, but your proof cannot rely on it as an established premise.
 
-Use messages for facts about coordination and for pointers to published elements or to work that a search can read. Mathematics that another session has not yet published cannot serve as a premise of your work. A message or a search hit tells you that the work exists and where it stands, which is what coordination needs.
+A successful send places a file in the recipient’s `inbox/`. The recipient may have finished or may never read it. Look in `commands.updates` for the sender’s ID under `from` and the message under `text`. Publication notices give `event`, `kind` and `revision` instead. A notice tells you to look at the change. The operator can publish new module or folder descriptions in the canon’s index without a notice.
 
-The `messages` that `commands.updates` returns are the files in your own inbox and, for a producing session and a peer, the coordination messages in the inboxes of the sessions that held the same work before them, each marked with that session's ID under `to`. Those sessions are the ones that handed the task over to a successor, the producing session whose work a peer took over, and the earlier peers. A coordination message carries the sender's session ID under `from` and its text under `text`. A notice that the runner places in your inbox at a publication carries the publication's `event`, `kind` and `revision` instead of a sender. It tells you only that the canon changed at that revision, and it stays in the list after you have read the change. Every publication leaves such a notice, except the operator's publication of descriptions, which changes no element.
+Producers and peers also receive coordination messages addressed to earlier sessions of their pipeline, including the producers who handed the task on. A peer also sees messages sent to the producer whose work it received and to earlier peers on the same pipeline. Those entries name the original recipient under `to`. Earlier publication notices stay in their original inboxes. Reviewers and organizers see only their own inboxes. A message sent to a producer during review can reach a later peer in the same pipeline, but it won’t reach the reviewer or change the frozen candidate.
 
-A reviewer reads only the reviewer’s own inbox. A message addressed to the producer after its candidate reaches review can still reach a later peer if the work returns to a peer in that pipeline. The reviewer does not receive that message. The candidate under review is frozen, so what the message was meant to settle can be settled only in your own work.
+### Messages delivered with tool results
 
-## Other computations and literature tools
+The runner and operator can also send messages that appear in your conversation after tool calls. The first line names the sender. These messages are separate from the inbox returned by `commands.updates`. They can wait in `messages/` until a tool call returns. You don’t need to poll that folder. If the CLI shows only the start of a message and a file path, open the file and read the rest before acting. The full message is also retained under `messages/delivered/`.
 
-Use the shell, file and search tools of your CLI for the mathematics. Before you run a computation, do what the common introduction asks under "Weighing a computation before you run it". For a long computation, write its progress and its final output to files in your session folder and note its process or job identifier. When a shell tool stops waiting, recover the actual exit and output through the continuation mechanism of the tool. In a Codex session a command that the shell tool is still running ends when your turn ends, so wait within the turn for a result you need. Starting a second copy of a computation that is still running obscures which input produced which result. While you wait for a computation, do not spend processor time or memory on the wait, as a loop that polls for the result does.
+**From the operator.** Apply words identified as the user’s to the work you still have to do. A later user condition supersedes an earlier one on the same matter. Leave work already finished as it stands. The operator’s explanation helps you interpret the condition. A message without words from the user gives you information to weigh. A message can be for your session alone. It stays with this conversation on resumption. A new session gets the standing inputs in force at its own launch.
 
-End a computation you started by its process ID, never by its name. A command that selects processes by image name, such as `taskkill /IM python.exe`, `Stop-Process -Name python`, `Get-Process python | Stop-Process` or `wmic process where "name='python.exe'" delete`, ends every process of that name on the machine. The runner, the Lean broker and the host of each session all run as `python.exe`. A session's host is the process that launched that session's CLI and stays alive for the whole session, and when it ends, the system ends that session's CLI and everything the session started. Choosing another name, such as `lean.exe` or `claude.exe`, changes nothing, because other sessions run processes of the same names. Use the process ID that you noted when you started the computation. If you did not note it, find the process whose command line contains your session folder and the name of your script, and end that one.
+**From the runner.** A notice that a search finished after its command stopped tells you where to read the answers or what failed. A warning that the conversation is filling up asks you to decide how this session ends. It can arrive even in the first turn. Follow the warning’s instructions for completing the task or handing it over.
 
-The external tools available to you are the servers explicitly configured in this instance. The literature server scholarly-mcp is normally one of them. [Literature](literature.md) explains how to use it and which sources it offers. The server keeps what it retrieves in one store that every session on the machine shares, so an item that an earlier session retrieved can be read with `extract` from the reference that session recorded. If a tool or a source is unavailable, record the limitation and use another available source where appropriate. A tool in the operator's personal configuration is not part of your session.
+## Weighing a computation before you run it
+
+Before you ask a machine to work something out, decide what each possible outcome would tell you. What would you learn from a witness, an exhaustive search finding none, or a run that never finished? Suppose a quantity has been positive in every case you checked. A larger table may settle the last finite obligation of a proof. If you want to know why the quantity stays positive, look at the cases where it comes closest to zero. What do those cases have in common? The existing table may already suggest an explanation worth testing. What matters is the question the computation answers.
+
+Do this for every mathematical computation, however small, including a solver run or a calculation performed in Lean. Compiling a proof and searching the canon are ordinary checks and lookups. If the proof itself decides a family of cases by computation, weigh that computation too. Follow [Lean](lean.md) for what belongs in a canon module and what goes in a scratch file.
+
+**Estimate the work from the actual code.** Search the canon first for any new piece of mathematics. Then read the code that will run. Count what drives its cost, how that count grows with the parameters and what each step costs. Substitute the sizes you intend to use. For example, a loop over six-point subsets of `n` points visits $\binom{n}{6}$ subsets if it runs to completion. At 20 points that’s 38,760 visits, before allowing for the work inside the loop.
+
+For a solver, examine the encoding and the search it induces. Variables and clauses alone say little about the work. What follows by propagation? When do contradictions appear? How many equivalent cases will the search revisit? If six labels are interchangeable, a single assignment using all six has 720 relabelings. Check whether your encoding eliminates those copies. Finding one witness may be cheap even when ruling out all witnesses is expensive.
+
+Use a bound or an order of growth with its grounds when that suffices. Draw on measurements from earlier runs. Run an extra trial to estimate the cost only if the trial is sufficiently cheap or necessary. Revisit the estimate before each run, especially when you change the program, input structure or size.
+
+**Compare real alternatives.** Look at what makes the run expensive. Could you fix a label by symmetry, choose variables in an order that exposes contradictions sooner, or derive the answer from an earlier case? Work out what a plausible alternative would give and what it would cost. When the count is small, a line may settle the comparison. For expensive work, finding a better formulation may itself be substantial mathematics. Use the cheaper way when it answers the same need. If the result matters and you find no better way, run the computation even if it will take a long time. Respect any user limits. There is no default time budget for mathematical computations.
+
+**Leave the comparison where the next reader can use it.** Before starting, record the count, its basis in the code and input, the estimated cost at the intended sizes, the alternatives you assessed with their costs and benefits, and your choice. Do this even when you decide against running anything. A symmetry or shortcut you established deserves its argument. Keep the account in `output/report.md` as a producer, or in `work/report.md` otherwise. A producer who took over from an earlier session keeps the full account in its own file under `output/notebook/` and points there from the report, as [Taking a task over](taking-over.md) describes. This lets others check and reuse the work. Review judges a proof by what the calculation establishes. Neither the presence of this comparison nor the choice of method by itself determines a verdict.
+
+If you delegate a computation, do this before assigning it. For further calculations an agent may decide to run, give it the same instructions. Have it work out the costs and alternatives before running and return the comparison and results in its final message so you can include them.
+
+### Running and recovering a job
+
+For a long run, direct progress and output to files under `work/`. Keep the command, code, inputs, range and process or job ID. Specify the arithmetic used, for example exact integer operations or floating point at a stated precision. You can wait or pursue other work. Use a blocking wait or the tool’s continuation facility so waiting consumes little CPU or memory. A shell that stops waiting may have left the job running. Recover its actual exit status and output before deciding to start another copy. Record what finished, what the result establishes and what remains unchecked.
+
+In Codex, a command still running in the shell ends with the turn. Claude can keep the process alive for background work after you return, delaying the next turn until the work finishes or times out. Collect results you need within this turn. For a search or broker job, follow the recovery instructions in [The canon](canon.md) or [Lean](lean.md). The broker cancels outstanding compiles when your session ends.
+
+To stop your own computation, use its process ID. If you lost the ID, identify the process by your session path and script name in its command line. Never stop processes by program name. A command like `Stop-Process -Name python` could stop the runner, broker and other sessions. For a Lean job or build, use the broker’s `cancel` command with its ID and then `wait` for the outcome.
 
 ## Delegating to sub-agents
 
-A Claude session has the CLI's own tool for launching sub-agents. Its general-purpose agent is available, and the agent's model and effort can be chosen at launch. A Codex session delegates with the tool for launching agents that its CLI provides. A sub-agent runs as part of your session. It works in your session folder, its files belong to your retained work, and a Lean compile it submits carries your session ID, so the broker treats it as a submission of your session. Where one of your guides asks for a delegation, make it as that guide says. Otherwise you may delegate whenever it serves your work. In every case you remain responsible for everything a sub-agent produces.
+When your CLI provides a native delegation tool, use it as your guides direct or when it helps your work. Claude offers a general-purpose agent. The runner disables native multi-agent work in its Codex launch command. If delegation is unavailable, follow the direct comparison procedure in [Taking a task over](taking-over.md) when continuing a task. An independent examination or sub-review still requires its own reader.
 
-A sub-agent's final message comes back to you as the result of the delegation, and that message is its report. The CLI refuses a sub-agent that tries to write a report or its findings to a file and tells it to put the content in its final message, so ask for the report there. In a Claude session the report is kept in the CLI stream of your turn, and once your session has ended the agent's whole conversation is kept with your session's transcript. In a Codex session the report is kept in the record of your own conversation, and nothing else of the agent's conversation is kept. Ask an agent there to say in its final message which files it read and how far, and the file and the lines of each thing it found. Files that a sub-agent makes as part of the work itself, such as a script and the output of a computation, go under `work/`. The CLI has also refused a file that is itself a report, such as the `report.md` of a submission folder. Where an agent prepares such a text, have it return the text in its final message and write the file yourself.
+Give an agent the exact question, the material it should read, the scope of its work and the applicable user conditions, including later ones. Don’t assume it received your pack or messages. Specify English for its writing and a place under your `work/` for its files. You remain responsible for the work.
 
-A sub-agent is launched in the background. The launching tool returns at once, and the agent goes on working while your turn continues. It belongs to the CLI process of that turn and ends when that process exits, whether or not it has finished. The Claude CLI does not exit the moment your turn ends. While an agent is still at work, it waits for a limited time, an agent that finishes during the wait starts your next turn, and at the limit the CLI stops the agents still at work and exits. The Codex CLI exits when your turn ends. A result you need from an agent therefore has to arrive before you end the turn, so wait for it within the turn. A CLI can also limit how many agents are at work at one time. Where a guide asks you to launch more agents together than your CLI allows, launch as many as it allows, and launch each of the others when one of those has answered, so that every agent still receives the single piece of work the guide gives it.
+* For new mathematics, give the agent your search answers or ask it to search the canon first and read the answers in full.
+* For Lean, supply the canon conventions, the broker array, your session ID, the relevant source paths and the estimation guidance in [Lean](lean.md). A compile belongs to your session even when the agent submits it.
+* For computations, include the weighing and process instructions above.
 
-A sub-agent begins with nothing but what you hand it. It has not read the guides in your context or the user conditions of this instance, so your briefing has to carry whatever in them bears on the work you delegate:
+Ask for findings in the final message, including the files and ranges examined and the locations of supporting evidence. An agent can save working artifacts such as scripts and data, but the CLI may refuse a report written to a file. If you need a report file, have the agent return the text and write it yourself.
 
-- The conditions that govern the judgment you are asking for.
-- That everything is written in English.
-- That its own files go under `work/`.
-- If the agent will write Lean, the conventions of the canon.
-- If the agent will read the imported library, the folders in which its sources lie, which [Lean](lean.md) gives.
-- What the canon holds on the mathematics the agent is to work out, as the answers of your own search or as a search the agent is to make itself, which the common introduction asks of sub-work under "Building on what already exists".
-- If the agent may run computations, the paragraph above on ending processes, and what the common introduction asks before a computation is run, under "Weighing a computation before you run it".
+When a guide asks for simultaneous delegations, start as many as your CLI allows. Give each remaining assignment to a new agent as a place opens. Wait for the answers within your turn. A native agent still working when the CLI process exits stops with it. Keep whatever results later readers need in your own files.
 
-### A fresh conversation on another model
+### Independent examinations
 
-Two commands launch a model in a fresh conversation of its own CLI and keep the record of that conversation in your session folder. With `commands.examine` a peer or an organizer commissions the adversarial examination of its output. With `commands.subreview` a review runs an official sub-review on a model that its own CLI cannot select. [Examinations](examinations.md) describes both, including how long they take and how to continue one whose command was ended. Such an examiner shares nothing of your conversation, and that independence is what it is for. The transport check counts an adversarial examination only when `commands.examine` made it.
+Peers and organizers use `commands.examine` for the mandatory advisory examination. Reviewers need two independent sub-reviews and use `commands.subreview` for each required model they can’t select in a fresh native conversation. [Examinations](examinations.md) explains the briefings, reports and recovery commands. These commands preserve the exchanges and record usage. A CLI you start separately bypasses that accounting.
 
-What the conversations of these commands use is recorded in your `external-usage.jsonl` and counted in the usage of the research. What a sub-agent of your own CLI uses is counted with your session. A CLI that you start yourself by other means is counted nowhere.
+## Literature tools
+
+Use the servers configured for this instance. When scholarly-mcp is available, use it first. Its shared store lets you open a source an earlier session obtained by giving the recorded reference to `extract`. Follow [Literature](literature.md) for finding and verifying sources. If a source or tool is unavailable, record the limitation and try another appropriate source.
 
 ## Checking and ending
 
-Run the transport check, `commands.check`, against your own session folder before you finish. It prints `{"ok": true, "errors": []}` and exits with code 0 when your output passes. What it examines depends on your role:
+Before you finish, run `commands.check`. A pass prints `{"ok": true, "errors": []}` and exits with code 0. Read any error, correct the problem and check again. The check can stop at the first fault.
 
-- For an attempt, an exploration and a formalizer, it checks that `output/` contains no filesystem links and, for an outcome that reports no research, the conditions of that outcome. It does not read the report, so a passing check says nothing about whether the report is complete.
-- For a peer and an organizer, it checks the candidate or the organization as their guides describe, and it reports a fault until an adversarial examination of the output has ended with a report.
-- For a review, it checks the assessment and the folders that its guides describe.
+* For a producer, the check looks for filesystem links in `output/` and validates a `no_research` outcome and any availability report. It doesn’t assess the contents of the research report.
+* For a peer or organizer, it checks the candidate or organization and requires a completed advisory examination report for the task.
+* For a reviewer, it checks the assessment and supporting files. You are responsible for obtaining both independent reports and judging the evidence.
 
-A failure names what to fix, such as a field, a missing file, or a candidate that was not prepared or was edited after it was prepared. The check stops at the first fault it meets, so run it again after each correction until it passes. It proves no mathematical statement and does not judge the quality of the exposition.
+A pass tells you the output meets the checks for your role. It cannot decide mathematical correctness, the quality of the explanation or whether your task is complete.
+
+For a producer or peer, follow [Retained work](retained-work.md) when the runner asks for an end decision.
+
+For a reviewer or organizer, the host checks `output/` automatically when a turn ends normally, even if you haven’t run `commands.check` yourself. It can also do this when Claude cuts a response short at its output limit. If the files pass, the session can end before you get another turn.
+
+If the runner warns that the conversation is filling up and you need another session to finish, follow the warning to hand over the task. A valid handover takes priority over the output check. If the conversation itself runs out of room before you can hand over, a new session continues from the files that survived.

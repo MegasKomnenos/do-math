@@ -100,7 +100,8 @@ button[aria-pressed="true"] { background: #E4EEF6; border-color: #3B7BA8; box-sh
 #panel mtable.stack mtd { padding: 0; }
 #panel .tex { background: #EEF2F5; border-radius: 3px; padding: 0 2px; }
 #panel .tex.display { display: block; margin: 4px 0; padding: 4px 8px; }
-#panel .name { color: var(--faint); word-break: break-all; }
+#panel .name, #panel .how a { overflow-wrap: anywhere; }
+#panel .name { color: var(--subtle); }
 #panel .chips { margin: 9px 0; }
 #panel .chip { display: inline-block; margin: 0 6px 5px 0; padding: 1px 9px; border: 1px solid #C9D4DD; border-radius: 11px;
   background: white; font-size: 12px; color: var(--subtle); cursor: help; }
@@ -134,8 +135,8 @@ button.link:hover { background: none; text-decoration: underline; }
 <body>
 <div id="panel">
 <div role="search">
-<input id="query" type="search" placeholder="Find by name or Lean name   ( / )" autocomplete="off" spellcheck="false"
-  aria-label="Find a unit or a folded step by its name, its Lean name or its description">
+<input id="query" type="search" placeholder="Search names and descriptions   ( / )" autocomplete="off" spellcheck="false"
+  aria-label="Search cards and folded steps by name or description, or cards by module">
 <div id="results" aria-live="polite"></div>
 </div>
 <p id="live" class="sr" role="status"></p>
@@ -205,7 +206,7 @@ __SVG__
     if (rect) groupBox[g.dataset.group] = box(rect);
   });
   svg.setAttribute('role', 'group');
-  svg.setAttribute('aria-label', data.title + ': ' + data.counts.units + (data.counts.units === 1 ? ' unit' : ' units') + '. Every card is a button; the panel lists what a selected unit rests on and what rests on it.');
+  svg.setAttribute('aria-label', data.title + ': ' + data.counts.units + (data.counts.units === 1 ? ' unit' : ' units') + '. Select a card to see its incoming and outgoing links.');
   svg.querySelectorAll('#routes, #labels').forEach(function (g) { g.setAttribute('aria-hidden', 'true'); });
   Object.keys(nodeEl).forEach(function (n) {
     var g = nodeEl[n];
@@ -647,7 +648,7 @@ __SVG__
       showUnit(n, count(upN, n), count(downN, n));
       if (move) reveal(n);
       var others = count(N, n);
-      live.textContent = unit[n].label + ' selected; ' + others + (others === 1 ? ' other unit is' : ' other units are') + ' kept on the map.';
+      live.textContent = unit[n].label + ' selected; ' + others + (others === 1 ? ' other unit is' : ' other units are') + ' highlighted.';
     } else if (state.step) {
       var lines = data.edges.filter(function (e) {
         return [e.via, e.proof && e.proof.via, e.statement && e.statement.via].some(function (via) {
@@ -671,20 +672,18 @@ __SVG__
 
   // ---- the panel
   function how(e, here) {       // what a line says about the unit at its other end, read from the unit `here`
-    if (e.kind === 'alternative') return here === e.target ? 'a proof of this statement, drawn as its own card' : 'the statement that this card proves';
-    if (e.kind === 'refutation') return here === e.target ? 'refutes the root: its statement is the negation of the root' : 'the root, which this statement refutes';
-    var definition = unit[e.target].role === 'definition', body = definition ? 'definition' : 'proof';
-    // A line holds two relations, that of the proof and that of the statement, and each is told whole: direct,
-    // through folded steps, or both. The page of a folded step lists a line that holds the step in either.
-    function told(found, direct, through) {
+    if (e.kind === 'alternative') return here === e.target ? 'a separate proof declaration for this statement' : 'the statement of this proof declaration';
+    if (e.kind === 'refutation') return here === e.target ? 'negation of the root (check its proof separately)' : 'the root, whose negation this card states';
+    var target = unit[e.target].role === 'definition', incoming = here === e.target;
+    var body = target ? 'definition body' : 'proof', type = target ? 'type' : 'statement';
+    function relation(found, field, verb) {
       if (!found) return '';
-      var steps = found.via.length ? foldedNames(found.via) : '';
-      return found.direct ? direct + (steps ? ', and reached through ' + steps : '') : through + steps;
+      var phrase = incoming ? verb + ' in this ' + field : 'its ' + field + ' ' + (verb === 'used' ? 'uses' : 'mentions') + ' this card';
+      if (found.via.length) phrase += (found.direct ? ' directly and' : '') + ' via ' + foldedNames(found.via);
+      return phrase;
     }
-    var proof = told(e.proof, 'named in the ' + body, 'the ' + body + ' reaches it through ');
-    var stated = 'mentioned in the ' + (definition ? 'type' : 'statement');   // a definition is mentioned in the type of another
-    var statement = told(e.statement, stated, stated + ' through ');
-    return e.kind === 'mention' ? statement + (proof ? '; ' + proof : '') : proof + (statement ? '; ' + statement : '');
+    var proof = relation(e.proof, body, 'used'), statement = relation(e.statement, type, 'mentioned');
+    return [proof, statement].filter(Boolean).join(' · ');
   }
   function foldedNames(names) {
     return names.map(function (n) { return (data.folded[n] || {}).label || n; }).join(', ');
@@ -699,6 +698,17 @@ __SVG__
       var li = el('li');
       li.appendChild(link(e[other]));
       li.appendChild(el('span', ' — ' + how(e, here), 'how'));
+      var steps = (e.proof ? e.proof.via : []).concat(e.statement ? e.statement.via : []);
+      if (steps.length) {
+        var links = el('div', 'Steps on this link — ', 'how');
+        Array.from(new Set(steps)).forEach(function (name, i) {
+          if (i) links.appendChild(document.createTextNode(', '));
+          var a = el('a', name);
+          a.href = hashOf({ step: name });
+          links.appendChild(a);
+        });
+        li.appendChild(links);
+      }
       ul.appendChild(li);
     });
     content.appendChild(ul);
@@ -723,7 +733,7 @@ __SVG__
     words.forEach(function (word) {
       if (!word) return;
       var chip = el('span', word, 'chip');
-      chip.title = meaning(word.split(':')[0]);
+      chip.title = meaning(word) || meaning(word.split(':')[0]);
       row.appendChild(chip);
     });
     content.appendChild(row);
@@ -754,23 +764,23 @@ __SVG__
     if (root) {
       start.appendChild(document.createTextNode('Choose '));
       start.appendChild(link(data.root, 'the root'));
-      start.appendChild(document.createTextNode(': the map moves to its card, and this panel shows its statement, what it rests ' +
-        'on and what rests on it, each a link to follow. To look for a result by its name or its Lean name, type in the field above.'));
+      start.appendChild(document.createTextNode(' to read its statement and follow its links. Search by name above. ' +
+        'If no name matches, the search checks descriptions and card modules too.'));
     } else start.textContent = 'Click a card, or type a name or a Lean name in the field above.';
     content.appendChild(start);
     var legend = guide.querySelector('.legend');
     if (legend) content.appendChild(legend.cloneNode(true));
     content.appendChild(el('h3', 'Moving and selecting'));
     var help = el('p');
-    help.innerHTML = 'Scroll or pinch to zoom and drag to move; <kbd>+</kbd> and <kbd>−</kbd> zoom, the arrow keys move, and ' +
-      '<kbd>0</kbd> or a double click on empty space shows the whole map. Click a card to keep what it rests on and what ' +
-      'rests on it; click it again for its direct neighbours only; click it a third time, click empty space or press ' +
-      '<kbd>Esc</kbd> to restore the map. <kbd>/</kbd> goes to the search, <kbd>Tab</kbd> reaches every card and ' +
-      '<kbd>Enter</kbd> selects it. The address of the page holds the selection, so it can be kept or sent, and Back ' +
-      'returns to the selection before.';
+    help.innerHTML = 'Scroll or pinch to zoom and drag to move. With the map in focus, use <kbd>+</kbd> and <kbd>−</kbd> ' +
+      'to zoom, the arrow keys to move and <kbd>0</kbd> to fit the whole drawing without clearing the selection. ' +
+      'Select a card once to highlight all routes into and out of it, twice for neighbouring cards only and a third time ' +
+      'to clear the selection. <kbd>Tab</kbd> moves between controls and cards. <kbd>Enter</kbd> selects a card. ' +
+      '<kbd>/</kbd> opens search. <kbd>Esc</kbd> clears the search while typing or the selection on the map. ' +
+      'Each selection has a link. Use Back to return to the previous card or step.';
     content.appendChild(help);
     content.appendChild(el('h3', 'Groups (' + data.groups.length + ')'));
-    content.appendChild(el('p', 'A group is a folder of the Lean library. Choose one to see it whole.', 'help'));
+    content.appendChild(el('p', 'Cards are grouped by module folder. Select a group to fit it in the window.', 'help'));
     var ul = el('ul');
     data.groups.forEach(function (group) {
       if (!groupBox[group.id]) return;
@@ -794,15 +804,34 @@ __SVG__
     chips((nodeEl[n].dataset.status || '').split(' · ').map(function (word) {
       return word === 'from the literature' && u.source ? word + ': ' + u.source : word;
     }));
+    if (u.role === 'statement') {
+      content.appendChild(el('p', 'The status covers all proofs of this statement. Incoming links can include ' +
+        'alternatives and negations. Check each route separately.', 'help'));
+    }
+    var verdict = { no_proof: 'no proof', held: 'correct, awaiting improvement', accepted: 'accepted',
+                    not_confirmed: 'unconfirmed' }[u.standing];
+    if (verdict) {
+      var detail = 'Proof in this declaration — ' + verdict + '.';
+      if (u.standing === 'accepted' && typeof u.proof_settled === 'boolean') {
+        detail += u.proof_settled ? ' All premises are settled.' :
+          ' At least one premise still lacks a settlement this proof can use.';
+      }
+      content.appendChild(el('p', detail));
+      if (u.standing !== 'no_proof' && typeof u.proof_formal === 'boolean') {
+        content.appendChild(el('p', u.proof_formal ? 'The Lean proof is complete and uses only allowed axioms.' :
+          'This declaration lacks a complete Lean proof from the allowed axioms.'));
+      }
+    }
+    if (u.role === 'definition') content.appendChild(el('p', 'A definition supplies an object. It has no proof verdict.', 'help'));
     if (u.description) content.appendChild(prose(u.description));
     var where = el('p', 'Module ' + u.module, 'help');
-    if (u.proves && unit[u.proves]) { where.appendChild(document.createTextNode(' · proves ')); where.appendChild(link(u.proves)); }
+    if (u.proves && unit[u.proves]) { where.appendChild(document.createTextNode(' · same statement as ')); where.appendChild(link(u.proves)); }
     content.appendChild(where);
     var extent = el('div', null, 'extent');
-    extent.appendChild(el('span', 'Kept on the map:', 'help'));
-    extent.appendChild(button('everything it rests on (' + above + ') and everything that rests on it (' + below + ')',
+    extent.appendChild(el('span', 'Highlight', 'help'));
+    extent.appendChild(button('Cards along all arrows (' + above + ' in, ' + below + ' out)',
       function () { go({ node: n, mode: 'all' }, true); }, state.mode !== 'direct'));
-    extent.appendChild(button('its direct neighbours only (' + into[n].length + ' and ' + out[n].length + ')',
+    extent.appendChild(button('Adjacent arrows (' + into[n].length + ' in, ' + out[n].length + ' out)',
       function () { go({ node: n, mode: 'direct' }, true); }, state.mode === 'direct'));
     content.appendChild(extent);
     var place = el('span');
@@ -817,10 +846,10 @@ __SVG__
     lean.id = 'part-lean';
     content.appendChild(lean);
     content.appendChild(el('pre', u.lean));
-    list('Rests on', 'part-above', into[n], 'source', n);
-    list('Used by', 'part-below', out[n], 'target', n);
-    content.replaceChild(jump([['part-statement', 'Statement'], ['part-lean', 'Lean'], ['part-above', 'Rests on (' + into[n].length + ')'],
-                               ['part-below', 'Used by (' + out[n].length + ')']]), place);
+    list('Incoming links', 'part-above', into[n], 'source', n);
+    list('Outgoing links', 'part-below', out[n], 'target', n);
+    content.replaceChild(jump([['part-statement', 'Statement'], ['part-lean', 'Lean'], ['part-above', 'Incoming links (' + into[n].length + ')'],
+                               ['part-below', 'Outgoing links (' + out[n].length + ')']]), place);
   }
   function showStep(name, lines) {
     var step = data.folded[name];
@@ -831,8 +860,7 @@ __SVG__
     content.appendChild(el('code', name, 'name'));
     chips(['step', { theorem: 'statement', def: 'definition', opaque: 'opaque definition', inductive: 'inductive type' }[step.kind] || step.kind]);
     if (step.description) content.appendChild(prose(step.description));
-    content.appendChild(el('p', 'A step has no card of its own. It is folded into the lines below, which are kept on the map; ' +
-      'each runs from the unit that is used to the unit that uses it through this step.', 'help'));
+    content.appendChild(el('p', 'The highlighted lines include a route through this step. Select either end to inspect the link.', 'help'));
     content.appendChild(el('h3', 'Folded into ' + lines.length + (lines.length === 1 ? ' line' : ' lines')));
     var ul = el('ul');
     lines.forEach(function (e) {
@@ -870,11 +898,11 @@ __SVG__
     });
     found.sort(function (a, b) { return a.rank - b.rank; });
     if (found.length && found[0].rank < 3) found = found.filter(function (item) { return item.rank < 3; });
-    else if (found.length) results.appendChild(el('p', 'No name has these words. They occur in the description or the module of:'));
+    else if (found.length) results.appendChild(el('p', 'No name matches. These results match by description or module.'));
     if (!found.length) {
-      results.appendChild(el('p', 'Nothing on this map has “' + query.value.trim() + '” in its name, its Lean name or its description. ' +
-        'The map holds ' + guide.querySelector('.about').dataset.scope +
-        ' and the steps folded into their lines, not every declaration of the library.'));
+      results.appendChild(el('p', 'No match for “' + query.value.trim() + '”. The map holds ' +
+        guide.querySelector('.about').dataset.scope +
+        ' and the steps folded into their lines. Check the library index for steps outside those lines and other omitted declarations.'));
       return;
     }
     found.forEach(function (item) {

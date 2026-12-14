@@ -1,10 +1,12 @@
-# Writing the two prose sections of the package's README
+# Write the proof outline and the history for the README
 
-The package is nearly complete. The library is frozen, the paper is typeset, and the history is written. Its `README.md` is the first file a visitor opens. The program writes most of that file from the finished products, namely the title, the result in a sentence (as the record of the root states it and as Lean states it), what was checked and what was not, how to build, and what each folder holds. Two sections need prose that no script can assemble, and this session writes them. They are an outline of the proof and an account of how the result was obtained.
+Visitors opening the package need answers to two questions. How does the proof work? How did the research reach the result? Write a separate passage for each. The program supplies the result, provenance, checks, build instructions and guide to the files.
 
-## Why you write no figure
+Return the bodies of both sections in `output/outline.md` and `output/obtained.md`, without headings. Read all the supplied materials before writing. Use plain paragraphs that help a visitor decide where to look next.
 
-Every figure in the README is read by the program from the finished products, so you write none yourself. Wherever a count, a size, a duration, a date or a version number would stand, you write a placeholder of this form:
+## Use the supplied figures
+
+Use only the figures supplied in `facts.json`. Wherever a count, a size, a duration, a date or a version number would stand, you write a placeholder of this form:
 
 ```text
 {{facts.<key>}}
@@ -12,49 +14,42 @@ Every figure in the README is read by the program from the finished products, so
 
 Here `<key>` is replaced by a key of `facts.json`. The two opening braces, the word `facts`, the full stop, the key and the two closing braces are all literal text that you write. These placeholders are yours to write. They are not something in this instruction that was supposed to be filled in for you. The program replaces each placeholder by the value of its key after you have ended, and it refuses a placeholder whose key `facts.json` does not have.
 
-If the figure you would like to give has no key in `facts.json`, write the sentence without the figure. Numbers that belong to the mathematics, as in a statement about every $n \ge 1$, are not figures in this sense and are written as mathematics.
+If the figure you would like to give has no key in `facts.json`, write the sentence without the figure. Write mathematical constants and exact identifiers normally. In particular, keep digits in Lean names. The `sessions` and `models` fields cover package work before the README and visitor tasks, including draft and paper sessions. They do not measure the original research.
 
 ## What you are given
 
 - `facts.json`: the figures that the program computed from the finished package, by key. Read it in full, so that you know which figures you can use.
 - `introduction.tex`: the introduction of the paper, in LaTeX. It states the result, places it, and outlines the proof for a mathematical reader. The paper does not mention Lean.
 - `account.md`: an account of the chosen proof as a whole. It says what is proved, how the proof goes from its main results to the main theorem and to the root, and where its difficulty lies. It names declarations of the library. A later step may have removed one of them, or given it another name that the program could not follow. Where that happened, the last paragraph of the file lists the names that the library no longer has.
-- `timeline.md`: the history of the research, one entry for each event in time order. Every entry was checked against the research's own record.
+- `declarations.md` lists the public declarations in the frozen library, with their Lean statements. Use it to check the names and content of results.
+- `timeline.md` first follows the changes, reviews and other events published during research. It then collects accounts of approaches tried and questions investigated. These last two groups are snapshots. The timeline cannot establish that every event or claim received an independent review.
 - Only when this is the correcting session: `findings.json` and `previous/`. The last section says what they are.
 
-Read all of them in full. They are your only sources, and both sections say what these files say and nothing else.
+Read all the files in full. Use only these materials for the two passages. A previous draft or a visitor’s finding can point you to a claim to check. Verify it against the underlying files.
 
 ## The outline of the proof
 
 `outline.md` tells a visitor how the proof goes. The visitor may be a mathematician who wants to know whether the paper is worth opening, or someone who works with Lean and wants to find their way into the library. The section that precedes yours in the README has already given the result, so the outline begins with the proof.
 
-Say which results the proof is built from, how the main theorem follows from them and the root from the main theorem, which idea carries the argument, and where its difficulty lies. `introduction.tex` and `account.md` say this for two different readers. Take the mathematics from them, and write for a reader between the two. Where it helps the visitor find a result in the library or on the dependency map, name its declaration between backticks. Use only names that `account.md` gives and does not list in its last paragraph. Write formulas in LaTeX between dollar signs, and keep them few.
+Say which results the proof is built from, how the main theorem follows from them and the root from the main theorem, which idea carries the argument, and where its difficulty lies. `introduction.tex` and `account.md` say this for two different readers. Take the mathematics from them, and write for a reader between the two. Where it helps the visitor find a result in the library or on the dependency map, name its declaration between backticks. Use only names in the account that you can confirm in `declarations.md`. The account predates simplification. Prefer the final introduction for the course of the proof and the frozen declarations for exact statements. Omit details you cannot reconcile. Write formulas in LaTeX between dollar signs, and keep them few.
 
 The outline presents the chosen proof by itself, as the common text requires of every text that presents mathematics. It mentions no other route and says nothing about how the proof was found.
 
 ## How the result was obtained
 
-`obtained.md` tells the visitor where the proof comes from. It says that the proof was found by a research run in which AI sessions worked on the proposition, how that research went in its main stages, and how its work was reviewed along the way. `timeline.md` is the source. Condense it to the course a visitor needs, which is where the research began, the turns that the timeline itself reports, and how the root came to be settled. The subject of this section is the research, so it may speak of approaches that were tried and left.
+Use `timeline.md` to tell visitors how the research reached the result. Follow the main turns it records, including approaches the researchers set aside and the reviews that shaped the work. Attribute judgments to the reviewers who made them. If the timeline leaves a gap in how the problem was settled, say what it does establish and leave the gap open.
 
-The research usually proved more than the package keeps, since the library under `lean/` holds only the one proof that the package presents. Where you name results or declarations of the research that are not part of that proof, say that they are in the knowledge archive and not in the library, so that a visitor does not look for them under `lean/`.
+The proof in the package can differ from the one in the archived research. The selector can supply a new derivation of the original proposition. Attribute a particular argument to the research or say that a reviewer checked it only when the timeline supports that connection. A shared theorem name or conclusion alone cannot establish it.
 
-Hold the section to the standard of the timeline it is written from. Say nothing that the timeline does not say, give judgments as the judgments of the reviews that made them, and add no assessment of your own. The section is not the place for the mathematics, which the outline and the paper carry. Nor is it the place for what was checked and by whom, which the program's own section states from its logs.
+Point readers to the timeline and its archive references for earlier work. The archive captures one revision, so a name may have changed or disappeared. Leave the mathematics to the outline and paper. The program’s checks section explains how do-math coordinated AI researchers and reviewers and which checks took place during packaging.
 
-## The form of both files
+## Check both files
 
-Each file is the body of one section in Markdown, without its heading, which the program supplies. Write plain paragraphs, and use a short list only where the content is a list. Length follows content at the scale of a README, since a visitor reads these sections to decide what to open next.
-
-You may link to files of the package by a path relative to the package's root, where the README stands. The paper is `paper/paper.pdf`, the history `history/timeline.md`, the dependency map `dependency-map/dependency_map.html`, the library `lean/` and the records `records/`. Link to nothing outside the package, and write no path of a machine and no name of an account. The package has to stand alone once it is unpacked elsewhere, and the program checks every link and every path before it finishes.
-
-## What you write
-
-`output/outline.md` and `output/obtained.md`, both complete.
-
-Before you end, search both files for digits, and see that each digit belongs to the mathematics or stands inside a placeholder. Compare every key you used with `facts.json`. Then read both sections as a visitor who has only the README.
+Link only within the package. Paths start at its root, for example `paper/paper.pdf`, `history/timeline.md`, `dependency-map/dependency_map.html`, `lean/` and `records/`. Leave out machine paths and account names. Check every placeholder against `facts.json` and every other digit against the mathematics or an exact identifier. Read both passages as a visitor who has only the README.
 
 ## When this is the correcting session
 
-After the README was assembled, a session that had the package and nothing else read its documents against it and reported what it found. If your folder holds `findings.json` and `previous/`, you are correcting. `previous/` holds the two files as they were written, and `findings.json` lists the findings that concern them, each with the `file`, a `quote` from it and the `problem`.
+A visitor checked the assembled documents against a copy of the package. Quoted figures reflect the values inserted by the program. Keep placeholders in your returned files. If your folder holds `findings.json` and `previous/`, you are correcting. `previous/` holds the original two Markdown passages. Each finding identifies the assembled README as `file` and gives a `quote` from that document and the `problem`. Match the quote to one of the two passages. If a correction attempt failed validation, `previous-output/` can also contain that attempt’s files.
 
 ```json
 [{"file": "README.md", "quote": "...", "problem": "..."}]

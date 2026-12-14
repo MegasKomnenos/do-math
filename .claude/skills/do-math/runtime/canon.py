@@ -675,7 +675,8 @@ def written_base(canon, name):
     It covers the written proof and the statement the record says the declaration proves or refutes. With
     the Lean text of the declaration, these are what a replacement replaces (check_applied). A candidate can
     bring a new proof and leave the Lean text as it is, so `prepare` keeps this identity beside that of the
-    Lean text for every declaration the candidate replaces."""
+    Lean text for every declaration the candidate replaces. For a retirement it also records this identity
+    under the alternative's name, before its proof moves to the statement's own declaration."""
     record = read_record(canon, name)
     meta, sections = (record['meta'], record['sections']) if record else ({}, {})
     return sha256_text('\n'.join([meta.get('proves') or '', meta.get('refutes') or '',
@@ -713,15 +714,15 @@ def text_bases(canon, change, question_id=lambda qid: qid):
 def publication_conflicts(canon, change, records, receipt, index, question_id=lambda qid: qid):
     """The places at which the canon changed under a candidate after it was prepared, as a list of conflicts.
 
-    Each conflict is a dict with `reason`, the words in which the runner passes it on. One about a proof that the
-    candidate replaces has `declaration`; one about a written text has `text`, its path from the folder of the
-    candidate, and `place`, the path of the canon's file from the canon folder.
+    A proof conflict names the affected `declaration`. For a retirement this can be the alternative or
+    the destination. A text conflict gives `text`, the path in the candidate, and `place`, the path in
+    the canon. The runner gives the next organizer the first conflict's `reason`.
 
-    A proof conflicts where another publication gave the declaration a new proof after the candidate was prepared:
-    its Lean text is no longer the one the receipt names (`bases`), or its record no longer carries the written
-    proof and the statement proved or refuted that the receipt names (`written_bases`, written_base). Put in place,
-    the candidate's proof would discard that one unseen. It conflicts as well where the declaration is gone from the
-    index, which a retirement or a rearrangement of an organizer can do: there is nothing left to replace.
+    For a replacement, compare the Lean source (`bases`) and the written proof and its relationship to
+    the statement (`written_bases`). A retirement needs the same written comparison for the alternative.
+    organizer_text_errors checks the proposed Lean proof against the current alternative. It takes only
+    the statement from the destination, so compare the destination's full Lean source with `bases` here
+    even when the organizer rewrites the module without a `replace` entry.
 
     A written text conflicts where the canon holds another text at its place than the one the receipt names
     (`text_bases`, text_bases), or holds a text at a place that the receipt names as empty. The texts asked are
@@ -732,9 +733,34 @@ def publication_conflicts(canon, change, records, receipt, index, question_id=la
     question up reads it. A place that the receipt does not name is that of a record and was empty (text_bases),
     and it is not asked. A place that is empty now has nothing to replace.
 
-    What the runner does with the conflicts is separate (separate): it holds back what conflicts and what cannot
-    be published without it, and publishes the rest (Runner.advance_build)."""
+    For a peer's candidate the runner holds back what conflicts and what cannot be published without it
+    (separate). An organizer's change goes back as a whole (Runner.advance_build)."""
     found = []
+    # The alternative's record goes to history, so text_bases covers only the destination. Without a
+    # baseline for the alternative, an old argument could inherit the verdict on a newer proof.
+    for item in change['retire']:
+        name = item['alternative']
+        written = receipt.get('written_bases')
+        if not isinstance(written, dict) or not isinstance(written.get(name), str):
+            return [{'declaration': name, 'reason': f'the preparation receipt does not identify the written '
+                     f'proof of {name} for retirement'}]
+        if name not in index['entries']:
+            found.append({'declaration': name, 'reason': f'{name} is no longer available for retirement'})
+        elif written[name] != written_base(canon, name):
+            found.append({'declaration': name, 'reason': f'{name} no longer matches the preparation receipt. '
+                          'Check its written proof and the "proves" and "refutes" fields'})
+        into = item['into']
+        lean = receipt.get('bases')
+        if not isinstance(lean, dict) or not isinstance(lean.get(into), str) or not lean[into]:
+            return [{'declaration': into, 'reason': f'the preparation receipt does not identify the Lean '
+                     f'declaration of {into} for retirement'}]
+        entry = index['entries'].get(into)
+        if not entry or not entry.get('source_sha'):
+            return [{'declaration': into, 'reason': f'the current index does not identify the Lean '
+                     f'declaration of {into} for retirement'}]
+        if lean[into] != entry['source_sha'] and not any(r['declaration'] == into for r in change['replace']):
+            found.append({'declaration': into, 'reason': f'the Lean declaration of {into} changed after preparation. '
+                          f'Check which proof would be displaced by {name}'})
     for item in change['replace']:
         name = item['declaration']
         entry = index['entries'].get(name)
@@ -783,7 +809,7 @@ def separate(change, conflicts, index, statement_of=lambda name: None, question_
     - A resolution of a question is published with the understanding text that settles it (check.change_check), so
       it is held back with that text.
 
-    Nothing else ties two parts of a candidate together at its publication. A record that conflicts and belongs to a
+    These are structural checks. They cannot detect dependencies in prose. A record that conflicts and belongs to a
     declaration whose proof the candidate does not replace changes its words alone, and the elements the candidate
     adds stand in modules of their own, whose compile does not read the proof of a declaration they use. The
     runner asks again, of the proofs that remain, what keeps a settled statement settled (Runner.advance_build)."""
@@ -1643,20 +1669,14 @@ def check_applied(old, new, change, records_by_path, existing_record, allowed_ax
                 # its binder names (extraction_source, `text`). The check cannot tell the two apart and cannot say
                 # whether the meaning differs.
                 errors.append(f'the statement of {name} elaborates differently with this change although its text is '
-                              'unchanged. This happens in two ways. The change enlarges what the module of '
-                              f'{name} imports, directly or through a module it imports, and Lean then reads the same '
-                              'text as another term, for example through another instance (an added Mathlib import '
-                              'has made `^` on natural numbers elaborate through `Monoid.npow`). Or the statement has '
-                              'a binder that its text leaves without a name, such as `[Field K]` or the `_` of '
-                              '`fun _ => 1`: Lean gives it a name made from the module and from the place of the '
-                              'declaration in its file, and this check takes the names of the binders as part of the '
-                              'statement, so the statement differs once the declaration stands in another module and '
-                              'can differ once the text before it in its file has changed. In both cases the meaning '
-                              'may be the same, but the check cannot confirm that the statement is the one the canon '
-                              'has. Leave the declaration in its module, with the text before it and the imports of '
-                              'the module as they are: put what a new proof needs into a new module and enter the '
-                              'proof there as a separate declaration whose record says which statement it proves, or '
-                              'keep an instance or a notation of your own `local` or `scoped`')
+                              'unchanged. Check for new imports, including indirect ones. A new instance or notation '
+                              'can change how Lean reads the declaration. Lean can also give an unnamed binder '
+                              'a different name when a declaration moves or earlier lines change. The check '
+                              'includes binder names and cannot establish that the meaning stayed the same. '
+                              + ('Keep the declaration in its original module and preserve the preceding text and imports'
+                                 if organizer else
+                                 'Try a separate proof in a new module with "proves" in its record, or restrict '
+                                 'new instances and notation with "local" or "scoped"'))
             else:
                 errors.append(f'the statement of {name} changed in place; a different statement enters under a new name')
         elif name not in replaced and not organizer and before['source_sha'] != after['source_sha']:
@@ -1669,12 +1689,9 @@ def check_applied(old, new, change, records_by_path, existing_record, allowed_ax
             # and a tactic of this proof now finds a lemma there. What a proof names decides what its statement
             # rests on (knowledge.settle), and no review has seen this proof.
             errors.append(f'the proof of {name} names other declarations with this change, or differs in whether it '
-                          'is complete in Lean, although its text is unchanged: the change enlarges what the module '
-                          f'of {name} imports, directly or through a module it imports, and a tactic of the proof '
-                          'now finds what that brings. What a proof names decides what its statement rests on, and '
-                          'no review has judged this proof. Leave the imports of the modules the canon has as they '
-                          'are: where a replacement brings the import, enter its new proof instead in a new module, '
-                          'as a separate declaration whose record says which statement it proves')
+                          'is complete in Lean, although its text is unchanged. An added import can change what '
+                          'a tactic finds. Keep existing imports unchanged. If a replacement needs the import, '
+                          'add a separate proof in a new module with "proves" in its record')
         if name in replaced and after['kind'] != 'theorem' and before['source_sha'] != after['source_sha']:
             errors.append(f'{name} is a definition; a definition is not replaced in place, because what '
                           'uses it would change its meaning')
@@ -1827,10 +1844,10 @@ def formality_lost(old, new, replaced, moved, refused, allowed_axioms):
     # alternative into, whose proof is then the alternative's.
     put = set(replaced) | set(moved.values())
     errors = [f'{name} is proved in Lean from the allowed axioms, and its new proof is not: Lean reports '
-              f"{', '.join(beyond_allowed(new['entries'][name], allowed_axioms))} for it. A proof that is so proved "
-              'gives way only to another that is, since every proof that uses it in Lean would lose that as well. '
-              'Leave the proof as the canon has it; a proof of another kind, such as a written one, enters as a '
-              'declaration of its own whose record says which statement it proves'
+              f"{', '.join(beyond_allowed(new['entries'][name], allowed_axioms))} for it. "
+              'Existing Lean proofs may rely on this exact declaration. Keep the formal proof in place'
+              + ('. A peer can propose another proof under a separate name with "proves" in its record'
+                 if name not in moved.values() else '. Leave the alternative under its own name')
               for name in lost if name in put]
     others = [name for name in lost if name not in put]
     if others:
@@ -1849,9 +1866,8 @@ def formality_lost(old, new, replaced, moved, refused, allowed_axioms):
         errors.append(f'Lean proves {listed} from the allowed axioms now and would not with this change'
                       + (f": {'their proofs reach' if len(others) > 1 else 'its proof reaches'} the new proof of "
                          f"{', '.join(causes)}, which is not so proved" if causes else '')
-                      + '. A change takes that from no theorem: leave the proofs it reaches as the canon has them, '
-                      'and enter a proof of another kind, such as a written one, as a declaration of its own whose '
-                      'record says which statement it proves')
+                      + '. Keep the existing formal guarantees of these declarations. Check changes to the proofs '
+                      'they use and any imports that could affect their elaboration')
     return errors
 
 

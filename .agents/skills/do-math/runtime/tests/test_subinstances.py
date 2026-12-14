@@ -10,11 +10,12 @@ from unittest.mock import patch
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
 from check import Invalid, organization_check
 from coordination import question_lease, updates
+from ending import authorize
 from knowledge import question_lines, replay, settle_questions
 from runner import Runner, main, status
 from runtime_support import allowed_sessions, read_json, write_json
 from settings import defaults, validate
-from support import PASS, SUM_ZERO, ScenarioCase, comprehensive, finding, theorem
+from support import PASS, SUM_ZERO, ScenarioCase, comprehensive, describe, finding, theorem
 
 ZERO, SUCC = 'Small.sumZero', 'Small.sumSucc'  # the two open statements beneath the root (ScenarioCase.split)
 QUESTION = 'goal-Small-sumZero'
@@ -243,16 +244,22 @@ class SlotTests(SubinstanceCase):
         [taken] = [p for p in engine.state['pipelines'].values() if p['role'] == 'submission']
         self.assertEqual(taken['subinstance'], ZERO)
 
-    def test_the_first_section_of_a_subinstance_does_not_reopen_the_attempts_of_the_research(self):
+    def test_a_subinstance_description_does_not_reopen_attempts_in_the_main_research(self):
         engine = self.launch(ZERO)
+        self.hosts(engine)
         for pool, says in ((ZERO, False), (None, True)):
             with self.subTest(pool=pool):
-                engine.state['pipelines'].clear()
-                engine.producer('attempt', subinstance=pool)
-                [pipeline] = engine.state['pipelines'].values()
-                pipeline['producer'] = 'sone'
-                self.assertEqual(engine.attempt_registered_since(
-                    {'elements': {ZERO: []}}, {'elements': {ZERO: ['sone-1']}}), says)
+                key = engine.producer('attempt', subinstance=pool)
+                self.assertTrue(engine.dispatch(key))
+                job = engine.state['jobs'][key]
+                baseline = engine.current_availability()
+                self.assertNotIn(job['pipeline'], baseline['work'])
+                session = engine.session_dir(job['session'])
+                self.assertTrue(describe(session, ZERO, objective='Prove the empty sum is zero.')['described'])
+                current = engine.current_availability()
+                self.assertEqual(current['work'][job['pipeline']]['by'], job['session'])
+                self.assertEqual(engine.attempt_registered_since(baseline, current), says)
+                self.assertFalse(engine.attempt_registered_since(current, current))
 
     def test_a_launch_that_fails_does_not_pile_up_others_and_is_made_again(self):
         engine = self.launch(ZERO)
@@ -351,12 +358,18 @@ class ViewTests(SubinstanceCase):
         self.assertEqual(read_json(folder / 'input.json')['task']['goal'], ZERO)
         pack = (folder / 'pack.md').read_text(encoding='utf-8')
         self.assertIn('# The goal of your subinstance\n\nYou work in a **subinstance**', pack)
-        self.assertIn(f'The goal of yours is `{ZERO}`', pack)
-        self.assertIn(f'Every line of work stops at {ZERO}.', pack)
+        self.assertIn(f'devoted to `{ZERO}`', pack)
+        self.assertIn('Treat this goal as your local root', pack)
+        self.assertIn('Question `q0` still concerns the whole problem.', pack)
+        self.assertIn(f'The runner links this subinstance to question `{QUESTION}`', pack)
+        reason = f'Every line of work stops at {ZERO}.'
+        self.assertEqual(engine.model['subinstances'][ZERO]['reason'], reason)
+        self.assertEqual(engine.model['questions'][QUESTION]['grounds'], reason)
+        self.assertIn('Why the organizer chose this goal\n\n' + reason, pack)
         self.assertIn('In Lean: Small.sumZero', pack)
         self.assertIn('Root: `Small.sumZero`', pack)
         self.assertNotIn('Root: `Small.root`', pack)
-        self.assertIn(f'Understanding so far of the goal (question {QUESTION})', pack)
+        self.assertIn(f'Understanding so far of question {QUESTION}', pack)
         code, shown = self.command_line('frontier', folder)
         self.assertEqual(code, 0, shown)
         self.assertIn('Root: Small.sumZero · state: open', shown)
@@ -367,6 +380,100 @@ class ViewTests(SubinstanceCase):
         self.assertIn('Root: Small.root', self.command_line('frontier', self.reader())[1])
         self.assertIn('Root: `Small.root`', (self.instance / 'knowledge/frontier.md').read_text(encoding='utf-8'))
         self.assertEqual(engine.model['root'], 'Small.root')
+
+    def check_goal_and_question(self, reason, question):
+        # Start from the published events. The runner retains the derived ID but assigns its current representative.
+        engine = Runner(self.instance, self.skill)
+        engine.oversee()
+        qid = question['id']
+        self.assertEqual(engine.model['subinstances'][ZERO]['reason'], reason)
+        self.assertEqual(engine.state['subinstances'][ZERO]['question'], QUESTION)
+        self.assertEqual(self.statuses(engine), {ZERO: 'running'})
+        self.assertEqual(engine.goal_question(ZERO), qid)
+        self.assertIn(qid, engine.question_view()['free'])
+        current = engine.model['questions'][qid]
+        self.assertEqual({key: current[key] for key in question}, question)
+        self.assertEqual((current['origin'], current['state']), ('operator', 'open'))
+        self.hosts(engine)
+        engine.state['subinstances'][ZERO]['sessions'] = 2
+        for role in ('attempt', 'explore'):
+            key = engine.producer(role, subinstance=ZERO)
+            self.assertTrue(engine.dispatch(key))
+            sid = engine.state['jobs'][key]['session']
+            folder = engine.session_dir(sid)
+            task = read_json(folder / 'input.json')['task']
+            pack = (folder / 'pack.md').read_text(encoding='utf-8')
+            opening = pack.split('# Root statement', 1)[0]
+            self.assertEqual(task['goal'], ZERO)
+            self.assertIn('Why the organizer chose this goal\n\n' + reason, opening)
+            self.assertIn(f'Grounds for question `{qid}`\n\n' + question['grounds'], opening)
+            self.assertIn(f'Use `question {qid}`', opening)
+            self.assertIn('keep `task.goal` as your local root', opening)
+            self.assertNotIn(f'Question `{qid}` concerns your goal.', opening)
+            self.assertIn(f'# Understanding so far of question {qid}\n', pack)
+            self.assertIn(f"## {qid}\n\n{question['statement']}", pack)
+            self.assertIn('linked question as resolved on that basis, even if it asks about something else', pack)
+            if role == 'attempt':
+                self.assertNotIn('question', task)
+                self.assertIn(qid, engine.question_view()['free'])
+            else:
+                self.assertEqual(task['question'], qid)
+                self.assertEqual(read_json(folder / 'declaration.json')['question']['id'], qid)
+                self.assertIn('flag any mismatch for your peer', opening)
+                self.assertIn('flag the mismatch for your peer in `output/report.md`', pack)
+                self.assertEqual(engine.question_view()['occupied'][qid], [sid])
+        self.assertEqual(self.sessions(engine, ZERO), ['attempt', 'explore'])
+        # A peer following the explorer gets the same local goal and the current question's account.
+        (folder / 'output/report.md').write_text('I investigated the empty sum.\n', encoding='utf-8')
+        authorize(folder, {'maximum': 3, 'resumptions': 0, 'request': None}, 'worker', 'task_completed',
+                  'The observations are in the report.')
+        session = engine.state['sessions'][sid]
+        session['exit_code'] = 0
+        engine.finish(sid, session)
+        peer_key = engine.state['jobs'][key]['pipeline'] + ':peer'
+        self.assertTrue(engine.dispatch(peer_key))
+        peer = engine.session_dir(engine.state['jobs'][peer_key]['session'])
+        task = read_json(peer / 'input.json')['task']
+        self.assertEqual((task['source_role'], task['goal'], task['question']), ('explore', ZERO, qid))
+        self.assertEqual(engine.question_view()['occupied'][qid], [sid])
+        pack = (peer / 'pack.md').read_text(encoding='utf-8')
+        self.assertIn('Why the organizer chose this goal\n\n' + reason, pack)
+        self.assertIn(f'Grounds for question `{qid}`\n\n' + question['grounds'], pack)
+        self.assertIn('write the full account under the current question ID', pack)
+        self.assertIn('work on the goal in the change description', pack)
+
+    def test_an_operator_question_at_the_goal_id_keeps_its_own_grounds(self):
+        self.split()
+        question = {'id': QUESTION, 'statement': 'Is the upper bound sharp?', 'grounds': 'Check the equality cases.'}
+        self.questions('qops', [question])
+        reason = 'The induction needs the value of the empty sum.'
+        self.organize(subinstances=[{'goal': ZERO, 'reason': reason}])
+        self.check_goal_and_question(reason, question)
+        # Even here, settlement follows the ID. It does not establish that the wording matches the goal.
+        model = replay(self.instance)
+        model['elements'][ZERO]['statement_settled'] = True
+        settle_questions(model)
+        self.assertEqual(model['questions'][QUESTION]['state'], 'resolved')
+        self.assertEqual(model['questions'][QUESTION]['statement'], question['statement'])
+
+    def test_a_merge_changes_the_question_in_the_pack_but_keeps_the_choice_of_goal(self):
+        self.launch(ZERO)
+        question = {'id': 'op-base', 'statement': 'How does the recurrence start?',
+                    'grounds': 'The recurrence omits its initial condition.'}
+        self.questions('qops', [question])
+        self.organize(merge_questions=[{'from': QUESTION, 'into': question['id'], 'reason': 'The same base case.'}])
+        self.check_goal_and_question(f'Every line of work stops at {ZERO}.', question)
+
+    def test_an_id_already_merged_before_launch_still_leads_to_the_surviving_question(self):
+        self.split()
+        question = {'id': 'op-base', 'statement': 'How does the recurrence start?',
+                    'grounds': 'The recurrence omits its initial condition.'}
+        self.questions('qops', [question, {'id': QUESTION, 'statement': 'What is the base case?',
+                                          'grounds': 'Induction needs a starting point.'}])
+        self.organize(merge_questions=[{'from': QUESTION, 'into': question['id'], 'reason': 'Same question.'}])
+        reason = 'The empty sum is needed in two proofs.'
+        self.organize(subinstances=[{'goal': ZERO, 'reason': reason}])
+        self.check_goal_and_question(reason, question)
 
     def test_a_review_judges_for_the_research_as_a_whole(self):
         engine = self.launch(ZERO)

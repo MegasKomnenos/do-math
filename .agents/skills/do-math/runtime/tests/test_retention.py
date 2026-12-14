@@ -86,7 +86,7 @@ class ArchiveTests(unittest.TestCase):
 
     def test_work_that_changed_while_it_was_archived_is_kept_and_no_archive_is_left(self):
         # Where a session was not contained, a computation it left behind can still write into work/ while
-        # the archiver reads it (reference/operations.md, Commands). The archive then holds other bytes than
+        # the archiver reads it (operator/recovery.md). The archive then holds other bytes than
         # the scan of work/ recorded, so nothing is removed and no archive is left to stand for work/; the
         # next pass archives work/ as it then is. Only the moment of that write is arranged, between the
         # scan and the writing of the archive; the archive is written and read back as in operation.
@@ -400,6 +400,7 @@ class RetentionTests(unittest.TestCase):
             # the conversation as pack.md. What the other call returned is retained: no file holds it.
             self.assertIn('file_path:\n' + str(session / 'pack.md') + '\noffset:\n501', body)
             self.assertNotIn('THE GUIDES OF THE PACK', body)
+            self.assertIn('For this read, see the requested range in pack.md in this folder.', body)
             self.assertIn('The bound holds for every n up to 7.', body)
 
     def test_the_bytes_of_a_file_that_a_tool_returned_as_base64_are_left_out_of_the_readable_conversation(self):
@@ -423,8 +424,7 @@ class RetentionTests(unittest.TestCase):
             self.assertNotIn(page, body)
             self.assertNotIn(paper, body)
             for kind in ('image/png', 'application/pdf'):
-                self.assertIn(f'source:\nLeft out here: the bytes of a file (type {kind}), 1,200 characters of '
-                              'base64, which a reader of text cannot use. The raw record holds them.', body)
+                self.assertIn(f'source:\nThe raw record contains the omitted file bytes ({kind}, 1,200 characters of base64).', body)
             self.assertIn('file_path:\n' + str(session / 'work/page.png'), body)
             self.assertIn('PDF file read: paper.pdf (95.9KB)', body)
 
@@ -468,8 +468,8 @@ class RetentionTests(unittest.TestCase):
             body = (session / 'conversation.md').read_text(encoding='utf-8')
 
             def left_out(path, first, last):
-                return (f'content:\nLeft out here: lines {first} to {last} of {path}. The file held them as this '
-                        'call returned them when this conversation was written, and its SHA-256 was then '
+                return (f'content:\nSee lines {first} to {last} of {path}. They matched this result at capture. '
+                        'The file’s SHA-256 was '
                         + hashlib.sha256(files[path]).hexdigest() + '.')
             # What the session read of the earlier report stands in that report. The line in its place names
             # the file, the lines and the hash of the file, and the call stays with the range it asked for.
@@ -488,7 +488,7 @@ class RetentionTests(unittest.TestCase):
             self.assertIn('1\tTHE REPORT OF A SESSION AT WORK', body)
             self.assertIn('File content (419.5KB) exceeds maximum allowed size (256KB).', body)
             self.assertIn('1\ttheorem THE_STATEMENT_OF_THE_CANON', body)
-            self.assertEqual(body.count('Left out here: lines'), 3)
+            self.assertEqual(body.count('content:\nSee lines'), 3)
 
     def test_the_pack_that_a_first_prompt_carries_is_left_out_of_the_readable_conversation(self):
         # A message that carries the whole text of the pack.md beside the conversation shows one line in its place,
@@ -513,7 +513,7 @@ class RetentionTests(unittest.TestCase):
                 self.assertEqual(conversation(source, session / 'conversation.md', True), 2)
                 body = (session / 'conversation.md').read_text(encoding='utf-8')
                 # The opening lines stay, and a line that names pack.md stands where the pack stood.
-                self.assertIn(opening + 'Left out here: the whole text of pack.md, which stands in this folder.', body)
+                self.assertIn(opening + 'For the full launch message, see pack.md in this folder.', body)
                 self.assertNotIn('THE GUIDES OF THE PACK', body)
                 self.assertIn('My pack ends with the heading "# Executable commands".', body)
 
@@ -671,7 +671,13 @@ class RetentionTests(unittest.TestCase):
                     'internal_chat_message_metadata_passthrough': {'content_item_kinds': ['hooks.additional_context']}}},
             )), encoding='utf-8')
             self.assertEqual(conversation(record, folder / 'conversation.md', True), 1)
-            self.assertIn(text, (folder / 'conversation.md').read_text(encoding='utf-8'))
+            native = (folder / 'conversation.md').read_text(encoding='utf-8')
+            self.assertIn(text, native)
+            self.assertNotIn('No native transcript was available.', native)
+            stream = folder / 'stream.md'
+            conversation(record, stream, False)
+            self.assertIn('No native transcript was available. This account uses the CLI stream. '
+                          'Messages and tool results may be missing.', stream.read_text(encoding='utf-8'))
 
     def test_the_limit_of_the_window_is_read_as_each_cli_shows_it(self):
         full = ("Codex ran out of room in the model's context window. Start a new thread or clear earlier "

@@ -1,16 +1,14 @@
-# Simplifying one part of the library
+# Simplify part `{{part}}` of the proof
 
-The library in your folder is what the chosen proof rests on. It consists of the root `{{root}}`, the main theorem `{{main}}`, and everything beneath them, and it compiles. Before it is published, and before its records and the paper are written from it, it is made simpler and easier to follow. A session before this one read the whole library and divided it into parts, and now one session works on each part, all at the same time. Your part is `{{part}}`.
-
-## What the work is for
-
-The library was produced by research in which many sessions each proved one piece, in whatever form got it through the compiler, and later sessions built on top without revisiting what lay beneath. The user's instruction for this work reads:
+Make the mathematics in your part easier to follow. The user asked the editors to
 
 > iteratively read through it to find rooms to make the lean proof more simple, remove redundancies, combine similar parts, remove unnecessary dependencies, reduce the number of logical steps, simplify the steps taken, reduce the amount of arithmetic computation, etc etc anything to make it be more elegant and digestible
 
-The measure is the mathematics a reader has to take in, more than the number of characters. The library is read twice by people who were not there when it was made, once by whoever opens the Lean files, and once, through the records and the paper written from them, by a mathematician. What helps those readers is a formal structure that follows a human argument. That means a small number of lemmas that each say something, proved from one another by the shortest sound route, with computation where it explains and an argument where one is available. A proof made shorter by putting one opaque automation call in the place of a readable chain of steps does not help, and neither does a lemma stated more generally than anything needs. Where shortness and clarity pull apart, clarity is what was asked for.
+Consider how your argument will read both in Lean and in the records and paper drawn from it. If several cases repeat a calculation, one inequality may explain them all. Monotonicity or convexity can sometimes replace a series of numerical estimates or a long `nlinarith` or `norm_num` certificate. An opaque automation call that hides the argument can make even a shorter proof harder to follow. Give clarity priority.
 
-Research under pressure leaves things of the following kinds. They are examples of what to look for, and your own reading will show you others. Two lemmas that state one fact in different notation, or a special case proved beside the general one. A lemma used once, whose statement means nothing outside the proof that uses it, where inlining shortens both. A lemma that the imported library already has. A chain from A through B to C in which B is a reformulation that does no work. Hypotheses that a proof never uses, and case splits whose branches run the same argument. A numerical bound reached through many explicit estimates where monotonicity, convexity or one cleaner intermediate bound gives it in a few lines. Long `nlinarith` or `norm_num` certificates for something that follows from a named inequality. Definitions that duplicate one another, with a lemma that bridges them. The same block of proof repeated where one auxiliary statement would carry it. Imports that nothing in the file uses. Comments that describe how the research went, with its identifiers and sessions, where a reader needs the mathematics.
+Look for results already available in the imported library and for duplicates, unused assumptions and imports. Keep a reformulation when it clarifies the argument, for example by saving several proofs the same conversion. Keep the generality the argument uses. Replace research bookkeeping in comments with the mathematical explanation a reader needs.
+
+Other editors are changing different parts of the same library in parallel. Your changes must work with the original versions of their files. A whole-library editor will finish work across parts after the merge.
 
 ## What you are given
 
@@ -26,7 +24,7 @@ Research under pressure leaves things of the following kinds. They are examples 
 
 `inside` is what the reviewing session found worth simplifying in them. That session read the whole library once and compiled nothing, so take its findings as the starting point of your reading and its proposals as proposals.
 
-`interface` lists, each with its statement, the declarations of your part that keep their names and their statements. These are the declarations that modules of other parts use. Where they lie in your part, they also include the root, the main theorem, and every declaration that the statement of either rests on, whether the statement names it or the body of a definition under the statement does. The steps after this one find the root and the main theorem by name, and the package states the main theorem as it was chosen.
+`interface` lists declarations in this part whose names and statements must stay fixed. It includes declarations that other modules use. It also protects the root (`{{root}}`), the selected main theorem (`{{main}}`) and their statement dependencies wherever those belong to this part. These dependencies extend through the bodies of definitions.
 
 `cross` lists the simplifications that reach beyond your part and that the review gave to you.
 
@@ -36,7 +34,7 @@ Read `part.json` in full, then the modules of your part in full, proofs included
 
 Inside your part you may restate, merge, rename, move between your modules, make private or delete whatever the list `interface` does not name. You may also add a module in a folder where modules of your part lie, under a name that says what it holds. Three limits come from the fact that the other parts are being changed at this moment, and nobody sees another's changes until all parts are merged.
 
-**The declarations of `interface` keep their names and their statements.** The statement includes the implicit arguments and the order of all arguments, and an attribute that affects other files, such as `@[simp]`, stays as well. A definition of `interface` keeps its body too. A proof of another part may unfold it, and where the statement of the root or of the main theorem rests on it, another body would change what that theorem says while the text of the theorem stays the same. The other sessions are writing proofs against these statements as they stand. Where you want such a statement in another form, the new form enters under a new name and the old declaration stays, derived from the new one in a line. Say so in your report. The session that arranges the library after the merge moves the users to the new form and removes the old.
+**The declarations of `interface` keep their names and their statements.** The statement includes the implicit arguments and the order of all arguments, and an attribute that affects other files, such as `@[simp]`, stays as well. A definition of `interface` keeps its body too. A proof of another part may unfold it, and where the statement of the root or of the main theorem rests on it, another body would change what that theorem says while the text of the theorem stays the same. The other sessions are writing proofs against these statements as they stand. If a theorem would be more useful in a different form, give the new theorem a separate name and derive the old theorem from it when possible. Keep the old statement available. Say so in your report. After the merge the editor can update callers and remove obsolete wrappers. The root, main theorem and definitions underlying their statements remain protected.
 
 **No file outside your part changes.** A module of yours that a module outside your part imports therefore stays as a file, since you cannot change that import line. It may shrink to what is still needed there.
 
@@ -54,11 +52,7 @@ Before you delete or rename a declaration, search all of `lean/` for its name. T
 
 Edit the files in `lean/` in place and build there, as the section "Compiling" describes. While you work, build the modules you changed. A change that you cannot get through the compiler in a reasonable number of attempts is undone and noted in your report.
 
-The program accepts your part when no file outside it differs and the whole library builds with your modules in place, each module with exit code 0. A part that fails this is discarded whole, and the library keeps the form it had there, so everything you did is lost with the one change that broke the build.
-
-A part is discarded in the same way when, as the parts are merged, `{{main}}` no longer states what it states in the library you were given. The program compares its statement, the statement of every declaration that the statement rests on, and the whole source text of each definition among them, with its comment and its attributes, so leave such a definition exactly as it stands.
-
-Where `{{main}}` is another theorem than `{{root}}`, a part is discarded as well when, with it, the proof of `{{root}}` no longer rests on `{{main}}`. The package presents the root as proved from its main theorem, so the program follows what each proof names, from `{{root}}` downward, and has to arrive at `{{main}}`. A proof that lies between the two keeps using what leads to `{{main}}`, also where a proof without it would be shorter.
+The program builds the library with your files in place. At the merge it also checks the combined proof, including the original meaning of `{{root}}` and `{{main}}` and, if they differ, the dependence of the root on the main theorem. A shorter proof that bypasses the selected theorem would invalidate the package's account. Even a part that builds by itself can be discarded as a whole if its changes conflict with another part or fail the combined checks.
 
 Before you end, build the whole library once, by naming every `.lean` file under `lean/` as a file to compile, in several commands if the list is too long for one. End on a state that builds. If the last change does not build, undo it.
 
@@ -73,8 +67,8 @@ Before you end, build the whole library once, by naming every `.lean` file under
 
 `deleted` lists the modules of your part that you removed, as paths under `lean/`.
 
-`cross` has one entry for each item of your `part.json`. It says whether the item is done, and in `note` which declarations now carry it and what remains to be done in other parts, or why it is not done.
+`cross` has one entry for each item in the `cross` array of `part.json`. Set `done` to true when you finished the work assigned to your part, even if callers elsewhere still need changes. In `note`, identify the declarations and the remaining work or explain why you could not complete your part.
 
 `notes` is read by the session that arranges the library after the merge. Say there, module by module, what you changed and why the result is simpler, which statements of `interface` have a new form and under which name, which general facts you kept private, and what you saw and did not do, each with its reason, stated so that someone else can act on it. If you did not read some module of the part through, name it there.
 
-When you changed nothing, return no Lean file and a report with an empty `deleted`, with every item of your `cross` entered as not done, and with `notes` that say what you read and that you found nothing to change.
+When you changed nothing, return no Lean file and a report with an empty `deleted`, with every item of your `cross` entered as not done, and with `notes` that say what you read and why you returned no changes. Distinguish finding no improvement from being unable to complete one.

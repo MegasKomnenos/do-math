@@ -235,6 +235,24 @@ class ParentTests(ScheduleCase):
         self.assertEqual(task['submitted'][0]['source'],
                          str(engine.session_dir(engine.state['pipelines'][child]['producer'])))
 
+    def test_the_parent_peer_can_trace_a_repair_even_when_a_later_submission_appears_first(self):
+        engine = self.runner()
+        self.hosts(engine)
+        parent = self.waiting_peer(engine)
+        first = self.submission(engine, parent)
+        repair = self.submission(engine, first, by='sreview', role='review')
+        second = self.submission(engine, parent)
+        for pid in (first, repair, second):
+            engine.state['jobs'][pid + ':peer']['status'] = 'done'
+            engine.state['pipelines'][pid].update(stage='done', record='c' + pid)
+        engine.save()
+        engine.dispatch_pending()
+        peer = engine.state['jobs'][parent + ':peer']
+        task = read_json(engine.session_dir(peer['session']) / 'input.json')['task']
+        self.assertEqual([(item['pipeline'], read_json(Path(item['source']) / 'submission.json')['task'],
+                           item['change']) for item in task['submitted']],
+                         [(first, parent, 'c' + first), (second, parent, 'c' + second), (repair, first, 'c' + repair)])
+
     def test_the_peer_of_a_submission_and_a_peer_without_submissions_wait_for_nothing(self):
         engine = self.runner()
         lone = self.waiting_peer(engine)

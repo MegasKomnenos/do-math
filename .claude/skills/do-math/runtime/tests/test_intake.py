@@ -453,13 +453,33 @@ class WithdrawalTests(IntakeCase):
         self.assertEqual([part['status'] for part in status(self.instance)['intake']['intakes'][0]['parts']],
                          ['done', 'withdrawn', 'withdrawn'])
 
+    def test_a_withdrawal_that_sorts_before_its_intake_still_prevents_dispatch(self):
+        path = Path(self.give(self.part('one'))['request'])
+        with patch('runner.uid', return_value='request0000'):
+            code, answer = self.operator('intake', self.instance, '--withdraw', path.name)
+        self.assertEqual(code, 0, answer)
+        withdrawal = Path(answer['request'])
+        stamp = 1700000000000000000
+        for item in (withdrawal, path):
+            os.utime(item, ns=(stamp, stamp))
+        self.assertEqual(withdrawal.stat().st_mtime_ns, path.stat().st_mtime_ns)
+        self.assertLess(withdrawal.name, path.name)
+        engine = Runner(self.instance, self.skill)
+        engine.ingest_inputs()
+        restarted = Runner(self.instance, self.skill)
+        restarted.ingest_inputs()
+        restarted.advance_intake()
+        self.assertEqual(self.submissions(restarted), [])
+        self.assertFalse(intake_hold(restarted.state))
+        self.assertTrue(restarted.state['intakes'][0]['withdrawn'])
+        for request in (path, withdrawal):
+            self.assertEqual(restarted.state['seen_requests'].count(request.name), 1)
+
     def test_a_withdrawal_given_before_a_runner_collected_its_intake_gives_no_part(self):
         name = Path(self.give(self.part('one'), self.part('two'))['request']).name
         code, answer = self.operator('intake', self.instance, '--withdraw', name)
         self.assertEqual(code, 0, answer)
-        # Each command of an operator is a process of its own, so the request of a withdrawal is made well after that
-        # of its intake. Here both are made in one process, possibly within one tick of the clock, and the runner
-        # collects requests in the order of their times (Runner.ingest_inputs), so the withdrawal is given a later one.
+        # Exercise a later timestamp as well as the tie in the preceding test.
         stamp = (self.instance / 'control/requests' / name).stat().st_mtime_ns + 10**9
         os.utime(answer['request'], ns=(stamp, stamp))
         engine = Runner(self.instance, self.skill)
@@ -560,8 +580,8 @@ class HoldTests(IntakeCase):
         self.assertEqual((formalizer['status'], organizer['status']), ('pending', 'running'))
 
     def test_the_parts_go_on_under_a_stop_and_a_formally_settled_root_until_the_last_is_done(self):
-        # The hold, the dispatch stop and a formally settled root act apart (reference/operations.md, Entering a
-        # development in parts). Under the stop the next part is given to its peer, which is launched after resume,
+        # The intake hold is independent of a stop and formal settlement (operator/contributions.md).
+        # Under the stop the next part is assigned to a peer, which launches after resume,
         # and the runner does not finish while a part is not done.
         self.formal()
         engine = Runner(self.instance, self.skill)

@@ -1,69 +1,69 @@
 # Examinations in a fresh conversation
 
-Use `commands.examine` as a peer or organizer to seek advice while you can still change your work. Use `commands.subreview` as an official reviewer when your CLI cannot select a required model for an independent sub-review. Both commands start a fresh conversation, wait for the report and preserve the exchange in your session folder.
+Who is asking determines what the report can do.
 
-## The adversarial examination of your output
+| Your role | What you need | How to obtain it |
+|---|---|---|
+| Peer | An independent examination while you can still change the candidate | `commands.examine` with a mathematical briefing |
+| Organizer | An independent study of the research followed by an examination of the entire proposal | `commands.examine` with an optional briefing for the second stage |
+| Lead reviewer | Two independent reports on the full assignment before your own verdict | Use a fresh native conversation where it can run the required model and effort. Use `commands.subreview` for each other report. |
 
-Every organizer and every peer commissions an examination. This includes peers working on submissions, intake, repairs and publication conflicts.
+## Before submitting a peer or organizer proposal
 
-### What it is for
+Commission one adversarial examination of your substantially complete work. This applies to every peer, including intake, a repair or reconciliation, and to every organizer, even one proposing no edits. An examiner with no part in the work can spot an assumption you have stopped noticing or a whole subject that is missing.
 
-A reader encountering the contribution for the first time can spot an assumption you have come to take for granted. The reader may find a gap in an argument, an inaccurate description, a difference between a Lean statement and its record, an unnecessary hypothesis, a result already in the canon or useful mathematics the output leaves out. The examiner may pursue any issue that bears on the contribution.
+A peer must have developed the mathematics, assembled the texts and successfully prepared the candidate. An organizer must have written `organization.json` and prepared any change to the canon. The command checks for `change.json` from a peer or `organization.json` from an organizer. Only you can judge whether the examiner will see the substance of the work. A reading of an early draft cannot do that job.
 
-The examiner's findings are advisory. You weigh each one, settle it at the source, investigate further where that is needed, and decide what to change and what to leave as it stands. The examiner has no say in acceptance, and the official review keeps its full procedure and authority whatever the examination found.
+### What to put in the briefing
 
-### When to commission it
+The command supplies the instance root in words and Lean, any local goal by name, the user inputs from launch, commands for the canon, search and Lean, and paths to guides. Include relevant later instructions in the briefing. Give paths the examiner can open from its own working folder.
 
-Commission the examination once the contribution is substantially complete. A peer should have prepared the candidate. An organizer should have written `organization.json` and prepared any changes to the canon. The command checks for `change.json` from a peer or `organization.json` from an organizer. You judge whether the work is ready to examine.
+**Peer.** Explain the problem, where the investigation stands and what the candidate proposes. Identify the definitions, elements and sources needed to judge it. Supply the relevant conditions, such as a repair request, conflicting versions or operator material. Leave your own assessment, suspicions and proposed checks out. The examiner may pursue any issue it finds in your contribution. You and the official reviewer are responsible for checking the entire candidate against the original work.
 
-One examination is mandatory. Until a report arrives, the transport check reports a fault and a peer cannot end by its own decision except by handing the task over. You decide whether to seek a further opinion, for instance when a correction leads to substantial new mathematics.
+**Organizer.** The examiner first studies the research independently and reports its understanding. Only then does the command present your output and any briefing in the same conversation. Use that briefing for context the proposal needs. Keep it separate from the first study. The examiner considers the whole proposal, including what a reader can learn from the account of `q0`, what the sources establish and what the account overlooks or overemphasizes.
 
-### What the examiner is given
+### Run the examination
 
-The command supplies the root in words and Lean, the user’s conditions, the commands for reading and searching the canon and compiling Lean, and the paths of the guides in `context/reference/`. The examiner receives a working folder, instructions for reporting, and access to your output. It may change files only in its own folder and must copy any script there before running it.
+Write the briefing outside `output/`. Replace `<file>` at the end of `commands.examine` with its path. An organizer without a briefing removes both `--brief` and `<file>`. Use forward slashes in shell paths. Each new call without `--resume` creates a numbered folder under `work/examinations/` in this session.
 
-**Peers** must supply a briefing with `--brief <file>`. Give the mathematical problem, where the work stands, the intended contribution, relevant definitions and results, and conditions such as a repair request. Name the elements the examiner needs. Leave your own assessment, suspicions and proposed checks out of the briefing. The examiner should encounter the output independently.
+The command tries `settings.adversarial_models` in order, each at its configured effort. The default is GPT-6.2-Sol at `xhigh`. If necessary it tries your own model and effort in a fresh conversation, unless that combination was already tried. A block, launch failure, refusal or missing final message can take it to the next choice. If no choice produces a report, the examination remains outstanding.
 
-**Organizers** may omit the briefing. Your examiner first investigates the research independently using the canon, index, log and board. The examiner records its understanding before the command reveals your output and any briefing in the same conversation. This gives the examiner grounds for noticing a missing subject or misplaced emphasis. It reads the account of `q0` on its own terms, checks its claims against their sources and compares its coverage with the research. It also examines the rest of your proposals, including descriptions, module changes, newly public lemmas, consolidation and question merges. Use the briefing for context the output alone cannot supply.
+### Use the report
 
-### Giving the command
+Keep the material stable while the examiner works. Follow the waiting and recovery instructions below. Read the full report and, for an organizer, the examiner's initial understanding as well.
 
-`commands.examine` in your `input.json` is an argument array that ends with `--brief <file>`. Replace `<file>` with the path of your briefing, written with forward slashes; an organizer that gives no briefing leaves out the last two entries. The command starts a new examination, numbered 1, 2 and so on, in `work/examinations/<number>/` of your session folder.
+Check each finding at the source. Correct genuine defects, test the corrections and keep work you can defend against an objection. Explain any unresolved issue and its grounds in the change or organization description. An organizer who rewrites the account should check each revised claim against its sources again and compare with the previous account for lost qualifications or information.
 
-The command can take hours. In Claude, give Bash the longest timeout available. A command that runs past it can continue in the background. In Codex, save the printed result to a file and wait on the running command. You may continue other work in the meantime. Keep the material under examination stable until the report arrives. Read and consider the report before you submit. You can then revise your output without automatically commissioning another examination.
-
-The command prints JSON. On success, `ok` is true, `report` gives the path to the report and `examiner` gives the model and effort. For organizers, `understanding` points to the account written before the examiner saw the proposed output. Read both texts in full where both are present. The `tried` list records the outcome of each attempt.
-
-### Which model examines
-
-The command tries `adversarial_models` in order, at the effort specified for each. The default list contains GPT-6.2-Sol at `xhigh`. It moves on if the runner has blocked the model or its provider, the CLI cannot start, the provider or model refuses the conversation, or the call ends without a final message. If no configured choice is available, the command tries your own model and effort in a fresh conversation.
-
-### When the examination does not finish
-
-When no model gives the examination its report, the command prints `"ok": false` with an `error` and exits with 1. `examine --resume <number>`, the same array with `--resume <number>` in place of `--brief <file>`, tries the models of that examination again from the first, with the briefing it was given.
-
-When the command itself is ended before the examination finishes, because your turn ended or your shell's limit stopped it, the examination is left where it stood. `examine --resume <number>` continues it: it ends the examiner's CLI if that still runs, reads a report the examiner may have given in the meantime, and otherwise resumes the examiner's conversation and asks it to finish. An examiner that had not yet announced its conversation is started again on the same model.
-
-### Weighing the findings
-
-Check the grounds for each finding. Correct genuine problems and verify the corrections carefully. Prepare the change again after editing. If you disagree with a suggestion, use your judgment. Explain unresolved issues and their grounds in the description of your change or organization so that later readers can assess them.
-
-If you revised the account of `q0`, check each rewritten claim against its element again. Compare the new text with its predecessor. Look for lost qualifications and for information a researcher needs that would now survive only in the history.
+Repeat the blind descent test for changed descriptions and prepare any revised change again. Decide whether substantial new work or a difficult remaining issue warrants another examination. The report is advice. It confers no verdict or veto. The peer's candidate still receives full official review. The organizer's output goes to publication without that further review.
 
 ### When you continue a task
 
-An examination that an earlier session of your task completed counts for the task: the sessions that `continues` or `previous_partial_sessions` in your assignment names. Its report is `work/examinations/<number>/report.md` in that session's folder. Read it, together with that session's account of what it did about it. Whether the output has changed enough since then to call for an examination of your own is your judgment, as with any further examination.
+A completed advisory examination in a session listed in `task.continues` or `task.previous_partial_sessions` counts for this task. Recover `work/examinations/<number>/report.md` and the earlier session's account of what it did with the findings. Follow [Taking a task over](taking-over.md) for retrieval from earlier sessions. Judge what has changed since the examination. The transport check can recognize a completed report without knowing whether the examiner saw the substance of the current proposal.
 
-## A sub-review on another CLI
+An unfinished examination in another session is no report. The number used by `--resume` belongs to the current session. If the task still needs an examination, commission it here.
 
-This section is for a review. Your role guide says which two sub-reviewers examine your assignment, on which models, and what each briefing holds. Use your CLI's own tool for sub-agents where it can select the requested model in a fresh conversation. Where it cannot, give the sub-review to that model with `commands.subreview`.
+## Official sub-reviews
 
-Use the argument array `commands.subreview` from `input.json`. Supply the required model in `--model <model>`, a new directory under `work/` in `--folder <folder>`, and the file containing your complete briefing in `--brief <file>`. For example, you can use `codex/gpt-6.2-sol` and `work/sol`. The default effort is your own, recorded as `end_check.effort` in `launch.json`. To change it, append `--effort <effort>`. The command identifies the working directory and asks for an independent report in the final message, keeping the other reviewers’ folders closed. Supply the standards, material, elements, proposals and commands in your briefing.
+For every candidate and comprehensive assignment obtain both reports, one from `claude/claude-opus-5-5` and one from `codex/gpt-6.2-sol`, each at `end_check.effort` in your `launch.json`. A required report has no substitute. This holds even if you run on one of those models yourself.
 
-An official sub-review uses exactly the requested model. The command waits and prints the result as `commands.examine` does. Read `report.md` in the sub-reviewer’s folder. If the call fails, inspect `tried` and respect any reset time. Repeat the command with the same folder to continue an interrupted conversation or retry on that model. Use a new folder if the briefing changes.
+Use the same full briefing for both. Your role guide specifies the material and judgments. Include absolute paths and complete commands. The external command supplies a working folder, independence and reporting instructions. The briefing supplies the research context. Keep the two conversations independent and give each its own folder under your `work/`.
 
-## What stays in your session folder
+When a native tool can launch a fresh conversation with the required model and effort, give it the briefing and its folder. Obtain the complete report in its final message. When the native route is unavailable, use `commands.subreview` from `input.json` for that model. Replace the three placeholders.
 
-The examination folder contains `examination.json` with the request and attempts, any `brief.md`, the final `report.md` and, for organizers, `understanding.md`. Each numbered attempt has a working folder with the input and output of each CLI call under `turns/`.
+| Argument | Value |
+|---|---|
+| `--model <model>` | The full identifier above |
+| `--folder <folder>` | A new or empty folder under `work/`, such as `work/sol` when running from your session folder |
+| `--brief <file>` | The file containing the briefing, outside both sub-reviewers' folders |
 
-What each examiner's conversation used is appended to `external-usage.jsonl` in your session folder, one line when a call of its CLI starts and one when it ends, so that the research's accounting includes it. You do not read or write that file.
+The command uses your `launch.json` value of `end_check.effort` by default. Keep that setting. It runs only the specified model. Its conversation works in a numbered folder inside the folder you supplied. The command saves the final message as `report.md` at the top of the supplied folder. Check that each report covers the entire assignment. A successful invocation can still leave part of the review undone.
+
+## Waiting, interruptions and retries
+
+`commands.examine` and `commands.subreview` both wait for the result and can take hours. Allow the longest suitable shell timeout. In Claude follow a background command to its output. In Codex save the output and wait on the running command within the turn. You can work independently in the meantime. Check whether the command itself is still running before you retry.
+
+On success both commands print JSON with `ok: true`, the `examination` folder, `report` and `examiner`. For an organizer, `understanding` points to the first stage. The folder keeps `examination.json`, the briefing if supplied and the attempts. The `tried` list gives their outcomes. A failed call can exit with 1 and an `error`. Read the reasons and observe any provider reset time.
+
+**Advisory examination.** Replace the final `--brief <file>` entries of the original array with `--resume <number>`. For an organizer that omitted the briefing, append those two resume entries. This retains the original briefing. If every choice failed, it retries from the first. After an interruption it tries to recover a report or continue the conversation. It can stop a lingering examiner process, so use it only after the original command has ended. If the CLI never announced a conversation, the command starts again on that model. A completed examination returns its existing result.
+
+**Official sub-review.** Repeat the command with the same folder, model and briefing to continue after an interruption or retry a failed attempt. A completed call returns the saved report. If the briefing changes or a completed return lacks the required examination, use a new folder for the new call. Recover or repeat a missing native review on the assigned model. Keep the other completed report. If either report remains unavailable, record what is missing and why in `work/report.md` and leave the assessment unfinished. A passing file check cannot supply the missing judgment.

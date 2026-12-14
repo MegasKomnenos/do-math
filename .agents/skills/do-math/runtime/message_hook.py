@@ -91,8 +91,8 @@ def hold(session, event):
     with open(path + '.part', 'w', encoding='utf-8') as stream:
         json.dump({'at': time.time(), 'trigger': event.get('trigger')}, stream)
     os.replace(path + '.part', path)
-    return {'continue': False,
-            'stopReason': 'The conversation of this session is not compacted; its task goes on in a new session.'}
+    # The host still checks for a decision written before the limit was reached.
+    return {'continue': False, 'stopReason': 'Stopping this turn before the CLI compacts the conversation.'}
 
 
 def main():

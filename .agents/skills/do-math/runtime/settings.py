@@ -11,7 +11,7 @@ from runtime_support import LEAN_DEFAULTS, read_json
 ROLES = ('attempt', 'explore', 'formalizer', 'peer', 'review', 'organizer')
 PRODUCERS = ('attempt', 'explore', 'formalizer')
 MODELS = [{'model': 'codex/gpt-6.2-astra', 'effort': 'xhigh'}]
-# Peer and review come from a different model than the producing roles (reference/operations.md).
+# Peer and review come from a different model than the producing roles (operator/start.md).
 ROLE_MODELS = {'attempt': MODELS, 'explore': MODELS, 'organizer': MODELS,
                'formalizer': [{'model': 'codex/gpt-6.2-sol', 'effort': 'xhigh'}],
                'peer': [{'model': 'claude/claude-opus-5-5', 'effort': 'xhigh'}],
@@ -25,7 +25,7 @@ def literature_server():
     """The literature server scholarly-mcp, where the repository that holds this skill keeps it.
 
     Every instance receives it unless its settings give `mcp_servers` themselves. `--public-only`
-    serves the sources that need no institutional login (reference/operations.md, External tools)."""
+    serves the sources that need no institutional login (operator/start.md)."""
     home = Path(__file__).resolve().parents[4] / 'services' / 'scholarly-mcp'
     python = home / '.venv' / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
     return {'command': python.as_posix(), 'args': [(home / 'server.py').as_posix(), '--public-only']}

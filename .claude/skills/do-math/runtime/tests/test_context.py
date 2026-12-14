@@ -111,6 +111,17 @@ class ContextTests(InstanceCase):
         self.assertEqual(positions, sorted(positions))
         return dict(zip(headings, (text[a:b] for a, b in zip(positions, positions[1:] + [len(text)]))))
 
+    def test_question_grounds_do_not_supply_a_missing_organizer_reason(self):
+        folder = self.session('sgoal')
+        goal = {'name': 'Small.lead', 'statement': 'Small.lead : True', 'words': None, 'question': 'op-other',
+                'grounds': 'The operator asked about a different estimate.', 'frontier': 'An open statement.'}
+        assemble(self.skill, self.instance, folder, 'attempt', {'goal': goal['name']}, None, 0,
+                 read_json(self.instance / 'settings.json'), goal)
+        lead = self.lead(folder)
+        self.assertIn('Grounds for question `op-other`\n\n' + goal['grounds'], lead)
+        self.assertNotIn('Why the organizer chose this goal', lead)
+        self.assertIn('In Lean: Small.lead : True', lead)
+
     def test_cli_json_preserves_unicode_under_ascii_output_environment(self):
         instance = self.root / '연구'
         shutil.copytree(self.instance, instance)
@@ -249,15 +260,19 @@ class ContextTests(InstanceCase):
                 self.assertIn('As Lean prints it: `Small.root (n : Nat) : oddSum n = n * n`', opening[OPENING[1]])
                 self.assertIn(frontier, section[VIEWS[0]])
                 self.assertIn('No organizer has written it yet.', section[VIEWS[1]])
-                # The folder level of the index of the canon, as knowledge/folders.md holds it, with the sentences
-                # that say what it is and where the guides say how the rest of the index is reached from it. Those
-                # sentences name two sections of the common guide, and the session's copy of that guide has a
-                # section under each of the two titles.
+                if role == 'organizer':
+                    pack = (folder / 'pack.md').read_text(encoding='utf-8')
+                    self.assertIn('Checking the ID does not reserve it.', pack)
+                    self.assertIn('keeps its wording and grounds', pack)
+                    self.assertIn('automatic resolution applies even if the question asks about something unrelated', pack)
+                # The launch view gives the next steps for browsing and searching.
                 self.assertIn((knowledge / 'folders.md').read_text(encoding='utf-8'), section[VIEWS[2]])
-                self.assertIn('Nothing below this level is in your context.', section[VIEWS[2]])
-                self.assertIn('The common introduction above says under "Building on what already exists" that',
-                              section[VIEWS[2]])
-                self.assertIn('and under "Reading the canon" what this level holds', section[VIEWS[2]])
+                self.assertIn('This listing shows the top of the index.', section[VIEWS[2]])
+                self.assertIn('Use `commands.canon` with `index` and a folder or module name', section[VIEWS[2]])
+                self.assertIn('Use `commands.search` to find relevant work', section[VIEWS[2]])
+                canon = (folder / 'context/reference/canon.md').read_text(encoding='utf-8')
+                self.assertIn('\n### Browse by subject\n', canon)
+                self.assertIn('\n## Searching the canon by meaning\n', canon)
                 common = (folder / 'context/reference/common.md').read_text(encoding='utf-8')
                 self.assertIn('\n### Building on what already exists\n', common)
                 self.assertIn('\n## Reading the canon\n', common)
@@ -412,37 +427,33 @@ class ContextTests(InstanceCase):
 
         # One session was cut off before it carried the report over: the report of the session before it.
         text = lead('after-one', handed, early)
-        self.assertIn(f'so no file stands at {early / "output/report.md"},', text)
-        self.assertIn(f'The last report of the task is {handed / "output/report.md"}, which an earlier session left.',
-                      text)
-        self.assertNotIn('cut off as well', text)
-        # Three sessions were cut off one after another, and only the first of them left a report.
+        self.assertIn('The last session was cut off.', text)
+        self.assertIn(f'The last folder has no report at `{early / "output/report.md"}`.', text)
+        self.assertIn(f'Start with the latest available report, `{handed / "output/report.md"}`.', text)
+        self.assertNotIn('cut off in succession', text)
         text = lead('after-three', handed, wrote, early, again)
-        self.assertIn(f'so no file stands at {again / "output/report.md"},', text)
-        self.assertIn(f'The last report of the task is {wrote / "output/report.md"}, which an earlier session left.',
-                      text)
-        self.assertIn('The 2 sessions before the last were cut off as well', text)
-        # The last session left a report, and the one before it was cut off as well.
+        self.assertIn(f'The last folder has no report at `{again / "output/report.md"}`.', text)
+        self.assertIn(f'Start with the latest available report, `{wrote / "output/report.md"}`.', text)
+        self.assertIn('The last 3 sessions in `continues` were cut off in succession.', text)
         text = lead('after-two', handed, early, wrote)
-        self.assertIn(f'The last of them was cut off. Its report, {wrote / "output/report.md"},', text)
-        self.assertIn('The session before the last was cut off as well', text)
-        self.assertNotIn('The last report of the task is', text)
-        # No folder of the task holds a report: no file is named as the place to start.
+        self.assertIn(f'Start with the latest available report, `{wrote / "output/report.md"}`.', text)
+        self.assertIn('The last 2 sessions in `continues` were cut off in succession.', text)
+        self.assertNotIn('The last folder has no report', text)
         text = lead('after-none', early, again)
         self.assertIn('No folder of the task holds a report.', text)
-        self.assertIn('The session before the last was cut off as well', text)
-        self.assertNotIn('The last report of the task is', text)
-        # A session that handed the task over was not cut off, whatever the sessions before it were.
+        self.assertIn('The last 2 sessions in `continues` were cut off in succession.', text)
+        self.assertNotIn('Start with the latest available report', text)
+        # A valid handover can lack its report. The successor still needs the latest available one.
+        missing = ended('missing', 'handed_over', False)
+        text = lead('after-missing', wrote, missing)
+        self.assertIn('The last session handed the task over to you.', text)
+        self.assertIn(f'The last folder has no report at `{missing / "output/report.md"}`.', text)
+        self.assertIn(f'Start with the latest available report, `{wrote / "output/report.md"}`.', text)
         text = lead('after-handed', early, handed)
-        self.assertIn(f'is in its report, {handed / "output/report.md"},', text)
-        self.assertNotIn('The last of them was cut off', text)
-        self.assertNotIn('cut off as well', text)
-        # What is read of the folders, and what the sub-agents check, the guide says that the paragraph names. It is
-        # the last guide of the pack of a session that continues a task, whatever the session's role (test_ending
-        # sees it in a review's), and of no other pack
-        # (test_every_role_receives_its_ordered_guides_and_output_contract).
-        self.assertIn('"Taking a task over from earlier sessions", the last of the guides below '
-                      '(context/reference/taking-over.md), describes where you start', text)
+        self.assertIn(f'Start with the latest available report, `{handed / "output/report.md"}`.', text)
+        self.assertIn('The last session handed the task over to you.', text)
+        self.assertNotIn('cut off', text)
+        self.assertIn('Follow the last guide in this pack, `context/reference/taking-over.md`', text)
         self.assertEqual(self.guides(self.instance / 'sessions/after-handed')[-2:],
                          ['reference/retained-work.md', 'reference/taking-over.md'])
 
@@ -1100,7 +1111,7 @@ class ContextTests(InstanceCase):
         with patch.dict(os.environ, {'MCP_TIMEOUT': '5000'}):
             self.assertEqual(worker_environment()['MCP_TIMEOUT'], '180000')
         # Sub-agents a worker left running when its turn ended get two hours, not the CLI's default ten
-        # minutes (reference/operations.md).
+        # minutes (operator/recovery.md).
         with patch.dict(os.environ, {'CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS': '600000'}):
             self.assertEqual(worker_environment()['CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS'], '7200000')
         # A command of a worker's shell tool may be given up to two hours, as a search of the canon that waits for
@@ -1168,19 +1179,19 @@ class ContextTests(InstanceCase):
         schedule.assert_called_once()
 
     def test_every_role_receives_its_ordered_guides_and_output_contract(self):
-        research = ['what-research-is-for.md', 'user-writing-preferences.md']
+        retired = ('what-research-is-for.md', 'user-writing-preferences.md')
         # work.md goes to the roles that describe their work, retained-work.md to the producing roles,
         # records.md to the roles that write or judge the written texts of the canon, and examinations.md to the
         # roles that launch an examination.
         references = {
-            'attempt': research + ['literature.md', 'work.md', 'retained-work.md'],
-            'explore': research + ['literature.md', 'retained-work.md'],
+            'attempt': ['literature.md', 'work.md', 'retained-work.md'],
+            'explore': ['literature.md', 'retained-work.md'],
             'formalizer': ['retained-work.md'],
-            'peer': research + ['literature.md', 'work.md', 'records.md', 'change-format.md', 'examinations.md'],
-            'review': research + ['literature.md', 'records.md', 'change-format.md', 'review-output.md',
-                                  'examinations.md'],
-            'organizer': research + ['records.md', 'change-format.md', 'organizer-output.md', 'q0-account.md',
-                                     'examinations.md'],
+            'peer': ['literature.md', 'work.md', 'records.md', 'change-format.md', 'examinations.md'],
+            'review': ['literature.md', 'records.md', 'change-format.md', 'review-output.md',
+                       'examinations.md'],
+            'organizer': ['records.md', 'change-format.md', 'organizer-output.md', 'q0-account.md',
+                          'examinations.md'],
         }
         for role, specialized in references.items():
             with self.subTest(role=role):
@@ -1219,7 +1230,19 @@ class ContextTests(InstanceCase):
                 self.assertEqual(sorted(p.name for p in (folder / 'context/reference').iterdir()),
                                  sorted(p.name for p in (self.skill / 'reference').glob('*.md')
                                         if p.name not in ('operations.md', 'lean-broker.md', 'paper-method.md')))
-                self.assertFalse((folder / 'context/SKILL.md').exists())
+                successor = self.session('continuing-' + role)
+                self.pack(successor, role, {'continues': [str(folder)]})
+                self.assertEqual(self.guides(successor), expected + ['reference/taking-over.md'])
+                for session in (folder, successor):
+                    context = session / 'context'
+                    self.assertFalse((context / 'SKILL.md').exists())
+                    self.assertFalse((context / 'operator').exists())
+                    pack = (session / 'pack.md').read_text(encoding='utf-8')
+                    for guide in (*retired, 'operations.md', 'lean-broker.md', 'paper-method.md'):
+                        self.assertFalse((context / 'reference' / guide).exists(), guide)
+                        self.assertNotIn(guide, pack)
+                    for name in self.guides(session):
+                        self.assertEqual((context / name).read_bytes(), (self.skill / name).read_bytes())
 
 
 if __name__ == '__main__':

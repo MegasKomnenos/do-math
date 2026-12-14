@@ -466,6 +466,13 @@ class PaperCase(InstanceCase):
     def events(self, kind):
         return [e for e in read_json(self.out / 'log.json') if e['event'] == kind]
 
+    def assert_independent_retry(self, call, problem):
+        self.assertIn(command_sessions.READ_AGAIN, call['prompt'])
+        self.assertFalse(any(name.startswith('previous-output/') for name in call['given']))
+        errors = [reason for event in self.events('check') if event['check'] == 'output of the ' + call['kind'] + ' session'
+                  for reason in event['problems']]
+        self.assertIn(problem, '\n'.join(errors))
+
     def materials(self):
         return paper.extract(self.read_from, replay(self.read_from))
 
@@ -763,7 +770,7 @@ class PlanTests(PaperCase):
                  'Small.oddSum_mono_weak: "by" names the element of the materials that stands in its place'),
                 # A key that is missing or of another form, and numbered statements that "statements" does not list in
                 # the order of the sections: the checks of dependence go by the place of a statement in that list.
-                (lambda plan: plan.update(title=' '), '"title" is a nonempty text'),
+                (lambda plan: plan.update(title=' '), 'Provide nonempty text for "title".'),
                 (lambda plan: plan.update(others='none'), '"others" is an array of objects'),
                 (lambda plan: plan.update(sections=[]), '"sections" names at least the introduction'),
                 (lambda plan: plan['sections'][1].pop('content'), "section 'tools' needs a \"title\" and a \"content\""),
@@ -807,7 +814,7 @@ class PlanTests(PaperCase):
         repeated = self.problems(lambda plan: plan.update(exemplars=CHOSEN[:5] + ['alpha']))
         self.assertIn('"exemplars" names a paper more than once: alpha', repeated)
         self.assertNotIn('names 6 papers', repeated)
-        self.assertIn('"exemplars" names keys that are not keys of exemplars.md: omega',
+        self.assertIn('"exemplars" names unknown keys in the collection: omega',
                       self.problems(lambda plan: plan.update(exemplars=CHOSEN[:5] + ['omega'])))
         self.assertIn('"exemplars" is an array of the keys of the 6 papers', self.problems(lambda plan: plan.pop('exemplars')))
         # The choice is reported beside what else the plan gets wrong.
@@ -851,6 +858,32 @@ class PlanTests(PaperCase):
         self.assertEqual(self.problems(lambda plan: plan['notation'].append(
             {'symbol': '$n$', 'meaning': 'the number of terms, a natural number'})), '')
 
+
+    def test_a_shared_display_tracks_the_final_draft_in_every_section_that_uses_it(self):
+        display = {'section': 'intro', 'label': 'eq:intro-gain', 'formula': 'S_{n+1}-S_n=2n',
+                   'element': 'Small.oddSum_mono', 'used_in': ['tools', 'proof']}
+        plan = {**PLAN, 'displays': [display.copy()]}
+        corrected = 'S_{n+1}-S_n=1+2n'
+        for action in ('correct', 'cut', 'unmatched', 'other-section'):
+            with self.subTest(action=action):
+                formula = {'section': 'intro', 'label': display['label'], 'text': corrected,
+                           'element': 'Small.oddSum_succ', 'cut': action == 'cut', 'host': None, 'gap': None}
+                if action == 'other-section':
+                    # A draft entry from a different section cannot replace this shared display.
+                    formula['section'] = 'tools'
+                draft = {'statements': [], 'gaps': [], 'formulas': [] if action == 'unmatched' else [formula]}
+                carried, _ = paper.carried_plan(self.found, plan, draft)
+                self.assertEqual(paper.check_plan(self.found, carried, KEYS), [])
+                self.assertEqual(plan['displays'], [display])
+                expected = ({**display, 'formula': corrected, 'element': formula['element']}
+                            if action == 'correct' else display)
+                self.assertEqual(carried.get('displays', []), [] if action == 'cut' else [expected])
+                for section in carried['sections']:
+                    brief = paper.render_brief(self.found, carried, section, draft=draft)
+                    self.assertEqual(display['label'] in brief, action != 'cut', section['id'])
+                    self.assertEqual(display['formula'] in brief, action in ('unmatched', 'other-section'), section['id'])
+                    if action != 'other-section' or section['id'] != 'tools':
+                        self.assertEqual(corrected in brief, action == 'correct', section['id'])
 
     def test_a_formula_that_several_sections_need_has_one_section_one_label_and_an_element(self):
         display = {'label': 'eq:tools-gain', 'section': 'tools', 'element': 'Small.oddSum_succ',
@@ -1530,7 +1563,7 @@ class RunTests(PaperCase):
         for call in calls:
             self.assertNotIn('materials.md', call['given'])
         self.assertEqual(self.events('plan')[0]['papers'], {s['id']: s['exemplars'] for s in PLAN['sections']})
-        self.assertIn('"exemplars": the keys of the 6 papers you chose', calls[0]['prompt'])
+        self.assertIn('"exemplars" gives the 6 distinct keys chosen for this article', calls[0]['prompt'])
         self.assertIn('output/study.md', calls[0]['prompt'])
         # The plan of a paper that is not a draft is not asked for the results to cite.
         self.assertNotIn('"citations"', calls[0]['prompt'])
@@ -1542,24 +1575,30 @@ class RunTests(PaperCase):
         # plan names for its section; it leaves no account of its own.
         self.assertEqual(calls[3]['given'], sorted(
             ['brief.md', 'paper-method.md', 'parts/abstract.tex', 'parts/intro.tex', 'plan.json', 'prompt.txt',
-             'session.json', 'user-writing-preferences.md', 'study.md', 'exemplars/gamma.tex', 'exemplars/delta.tex']
+             'session.json', 'study.md', 'exemplars/gamma.tex', 'exemplars/delta.tex']
             + RECORD_FILES))
         self.assertEqual([self.given(call) for call in calls[2:5]], [['alpha', 'beta'], ['delta', 'gamma'], ['epsilon', 'zeta']])
         self.assertNotIn('parts/abstract.tex', calls[2]['given'])
         self.assertEqual((self.out / 'sessions' / '04-write-tools' / 'study.md').read_text(encoding='utf-8'), STUDY)
         self.assertNotIn('output/study', calls[3]['prompt'])
-        # A session that is given the method whole has it without its last three sections: the planning session as well
-        # as a session that writes. One of the three is for the readings beside real papers, and two say what the
-        # script gives each session and what is checked after the writing. No section before them names one of them,
-        # so no session is sent to a section that it does not have.
+        # Planners and writers get the title and the method from The reader up to the checking sections.
+        # They do not get the operator's confirmation page or instructions for the later readings.
         whole = paper.read_file(paper.METHOD)
         cut = whole.index('\n## Reading the manuscript beside real papers\n') + 1
         later = [line[3:] for line in whole[cut:].splitlines() if line.startswith('## ')]
         self.assertEqual(later, ['Reading the manuscript beside real papers', 'What each session works from',
                                  'What is checked after writing'])
-        self.assertEqual([title for title in later if title in whole[:cut]], [])
+        start = whole.index('\n## The reader\n') + 1
+        self.assertEqual([title for title in later if title in whole[start:cut]], [])
         for call in (calls[0], calls[3]):
-            self.assertEqual((self.folder(call) / 'paper-method.md').read_text(encoding='utf-8'), whole[:cut])
+            delivered = (self.folder(call) / 'paper-method.md').read_text(encoding='utf-8')
+            self.assertEqual(delivered.splitlines()[0], whole.splitlines()[0])
+            self.assertNotIn('## What you are confirming', delivered)
+            self.assertIn('Leave out accounts of alternative approaches, whether they succeeded or were abandoned.', delivered)
+            self.assertIn('explain what you compute, how you obtain the result and why it suffices.', delivered)
+            self.assertIn('Do not name or describe the software used to compute or verify results or say where '
+                          'the software or its output is kept.', delivered)
+            self.assertEqual(delivered[delivered.index('## The reader\n'):].strip(), whole[start:cut].strip())
         # Two readings beside papers the plan did not choose, each with papers of its own, found nothing.
         likeness = self.calls('likeness')
         for call, keys in zip(likeness, (FIRST_FOUR, NEXT_FOUR)):
@@ -1645,6 +1684,11 @@ class RunTests(PaperCase):
         repair = self.calls('repair')
         self.assertEqual([c['section'] for c in repair], ['typeset'] * 2)
         self.assertIn('no part was changed', repair[1]['prompt'])
+        # The successful edit has its own log event. The final outcome has no closing pass to report.
+        self.assertEqual([(e['of'], e['changed']) for e in self.events('repair')], [('typeset', ['proof'])])
+        end = self.events('end')[-1]
+        self.assertEqual((end['status'], end['open'], end['kept']), ('complete', [], []))
+        self.assertNotIn('closed', end)
         findings = read_json(self.out / 'sessions' / repair[0]['folder'] / 'findings.json')
         self.assertIn('Undefined control sequence', ' '.join(findings))
         self.assertIn('are `parts/proof.tex`', repair[0]['prompt'])
@@ -1653,14 +1697,19 @@ class RunTests(PaperCase):
         self.assertTrue({'paper.tex', 'parts/abstract.tex', 'parts/intro.tex', 'parts/tools.tex', 'parts/proof.tex',
                          'findings.json', 'plan.json', *RECORD_FILES} <= set(repair[0]['given']))
         self.assertFalse({'materials.md', 'brief.md', 'exemplars.md'} & set(repair[0]['given']))
-        # Its copy of the method is the document without its last three sections.
+        # The repairer gets the same production excerpt as the writer.
+        delivered = (self.folder(repair[0]) / 'paper-method.md').read_text(encoding='utf-8')
+        self.assertIn('Leave out accounts of alternative approaches, whether they succeeded or were abandoned.', delivered)
+        self.assertIn('explain what you compute, how you obtain the result and why it suffices.', delivered)
+        self.assertIn('Do not name or describe the software used to compute or verify results or say where '
+                      'the software or its output is kept.', delivered)
         self.assertEqual((self.folder(repair[0]) / 'paper-method.md').read_text(encoding='utf-8'),
                          paper.method_before_checks())
         # It has the planning session's account of the chosen papers and the papers the plan names for the sections.
         self.assertEqual(self.given(repair[0]), sorted(CHOSEN))
         self.assertIn('study.md', repair[0]['given'])
         self.assertIn('section `tools`, `exemplars/gamma.tex` and `exemplars/delta.tex`', repair[0]['prompt'])
-        self.assertIn('Whatever you rewrite is written as those papers are written,', repair[0]['prompt'])
+        self.assertIn('Read the study and both assigned articles in full for each section whose prose you rewrite.', repair[0]['prompt'])
         self.assertNotIn('output/study', repair[0]['prompt'])
         checks = [(e['check'], bool(e['problems'])) for e in self.events('check')]
         self.assertEqual(checks[:5], [('machine checks of the manuscript', False), ('typesetting', True),
@@ -1835,11 +1884,11 @@ class RunTests(PaperCase):
         narrow = self.calls('repair')[-1]
         self.assertEqual((self.folder(narrow) / 'paper.tex').read_text(encoding='utf-8'), readers[-1])
         self.assertEqual(read_json(self.folder(narrow) / 'findings.json'), FOUND)
-        self.assertIn('So this repair is narrow.', narrow['prompt'])
-        self.assertNotIn('First compare the understanding with the research', narrow['prompt'])
-        self.assertIn('In the note of a finding that you revise, say which passages you changed for it.', narrow['prompt'])
-        self.assertIn('for a finding about the title, keep the text and say so', narrow['prompt'])
-        self.assertNotIn('So this repair is narrow.', repair['prompt'])
+        self.assertIn('Keep this repair narrow. Change only the passages named in the findings', narrow['prompt'])
+        self.assertNotIn('Compare the reader\'s understanding with `root.md`, the outline and the records', narrow['prompt'])
+        self.assertIn('Identify every passage you changed for each finding in your note.', narrow['prompt'])
+        self.assertIn('For a finding about the title, keep it unchanged and explain that the plan fixes it.', narrow['prompt'])
+        self.assertNotIn('Keep this repair narrow. Change only the passages named in the findings', repair['prompt'])
         # The session that reads the changes has the manuscript as the repair left it and the one passage that differs
         # from what the last reader read, with its text before and after and the place where it stands.
         reader = self.calls('changes')[0]
@@ -1988,7 +2037,7 @@ class RunTests(PaperCase):
         end = self.events('end')[-1]
         self.assertEqual((end['status'], end['open']), ('complete', []))
 
-    def test_a_plan_without_its_account_and_a_report_of_the_wrong_shape_go_back_with_the_reasons(self):
+    def test_the_planner_receives_the_error_and_a_new_reader_gets_only_the_original_evidence(self):
         script = good()
         script['plan'] = [{'output/plan.json': json.dumps(PLAN)}, {'output/plan.json': json.dumps(PLAN), 'output/study.md': ' \n'},
                           *script['plan']]
@@ -2004,8 +2053,7 @@ class RunTests(PaperCase):
         self.assertEqual((self.out / 'study.md').read_text(encoding='utf-8'), STUDY)
         for reason in ('"likeness" is a text that is not empty', 'departure 1: "quote" is a text',
                        'departure 1: "evidence" is an array of objects, each with "exemplar" and "quote" as text'):
-            self.assertIn(reason, likeness[1]['prompt'])
-        self.assertIn('previous-output/likeness.json', likeness[1]['given'])
+            self.assert_independent_retry(likeness[1], reason)
         # The reading done again has the papers of the reading it replaces; the next reading has others.
         self.assertEqual([self.given(c) for c in likeness], [sorted(FIRST_FOUR), sorted(FIRST_FOUR), sorted(NEXT_FOUR)])
         self.assertEqual([e['round'] for e in self.events('likeness')], [1, 2])
@@ -2036,13 +2084,13 @@ class RunTests(PaperCase):
         # The departure that names a section goes to the session of that section, with the papers of the section.
         of_section, repair = self.calls('repair')[:2]
         self.assertEqual(read_json(self.folder(of_section) / 'findings.json'), [named])
-        self.assertIn('Rewrite this section so that at each of these places the manuscript does what the papers do', of_section['prompt'])
+        self.assertIn('Revise the section to address these departures in structure, wording or flow.', of_section['prompt'])
         self.assertEqual(self.given(of_section), ['delta', 'gamma'])
-        self.assertIn('read `study.md` and read the papers in `exemplars/` whole', of_section['prompt'])
+        self.assertIn('Read the study and both articles in full before rewriting prose.', of_section['prompt'])
         # The other goes to the session that may change every part.
         self.assertEqual(read_json(self.folder(repair) / 'findings.json'), [whole])
-        self.assertIn('places where the manuscript is written otherwise than real papers are written', repair['prompt'])
-        self.assertIn('The mathematics stays as it is, and so do the plan and the decisions of the method', repair['prompt'])
+        self.assertIn('each reported departure affecting the whole paper gives the location', repair['prompt'])
+        self.assertIn('Preserve the mathematics, plan and conventions in the method.', repair['prompt'])
         self.assertIn('output/response.json', repair['prompt'])
         self.assertEqual(self.given(repair), sorted(CHOSEN))
         self.assertIn('study.md', repair['given'])
@@ -2119,8 +2167,8 @@ class RunTests(PaperCase):
                             ('resolve', None), *COVERED, *PLACED])
         narrow = self.calls('repair')[-1]
         self.assertEqual(read_json(self.folder(narrow) / 'findings.json'), [departure(f'reading {rounds}')])
-        self.assertIn('So this repair is narrow.', narrow['prompt'])
-        self.assertNotIn('Rewrite the parts so that at each of these places', narrow['prompt'])
+        self.assertIn('Keep this repair narrow. Change only the passages named in the findings', narrow['prompt'])
+        self.assertNotIn('Address the departures across the affected parts.', narrow['prompt'])
         # What the narrow repair kept went to the resolving session with the reason of that repair, and is listed
         # at the end with the reason of the resolving session.
         end = self.events('end')[0]
@@ -2158,9 +2206,9 @@ class RunTests(PaperCase):
         tools, whole = self.calls('repair')
         self.assertEqual(read_json(self.folder(tools) / 'findings.json'), [named, kept])
         for call in (tools, whole):
-            self.assertIn('So this repair is narrow.', call['prompt'])
+            self.assertIn('Keep this repair narrow. Change only the passages named in the findings', call['prompt'])
             self.assertIn('change the passage that the finding quotes', call['prompt'])
-        self.assertNotIn('Rewrite this section so that at each of these places', tools['prompt'])
+        self.assertNotIn('Revise the section to address these departures', tools['prompt'])
         # The reader of the changes has both passages in the order of the manuscript, each with the findings whose
         # session changed its part and that the session answered by a change.
         given = read_json(self.folder(self.calls('changes')[0]) / 'changes.json')
@@ -2513,7 +2561,7 @@ class BriefTests(PaperCase):
         self.assertEqual(layout.own['proof'], ['Small.oddSum_mono_weak', 'Small.root'])
         self.assertEqual(layout.full['proof'], ['Small.oddSum_succ', 'Small.oddSum_mono_weak', 'Small.root'])
         text = paper.render_brief(self.found, plan, plan['sections'][2], layout)
-        self.assertIn('It belongs to another section: it has no number; it is written with lemma `lem:increasing` (section '
+        self.assertIn('It belongs to another section: it has no number; it is written with lemma `lem:increasing` (used in section '
                       '`tools`). This section cannot refer to it by a number; where a proof of this section uses it, its '
                       'content is written at that place.', text)
         self.assertIn('Passing from n to n + 1 adds the odd number 2n + 1.', text)
@@ -2632,16 +2680,16 @@ class SideBySideTests(PaperCase):
         for call in self.calls('write')[1:]:
             parts = sorted(name for name in call['given'] if name.startswith('parts/'))
             self.assertEqual(parts, ['parts/abstract.tex', 'parts/intro.tex'])
-            self.assertIn('`parts/` holds the parts that were finished when this session started, as the paper carries '
-                          'them unless a repair changes them: `parts/intro.tex` with `parts/abstract.tex` (the introduction '
-                          'and the abstract). The other sections are written while this session runs or after it, and you '
-                          'do not see them', call['prompt'])
+            self.assertIn('`parts/` contains the finished parts available when you started. Consult `parts/intro.tex` '
+                          'with `parts/abstract.tex` (the introduction and the abstract) for consistency of terminology '
+                          'and style.', call['prompt'])
+            self.assertIn('Other writers may still be working in parallel.', call['prompt'])
             self.assertIn(f"`eq:{call['section']}-`", call['prompt'])
             self.assertIn('Refer to another section as `Section~\\ref{sec:<id>}`', call['prompt'])
         first = self.calls('write')[0]
         self.assertIn('No section was finished when this session started, so this folder has no `parts/`.', first['prompt'])
-        self.assertIn('The introduction, which is this section, is written first and alone', first['prompt'])
-        self.assertIn('The introduction is written from it: read it in full.', first['prompt'])
+        self.assertIn('Write the introduction first. The other writers will receive it and the abstract.', first['prompt'])
+        self.assertIn('Read the whole file for the introduction.', first['prompt'])
         # The sessions share the numbering of their folders and the log: no number is given twice, none is lost.
         folders = sorted(c['folder'] for c in calls)
         self.assertEqual([folder[:2] for folder in folders], [f'{number:02d}' for number in range(1, len(calls) + 1)])
@@ -2662,10 +2710,10 @@ class SideBySideTests(PaperCase):
         script['write:tools'] = [{}]  # the session of one section leaves nothing, twice
         self.together(('write:tools', 'write:proof'))
         message = self.stop(script, parallel=2)
-        self.assertIn('no write session left output the script can use, in 2 attempts: output/tools.tex was not written', message)
+        self.assertIn('No usable output for write (tools) after 2 attempts.\noutput/tools.tex was not written', message)
         # The first session of that section left no file, and the session that followed it was told so and given none.
         told = [c for c in self.calls('write') if c['section'] == 'tools'][1]
-        self.assertIn('It left no file in its `output/`. Do the task again', told['prompt'])
+        self.assertIn('That attempt left no files in `output/`. Complete the original assignment', told['prompt'])
         self.assertFalse(any(name.startswith('previous-output/') for name in told['given']))
         self.assertNotIn('previous-output', told['prompt'])
         # The section that was being written beside it came to its end and is kept.
@@ -2680,7 +2728,7 @@ class SideBySideTests(PaperCase):
         code, said = self.said(['--resume', '--dry-run', '--tex', *TEX])
         self.assertEqual(code, 0)
         self.assertIn('Dry run: no session is launched and nothing is written.', said)
-        self.assertIn('The materials of the canon are those of materials.json: 7 elements.', said)
+        self.assertIn('The required library data match the saved materials.json: 7 elements.', said)
         self.assertIn('Parts that are written: abstract, intro, proof.', said)
         self.assertIn('Sections that are still to be written, up to 4 at a time: tools.', said)
         self.assertRegex(said, r'\n  tools +\d+ +4 +1 +\d+ +\d+ +\d+')
@@ -2695,7 +2743,7 @@ class SideBySideTests(PaperCase):
         self.assertEqual(sorted(name for name in again['given'] if name.startswith('parts/')),
                          ['parts/abstract.tex', 'parts/intro.tex', 'parts/proof.tex'])
         self.assertIn('`parts/intro.tex` with `parts/abstract.tex` (the introduction and the abstract), `parts/proof.tex` '
-                      '(Section 3, "Proof of the main theorem"). Consult them', again['prompt'])
+                      '(Section 3, "Proof of the main theorem") for consistency of terminology and style.', again['prompt'])
         self.assertEqual(again['folder'][:2], f'{launched + 1:02d}')
         resumed = self.events('resume')[0]
         self.assertEqual((resumed['plan'], sorted(resumed['parts']), resumed['done']), (True, ['abstract', 'intro', 'proof'], {}))
@@ -2950,7 +2998,7 @@ class SideBySideTests(PaperCase):
         again['resolve'] = keeps(1)
         with patch('paper.LIKENESS_ROUNDS', 1):
             message = self.stop(script)
-            self.assertIn('no changes session left output the script can use', message)
+            self.assertIn('No usable output for changes', message)
             launched = len(self.calls())
             state = read_json(self.out / 'state.json')
             self.assertEqual((state['done'], state['narrow']['step'], state['narrow']['response']),
@@ -3003,10 +3051,10 @@ class SideBySideTests(PaperCase):
         self.assertEqual((self.given(intro), self.given(tools)), (['alpha', 'beta'], ['delta', 'gamma']))
         self.assertEqual((self.folder(tools) / 'brief.md').read_text(encoding='utf-8'),
                          paper.render_brief(self.materials(), PLAN, PLAN['sections'][1]))
-        self.assertIn('this session changes this section and no other', tools['prompt'])
-        self.assertIn('are `parts/tools.tex`', tools['prompt'])
-        self.assertIn('Write the complete new text of the part as `output/tools.tex`', tools['prompt'])
-        self.assertIn('as `output/intro.tex` and `output/abstract.tex`', intro['prompt'])
+        self.assertIn('Repair only "Preliminaries" (section `tools`).', tools['prompt'])
+        self.assertIn('holds what this session may change, as it stands: `parts/tools.tex`', tools['prompt'])
+        self.assertIn('The available paths are `output/tools.tex`.', tools['prompt'])
+        self.assertIn('The available paths are `output/intro.tex` and `output/abstract.tex`.', intro['prompt'])
         self.assertIn('Another session compares that understanding with the research', tools['prompt'])
         self.assertEqual((self.out / 'parts/proof.tex').read_text(encoding='utf-8'),
                          PROOF.replace('By induction on $n$.', 'By induction on $n$ from $0$.'))
@@ -3018,7 +3066,7 @@ class SideBySideTests(PaperCase):
         self.assertIn('Expand, written out.', tex)
         self.assertTrue({'plan.json', 'parts/intro.tex', 'parts/tools.tex', 'parts/proof.tex', *RECORD_FILES} <= set(whole['given']))
         self.assertNotIn('brief.md', whole['given'])
-        self.assertIn('First compare the understanding with the research', whole['prompt'])
+        self.assertIn('Compare the reader\'s understanding with `root.md`, the outline and the records', whole['prompt'])
         self.assertEqual(found(last), {'understanding': CLEAN['understanding'], 'findings': []})
         self.assertIn('an empty array when there is no finding', last['prompt'])
         # The log has one repair for each reading, with the answers in the order of the findings as they were reported.
@@ -3033,7 +3081,7 @@ class SideBySideTests(PaperCase):
                                            {'section': None, 'findings': [], 'changed': []}])
         # The readers are asked for the section of each place.
         for call in self.calls('read') + self.calls('likeness'):
-            self.assertIn('"section" says where the place lies', call['prompt'])
+            self.assertIn('Set "section" to the label immediately after the relevant section heading', call['prompt'])
 
     def test_the_statements_of_a_section_are_compared_with_the_records_of_their_elements(self):
         script = good()
@@ -3049,7 +3097,7 @@ class SideBySideTests(PaperCase):
         self.assertEqual(self.kinds(7), [('compare', 'intro'), ('compare', 'tools'), ('compare', 'tools'),
                                          ('repair', 'comparison-tools'), ('read', None), *COMPARED, *COVERED, *PLACED])
         intro, tools, again = self.calls('compare')[:3]
-        self.assertIn('one object for each entry of statements.json, in their order', again['prompt'])
+        self.assert_independent_retry(again, 'one object for each entry of statements.json, in their order')
         # A session has the statements of its section, the records of their elements in full, and what those mention.
         self.assertEqual(tools['given'], sorted(['paper-method.md', 'paper.tex', 'prompt.txt', 'records.md', 'session.json',
                                                  'statements.json', 'elements.md'] + RECORD_FILES[3:]))
@@ -3069,13 +3117,13 @@ class SideBySideTests(PaperCase):
         self.assertIn('**Proof.**\n\nExpand $(k + 1)^2$ by `Small.expand`.', stated)
         self.assertIn('### `Small.oddSum`', mentioned)
         self.assertIn('The paper writes $S_n$ for it: the sum of the first $n$ odd numbers.', mentioned)
-        self.assertIn('compares the numbered statements of one section of the manuscript, "Preliminaries"', tools['prompt'])
+        self.assertIn('Compare the numbered statements assigned to you in "Preliminaries" against their elements.', tools['prompt'])
         self.assertRegex(tools['prompt'], r'Its lines \d+ to \d+ are this section\.')
         # The statement that differs is corrected by the session of its section, which has the brief of the section.
         repair = self.calls('repair')[0]
         self.assertEqual(read_json(self.folder(repair) / 'findings.json'), [{'label': 'lem:square', 'difference': differs[2]['difference']}])
         self.assertTrue({'brief.md', 'parts/tools.tex'} <= set(repair['given']))
-        self.assertIn('adjust its proof and the places of this section that use it', repair['prompt'])
+        self.assertIn('adjust the proof and any uses in this section as necessary', repair['prompt'])
         self.assertEqual(self.events('repair')[0]['sessions'], [{'section': 'tools', 'findings': [1], 'changed': ['tools']}])
         self.assertEqual([len(e['differing']) for e in self.events('comparison')], [1, 0])
         # The repair changed a statement and may have adjusted its proof, so the manuscript was read by itself
@@ -3093,8 +3141,8 @@ class SideBySideTests(PaperCase):
         self.assertEqual(code, 0)
         for words in ('Dry run: no session is launched and nothing is written.',
                       'Papers of the collection that are missing or differ from its manifest, which a run would fetch: gamma.',
-                      'The materials: 7 elements that the paper is written from.',
-                      'The next session plans the paper. It would be given, in bytes:',
+                      'The materials contain 7 elements.',
+                      'The next session plans the paper. Input sizes in bytes:',
                       'materials-digest.md, which it reads in full',
                       'elements/, 7 records, which it opens as a decision needs them'):
             self.assertIn(words, said)
@@ -3203,8 +3251,8 @@ class OpenFindingsTests(PaperCase):
         self.assertEqual(self.kinds(launched), [('repair', 'narrow-coverage-tools'), ('changes', None), ('cover', 'tools'), *PLACED])
         repair = self.calls()[launched]
         self.assertEqual(read_json(self.folder(repair) / 'findings.json'), [{**REPORTED, 'open_because': self.kept}])
-        self.assertIn('So this repair is narrow.', repair['prompt'])
-        self.assertIn('A finding that carries "open_because" was left open before this repair', repair['prompt'])
+        self.assertIn('Keep this repair narrow. Change only the passages named in the findings', repair['prompt'])
+        self.assertIn('Where "open_because" appears, it explains why the finding remains open.', repair['prompt'])
         self.assertEqual(self.part('tools'), cut)
         # The findings that were not chosen are open as they were; the one that was acted on is closed.
         end = self.events('end')[-1]
@@ -3230,7 +3278,7 @@ class OpenFindingsTests(PaperCase):
                                                 *PLACED])
         corrected = self.calls()[launched]
         self.assertEqual(read_json(self.folder(corrected) / 'findings.json'), [{'label': 'lem:square', 'difference': self.DIFFERENCE}])
-        self.assertIn('So this repair is narrow.', corrected['prompt'])
+        self.assertIn('Keep this repair narrow. Change only the passages named in the findings', corrected['prompt'])
         self.assertNotIn('The whole manuscript is read again after this repair.', corrected['prompt'])
         given = read_json(self.folder(self.calls('changes')[-1]) / 'changes.json')
         self.assertEqual([(c['part'], c['findings']) for c in given['changes']], [('intro', [2]), ('tools', [1])])
@@ -3410,6 +3458,33 @@ class TerminationTests(unittest.TestCase):
 class SessionsTests(PaperCase):
     """The class that launches sessions, used by itself as another command of the skill uses it."""
 
+    def test_an_independent_retry_cannot_read_a_previous_verdict_in_files_or_diagnostics(self):
+        sessions = paper.Sessions(self.instance, self.root / 'work')
+        original = {'source.md': 'Evidence'}
+        marker = 'Earlier verdict: the result fails at zero.'
+        for kind in ('read', 'likeness', 'changes', 'compare', 'cover', 'place', 'selection-read',
+                     'records-compare', 'sources', 'draft-compare', 'history-read', 'package-read'):
+            calls = []
+
+            def launch(name, prompt, files, *args):
+                folder = sessions.out / 'sessions' / f'{name}-{len(calls)}'
+                (folder / 'output').mkdir(parents=True)
+                calls.append((prompt, files))
+                sessions.event('session', folder=folder.relative_to(sessions.out).as_posix(), exit_code=0)
+                return folder
+
+            def read(output):
+                if len(calls) == 1:
+                    (output / 'result.txt').write_text(marker, encoding='utf-8')
+                    raise command_sessions.Unusable([marker])
+                return 'checked'
+
+            with self.subTest(kind=kind), patch.object(sessions, 'launch', side_effect=launch), \
+                    patch('command_sessions.stopped_by_safeguard', return_value=False):
+                self.assertEqual(sessions.session(kind, 'Assess.', original, read, sessions.assessor), 'checked')
+                self.assertEqual(calls, [('Assess.', original), ('Assess.' + command_sessions.READ_AGAIN, original)])
+                self.assertEqual(sessions.log[-2]['problems'], [marker])
+
     def test_sessions_are_launched_without_a_paper_with_servers_and_with_files_of_bytes(self):
         write_json(self.scenario / 'script.json', {'probe': [{'output/found.json': '{"found": 1}'},
                                                              {'output/found.json': '[]'},
@@ -3442,10 +3517,10 @@ class SessionsTests(PaperCase):
         calls = self.calls()
         self.assertEqual([c['folder'] for c in calls], ['01-probe-one', '02-probe', '03-probe', '04-probe'])
         self.assertTrue({'data/blob.bin', 'note.md'} <= set(calls[0]['given']))
-        self.assertIn('output/found.json holds a JSON object', calls[2]['prompt'])
+        self.assertIn('output/found.json must contain a JSON object', calls[2]['prompt'])
         self.assertIn('previous-output/found.json', calls[2]['given'])
-        self.assertIn('What it left is in `previous-output/`. Do the task again', calls[2]['prompt'])
-        self.assertIn('the output does not have the form the prompt describes (KeyError', calls[3]['prompt'])
+        self.assertIn('The `previous-output/` folder contains text copies', calls[2]['prompt'])
+        self.assertIn('Could not read the output (KeyError', calls[3]['prompt'])
         # Every session received the servers it was launched with, and the log is beside the sessions.
         self.assertEqual(self.servers, [servers] * 4)
         # Each was launched without the tools by which a session of the Claude CLI arranges to be called again later,
@@ -3539,7 +3614,7 @@ class SessionsTests(PaperCase):
         self.assertEqual([e['refused_until'] is None for e in sessions.log], [False, True])
         # A provider that still refuses when the waits are used up stops the command, which names the reason.
         write_json(self.scenario / 'script.json', {'probe': [{'@refused': ''}]})
-        said = 'the provider refused the probe session .* for this reason: model_capacity'
+        said = 'The provider refused the only attempt to start probe .* The last refusal was model_capacity'
         with patch('command_sessions.worker_command', side_effect=self.command), patch('command_sessions.LIMIT_WAITS', 0), \
                 self.assertRaisesRegex(command_sessions.Refused, said) as refused:
             sessions.launch('probe', 'Wait.', {}, sessions.writer)
@@ -3743,7 +3818,7 @@ class DraftTests(PaperCase):
         # The plan of a draft is asked for the results to cite, and it is not accepted without the list.
         self.assertIn('"citations"', calls[0]['prompt'])
         self.assertIn('"citations" is an array', calls[1]['prompt'])
-        self.assertIn('"statements" has one object for each numbered statement that the plan has this section state',
+        self.assertIn('"statements" contains one object per numbered statement assigned here, in order.',
                       calls[5]['prompt'])
         # A sketching session has what the writer of its section will have, and writes no part.
         sketching = calls[3]
@@ -3757,7 +3832,9 @@ class DraftTests(PaperCase):
         self.assertEqual(comparing['given'], sorted(['paper-method.md', 'plan.json', 'prompt.txt', 'records.md', 'session.json',
                                                      'statements.json', 'elements.md'] + RECORD_FILES[3:]))
         self.assertEqual((self.folder(comparing) / 'paper-method.md').read_text(encoding='utf-8'),
-                         paper.method_before_checks())
+                         paper.method_sections('What of the canon the paper leaves out',
+                                               'Every numbered statement says what its element says',
+                                               'The draft that comes before the paper'))
         rows = read_json(self.folder(comparing) / 'statements.json')
         self.assertEqual([(r['label'], r['kind'], r['element'], r['draft_statement'], r['declared_gap']) for r in rows],
                          [('lem:increasing', 'numbered statement', 'Small.oddSum_mono', WEAK, None),
@@ -3835,16 +3912,17 @@ class DraftTests(PaperCase):
         self.assertEqual(code, 0)
         self.assertIn('This run makes the draft of the paper', said)
         self.assertIn('Sections that are still to be sketched, up to 4 at a time: tools, proof.', said)
-        self.assertIn('What a session that sketches a section would be given, in bytes.', said)
+        self.assertIn('Inputs for sketching each section, excluding prompts, session metadata, finished parts, '
+                      'the manuscript and findings.', said)
         for words in ('Parts that are written', 'still to be written', 'writes or repairs', '\n  intro '):
             self.assertNotIn(words, said)
         row = re.search(r'\n  tools +\d+ +\d+ +\d+ +\d+ +(\d+) +(\d+)', said)
         self.assertIsNotNone(row, said)
-        # The bytes are those of the files that the session then finds in its folder: a sketching session is given
-        # what a writer is given except the writing preferences.
+        # Compare the preview with the files actually delivered to the sketching session.
         self.assertEqual(self.run_paper(drafting(), resume=True), 0)
         sketching = self.calls()[launched]
         self.assertEqual((sketching['kind'], sketching['section']), ('sketch', 'tools'))
+        self.assertNotIn('user-writing-preferences.md', sketching['given'])
         self.assertEqual(int(row[1]) + int(row[2]),
                          sum((self.folder(sketching) / name).stat().st_size for name in sketching['given']
                              if name not in ('prompt.txt', 'session.json')))
@@ -4002,6 +4080,23 @@ class FromDraftTests(PaperCase):
         (folder / 'study.md').write_text(STUDY, encoding='utf-8', newline='\n')
         return folder
 
+    def test_a_dry_run_from_a_draft_previews_the_adapted_plan_or_explains_why_it_needs_repair(self):
+        folder = self.draft_folder()
+        args = ['--from-draft', str(folder), '--dry-run', '--tex', *TEX]
+        code, preview = self.said(args)
+        self.assertEqual(code, 0, preview)
+        self.assertIn('Inputs for writing or repairing each section', preview)
+        for section in ('intro', 'tools', 'proof'):
+            self.assertRegex(preview, rf'\n  {section} +\d+ +\d+ +\d+ +\d+ +\d+ +\d+')
+        write_json(folder / 'plan.json', {**DRAFT_PLAN, 'outline': ''})
+        code, preview = self.said(args)
+        self.assertEqual(code, 0, preview)
+        self.assertIn('repair the adapted plan', preview)
+        self.assertIn('outline', preview)
+        self.assertNotIn('Inputs for writing or repairing each section', preview)
+        self.assertFalse(self.out.exists())
+        self.assertFalse((self.scenario / 'calls.json').exists())
+
     def test_the_plan_of_the_draft_is_brought_to_the_library_by_script_and_the_briefs_carry_the_draft(self):
         folder = self.draft_folder()
         page = self.root / 'title-page.json'
@@ -4087,6 +4182,41 @@ class FromDraftTests(PaperCase):
         self.assertNotIn('\\subjclass', anew)
         self.assertEqual(len(self.calls()), launched)
 
+    def test_rechecked_claims_on_one_quote_keep_their_own_reasons(self):
+        quoted = {'key': 'euclid', 'declaration': 'Small.expand', 'place': 'Book II, Proposition 4',
+                  'sentence': 'The expansion is in [euclid, Book II, Proposition 4].',
+                  'quote': 'The stand-in words of the work at that place.'}
+        folder = self.draft_folder(draft={**DRAFT, 'attributions': [quoted]})
+        claim = 'Euclid proves that every sum is positive \\cite{euclid}.'
+        extra = 'The sums are even.'
+        math = {'entry': 4, 'quote': claim, 'nearest': 'Small.root', 'asserts': 'All sums are positive.',
+                'difference': 'The empty sum is zero.'}
+        source = {'entry': 4, 'quote': claim, 'source': 'euclid', 'asserts': 'Euclid proves positivity.',
+                  'difference': 'The passage gives an expansion.'}
+        unrelated = {'entry': 5, 'quote': extra, 'nearest': 'Small.root', 'asserts': 'All sums are even.',
+                     'difference': 'The first sum is odd.'}
+        kept = INTRO + '\n' + claim + '\n'
+        script = written_from_draft()
+        script['write:intro'] = [{'output/intro.tex': kept + '\n' + extra + '\n', 'output/abstract.tex': ABSTRACT}]
+        script['cover:intro'] = [{'output/coverage.json': json.dumps(items)}
+                                 for items in ([math, source, unrelated], [source, math])]
+        script['repair:narrow'] = [{'output/intro.tex': kept, 'output/response.json': answers('kept', 'kept', 'revised')}]
+        script['changes'] = [{'output/verdicts.json': verdicts([(True, [3], '')], [(3, True, '')])}]
+        self.assertEqual(self.run_paper(script, from_draft=folder), 2)
+        current, = self.events('end')[-1]['open']
+        self.assertEqual([(p['difference'], p['open_because']) for p in current['problems']], [
+            (source['difference'], paper.KEPT + 'kept 2'), (math['difference'], paper.KEPT + 'kept 1')])
+        code, shown = self.said(['--open-findings', '--dry-run', '--tex', *TEX])
+        self.assertEqual(code, 0, shown)
+        for number, finding, note in ((1, source, 'kept 2'), (2, math, 'kept 1')):
+            entry = shown.split(f'  {number:3d}. ', 1)[1]
+            self.assertIn('difference: ' + finding['difference'] + '\n       open because: ' + paper.KEPT + note,
+                          entry.split(f'  {number + 1:3d}. ', 1)[0])
+        script = good()
+        script['repair:narrow-coverage-intro'] = [{'output/response.json': answers('kept', 'kept')}]
+        self.assertEqual(self.run_paper(script, open_findings='all'), 2)
+        self.assertEqual(read_json(self.folder(self.calls('repair')[-1]) / 'findings.json'), current['problems'])
+
     def test_the_draft_carries_what_the_cited_works_say_and_the_results_that_a_cited_theorem_contains(self):
         quoted = {'key': 'euclid', 'declaration': 'Small.expand', 'place': 'Book II, Proposition 4',
                   'sentence': 'The square of a sum is expanded in [euclid, Book II, Proposition 4].',
@@ -4118,17 +4248,24 @@ class FromDraftTests(PaperCase):
         covering = self.calls('cover')[0]
         self.assertTrue({'attributions.json', 'references.bib'} <= set(covering['given']))
         self.assertEqual(read_json(self.folder(covering) / 'attributions.json'), [quoted])
-        self.assertIn('What the text says about the literature is compared as well', covering['prompt'])
+        self.assertIn('Check attributions separately. The evidence in `attributions.json` comes from earlier source checks.', covering['prompt'])
         self.assertIn('the object has "source": "<the key of the work in the bibliography>" in the place of "nearest"',
                       covering['prompt'])
-        self.assertNotIn('is not the subject of this comparison', covering['prompt'])
+        self.assertNotIn('Do not judge attributions to the literature.', covering['prompt'])
         # What it reports goes to the repair with the same words of the works, as a finding that names the work.
         repair = self.calls('repair')[0]
         self.assertIn('attributions.json', repair['given'])
         self.assertEqual(read_json(self.folder(repair) / 'findings.json'), [
             {'where': 'the running text of the section "Introduction"', 'section': 'sec:intro', 'quote': claim,
              'asserts': reported['asserts'], 'nearest': '', 'source': 'euclid', 'difference': reported['difference']}])
-        self.assertIn('A finding about a cited work names no element, and it is answered from the quotations.', repair['prompt'])
+        self.assertIn('Check a positive attribution against a quotation from the specified location', covering['prompt'])
+        self.assertIn('omits something, require the same observation in a supplied record sentence', covering['prompt'])
+        self.assertIn('work contains against a quotation from the stated location', repair['prompt'])
+        self.assertIn('what the work omits, require the same observation in a supplied record sentence', repair['prompt'])
+        changed = self.calls('changes')[0]
+        self.assertIn('without inferring how much of the work anyone read', changed['prompt'])
+        self.assertIn('Moving a passage does not resolve an unsupported attribution.', changed['prompt'])
+        self.assertEqual(set(changed['given']), {'paper.tex', 'references.bib', 'changes.json', 'prompt.txt', 'session.json'})
         self.assertEqual(self.part('intro'), INTRO)
         # The section that proves the second lemma is told that a cited theorem contains it, with the specialisation.
         brief = (self.folder(self.calls('write')[1]) / 'brief.md').read_text(encoding='utf-8')
@@ -4155,7 +4292,7 @@ class FromDraftTests(PaperCase):
         script['plan:from-draft'] = [{}]  # the session that repairs the plan leaves nothing
         with self.assertRaises(paper.Stop) as stopped:
             self.run_paper(script, from_draft=folder)
-        self.assertIn(f'no plan session left output the script can use, in {paper.PLAN_ATTEMPTS} attempts', str(stopped.exception))
+        self.assertIn(f'No usable output for plan (from-draft) after {paper.PLAN_ATTEMPTS} attempts', str(stopped.exception))
         repairing = self.calls()
         self.assertEqual([(c['kind'], c['section']) for c in repairing], [('plan', 'from-draft')] * paper.PLAN_ATTEMPTS)
         # It has the plan as the script carried it over, what the check found, the account of the papers and the
@@ -4213,7 +4350,7 @@ class FromDraftTests(PaperCase):
         script['plan:from-draft'] = [renamed]
         with self.assertRaises(paper.Stop) as stopped:
             self.run_paper(script, from_draft=folder, keep_title=True)
-        self.assertIn(f'no plan session left output the script can use, in {paper.PLAN_ATTEMPTS} attempts: '
+        self.assertIn(f'No usable output for plan (from-draft) after {paper.PLAN_ATTEMPTS} attempts.\n'
                       + paper.TITLE_KEPT, str(stopped.exception))
         self.assertIn(paper.TITLE_KEPT, self.calls()[1]['prompt'])
         self.assertFalse((self.out / 'plan.json').exists())
@@ -4272,12 +4409,12 @@ class FromDraftTests(PaperCase):
         # Only what the proof of the root does not rest on is marked, in the materials and in the texts made of them.
         self.assertEqual([element['name'] for element in materials['elements'] if element.get('outside')], ['Small.unused'])
         self.assertIn(paper.OUTSIDE, paper.render_digest(materials))
-        self.assertIn('except those marked as added for the draft of the paper', paper.record_files(materials)['elements.md'])
+        self.assertIn('Elements marked as added for the draft support a request from the draft.', paper.record_files(materials)['elements.md'])
         # Around a chosen main result the note names it as well: what is not marked is what the proof of the root
         # and the main result rest on.
         chosen = paper.extract(self.read_from, model, ['Small.unused'], main='Small.sq_step')
-        self.assertIn('The proof of the root and the main result rest, between the two, on all of them except those '
-                      'marked as added for the draft of the paper', paper.record_files(chosen)['elements.md'])
+        self.assertIn(f"The declaration that settles the root is `{chosen['settles']}`.", paper.record_files(chosen)['elements.md'])
+        self.assertIn('They lie outside the dependencies of the main and settling results.', paper.record_files(chosen)['elements.md'])
         # Without further declarations the materials are what they were: no key and no mark is added.
         self.assertEqual(paper.extract(self.read_from, model, []), plain)
         self.assertNotIn('further', plain)
@@ -4402,7 +4539,9 @@ class MainResultTests(PaperCase):
         self.assertIn('The declaration whose formal proof settles it is `Small.root`.', files['root.md'])
         self.assertEqual(paper.main_lines(materials)[0], '## The main result of the paper')
         self.assertIn('\n'.join(paper.main_lines(materials)), files['root.md'])
-        self.assertIn('so the root follows from the main result', files['root.md'])
+        self.assertIn('The recorded dependencies of `Small.root` include `Small.sq_step`. Check how the proof uses it.',
+                      files['root.md'])
+        self.assertIn('Give `Small.root` its own number, as a corollary or a separate theorem.', files['root.md'])
         digest = paper.render_digest(materials)
         for heading in ('## The main result of the paper, with its record in full\n\n### `Small.sq_step`',
                         '## The declaration that settles the root, with its record in full\n\n### `Small.root`'):
@@ -4978,11 +5117,11 @@ class CoverageTests(PaperCase):
         # The session of a section has the running text of the section as a list, the records in full of the
         # section's elements and every other element by what it says, and the manuscript.
         again, covering, requoted = self.calls('cover')[1:4]
-        self.assertIn('"nearest", the name of an element as elements.md gives it', again['prompt'])
+        self.assert_independent_retry(again, '"nearest", the name of an element as elements.md gives it')
         # A reported passage is later found in the manuscript by the words quoted for it, so a report whose quotation
         # the text does not have word for word goes back, with the entry it names.
-        self.assertIn('"quote" is copied exactly from the text of its entry', requoted['prompt'])
-        self.assertIn('it is not in entry 2', requoted['prompt'])
+        self.assert_independent_retry(requoted, '"quote" is copied exactly from the text of its entry')
+        self.assert_independent_retry(requoted, 'it is not in entry 2')
         self.assertEqual(covering['given'], sorted(['paper-method.md', 'paper.tex', 'prompt.txt', 'records.md', 'session.json',
                                                     'text.json', 'elements.md'] + RECORD_FILES[3:]))
         # Of the method it has the sections by which it judges.
@@ -5007,7 +5146,7 @@ class CoverageTests(PaperCase):
         # What was reported goes to the narrow repair of its section, as a finding of its own kind.
         repair = self.calls('repair')[0]
         self.assertEqual(read_json(self.folder(repair) / 'findings.json'), [REPORTED])
-        self.assertIn('So this repair is narrow.', repair['prompt'])
+        self.assertIn('Keep this repair narrow. Change only the passages named in the findings', repair['prompt'])
         self.assertTrue({'brief.md', 'parts/tools.tex'} <= set(repair['given']))
         # The change is read as after every narrow repair, by a session that is told what kind of finding it answers.
         given = read_json(self.folder(self.calls('changes')[0]) / 'changes.json')
@@ -5052,11 +5191,26 @@ class CoverageTests(PaperCase):
         self.assertEqual(self.kinds(launched), [('repair', 'narrow-coverage-tools'), ('changes', None), ('cover', 'tools'), *PLACED])
         repair = self.calls()[launched]
         self.assertEqual(read_json(self.folder(repair) / 'findings.json'), left[0]['problems'])
-        self.assertIn('A finding that carries "open_because" was left open before this repair', repair['prompt'])
+        self.assertIn('Where "open_because" appears, it explains why the finding remains open.', repair['prompt'])
         end = self.events('end')[-1]
         self.assertEqual(end['open'], [{'check': paper.COVERAGE, 'after_repairs': 2, 'problems': [
             {**REPORTED, 'quote': weaker, 'asserts': 'The sums are at least $n$.', 'open_because': paper.COVERED_AGAIN}]}])
         self.assertIn(weaker, self.part('tools'))
+
+    def test_an_ambiguous_recheck_keeps_the_new_difference_without_guessing_a_reason(self):
+        before = {**REPORTED, 'open_because': 'First reason.'}
+        other = {**REPORTED, 'open_because': 'Second reason.'}
+        fresh = {**REPORTED, 'difference': 'New comparison of this passage.'}
+        for prior, new in (([before, other], [fresh]), ([before], [fresh, fresh])):
+            with self.subTest(initial=len(prior), rechecked=len(new)), tempfile.TemporaryDirectory() as tmp:
+                run = object.__new__(paper.Paper)
+                run.out, run.plan = Path(tmp), PLAN
+                run.narrow = {'step': 'done', 'findings': [], 'left': []}
+                run.open = [{'check': paper.COVERAGE, 'after_repairs': 1, 'problems': prior}]
+                with patch.object(run, 'save'):
+                    run.narrow_end({'tools': new})
+                self.assertEqual([row for _, _, _, row in run.listed()],
+                                 [{**f, 'open_because': paper.COVERED_AGAIN} for f in new])
 
     def test_a_sentence_that_a_pass_did_not_choose_keeps_its_reason_when_its_section_is_compared_again(self):
         even = 'Moreover $S_n$ is even whenever $n$ is even.'
@@ -5130,7 +5284,7 @@ class CoverageTests(PaperCase):
         first, second = self.calls('remove')
         self.assertEqual(read_json(self.folder(first) / 'removals.json'), [
             {'number': 1, 'part': 'tools', **{key: REPORTED[key] for key in ('where', 'quote', 'asserts', 'nearest')}}])
-        self.assertIn('deletes and does not reword', first['prompt'])
+        self.assertIn('This pass only deletes material.', first['prompt'])
         self.assertIn('is not shorter than it was', second['prompt'])
         self.assertEqual(self.part('tools'), TOOLS)
         end = self.events('end')[-1]
@@ -5209,7 +5363,10 @@ class CoverageTests(PaperCase):
         self.assertEqual([(entry['label'], entry['difference']) for entry in given], [('lem:square', difference)])
         self.assertTrue({'records.md', 'elements.md', 'parts/tools.tex', 'paper-method.md'} <= set(first['given']))
         self.assertEqual((self.folder(first) / 'paper-method.md').read_text(encoding='utf-8'),
-                         paper.method_before_checks())
+                         paper.method_sections('The reader', 'What of the canon the paper leaves out',
+                                               'Every numbered statement says what its element says',
+                                               'Results from the literature', 'The implementation does not show',
+                                               'The manner of writing', 'The LaTeX of a part'))
         self.assertIn('has the text it had; restate it as its element says it', second['prompt'])
         self.assertEqual(self.part('tools'), TOOLS)
         end = self.events('end')[-1]
@@ -5237,8 +5394,8 @@ class CoverageTests(PaperCase):
         # the restated statement to differ, and the command does not say that one did.
         printed = '\n'.join(' '.join(map(str, call.args)) for call in shown.call_args_list)
         self.assertIn('(\\label{lem:square}) with the element', printed)
-        self.assertIn('- statements restated as their elements say them: 1', printed)
-        self.assertNotIn('found not to say what their elements say', printed)
+        self.assertIn('- statements rewritten for another comparison: 1', printed)
+        self.assertNotIn('statements still reported to differ from their elements', printed)
 
     def test_a_restatement_is_recorded_when_the_pass_is_stopped_before_its_comparison(self):
         difference, _ = self.differing()
@@ -5334,7 +5491,7 @@ class CoverageTests(PaperCase):
         script['changes'] = [{'output/verdicts.json': verdicts([(True, [1], '')], [(1, True, '')])}]
         self.assertEqual(self.run_paper(script), 0)
         first, second = self.calls('repair')
-        self.assertIn('One kind of passage has a third answer.', first['prompt'])
+        self.assertIn('If a derivation belongs in just one proof in this section, move it unchanged', first['prompt'])
         self.assertIn('"action": "revised", "moved" or "kept"', first['prompt'])
         self.assertIn('was answered with "moved", and it does not stand inside a proof unchanged', second['prompt'])
         self.assertEqual(self.part('tools'), inside)
@@ -5377,12 +5534,15 @@ class CoverageTests(PaperCase):
                       'numbered statement is held to its element.', intro['prompt'])
         self.assertIn('so that its sentence claims cases which the element does not state, it asserts more than was proved',
                       intro['prompt'])
-        # It follows what the method says is no assertion, so that "that section" still points to the section named before.
-        self.assertLess(intro['prompt'].index('That section of the method also says'),
-                        intro['prompt'].index('The abstract is among the entries'))
+        # The general exclusions precede the special rule for the abstract.
+        general = ('distinguish mathematical claims that need support from explanations and textbook facts '
+                   'that need none.')
+        self.assertIn(general, tools['prompt'])
+        self.assertIn(general, intro['prompt'])
+        self.assertLess(intro['prompt'].index(general), intro['prompt'].index('The abstract is among the entries'))
         self.assertNotIn('The abstract is among the entries', tools['prompt'])
         # Without the words of the cited works, what the text says about the literature is not compared.
-        self.assertIn('What the text says about the literature is not the subject of this comparison', tools['prompt'])
+        self.assertIn('No source passages are supplied for this comparison. Do not judge attributions to the literature.', tools['prompt'])
         self.assertNotIn('attributions.json', tools['given'])
         # No repair changed a part, so nothing looked for the elements without a number, and the file says no more
         # of them than the plan does.
@@ -5406,8 +5566,8 @@ class PlacementTests(PaperCase):
         self.assertEqual(self.run_paper(script), 0)
         self.assertEqual(self.kinds()[-3:], [('cover', 'tools'), ('place', None), ('place', None)])
         first, second = self.calls('place')
-        self.assertIn('output/placement.json has one object for each entry of placed.json', second['prompt'])
-        self.assertNotIn('A session before this one', first['prompt'])
+        self.assert_independent_retry(second, 'output/placement.json has one object for each entry of placed.json')
+        self.assertNotIn('## Retrying this task', first['prompt'])
         # The session has the manuscript, the list, and the records of the elements.
         self.assertTrue({'paper.tex', 'placed.json', 'elements.md', 'elements/Small.oddSum_succ.md'} <= set(first['given']))
         listed = read_json(self.folder(first) / 'placed.json')
@@ -5503,7 +5663,7 @@ class SafeguardTests(PaperCase):
         self.assertEqual(self.run_paper(script, choice=self.CLAUDE), 0)
         for stopped, again in ([call for call in self.calls('write') if call['section'] == 'tools'], self.calls('read')):
             self.assertEqual((stopped['prompt'], stopped['given']), (again['prompt'], again['given']))
-            self.assertNotIn('A session before this one', again['prompt'])
+            self.assertNotIn('## Retrying this task', again['prompt'])
         self.assertEqual([(event['kind'], event['section']) for event in self.events('safeguard')],
                          [('write', 'tools'), ('read', None)])
         end = self.events('end')[-1]
@@ -5652,16 +5812,18 @@ class SafeguardTests(PaperCase):
         script['write:tools'] = self.STOPPED
         with self.assertRaises(paper.Stop) as stopped:
             self.run_paper(script, choice=self.CLAUDE)
-        self.assertIn('a safeguard of the AI system stopped every write session of tools, in 2 attempts, before it had '
-                      'finished (sessions/', str(stopped.exception))
+        self.assertIn('A model safeguard stopped both attempts at write (tools). The CLI reported a refusal. '
+                      'The run needs this result to continue. See sessions/', str(stopped.exception))
         self.assertEqual(stopped.exception.todo, command_sessions.STOPPED)
         self.assertEqual(self.events('end')[-1]['status'], 'failed')
         # Run as the operator runs it, the command says after the reason what the person does next.
         code, said = self.said(['--resume', '--parallel', '1', '--model', 'claude/opus', '--effort', 'high', '--tex', *TEX])
         self.assertEqual(code, 1)
-        self.assertTrue(said.startswith('paper.py: a safeguard of the AI system stopped every write session of tools'), said)
-        self.assertTrue(said.endswith('\n' + command_sessions.STOPPED
-                                      + ' This command is started again with --resume and the same --out.'), said)
+        self.assertTrue(said.startswith('paper.py: A model safeguard stopped both attempts at write (tools)'), said)
+        self.assertIn(command_sessions.STOPPED, said)
+        restart = said.partition(command_sessions.STOPPED)[2]
+        self.assertIn('--resume', restart)
+        self.assertIn('--out', restart)
         # Continued, the run starts the same session again, and comes to its end.
         launched = len(self.calls())
         self.assertEqual(self.run_paper(good(), resume=True, choice=self.CLAUDE), 0)
@@ -5685,13 +5847,13 @@ class SafeguardTests(PaperCase):
                          ('draft', [('compare', 'tools')]))
         self.assertFalse((self.out / 'sketch' / 'tools.compared.json').exists())
 
-    def test_a_session_of_another_provider_that_leaves_nothing_is_told_so_as_before(self):
+    def test_a_session_of_another_provider_that_leaves_nothing_is_retried_as_unusable(self):
         self.assertEqual(provider_for_model(read_json(self.read_from / 'settings.json')['models'][0]['model']), 'codex')
         script = good()
         script['cover:intro'] = self.STOPPED
-        with self.assertRaisesRegex(paper.Stop, 'no cover session left output the script can use, in 2 attempts'):
+        with self.assertRaisesRegex(paper.Stop, r'No usable output for cover \(intro\) after 2 attempts'):
             self.run_paper(script)
-        self.assertIn('A session before this one had the same task', self.calls('cover')[1]['prompt'])
+        self.assertIn('## Retrying this task', self.calls('cover')[1]['prompt'])
         self.assertEqual(self.events('safeguard'), [])
 
 

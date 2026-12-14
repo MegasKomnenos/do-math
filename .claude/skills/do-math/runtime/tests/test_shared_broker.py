@@ -248,7 +248,8 @@ class SharedBrokerTests(SharedFixture):
         self.write_pool(memory_budget_mb=None)
         with patch.object(runtime_support, "memory_status", return_value=(32 * 1024 ** 3, 8 * 1024 ** 3)):
             brokers = self.join()
-        self.assertEqual(brokers[0].config["memory_budget_mb"], 32 * 1024 - 512 * (2 * (2 + 1)))  # and a subinstance's each
+        # Each member reserves its two main slots and two subinstances of two sessions each.
+        self.assertEqual(brokers[0].config["memory_budget_mb"], 32 * 1024 - 512 * (2 * (2 + 2 * 2)))
 
 
 class ConnectionTests(SharedFixture):

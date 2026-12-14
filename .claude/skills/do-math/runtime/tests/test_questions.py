@@ -451,7 +451,8 @@ class UnderstandingTests(QuestionCase):
         self.assertIn(f'Question op-c was merged into this one by {oid}: Both ask about the same block.', shown)
         code, shown = self.command_line('question', str(reader), 'op-d', '--history')
         self.assertEqual(code, 0)
-        self.assertIn('## Earlier texts\n\n' + texts['op-c'], shown)
+        self.assertIn(f"### history/questions/op-d/{sequence:06d}-merged-op-c.md", shown)
+        self.assertIn(texts['op-c'], shown.split('## Earlier texts\n', 1)[1])
         # The question that had no text of its own reads the absorbed one, under either name.
         for qid in ('op-b', 'op-a'):
             with self.subTest(question=qid):
@@ -459,6 +460,53 @@ class UnderstandingTests(QuestionCase):
                 self.assertEqual((code, shown.splitlines()[0]), (0, 'op-b · open'))
                 self.assertIn(ACCOUNT.strip(), shown)
                 self.assertNotIn('earlier text', shown)
+
+    def test_each_alias_recovers_all_earlier_accounts_after_chained_or_direct_merges(self):
+        for order in ('forward', 'reverse', 'successive', 'direct', 'only-absorbed'):
+            with self.subTest(order=order):
+                a, b, c = [order + '-' + letter for letter in 'abc']
+                self.questions('q' + order, [question(name) for name in (a, b, c)])
+                earlier = ['First account of ' + a]
+                self.account(a, earlier[0])
+                current = 'Latest account of ' + c
+                if order != 'only-absorbed':
+                    if order != 'direct':
+                        earlier.append('Later account of ' + a)
+                        self.account(a, earlier[-1])
+                    earlier.append('Account of ' + b)
+                    self.account(b, earlier[-1])
+                    self.account(c, current)
+                merges = [{'from': a, 'into': c if order == 'direct' else b, 'reason': 'Same question.'},
+                          {'from': b, 'into': c, 'reason': 'Same question.'}]
+                if order == 'successive':
+                    for merge in merges:
+                        self.organize([merge])
+                else:
+                    self.organize(merges[::-1] if order in ('reverse', 'only-absorbed') else merges)
+                model = replay(self.instance)
+                for name in (a, b, c):
+                    self.assertEqual(canonical_question(model, name), c)
+                    now = question_view(self.instance, model, name)
+                    history = question_view(self.instance, model, name, history=True)
+                    self.assertIn(str(len(earlier)) + ' earlier text', now)
+                    self.assertIn('--history', now)
+                    self.assertEqual(current in now, order != 'only-absorbed')
+                    # An account replaced before the merge appears on the + side of a reverse diff.
+                    # Its successor is on the - side as well as in the full text retained at the merge.
+                    entries = history.partition('## Earlier texts\n\n')[2].splitlines()
+                    paths = [line for line in entries if line.startswith('### ')]
+                    self.assertEqual(len(paths), len(earlier))
+                    self.assertEqual(len(set(paths)), len(paths))
+                    for account in earlier:
+                        self.assertNotIn(account, now)
+                        self.assertEqual(entries.count(account) + entries.count('+' + account), 1, history)
+                    if order in ('forward', 'reverse', 'successive'):
+                        self.assertIn('+' + earlier[0], entries)
+                        self.assertIn('-' + earlier[1], entries)
+                        self.assertIn(earlier[1], entries)
+                    if order == 'only-absorbed':
+                        self.assertIn('No current account is available for this question.', now)
+                        self.assertIn(f'### questions/{b}.md', paths)
 
     def test_the_questions_command_prints_what_the_list_of_questions_leaves_out(self):
         self.questions('qops', [question('op-scale'), question('op-open')])
@@ -878,11 +926,13 @@ class QuestionCheckTests(QuestionCase):
                 check({**good, **changed})
         check({**good, 'questions': [{**admitted, 'verdict': 'declined', 'duplicate_of': 'op-scale'}]})
         check({**good, 'questions': [{**admitted, 'verdict': 'revise'}], 'resolutions': [{**settled, 'resolved': False}]})
-        # A candidate that review excludes changes nothing: no question is admitted and none resolved.
+        # Exclusion admits no question and resolves none. A review can still send index reports or request repairs.
         declined = [{**admitted, 'verdict': 'declined', 'reason': 'Nothing to keep.'}]
         unsettled = [{**settled, 'resolved': False, 'reason': 'Not shown.'}]
         for changed in ({'resolutions': unsettled}, {'questions': declined}):
-            with self.subTest(excluded=sorted(changed)), self.assertRaisesRegex(Invalid, 'excluded candidate'):
+            with self.subTest(excluded=sorted(changed)), self.assertRaisesRegex(
+                    Invalid, 'With "publish": false, decline each proposed question or return it for revision, '
+                             'give each resolution "resolved": false'):
                 check({**good, 'publish': False, **changed})
         check({**good, 'publish': False, 'questions': declined, 'resolutions': unsettled})
 
@@ -1671,14 +1721,9 @@ class QuestionDispatchTests(QuestionCase):
         self.assertIsNone(runner.state['attempt_dispatch_gate'])
 
     def test_no_explorer_is_launched_for_questions_that_an_explorer_left_until_something_has_changed(self):
-        # An explorer leaves a question when its answer is not yes to whether exploring what the question
-        # concerns would be a substantial and worthwhile contribution to settling the root, and one that leaves
-        # every free question ends without research (roles/explore.md). It does not say which questions it
-        # left, and they stay free. The next explorer would be asked the same of the
-        # same questions, so the runner launches none until something has changed that the answer can depend
-        # on: a publication since that explorer was launched, or another set of free questions. q0 is held by
-        # an exploration whose candidate is under review, two further questions are free, and attempts are held
-        # back by an accepted report, so the free slots go to exploration alone.
+        # While q0 is under review, two other questions are free. Each explorer considers the available
+        # questions, takes none and reports no_research. With attempts paused, we can see exactly when
+        # a publication or a change in the free questions makes the runner launch another explorer.
         self.questions('qops', [question('op-scale'), question('op-block')])
         self.configure(max_sessions=8)
         runner = self.runner()
