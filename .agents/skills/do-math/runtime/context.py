@@ -151,14 +151,14 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
     shown = {key: value for key, value in task.items() if key != 'candidate_hashes'}
     omitted = ' without `candidate_hashes`' if len(shown) != len(task) else ''
     assignment = {
-        'attempt': 'Study the existing mathematics and pursue the route you think gives you the best chance of solving the root.',
-        'explore': 'Take a question as your starting point and follow what interests you about the subject.',
+        'attempt': 'Study what’s already known and choose the work that could contribute most to proving or refuting the root.',
+        'explore': 'Use your question as a starting point. Follow what interests you and develop a deeper understanding of the mathematics.',
         'formalizer': 'Use `task.element` to find the assigned declaration. Give a complete Lean proof of its exact statement.',
         'peer': 'Take a fresh look at the work in `task.source` and develop it for publication.',
         'review': ('Independently assess the proposed change against the original work and decide whether to publish it.'
                    if task.get('kind') == 'candidate' else
                    'Examine the published work identified below and trace how other arguments use it. Judge the evidence independently.'),
-        'organizer': 'Study the research as a whole and help others find, understand and use the mathematics.',
+        'organizer': 'Study the research as a whole. Organize the shared work so researchers can build on what others have learned and work together more effectively.',
     }
     parts += ['# Your assignment', '', assignment[role], '',
               f'The `task` entry below comes from `input.json`{omitted}. Your role guide explains how to use it.', '',

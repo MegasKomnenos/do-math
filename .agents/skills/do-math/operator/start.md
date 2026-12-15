@@ -1,18 +1,20 @@
 # Starting a run
 
-Agree with the user on the problem in words, then check that the Lean definitions and theorem express it. The researchers will try to prove or refute the proposition as stated in Lean. Both versions stay fixed for the life of the instance.
+Agree with the user on a statement of the problem in words. Then check that the Lean definitions and theorem express the same problem. The researchers will try to prove or refute the proposition as stated in Lean. Both versions stay fixed for the life of the instance.
 
-Preparation and launch are separate. Inspect the sources, then use `init` to create the instance and compile the library without starting research. Show the user what compiled and explain the access and resources the researchers will have. **Wait for confirmation of the proposition and permission for unattended operation before launching with `start` or `run`.**
+Preparation and launch are separate. Inspect the sources, then use `init` to create the instance and compile the library without starting research. Show the user what compiled and explain what access and resources the researchers will have.
 
-For an instance someone else prepared, [identify it and check its state](../reference/operations.md) first. If research has never started, verify that initialization finished and find out what the user has already confirmed.
+**Before launching with `start` or `run`, wait for the user to confirm the proposition and authorize unattended operation.**
+
+If someone else prepared the instance, first [identify it and check its state](../reference/operations.md). If research has never started, verify that initialization finished and find out what the user has already confirmed.
 
 ## Prepare a place to work
 
 Use Windows or Linux with Python 3.12 or later, Git and the Lean environment the problem requires. The program supplies its own Git identity for local commits.
 
-Check that the account running the commands can launch both native command-line clients, Codex and Claude, and that both are authenticated. Each official review requires reports from both Claude Opus and GPT-6.2-Sol, even if you choose a single provider for all six research roles.
+Check that the account running the commands can launch both native command-line clients, Codex and Claude. Make sure both are authenticated. Each official review requires reports from both Claude Opus and GPT-6.2-Sol, even if you choose a single provider for all six research roles.
 
-Choose a stable location for the instance. It stores absolute paths and has its own Git repository. Allow gigabytes of space for sessions, builds and history. Use an absolute path that does not yet exist. Keep it outside a development repository or use `git check-ignore` in that repository to verify it ignores the location.
+Choose a stable location for the instance. It stores absolute paths and has its own Git repository. Allow gigabytes of space for sessions, builds and history. Use an absolute path that doesn’t exist yet. Keep it outside a development repository or use `git check-ignore` in that repository to verify that Git ignores the location.
 
 Prepare the input files separately. The examples use PowerShell. Substitute your own paths throughout.
 
@@ -25,11 +27,13 @@ $prep = 'C:/research-input'
 
 ## State and test the proposition
 
-Work out what the user’s statement means before translating it into Lean. Identify the objects and their domains, the assumptions, the order of the quantifiers and any conventions at the boundaries. If more than one reading is possible and the choice changes the claim, ask the user which they intend. Write the statement and definitions in `root.md`, including all known small cases the user supplied. Use English and UTF-8 throughout the instance.
+Before translating the user’s statement into Lean, make sure you understand what it means. Identify the objects and their domains, the assumptions, the order of the quantifiers and any conventions at the boundaries. If more than one reading is possible and the choice changes the claim, ask the user which they intend.
+
+Write the statement and definitions in `root.md`. Include all known small cases the user supplied. Use English and UTF-8 throughout the instance.
 
 ### Decide what belongs in the initial library
 
-Decide with the user which earlier results to include at the start and which to send for review. Adding work to the initial library bypasses peer development and does not trigger an official review.
+Decide with the user which earlier results to include at the start and which to send for review. Work added to the initial library bypasses peer development and doesn’t trigger an official review.
 
 At initialization, the runner counts a complete Lean proof as accepted. Check the sources, records, dependencies and axioms of any theorem you include on the strength of its Lean proof.
 
@@ -37,17 +41,19 @@ A proof supplied only in writing remains unconfirmed. Before it can settle its s
 
 Keep any work the user wants assessed out of the initial library. Prepare it for [submission or ordered intake](contributions.md#submit-mathematics-for-review).
 
-If a proof is already in the library, you can [request a comprehensive review](../reference/operations.md#follow-a-request-to-its-effect) by naming its declaration with `--element`. The runner can also schedule a review in response to a recorded concern or a conflict between accepted arguments. The outcome can change the standing of either kind of proof.
+If a proof is already in the library, you can [request a comprehensive review](../reference/operations.md#follow-a-request-to-its-effect) by naming its declaration with `--element`. The runner can also schedule a review in response to a recorded concern or a conflict between accepted arguments. A review can change the status of either a written proof or a Lean proof.
 
-Inspect everything in `canon/lean/` and `canon/records/`, including files Git normally ignores. Initialization copies both directories and includes even ignored files in the first local Git commit. Leave unrelated files and private notes outside them.
+Inspect everything in `canon/lean/` and `canon/records/`, including files Git normally ignores. Initialization copies both directories and includes even ignored files in the first local Git commit. Keep unrelated files and private notes outside those directories.
 
 ### Lay out the files
 
-Separate the definitions from the theorem the researchers will work on. New lemmas can then import the definitions without importing the root. The root module can use those lemmas without creating a cycle.
+Separate the definitions from the theorem the researchers will work on. New lemmas can then import the definitions without importing the root, and the root module can use those lemmas without creating a cycle.
 
-At initialization the runner locks every local module the root module imports, directly or indirectly. Finish the definitions and declare no axioms. Researchers cannot fill a gap in a locked module later. Even if they prove the same statement elsewhere, the unfinished proof in that module would prevent packaging. For open claims or proofs that exist only in writing, use modules outside those imports or submit the work through [intake](contributions.md#bring-in-a-development-in-order).
+At initialization, the runner locks every local module the root module imports, directly or indirectly. Finish the definitions and declare no axioms. Researchers can’t fill a gap in a locked module later. Even if they prove the same statement elsewhere, the unfinished proof in the locked module would prevent packaging.
 
-The example below asks whether the first $n$ positive odd numbers sum to $n^2$ for every natural number $n$. In `root.md`, specify that the natural numbers include zero and the empty sum is zero. Give the expected sums of 9 for three terms and 16 for four. Arrange the files under `$prep` as follows.
+For open claims or proofs that exist only in writing, use modules outside those imports or submit the work through [intake](contributions.md#bring-in-a-development-in-order).
+
+The example below asks whether the first $n$ positive odd numbers sum to $n^2$ for every natural number $n$. In `root.md`, specify that the natural numbers include zero and that the empty sum is zero. Give the expected sums, 9 for three terms and 16 for four. Arrange the files under `$prep` as follows.
 
 ```text
 root.md
@@ -60,15 +66,15 @@ canon/
   bibliography.bib                     optional
 ```
 
-Choose one top-level library name. Avoid `Init`, `Lean`, `Std`, `Lake` and the first component of any imported library, including `Mathlib`. Use ASCII letters, digits and underscores for module path components, starting with a letter or underscore. Avoid names differing only in case.
+Choose one top-level library name. Avoid `Init`, `Lean`, `Std`, `Lake` and the first component of any imported library, including `Mathlib`. Use only ASCII letters, digits and underscores in module path components. Start each component with a letter or underscore. Avoid names that differ only in case.
 
 ### Check the definitions and theorem on known cases
 
-First check the definitions against values you know independently of the proposed theorem. Write the checks so that a wrong value stops compilation. Then prove the corresponding cases of the proposed theorem directly. Using the open theorem would bring its `sorry` into the check.
+First check the definitions against values you know independently of the proposed theorem. Write the checks so that a wrong value stops compilation. Then prove the corresponding cases of the proposed theorem directly. If you used the open theorem, the check would depend on its `sorry`.
 
-Here `oddSum 4 = 16` checks the definition against the expected sum. The corresponding check of the theorem, `oddSum 4 = 4 * 4`, also tests the formula proposed for the right-hand side.
+Here, `oddSum 4 = 16` checks the definition against the expected sum. The corresponding check of the theorem, `oddSum 4 = 4 * 4`, also tests the proposed formula on the right-hand side.
 
-Write `Defs.lean` using Lean’s module system and expose the public declarations. If you need imports, use `public import` after `module`. Keep them narrow because later modules that use these definitions inherit the imports.
+Write `Defs.lean` using Lean’s module system and expose the public declarations. If you need imports, use `public import` after `module`. Keep imports narrow because later modules that use these definitions inherit them.
 
 ```lean
 module
@@ -108,23 +114,23 @@ theorem sum_eq_square (n : Nat) : oddSum n = n * n := by
 end OddSum
 ```
 
-Compare each case with the general statement. Check the endpoints of ranges, coercions and operations such as subtraction on natural numbers, which stops at zero.
+Compare each case with the general statement. Check where each range begins and ends. For example, `Finset.range n` includes zero when `n` is positive and excludes `n` itself. Check which types Lean inferred and where it inserted coercions. In the natural numbers, subtraction stops at zero. An inequality can change meaning if Lean performs a subtraction before converting the result to an integer.
 
-Check whether the hypotheses can hold together. A mistranslation can make the theorem vacuously true. Give an example satisfying all the hypotheses when you can. If no example is known, explain what you could check and whether existence is itself part of the problem. A failed search for an example does not establish impossibility.
+Check whether all the hypotheses can hold at once. A mistranslation can make the theorem vacuously true. Give an example satisfying all the hypotheses when you can. If no example is known, explain what you could check and whether existence is itself part of the problem. A failed search for an example doesn’t establish impossibility.
 
 An `example` lets you check a case without adding an element to the canon. A named public theorem becomes an element and needs its own record.
 
-Keep kernel checking enabled. Exclude `debug.skipKernelTC`, commands such as `#eval` and `run_cmd`, and custom programs such as macros, elaborators, syntax extensions and initializers. Ordinary notation is fine. Inspect the sources with [the source search](results.md#inspect-the-lean-sources). Compilation alone does not enforce these conventions.
+Keep kernel checking enabled. Exclude `debug.skipKernelTC`, commands such as `#eval` and `run_cmd`, and custom programs such as macros, elaborators, syntax extensions and initializers. Ordinary notation is fine. Use [the source search](results.md#inspect-the-lean-sources) to inspect the files. Compilation alone doesn’t enforce these conventions.
 
 ### Allow for a possible registry submission
 
 If the user may want to submit the result to a registry, consider what will go into `Challenge.lean`. The package command combines the original definition modules and root module in this file and may add a separate main statement. Put long checks in a module outside the root’s imports.
 
-For `Challenge.lean` the command checks limits of 1,000 lines and 100 KiB. Each external import must begin with `Init`, `Lean`, `Std` or `Mathlib`. Directly importing another package can violate that rule even if Mathlib depends on it. Exceeding these limits can leave a completed package unsuitable for submission.
+For `Challenge.lean`, the command checks limits of 1,000 lines and 100 KiB. Each external import must begin with `Init`, `Lean`, `Std` or `Mathlib`. Importing another package directly may violate that rule even if Mathlib depends on it. Exceeding these limits can leave a completed package unsuitable for submission.
 
 ### Write the records and preserve the sources
 
-Write a record for each public element, including public Lean type class instances. Private helpers and generated auxiliaries such as structure fields need none. The path follows the full declaration name. For `OddSum.sum_eq_square`, the file `records/OddSum/sum_eq_square.md` could read as follows.
+Write a record for every public element, including public Lean type class instances. Private helpers and generated auxiliaries such as structure fields need no record. Use the full declaration name to determine the path. For `OddSum.sum_eq_square`, the file `records/OddSum/sum_eq_square.md` might read as follows.
 
 ```markdown
 ---
@@ -146,20 +152,20 @@ The parameter counts terms. The empty sum is zero. To extend the sum of $n$ term
 
 Give each record a `weight` in the header and a nonempty `## Description` in the body. Use `weight: unit` for the root and other results or objects a reader would name in an outline. Use `step` for a move within a proof. The map folds steps into the connections between results, and the paper can explain them within the argument.
 
-The optional `short` field gives readers a brief name for the element on the frontier. Use the sections shown above to state the claim or definition in words and explain the conventions. Use each heading once. For the open root, omit `proves`, `refutes` and `## Proof`.
+The optional `short` field gives readers a brief name for the element on the frontier. Use the sections shown above to state the claim or definition in words and explain the conventions. If the recursion starts at zero and the paper will number the terms from one, show how the indices correspond. Use each heading once. For the open root, omit `proves`, `refutes` and `## Proof`.
 
-If the problem comes from the literature, enter its source and earlier work named by the user in `bibliography.bib`. In the root record’s `## Literature` section, cite keys in square brackets and say what each work establishes and how much you actually read.
+If the problem comes from the literature, add its source and any earlier work the user named to `bibliography.bib`. In the root record’s `## Literature` section, cite the keys in square brackets. Say what each work establishes and how much you actually read. Researchers preparing a paper or package later may have no other account of where the problem came from.
 
 Reserve the header field `source` for a work that supplies the result itself. The paper can cite that work in place of a proof. A work that only poses the problem belongs in the literature section. See [Records](../reference/records.md) for further examples.
 
 ## Configure the run
 
-Use `settings.json` to choose the Lean environment, capacity, models, review criteria and tools for this run. You can omit the file to use all the defaults.
+Use `settings.json` to choose the Lean environment, capacity, models, review criteria and tools for this run. You can omit the file to use all the defaults. The program rejects unknown settings. Even if it accepts the file, you still need to check that the chosen accounts and tools work.
 
-Before recording any settings, explain who will receive them and where they will be stored. This includes environment values for Lean (`lean.env`) and for servers under `mcp_servers`.
+Before recording any settings, explain who will receive them and where they’ll be stored. This includes environment values for Lean (`lean.env`) and for servers under `mcp_servers`.
 
-* `init` writes the full settings, including defaults, to the instance before compilation. On success it includes `settings.json` in the first local Git commit.
-* At launch, the runner saves the current settings in the session’s `input.json` and `pack.md`. The command-line client sends the contents of `pack.md` to the model provider as the session’s first prompt. Editing the settings later leaves those copies and the initial commit intact.
+* Before compilation, `init` writes the full settings, including defaults, to the instance. On success, it includes `settings.json` in the first local Git commit.
+* At launch, the runner saves the current settings in the session’s `input.json` and `pack.md`. The command-line client sends the contents of `pack.md` to the model provider as the session’s first prompt. Editing the settings later leaves both copies and the initial commit intact.
 
 **Keep credentials out of the settings unless the user knowingly authorizes this storage and disclosure.**
 
@@ -183,13 +189,13 @@ For Mathlib, set `cwd` to a Lake project that declares the pinned dependency in 
 }
 ```
 
-Use absolute paths where needed. Give literal environment values in `lean.env`. JSON does not expand shell variables. Check the Lean version in the intended environment.
+Use absolute paths where needed. Give literal environment values in `lean.env`. JSON doesn’t expand shell variables. Check the Lean version in the intended environment.
 
 If several instances use the same machine, [share the compilation service](../reference/lean-broker.md) or assign each instance an explicit resource budget. Keep incompatible installations in separate pools. Leave any older shared broker running for its users.
 
-Start the shared service before setting `lean.shared_broker` to its absolute directory. Allow for extra load during `init`, which uses a private broker even with that setting.
+Start the shared service before setting `lean.shared_broker` to the absolute path of its directory. Allow for extra load during `init`, which uses a private broker even with that setting.
 
-The default allowed axioms are `propext`, `Classical.choice` and `Quot.sound`. Never allow `sorryAx` or quietly weaken the user's assurance requirements.
+The default allowed axioms are `propext`, `Classical.choice` and `Quot.sound`. Never allow `sorryAx` or quietly weaken the user’s assurance requirements.
 
 ### Choose capacity and models
 
@@ -198,18 +204,18 @@ Decide with the user how much work the machine and accounts can support at once.
 | Setting | Default and consequence |
 |---|---|
 | `max_sessions` | 4 slots. Sessions count while `starting`, `running` or `publishing`. Examinations, sub-reviews and search readers use no runner slots. |
-| `launch_interval`, `explore_every` | Fresh attempt and exploration launches share a 180-second interval. Each fresh attempt requests exploration by default. An eligible explorer still needs a free question and capacity. |
-| `organizer_every_records` | The runner schedules an organizer when three published changes await organization. Count each change ID once, even if it covers several records or only part of a candidate. Comprehensive reviews and organizer decisions do not count. |
-| `max_end_resumptions` | Each session can take 1,000 additional turns by default. The limit is fixed at launch. If this limit ends a producer’s session, the runner sends any retained work to a peer, even if the investigation is unfinished. If the producer hands over the task or runs out of room in the conversation, a new session in the same role continues the investigation. |
-| `retry_seconds`, `retry_max_seconds` | By default, delays for failed jobs and blocks on unavailable models start at 60 seconds and double on repeated failures up to 1,800 seconds. |
+| `launch_interval`, `explore_every` | Fresh attempts and explorations share a 180-second launch interval. By default, each fresh attempt requests an exploration. An eligible explorer still needs a free question and capacity. |
+| `organizer_every_records` | The runner schedules an organizer when three published changes await organization. Count each change ID once, even if it covers several records or only part of a candidate. Comprehensive reviews and organizer decisions don’t count. |
+| `max_end_resumptions` | By default, a session can take 1,000 additional turns. The limit is fixed at launch. If a producer’s session ends at this limit, the runner sends any retained work to a peer, even if the investigation is unfinished. If the producer hands over the task or runs out of room in the conversation, a new session in the same role continues the investigation. |
+| `retry_seconds`, `retry_max_seconds` | By default, the delay for a failed job and the block on an unavailable model each start at 60 seconds. Repeated failures double the interval up to 1,800 seconds. |
 
-Each role has an ordered list of models to try. A failed launch can block one model for 60 seconds while the job becomes eligible to try another after just one second. The usual scheduling limits still apply. Invalid output can delay the job itself, even when another model is available.
+Each role has an ordered list of models to try. A failed launch can block one model for 60 seconds even though the job may become eligible to try another after just one second. The usual scheduling limits still apply. Invalid output can delay the job itself, even if another model is available.
 
-A usage limit can block all models from one provider until the reset time it reports. An existing conversation needs its original model to resume. See [Recovery](recovery.md#check-model-availability) to find out what’s holding up a job.
+A usage limit can block every model from one provider until the reset time that provider reports. An existing conversation needs its original model to resume. See [Recovery](recovery.md#check-model-availability) to find out what’s holding up a job.
 
 The shared list, `models`, defaults to `[{"model":"codex/gpt-6.2-astra","effort":"xhigh"}]`.
 
-If you omit `roles`, the runner uses the table below **even if you change `models`**. Supplying `roles` replaces the whole table. Any role missing from your replacement then uses `models`.
+If you omit `roles`, the runner uses the table below **even if you change `models`**. Supplying `roles` replaces the entire table. Any role missing from your replacement then uses `models`.
 
 | Role in the default `roles` map | Model at `xhigh` effort |
 |---|---|
@@ -220,13 +226,15 @@ If you omit `roles`, the runner uses the table below **even if you change `model
 
 Peers and organizers request an advisory examination in a fresh conversation. The default `adversarial_models` list specifies GPT-6.2-Sol at `xhigh`. If the list is empty or none of its models produces a report, the examination command can try the requesting session’s own model and effort in a fresh conversation, unless it already tried that combination. Official review still requires both independent reports.
 
-The default `search` settings are `{"model":"claude/sonnet","effort":"medium","parallel":8}`. Searches and tests of index descriptions share eight reader slots per instance. Separately, up to eight searches can load the research into memory at once. `parallel` sets both limits.
+The default `search` settings are `{"model":"claude/sonnet","effort":"medium","parallel":8}`. You can override any of these fields individually. Choose a Claude model and an effort it supports. Give `parallel` a positive integer.
 
-If the configured reader leaves some search material unread, search can ask `codex/gpt-6.1-terra` at medium effort to read the remainder. Description tests use only the configured reader.
+By default, searches and tests of index descriptions share eight reader slots per instance. Separately, up to eight searches can load the research into memory at once. The same setting controls both limits. An [operator search](results.md#search-by-meaning) with its own output directory can add to this load.
+
+If the configured reader leaves some material unread, the search can ask `codex/gpt-6.1-terra` at medium effort to read the rest. This can draw on the Codex account even when the search starts on Claude. Description tests use only the configured reader.
 
 ### Check the criteria for accepting proofs
 
-A reviewer can confirm that a proof is correct and still withhold acceptance to seek an improvement. Researchers can use the deduction, but the proof cannot settle its statement while the hold remains. Both settings under `acceptance` default to true. Change either only at the user’s request.
+A reviewer can confirm that a proof is correct and still withhold acceptance to seek an improvement. Researchers can use the deduction, but the proof can’t settle its statement while the hold remains. Both settings under `acceptance` default to true. Change either only at the user’s request.
 
 * With `decline_reducible_proofs` enabled, reviewers withhold acceptance if they can explain where and how to simplify the proof.
 * With `decline_uncomprehended_computation` enabled, reviewers withhold acceptance if researchers establish a step in their own argument solely by extensive computation without explaining why it holds.
@@ -235,17 +243,19 @@ A theorem established in the literature remains eligible for acceptance even if 
 
 ### Check tool access
 
-By default, `mcp_servers` connects researchers to scholarly-mcp with `--public-only`. Each session can start its own server. Public mode avoids simultaneous institutional logins by limiting access to sources available without them.
+By default, `mcp_servers` connects researchers to scholarly-mcp with `--public-only`. Each session can start its own server. Public mode avoids simultaneous institutional logins by limiting access to sources that don’t require them.
 
-Supplying `mcp_servers` replaces the entire map. For a local server set `command`, `args` and any `env`. For an HTTP server use `url` and the supported transport settings. An empty object removes attached servers while leaving shell and network access available.
+Supplying `mcp_servers` replaces the entire map. For a local server, set `command`, `args` and any `env`. For an HTTP server, use `url` and the supported transport settings. An empty object removes attached servers while leaving shell and network access available.
 
-Check the configured server before launch and after changes. For the default installation, from `services/scholarly-mcp` run the following with its virtual environment's Python.
+Check the configured server before launch and after changes. For the default installation, run the following command from `services/scholarly-mcp` using the Python interpreter in its virtual environment.
 
 ```text
 <python> -m unittest tests.test_mcp.MCPContract.test_public_only_serves_the_login_free_sources_and_refuses_the_rest
 ```
 
-This checks local startup, source listing and refusal of a subscription source without contacting an external service. It cannot establish availability of a particular paper. If the server is missing, consult its README. If the user agrees to proceed without it, explain what access researchers will have. `init` checks for local server executables but cannot establish that a connection works.
+The test starts the server locally, lists the sources and checks that the server refuses access to a subscription source. It contacts no external service, so it can’t establish whether a particular paper is available.
+
+If the default server is missing, consult its README. If the user agrees to proceed without it, explain what access researchers will have. The `init` command checks whether it can find local server executables. It can’t tell you whether a server will respond, and a session can start without it.
 
 ## Initialize and inspect the result
 
@@ -255,49 +265,57 @@ If a previous `init` failed or was interrupted, [check what it left behind](#if-
 python $runner init $instance --root "$prep/root.md" --canon "$prep/canon" --root-declaration OddSum.sum_eq_square --settings "$prep/settings.json"
 ```
 
-Omit `--settings` to use defaults. Allow several minutes for calibration and compilation. The command copies the sources and records, writes `settings.json`, compiles the library and creates `canon/index.json`. It generates the views and makes the first Git commit. No research session starts.
+Omit `--settings` to use the defaults. Allow several minutes for calibration and compilation. The command copies the sources and records, writes `settings.json`, compiles the library and creates `canon/index.json`. It then generates the views and makes the first Git commit. No research session starts.
 
 After a successful `init`, inspect the copied files and settings. Read the initial frontier in `knowledge/frontier.md` and look up the root under `entries` in `canon/index.json`. The root should be open. If another declaration already settles or refutes it, investigate what the initial library establishes before proposing a launch.
 
-Use [Contributions](contributions.md) to give future sessions standing instructions with `input`. If the user wants earlier mathematics processed first, submit it in dependency order with `intake` and check the copies and their order. The runner can refuse the intake and start research in the same pass. To prevent that, [launch under a stop](#launch-and-hand-over) once you have permission.
+Follow [Contributions](contributions.md) to give future sessions standing instructions with `input`. If the user wants earlier mathematics processed first, submit it in dependency order with `intake`. Check the copies and their order. The runner can refuse the intake and start research in the same pass. To prevent that, [launch under a stop](#launch-and-hand-over) once you have permission.
 
 ### If initialization fails or is interrupted
 
-If the shell timed out, check the system process list for `runner.py init` with this destination. Wait until you can confirm that `init` has ended before intervening or retrying. Read stderr and check the destination. Even a folder with `instance.json` can be incomplete. Verify that it has its own `.git` directory and the first commit before treating it as initialized.
+If the shell timed out, check the system process list for `runner.py init` with this destination. Wait until you can confirm that `init` has ended before intervening or trying again.
+
+Read stderr and check the destination. Even a folder containing `instance.json` may be incomplete. Verify that the folder has its own `.git` directory and the first commit before treating it as initialized.
 
 If `init` was interrupted during the build, check for a surviving **private broker** even if you configured a shared one. Leave the shared service running.
 
 1. With `$instance` still pointing to the partial folder, run `python "$skill/runtime/lean_broker.py" status $instance`. Check `builds`, `queued` and `running` for outstanding work. If `state_request_answered` is false, these lists come from saved data alone. Check the broker log and surviving processes before treating the lists as current.
-2. Check `broker_alive` in that output. If it is false, recheck after a few seconds. A new broker may still be writing `runner/lean/process.json`. When the PID and creation identity in that file match a live process, status reports `broker_alive` as true and shows the file's contents under `broker`.
-3. If `broker_alive` is true, find `broker.process.pid` in the system process list. Check that the command line includes `lean_broker.py serve` followed by the absolute path of this partial folder. If you cannot verify the process, leave it alone. Otherwise, end only that private broker and confirm its exit. A compile can outlive the broker, so let any surviving compile finish.
+2. Check `broker_alive` in that output. If it’s false, check again after a few seconds. A new broker may still be writing `runner/lean/process.json`. When the PID and creation identity in that file match a live process, the status report shows `broker_alive` as true and gives the file’s contents under `broker`.
+3. If `broker_alive` is true, find `broker.process.pid` in the system process list. Check that the command line includes `lean_broker.py serve` followed by the absolute path to this partial folder. If you can’t verify the process, leave it alone. Otherwise, end only that private broker and confirm its exit. A compile can outlive the broker, so let any surviving compile finish.
 
-If initialization did not complete, use stderr to identify the cause. Check for missing paths, empty or invalid files and unknown settings. For a missing record, use the path in the error message to add the file to your preparation folder. This works even when Lean chose the name or parts of the path need encoding.
+If initialization didn’t finish, use stderr to identify the cause. Check for missing paths, empty or invalid files and unknown settings. If a record is missing, use the path in the error message to add the file to your preparation folder. This works even when Lean chose the name or parts of the path need encoding.
 
-Once you’ve corrected the problem, set `$instance` to a new path that does not exist and repeat `init`. Do not run `start` on the partial folder.
+Once you’ve corrected the problem, set `$instance` to a new path that doesn’t exist and repeat `init`. Do not run `start` on the partial folder.
 
 ## Have the user confirm the problem and authorize the run
 
 ### Compare the two statements
 
-After `init`, give a fresh subagent only the Lean files that compiled. Identify the root by its full Lean name so the reader knows which theorem to reconstruct. Leave out the conversation, `root.md`, records and your explanation. Ask the reader to reconstruct the problem in words from the Lean declarations, including the objects, domains, assumptions and quantifiers, and to flag misleading names or comments. Compare that account with `root.md`. If the CLI cannot provide an independent reader, tell the user you omitted this check. If the reader could inspect only part of the material, identify what they missed.
+After `init`, ask a fresh subagent to describe the proposition in words. Give the reader only the Lean files that compiled and identify the root by its full Lean name. Leave out the conversation, `root.md`, the records and your explanation. If you’ve misread a quantifier, a reader who sees your paraphrase first might make the same mistake.
 
-Show the user `root.md`, the actual Lean root and all local definitions it uses directly or indirectly. Include the elaborated `statement` from the index, the checks and their limits, and the independent account with every discrepancy, including apparent reader mistakes. Explain the binders, hypotheses, inferred types, coercions and notation in the user's language.
+Ask the reader to work from the declarations, describe the objects, domains, assumptions and quantifiers, and flag misleading names or comments. Compare their account with `root.md`. If the CLI can’t provide an independent reader, tell the user you omitted this check. If the reader could inspect only part of the material, identify what they missed.
 
-If the proposition needs correction, revise the preparation files, initialize a fresh instance and repeat the comparison.
+Show the user `root.md`, the source of the root theorem and all local definitions it uses directly or indirectly. Include the elaborated `statement` from the index. In the user’s language, explain the binders, hypotheses, inferred types, coercions and notation.
+
+Show the user the cases you checked. Agreement on these cases alone can’t establish that the two statements mean the same thing. Present the independent reading alongside the original statement and point out every discrepancy, even if you think the reader made a mistake.
+
+If the proposition needs correction, revise the preparation files, initialize a fresh instance and repeat the comparison. If researchers discover a discrepancy later, explain what the existing results actually establish. A more convenient way of representing the same objects can go into the existing library once researchers show how the representations agree.
 
 ### Explain what the user is authorizing
 
-Researchers, examiners and sub-reviewers can read and write files and run commands unattended with the account’s permissions. Claude skips permission prompts. Codex runs with full access, no approval prompts and live web search enabled. The clients can access files outside the instance directory. Model providers receive the prompts and any material the clients send back, including tool output. Web searches and attached tools can send data to other services. The launch settings are designed to exclude the operator’s personal instructions, skills and hooks. Remind the user [which settings each research session receives and keeps](#configure-the-run).
+Researchers, examiners and sub-reviewers can read and write files and run commands unattended with the account’s permissions. Claude skips permission prompts. Codex runs with full access, no approval prompts and live web search enabled. The clients can access files outside the instance directory.
 
-There is no overall limit on time, launches or spending. Examinations, sub-reviews, searches and description tests consume account resources outside the runner’s session slots. The `usage` field of `status` gives estimates with gaps, including unpriced Codex tokens. Paper and package work is separate.
+Model providers receive the prompts and any material the clients send back, including tool output. Web searches and attached tools can send data to other services. The launch settings are designed to exclude the operator’s personal instructions, skills and hooks. Remind the user [which settings each research session receives and keeps](#configure-the-run).
 
-Explain how the user can pause new sessions and further turns with `stop`, or let outstanding work finish with `drain` while holding back fresh research. Current turns can continue after either command. A drain can take arbitrarily long and leave the root open.
+There’s no overall limit on time, launches or spending. Examinations, sub-reviews, searches and description tests consume account resources outside the runner’s session slots. The `usage` field in `status` gives estimates with gaps, including unpriced Codex tokens. Paper and package work is separate.
 
-Before launch, explain any missing tools or permissions and resolve what the run needs. Obtain confirmation of the exact problem and permission for unattended operation.
+Explain how the user can pause new sessions and further turns with `stop` or let outstanding work finish with `drain` while holding back fresh research. Current turns can continue after either command. There’s no fixed limit on how long a drain can take, and the root may still be open when it finishes.
+
+Explain any gaps in tool access or permissions and resolve those that would prevent the run. Launch only after the user has confirmed the exact problem and authorized unattended operation.
 
 ## Launch and hand over
 
-Once the user has authorized the run, decide whether research can start immediately. If any request must be accepted first, issue `python $runner stop $instance` **before** launching the runner. Verify that `python $runner status $instance` shows `stopped` as true. Otherwise you can launch directly.
+Once the user has authorized the run, check whether research can start immediately. If the runner must accept any requests first, issue `python $runner stop $instance` **before** launching it. Verify that `python $runner status $instance` shows `stopped` as true. Otherwise, you can go straight to the launch commands.
 
 Use the following commands in either case.
 
@@ -306,33 +324,37 @@ python $runner start $instance
 python $runner status $instance
 ```
 
-Match the returned PID to `runner/process.json`. Read the start record in the new stdout log, check stderr and look at `runner_alive`. The start record precedes the first pass. If the runner has already exited, check `finished`, outstanding work and the logs to distinguish an immediate finish from a failure. Check which jobs started and which are waiting. Follow [Recovery](recovery.md) if startup failed or progress is blocked.
+Match the returned PID to `runner/process.json`. Read the start record in the new stdout log, check stderr and look at `runner_alive`. The start record precedes the first pass.
+
+If the runner has already exited, check `finished`, outstanding work and the logs to distinguish an immediate finish from a failure. Check which jobs started and which are waiting. Follow [Recovery](recovery.md) if startup failed or progress is blocked.
 
 ### Release a controlled launch
 
-While dispatch is paused, the runner can collect requests, assign an intake part to a pending peer and publish questions or descriptions. It cannot launch the peer. [Check the request](../reference/operations.md#follow-a-request-to-its-effect) and resolve any refusal before lifting the stop.
+While dispatch is paused, the runner can collect requests, assign an intake part to a pending peer and publish questions or descriptions. It can’t launch the peer. [Check the request](../reference/operations.md#follow-a-request-to-its-effect) and resolve any refusal before lifting the stop.
 
 For an ordered intake, first verify that the runner accepted the request. The mathematics will go through review only after you lift the stop.
 
-1. Look for the request filename including `.json` in `state.seen_requests`. If it is missing, check that the runner is alive and recheck `status` for collection.
-2. Once the filename appears, match it to `intake.intakes[].request`. If there is no matching entry, the runner refused the intake. Check `state.last_error`, correct the cause and verify the new request while dispatch remains paused.
+1. Look for the request filename, including `.json`, in `state.seen_requests`. If it’s missing, make sure the runner is alive and check `status` again to see whether the runner collected it.
+2. Once the filename appears, match it to `intake.intakes[].request`. If there’s no matching entry, the runner refused the intake. Check `state.last_error`, fix the underlying problem and verify the new request while dispatch remains paused.
 3. Check that the entry lists the intended parts in order, that its `ended_at` is null and that `intake.held` is true.
 
-Choose how to release the stop according to what the user needs.
+How you lift the stop depends on what the user needs.
 
 * If the user requires every part to be **processed** first, run `python $runner resume $instance`. This lifts the stop so peers and reviewers can work. Until processing ends, the intake itself blocks new sessions for attempts, explorers and formalizers, including sessions taking over earlier work. This hold ends even if nothing was published.
-* If particular results must be **published** first, use `python $runner drain $instance`. This lifts the stop so peers and reviewers can work, but keeps fresh research on hold even after intake ends. For each part, look up the IDs from `pipelines` in `state.pipelines`. Follow each nonempty `record` to [check what entered the canon](results.md#trace-a-change-and-any-later-correction). Keep the drain in force and tell the user about any missing prerequisite. Use `resume` once the required results are in place and research should begin.
+* If particular results must be **published** first, use `python $runner drain $instance`. This lifts the stop so peers and reviewers can work but keeps fresh research on hold even after intake ends. For each part, look up the IDs from `pipelines` in `state.pipelines`. Follow each nonempty `record` to [check what entered the canon](results.md#trace-a-change-and-any-later-correction). Keep the drain in force and tell the user about any missing prerequisite. Use `resume` once the required results are in place and research should begin.
 
-After changing either control, recheck `status` and use `start` if the runner has exited and work should proceed.
+After changing either control, check `status` again. Use `start` if the runner has exited and work should proceed.
 
 ### Report the handover
 
-If the run uses MCP servers, check that researchers can reach them. For Codex, look in a launched session’s `cli.stdout.jsonl` for successful `mcp_tool_call` results. Tell the user if calls failed or you have yet to observe a successful call. The server may still be starting during the first turn.
+If the run uses MCP servers, check that researchers can reach them. For Codex, look in a launched session’s `cli.stdout.jsonl` for successful `mcp_tool_call` results. Tell the user if calls failed or you haven’t yet seen a successful call. The server may still be starting during the first turn.
 
-Give the user the absolute paths to the installation, instance, logs and `knowledge/frontier.md`. Include the runner’s PID and say which work is under way and which is waiting. Show the user how to read the root’s status after `State:`, the alternative proofs and their open premises, and why a correct proof awaiting improvement can leave work outstanding. [Results](results.md) describes those distinctions.
+Give the user the absolute paths to the installation, instance, logs and `knowledge/frontier.md`. Include the runner’s PID and say which work is under way and which is waiting.
+
+Show the user how to read the root’s status after `State:`, the alternative proofs and their open premises. Explain why a correct proof awaiting improvement can leave work outstanding. [Results](results.md) describes those distinctions.
 
 Explain how to use [the controls and shutdown procedure](../reference/operations.md). Research sessions already under way and the Lean broker can keep running after the runner exits.
 
-If the runner crashes, the frontier can look unchanged. No service automatically restarts the runner. Check `status`, correct the failure and use `start` on the same instance.
+If the runner crashes, the frontier may look unchanged. No service automatically restarts the runner. Check `status`, fix the underlying problem and use `start` on the same instance.
 
 Once you’ve verified the launch, you can end your conversation with the user.
