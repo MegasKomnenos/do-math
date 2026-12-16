@@ -11,7 +11,8 @@ that resumes a conversation (`--resume <id>` for Claude, `resume <id> -` for Cod
 call was given; with `times` it applies only to the first so many calls it matches. The first rule that applies
 says what the call does:
     "answer": <text>      the final message is this text
-    "refuse": <reason>    the provider refuses: usage_limit (the usage limit of the account) or model_capacity
+    "new_id": true        announce a different conversation despite a request to resume
+    "refuse": <reason>    usage_limit for the account, model_limit for Claude Fable, or model_capacity for Codex
     "exit": <code>        the CLI announces its conversation and ends with this exit code, without a final message
     "hold": <file name>   the CLI announces its conversation and waits until that file is there under the scenario
                           folder (up to two minutes); it then answers as a call with no rule does
@@ -68,11 +69,12 @@ def main():
     (calls / f'{time.time_ns():020d}-{os.getpid()}.json').write_text(json.dumps(
         {'argv': args, 'cwd': os.getcwd(), 'provider': provider, 'model': model, 'conversation': conversation,
          'resumed': resumed is not None, 'turn': turns, 'prompt': prompt, 'rule': rule}), encoding='utf-8')
+    announced = str(uuid.uuid4()) if rule.get('new_id') else conversation
     if provider == 'codex':
-        emit({'type': 'thread.started', 'thread_id': conversation})
+        emit({'type': 'thread.started', 'thread_id': announced})
         emit({'type': 'turn.started'})
     else:
-        emit({'type': 'system', 'subtype': 'init', 'session_id': conversation, 'model': model})
+        emit({'type': 'system', 'subtype': 'init', 'session_id': announced, 'model': model})
     if 'hold' in rule:
         deadline = time.monotonic() + 120
         while not (scenario / rule['hold']).exists() and time.monotonic() < deadline:
@@ -86,13 +88,14 @@ def main():
             emit({'type': 'error', 'message': message})
             emit({'type': 'turn.failed', 'error': {'message': message}})
         else:
+            notice = "You've hit your Fable limit" if rule['refuse'] == 'model_limit' else "You've hit your limit"
             emit({'type': 'assistant', 'session_id': conversation, 'is_api_error_message': True,
                   'api_error': 'usage_limit_reached',
                   'api_error_params': {'rate_limit_info': {'status': 'rejected', 'rateLimitType': 'five_hour',
                                                            'resetsAt': time.time() + 3600}},
                   'message': {'model': '<synthetic>', 'role': 'assistant',
-                              'content': [{'type': 'text', 'text': "You've hit your limit"}]}})
-            emit({'type': 'result', 'subtype': 'success', 'is_error': True, 'result': "You've hit your limit",
+                              'content': [{'type': 'text', 'text': notice}]}})
+            emit({'type': 'result', 'subtype': 'success', 'is_error': True, 'result': notice,
                   'session_id': conversation})
         return 1
     text = rule.get('answer', f'A stand-in report. {turns}')

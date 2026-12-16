@@ -36,7 +36,9 @@ Consider claims of your own alongside those on the frontier. Sometimes a stronge
 
 ### Coordinate with other researchers
 
-Check the live board, messages and current reviews in `commands.updates`. Read relevant reports of unpublished work. Compare your likely contribution with those of the other researchers. You can work on the same difficulty as another researcher if you take a separate approach. [Get in touch](../reference/tools.md#messages) when comparing plans could help you build on each other’s work or avoid duplicating it.
+Check the live board, messages and current reviews in `commands.updates`. Read relevant reports of unpublished work. Compare your likely contribution with those of the other researchers. [Get in touch](../reference/tools.md#messages) when comparing plans could help you build on each other’s work or avoid duplicating it.
+
+If you take on the same difficulty as another researcher, pursue a separate approach. You can begin by investigating the difficulty to find such an approach. For example, studying where the other argument stalls may reveal a property it overlooks.
 
 The [board](../reference/work.md) must describe your objective and current investigation **before you begin research**. Once you’ve chosen a direction, post an entry unless the one you inherited still fits.
 
@@ -68,7 +70,7 @@ You may need a new concept to capture what the existing methods miss. An earlier
 
 Keep your report and board entry up to date. Check `commands.updates` at natural pauses and before you finish. Read any new work that affects your argument. If someone has proved a missing premise or refuted one you rely on, reconsider what you can establish with your approach. Check for overlap again as the investigations develop.
 
-When you find a useful result in another researcher’s report, check which assumptions the proof requires and whether the result has since entered the canon. If you use it while it’s still unpublished, give the argument yourself and credit the source.
+When you find a useful result in another researcher’s report, check which assumptions the proof requires and whether the result has since entered the canon. If the report points to private notes, a working folder or a conversation on another task, ask the researcher for the evidence you need or work out the argument independently. Leave those originals to the researchers assigned to examine them. If you use the result while it’s still unpublished, give the argument yourself and credit the source.
 
 If your results affect another researcher’s argument, send them the evidence while they can still use it. Identify the step it affects and tell them where to check it. This applies even after you’ve submitted part of your work to a peer.
 
@@ -114,6 +116,8 @@ If you choose `no_research` because every worthwhile route would duplicate ongoi
 }
 ```
 
-The runner considers your request to pause new attempts separately from your decision to end this one. If `commands.check` rejects the optional report, correct it or omit it and check again. If you use a new snapshot, reassess the work it shows before reporting that every worthwhile route would duplicate other work. A stale or invalid report can’t trigger a pause. A valid `no_research` outcome can still close your task without a peer.
+Before requesting a pause, check the live board and messages again. Reassess any changes that affect what others are likely to contribute, even if the token is unchanged. A researcher can switch methods without changing their objective or the token. Use the token from the update you assessed.
+
+The runner considers your request to pause new attempts separately from your decision to end this one. If `commands.check` rejects the optional report, correct it or omit it and check again. The runner ignores reports it finds stale or invalid. A valid `no_research` outcome can still close your task without a peer.
 
 If the runner accepts the report, it pauses new attempts. It can ask for a fresh assessment if a name appears or reappears in `list --remaining`, if a task in the snapshot ends or changes its objective, or if the operator asks for one. The pause can also end when another attempt posts its first description.

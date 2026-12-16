@@ -52,7 +52,7 @@ import package
 import paper
 from paper import produce
 from package import write_json, write_text  # they make a file's folder and write its lines with LF ends
-from runtime_support import (contain_session_processes, first_commit, git, popen_options, read_json, remove_tree,
+from runtime_support import (InstanceLock, contain_session_processes, first_commit, git, popen_options, read_json, remove_tree,
                              rename_directory, require_current_instance)
 from settings import load_settings, validate
 
@@ -642,8 +642,15 @@ class Run:
                 raise Refusal(f'{self.solved} exists')
             # A path can be reused. Check the pinned source and saved settings before changing the work folder.
             try:
-                require_current_instance(self.work / 'source')
+                source = self.work / 'source'
+                require_current_instance(source)
+                if package.product_hash(source) != self.recorded('source'):
+                    raise Refusal(f'The saved research in {source} has changed. Restore the copy recorded in state.json.')
                 settings = run_settings(read_json(self.work / 'settings.json'), self.config['parallel'])
+                if settings != run_settings(read_json(source / 'settings.json'), self.config['parallel']):
+                    raise Refusal(f'The settings in {self.work} differ from the saved research settings. '
+                                  'Restore settings.json from source/settings.json in the work folder. '
+                                  'The command sets max_sessions from parallel on each start.')
                 self.settings = validate(settings)
             except (OSError, ValueError) as error:
                 raise Refusal(f'Cannot continue the saved package run in {self.work}. {error}')
@@ -814,6 +821,9 @@ class Run:
             problems = []
             if not isinstance(claims, list):
                 raise Unusable(['"claims" in reading.json is an array'])
+            if not claims:
+                raise Unusable(['Report the factual claims you checked, including those that hold. '
+                                'If you could not check a claim, identify it and explain why in "correction".'])
             for number, claim in enumerate(claims, 1):
                 if not isinstance(claim, dict) or claim.get('option') not in ids or not is_text(claim.get('claim')):
                     problems.append(f'Claim {number}: give a valid option ID in "option" and a nonempty statement in "claim".')
@@ -824,6 +834,10 @@ class Run:
                                              or type(claim.get('printed')) is not bool):
                     problems.append(f'Claim {number}: when "holds" is false, supply a nonempty "correction" and '
                                     'Boolean values for "changes_comparison" and "printed".')
+            if not problems:
+                missing = ids - {claim['option'] for claim in claims}
+                if missing:
+                    problems.append('No factual claim was assessed for these options: ' + ', '.join(sorted(missing)))
             if problems:
                 raise Unusable(problems)
             return data
@@ -993,6 +1007,11 @@ class Run:
                                  + ', '.join(canon.beyond_allowed(root, self.allowed))]
                     elif main not in package.rests_from(derived, self.root):
                         found = [f'the root does not rest on {main} in this derivation']
+                    elif main != self.root:
+                        found = canon.statement_differences(index, derived, main, 'the research library')
+                        if not found and derived['entries'][main]['source_sha'] != entries[main]['source_sha']:
+                            found = [f'The derivation changed {main}. Keep that declaration intact and replace '
+                                     'only the proof of the root.']
                 if found:
                     problems.append(f"option {option['id']}: its derivation is not accepted: " + '; '.join(found))
                     continue
@@ -1482,11 +1501,19 @@ class Run:
                             if isinstance(v, dict)}
                 problems, texts = [], {}
                 for item in group:
-                    verdict = verdicts.get(item['declaration'], {}).get('verdict')
+                    row = verdicts.get(item['declaration'], {})
+                    verdict = row.get('verdict')
                     if verdict not in ('agrees', 'corrected'):
                         problems.append(f"{item['declaration']}: give a verdict of 'agrees' or 'corrected'.")
                     elif verdict == 'corrected':
+                        if not is_text(row.get('difference')):
+                            problems.append(f"{item['declaration']}: explain in 'difference' what you corrected "
+                                            "or what you could not check and why.")
                         texts[item['declaration']] = parsed(output, item, problems)
+                    elif row.get('difference', '') != '':
+                        problems.append(f"{item['declaration']}: leave 'difference' empty for 'agrees'. If you "
+                                        "corrected the record or could not finish checking it, use 'corrected' "
+                                        "and return the full record.")
                 if problems:
                     raise Unusable(problems)
                 return [verdicts[item['declaration']] for item in group], texts
@@ -1858,7 +1885,15 @@ class Run:
                 report = Sessions.load(output / 'report.json')  # first: a report that does not parse goes back to a session
                 files, deleted, problems = package.part_output(output, report, arranged / 'lean', inside,
                                                                self.definitions, inside)
-                answers = {a.get('id'): a for a in report.get('items', []) if isinstance(a, dict)}
+                answers = {}
+                for answer in report.get('items', []):
+                    if not isinstance(answer, dict) or not is_text(answer.get('id')):
+                        problems.append('Each item in report.json needs an ID from items.json.')
+                        continue
+                    rid = answer['id']
+                    if rid in answers:
+                        problems.append(f'Item {rid}: give only one answer in report.json.')
+                    answers[rid] = answer
                 for item in given_items:
                     answer = answers.get(item['id'], {})
                     if type(answer.get('closed')) is not bool:
@@ -2028,9 +2063,8 @@ class Run:
         disagreeing = self.record_disagreements(draft)
 
         def changed(name):
-            return name is not None and (name not in entries or name not in before['entries']
-                                         or entries[name]['source_sha'] != before['entries'][name]['source_sha']
-                                         or name in disagreeing)
+            return name is not None and (
+                name in disagreeing or package.declaration_changed(before['entries'].get(name), entries.get(name)))
 
         def row(rid, kind, item, text, declaration):
             declaration = declaration if declaration in entries else None
@@ -2341,6 +2375,9 @@ class Run:
                     elif verdict['verdict'] == 'corrected' and not is_text(verdict.get('text')):
                         problems.append(f"Event {entry['event']}: include the corrected text.")
                     elif verdict['verdict'] == 'corrected':
+                        if entry['list'] and 'list' not in verdict:
+                            problems.append(f"Event {entry['event']}: return the full list with the corrected text. "
+                                            "Use an empty array only if no items should remain.")
                         problems += package.entry_problems(entry['event'], verdict['text'], verdict.get('list', []))
                 if problems:
                     raise Unusable(problems)
@@ -2359,8 +2396,10 @@ class Run:
         read_through = self.sessions.side_by_side([lambda n=n, g=g, e=e: check(n, g, e)
                                                    for (n, g), e in zip(groups, written)])
         entries = []
+        destination = self.work / 'history' / 'entries'
+        destination.mkdir(parents=True, exist_ok=True)
         for (number, _), found in zip(groups, read_through):
-            write_json(self.work / 'history' / 'entries' / (number + '.json'), found)
+            write_json(destination / (number + '.json'), found)
             entries += found
         problems = [f"Event {entry['event']} points to {entry['record']}, which is missing from the archive."
                     for entry in entries if entry['record'] not in members]
@@ -2594,12 +2633,16 @@ class Run:
             # refused, which can leave a part of the package in each place, and it moves the package into a folder
             # that already stands at the destination.
             rename_directory(self.package, self.solved)
-        added = package.add_solved_entry(
-            REPOSITORY / 'README.md', self.name,
-            f"- [{facts['title']}](solved/{self.name}/README.md): {collapsed(decision['sentence'])} "
-            + package.release_of(freeze['toolchain'])
-            + (f", {freeze['requires']}" if freeze['requires'] else '')
-            + f"; root `{self.root}`.")
+        entry = (f"- [{facts['title']}](solved/{self.name}/README.md): {collapsed(decision['sentence'])} "
+                 + package.release_of(freeze['toolchain'])
+                 + (f", {freeze['requires']}" if freeze['requires'] else '')
+                 + f"; root `{self.root}`.")
+        # Different packages share the listing. Hold the lock from the first read through replacement.
+        try:
+            with InstanceLock(self.work.parent / 'solved-readme.lock', holder='repository README', wait=10):
+                added = package.add_solved_entry(REPOSITORY / 'README.md', self.name, entry)
+        except RuntimeError as error:
+            raise OSError(f'Could not update the repository README: {error}') from error
         fails = freeze['fails']
         fill = []
         if not self.config['authors']:
@@ -2836,6 +2879,9 @@ class Run:
             raise Refusal(f'Invalid package name {self.name!r}. Use lowercase letters, digits and hyphens. '
                           'Start with a letter or digit.')
         instance = self.instance
+        if instance.is_relative_to(self.work.resolve()):
+            raise Refusal(f'The work folder {self.work} contains the research instance {instance}. '
+                          'Choose another package name so that clearing the work folder cannot delete the research.')
         if not ((instance / 'instance.json').is_file() and (instance / 'canon').is_dir() and (instance / '.git').exists()):
             raise Refusal(f'{instance} is not an instance of this runtime with a Git repository of its own')
         try:
@@ -2852,8 +2898,23 @@ class Run:
         """The stages in their order; returns the exit code."""
         self.start()
         self.load()
-        if '6-check' in self.state['steps'] and not self.package.exists():
-            return self.end()  # the run was stopped after the package had been moved
+        if '6-check' in self.state['steps']:
+            # Placement may have stopped on either side of the rename.
+            folder = self.package if self.package.exists() else self.solved
+            manifest = folder / 'MANIFEST.sha256'
+            try:
+                if (not manifest.is_file()
+                        or package.sha256_file(manifest) != self.recorded('package/MANIFEST.sha256')
+                        or manifest.read_bytes() != package.manifest_text(folder).encode('utf-8')):
+                    raise Changed(f'{folder} is missing or differs from the package that passed the final check.')
+                for relative in ('source', 'lib/0-selected', 'freeze.json', 'facts.json', 'findings.json', 'draft', 'paper'):
+                    path = self.path(relative)
+                    if not path.exists() or package.product_hash(path) != self.recorded(relative):
+                        raise Changed(f'The saved product {relative} is missing or has changed since its check.')
+            except (OSError, Changed) as error:
+                self.stopped(Halt(None, str(error)))
+                return 2
+            return self.end()
         watcher = threading.Thread(target=self.watch_broker, daemon=True)
         watcher.start()
         lib = 'lib/'

@@ -41,23 +41,43 @@ def context(session):
     return session, inp, instance
 
 
-def publication_under_way(instance):
-    """What the runner's state says of the publication under way, with the number of publications recorded:
-    (the state, a stamp of the two, whether a publication is being put in place).
+def publication_under_way(instance, *, finishing=False):
+    """Return runner state, a publication stamp and whether installation is in progress.
 
-    The runner writes an event before installing the new records, Lean files and index. Until it
-    saves installed=True those files can come from different revisions. Read event names first so
-    that a publication beginning during the check still changes the count on the next check.
-    A candidate waiting for its build has no event yet and need not delay a read.
+    Count events before the initial state check and after the final one. A publication
+    that finishes between the checks will then change the count. Question accounts can
+    move as soon as the runner saves the commit stage, before the event appears.
+    A candidate still waiting for its build leaves the canon readable.
     """
-    published = event_names(instance)
+    if not finishing:
+        published = event_names(instance)
     state = read_json(instance / 'runner' / 'state.json')
+    if finishing:
+        published = event_names(instance)
     publication = state.get('publication')
     if not publication:
         return state, (len(published), None, None), False
     installed = bool(publication.get('installed'))
-    recorded = publication['event']['id'] + '.json' in published
-    return state, (len(published), publication['event']['id'], installed), recorded and not installed
+    event_id = publication['event']['id']
+    busy = not installed and (publication.get('stage') == 'commit' or event_id + '.json' in published)
+    return state, (len(published), event_id, installed), busy
+
+
+def read_revision(instance, command, before=None, model=None):
+    """Check the canon before reading the index and after gathering the evidence for one result."""
+    instance = Path(instance)
+    if (instance / 'runner/state.json').is_file():
+        _, stamp, busy = publication_under_way(instance, finishing=before is not None)
+        if busy:
+            raise CanonError(f'A publication is being installed. Run {command} again after it finishes.')
+        count = stamp[0]
+    else:
+        # A frozen copy can have no runner state.
+        count = len(event_names(instance))
+    # Replay skips an event whose index is still pending.
+    if before is not None and (count != before or (model is not None and model['sequence'] != before)):
+        raise CanonError(f'The canon changed during this read. Run {command} again after publication finishes.')
+    return count
 
 
 def head(element):
@@ -266,8 +286,9 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
     lines.append(f"used by       {with_standing(model, users[:40])}{rest}")
     if element['mentioned_by']:
         count = len(element['mentioned_by'])
-        lines.append(f"stated with   {canon_index.plural(count, 'statement')} mention{'s' if count == 1 else ''} it "
-                     f"(list --about {name})")
+        lines.append(f"stated with   {canon_index.plural(count, 'declaration')} "
+                     f"mention{'s' if count == 1 else ''} it in {'its type' if count == 1 else 'their types'} "
+                     f"(list --about {name} also includes uses in bodies)")
     if element['library']:
         # Every name. No command lists the theorems of the imported library that a declaration uses, so a name
         # left out of this line could be read only in the Lean source of the declaration.
@@ -446,6 +467,7 @@ def whole_change(change):
             # the description above is that of the whole candidate.
             *([f"  Deferred because of conflicting publications: "
                + ', '.join([*(f'the new proof of {name}' for name in withheld['replace']), *withheld['texts'],
+                            *(f'the proposal for question {qid}' for qid in withheld.get('questions', ())),
                             *(f'the resolution {rid}' for rid in withheld['resolutions'])])
                + f". See pipeline {withheld['pipeline']} for reconciliation."] if withheld else []), '']
 
@@ -601,6 +623,8 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
     meta = read_json(Path(instance) / 'instance.json')
     candidate, folder = Path(candidate), Path(folder)
     tree = tree_hash(candidate, skip=BESIDE_CANDIDATE)
+    if descriptions:
+        before = read_revision(instance, 'prepare')
     index = canon.load_index()
     result = {'ok': False, 'tree': tree, 'revision': index['revision'], 'build': None, 'errors': [],
               'changed_modules': [], 'added': [], 'replaced': [], 'records': [], 'retired': [], 'entries': {},
@@ -624,6 +648,16 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
         return result
     if not isinstance(organization, dict):
         result['errors'] = ['organization.json must contain a JSON object.']
+        return result
+    deleted = organization.get('delete', [])
+    if not isinstance(deleted, list) or not all(isinstance(name, str) for name in deleted):
+        result['errors'] = ['In organization.json, use an array of module names such as Small.Old for "delete". '
+                            'Omit the field if no module should be removed.']
+        return result
+    unknown = sorted(set(deleted).difference(index['modules']))
+    if unknown:
+        result['errors'] = ['The current index has no matching modules for these names in "delete": '
+                            + ', '.join(map(repr, unknown)) + '. Check the spelling and capitalization in organization.json.']
         return result
     records = candidate_records(candidate, change)
     model = None  # the research, read once where a part of the change asks for it
@@ -684,6 +718,8 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
     if change['understanding'] and model is None:
         model = replay(instance, index)
     texts_before = text_bases(canon, change, lambda qid: canonical_question(model, qid))
+    if descriptions:
+        read_revision(instance, 'prepare', before, model)
     state_path = folder / 'state.json'
     state = read_json(state_path) if state_path.exists() else {}
     lean_root = folder / 'lean'
@@ -938,17 +974,7 @@ def main(argv=None):
             print(json.dumps(checkout(args.session, args.target)))
             return 0
         _, _, instance = context(args.session)
-        # During installation a new record can appear beside the old index, or the new index
-        # beside the old record summary. Never print a proof version with mixed evidence.
-        if args.command == 'view':
-            if (instance / 'runner/state.json').is_file():
-                _, stamp, busy = publication_under_way(instance)
-                if busy:
-                    raise CanonError('A publication is being installed. Run view again after it finishes.')
-                before = stamp[0]
-            else:
-                # The command can read an individual section from a copy without runner state.
-                before = len(event_names(instance))
+        before = read_revision(instance, args.command)
         # Read once: the model is made from the index, and `view` takes an element's place in the source from it.
         index = Canon(instance).load_index()
         model = replay(instance, index)
@@ -963,9 +989,6 @@ def main(argv=None):
                 raise CanonError('view takes --approach <key>, which prints approach entries alone. '
                                  'Remove --part and --full, or omit --approach to read the record.')
             text = view(instance, model, args.element, args.part, args.full, index, args.approach)
-            # One event per revision. Replay skips an event whose index is still pending.
-            if before != model['sequence'] or len(event_names(instance)) != before:
-                raise CanonError('The canon changed during this read. Run view again after publication finishes.')
         elif args.command == 'list':
             for name in (args.uses, args.used_by, args.about):
                 if name and name not in model['elements']:
@@ -983,6 +1006,7 @@ def main(argv=None):
             text = '\n'.join(resolved_question_lines(model) if args.resolved else question_proposal_lines(model))
         else:
             text = log(model, args.last, args.full, args.change)
+        read_revision(instance, args.command, before, model)
         sys.stdout.buffer.write((text + '\n').encode('utf-8'))
         return 0
     except (CanonError, OSError, ValueError, KeyError, RuntimeError) as exc:

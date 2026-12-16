@@ -48,11 +48,9 @@ Readers see your reason for the merge in `question <id>`. Mention any leads or q
 
 #### Accounts awaiting publication
 
-Check whether a single candidate covers both questions. If it proposes the first account for each and you merge the questions before publication, the runner may write both texts to the same file, one after the other, without sending them back for reconciliation. Only the last account and its commentary remain visible in the ordinary view. A resolution accepted on the strength of the other account can still count.
+Check whether one candidate includes accounts for both questions. If the peer is still preparing it, explain which question you propose to keep. A merge before submission lets the peer combine the accounts under the surviving ID and reconsider any proposed resolutions.
 
-If the peer is still working on the candidate, explain which question you propose to keep. If the merge takes effect before submission, the peer can combine the accounts under the surviving ID.
-
-Once the candidate is frozen, a reviewer can withhold a resolution. Doing so won’t combine the texts or preserve both in the ordinary view. Take that risk into account when deciding whether to merge now.
+Once the candidate is frozen, the reviewer can withhold a resolution but can’t combine the accounts. If you merge the questions before publication, the runner defers both accounts and their proposed resolutions for reconciliation and a new review. Weigh that delay when deciding when to merge.
 
 #### Explorations already under way
 
@@ -203,7 +201,7 @@ A peer can replace the written argument for `Small.bound_alt` without changing i
 
 Preparation records the versions it finds in the canon, even if your drafts are older. Both preparation and publication check that the proposed Lean declaration combines the current statement of `Small.bound` with the current proof of `Small.bound_alt`. That comparison leaves out the proof you’re displacing.
 
-If the Lean proof is unfinished, preparation checks for text under `## Proof` in the destination record. Compare that text with the alternative’s written argument yourself.
+Preparation and publication compare the destination’s resulting `## Proof` with the alternative’s current written argument, ignoring surrounding whitespace. They also check that the destination keeps its own `proves` and `refutes` fields. Read the complete record to make sure the explanation and sources still support the argument.
 
 At publication, the runner also checks what has changed since preparation.
 

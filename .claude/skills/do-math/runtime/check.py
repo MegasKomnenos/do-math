@@ -336,6 +336,13 @@ def unsettled_after(model, receipt, records, replaced, rows=None):
             entry = receipt['entries'][name]
             trial['elements'][name].update(lean_proof=entry['lean_proof'], written_proof=entry['written_proof'],
                                            uses=entry['uses'], axioms=entry['axioms'])
+            # A replacement without a record retains the current link. A supplied record replaces it in full.
+            record = records.get(name_path(name))
+            if record is not None:
+                proves = record['meta'].get('proves')
+                trial['elements'][name]['proves'] = proves
+                if proves:
+                    trial['pairs'] = {**trial['pairs'], f'same|{name}|{proves}': True}
         for name in receipt['added']:
             proves = records[name_path(name)]['meta'].get('proves')
             # The keys of an element of the model that the receipt does not give (knowledge.new_model) are set as
@@ -350,8 +357,19 @@ def unsettled_after(model, receipt, records, replaced, rows=None):
         return trial['elements']
 
     without, under = after([]), after(list(held))
-    return sorted({statement for statement in held.values()
-                   if without[statement]['statement_settled'] and not under[statement]['statement_settled']})
+    # A declaration may now be an alternative itself. Read settlement at the statement it represents.
+    lost = []
+    for statement in sorted(set(held.values())):
+        before = without[statement]
+        after_change = under[under[statement]['statement_of']]
+        if before['statement_settled'] and not after_change['statement_settled']:
+            lost.append(statement)
+        elif elements[statement]['statement_formal'] and before['statement_formal']:
+            need(after_change['statement_formal'],
+                 f'The proposed replacements would lose formal settlement of {statement}. '
+                 'Check which declaration still proves it and whether its record retains the link. '
+                 'Keep the existing formal proof in place if necessary')
+    return lost
 
 
 def change_check(root, model, owner):
@@ -398,8 +416,13 @@ def change_check(root, model, owner):
                           'entry under the statement it addresses — '
                           f'approaches/{name_path(statement)}/{entry}')
         identifier(entry[:-3])
+    accounts = {}
     for relative in change['understanding']:
         need('/' not in relative, f'questions/{relative}: one file per question, named by its ID')
+        survivor = canonical_question(model, relative[:-3])
+        previous = accounts.setdefault(survivor, relative)
+        need(previous == relative, f'questions/{previous} and questions/{relative} now address the same question. '
+             f'Combine the accounts in questions/{survivor}.md and reconsider any proposed resolutions')
         qid = relative[:-3]
         need(qid in model['questions'] or qid in model['question_aliases'],
              f'questions/{relative} does not match an existing question ID or alias. For a new question, '
@@ -602,7 +625,13 @@ def assessment_check(data, root, candidate, model, instance, sid):
          f"{', '.join(lost)} would no longer be settled under the verdicts of this assessment. "
          'The selected replacements leave no accepted proof with settled premises. Keep your judgments '
          'of the proofs and set "replaces": false where needed to preserve a supporting argument')
-    if formal:
+    findings_check(data.get('findings', []), model, judged)
+    confirmed_in_findings = any(
+        finding['proof_versions'][name] == 'candidate'
+        and is_statement(receipt['entries'][name])
+        and receipt['entries'][name]['lean_proof'] == 'complete'
+        for finding in data.get('findings', []) for name in finding.get('validates', []))
+    if formal or confirmed_in_findings:
         audit_formal(instance, sid, data.get('formal_check'))
     if data['publish']:
         entry_reviews_check(data.get('entry_reviews'), change)
@@ -640,7 +669,6 @@ def assessment_check(data, root, candidate, model, instance, sid):
          + ', '.join(sorted(resolutions - set(resolved))))
     known = set(model['elements']) | set(receipt['added'])
     concerns_check(data.get('concerns', []), known)
-    findings_check(data.get('findings', []), model, judged)
     # A report names a description of the canon or one that the candidate brings: the line of a module the
     # candidate adds is the one this review was asked to judge, and the folders such a module opens come
     # with it, as the elements a report may name hold those the candidate adds.
@@ -654,8 +682,10 @@ def assessment_check(data, root, candidate, model, instance, sid):
              'resolution "resolved": false and leave "concerns" and "findings" empty. You can still report '
              'index problems and request a repair')
     for path in Path(root).iterdir():
-        need(path.name.casefold() not in ('change.json', 'applied.json', 'provenance.json', 'verify.json'),
-             'The runner reserves change.json, applied.json, provenance.json and verify.json for publication. '
+        need(path.name.casefold() not in ('change.json', 'applied.json', 'provenance.json', 'verify.json',
+                                         'index_reports.json'),
+             'The runner reserves change.json, applied.json, provenance.json, verify.json and index_reports.json '
+             'for publication. '
              'Rename any file or folder with one of these names at the top level of output/ and update '
              'any references to it in assessment.json')
 
@@ -791,6 +821,9 @@ def organization_check(data, root, model):
         need(ROOT_QUESTION not in (canonical_question(model, merge['from']), canonical_question(model, merge['into'])),
              'question q0 keeps its identity: it is not merged into another question, and no question is merged into it')
         text(merge.get('reason'), 'question merge reason')
+    for name in ('evidence', 'bibliography.bib'):
+        need(not (Path(root) / name).exists(),
+             f'Only a peer can submit {name}. Move it out of output/ and tell the peer which result needs it')
     if not (Path(root) / 'change.json').exists():
         held = [name for name in ('lean', 'rewrite', 'replace', 'records', 'questions', 'descriptions')
                 if (Path(root) / name).exists()] + (['"delete" of organization.json'] if data.get('delete') else [])
@@ -887,7 +920,15 @@ def check_session(session, model=None):
         if model is None:
             model = replay(instance)
         if role == 'peer':
-            change_check(output, model, session.name)
+            change, _ = change_check(output, model, session.name)
+            held = (task.get('question') if task.get('source_role') == 'explore'
+                    else (task.get('submission') or {}).get('held_question'))
+            if held and held != ROOT_QUESTION:
+                question = canonical_question(model, held)
+                need(any(canonical_question(model, path[:-3]) == question for path in change['understanding']),
+                     f'This exploration still holds {question}. Include the full updated account in '
+                     f'questions/{question}.md even if the question remains open. Check the current '
+                     'wording and any earlier accounts before preparing the candidate again.')
         elif role == 'review' and task['kind'] == 'candidate':
             candidate = Path(task['candidate'])
             # A script of the candidate that the review ran where it stands left Python's cache beside it, which

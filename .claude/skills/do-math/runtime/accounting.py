@@ -130,7 +130,8 @@ def search_ledger(instance):
     once per kind, but add usage over all runs. Each light session contributes
     one source. Summary lines record progress without adding another source.
     The `without_cost` field counts lines without a reported cost. A reader
-    with neither tokens nor a cost counts as unreported.
+    with neither tokens nor a cost counts as unreported. A reader that
+    reported usage before a later turn went unreported counts as partial.
 
     The ledger may not exist yet. runtime_support.appended_objects skips malformed
     lines, including a final record cut off in the middle of a UTF-8 character.
@@ -163,7 +164,8 @@ def search_ledger(instance):
                             'provider': provider, 'model': model,
                             'purpose': 'descent_test' if kind == 'descent_tests' else 'search',
                             'tokens': tokens, 'cost_usd': cost,
-                            'gap': 'unreported' if not tokens and cost is None else None})
+                            'gap': ('unreported' if not tokens and cost is None else
+                                    'partial' if entry.get('partial') is True else None)})
     return search, sources
 
 

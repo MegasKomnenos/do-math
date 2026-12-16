@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
 import json
+import os
 from pathlib import Path
 import re
 import signal
@@ -130,10 +131,13 @@ def alone(folder):
         yield
     finally:
         lock.__exit__(None, None, None)
-        try:
-            lock.path.unlink()
-        except OSError:
-            pass  # a command that is starting has the file open at this moment; a later command removes it
+        # On POSIX another command may already hold this file's lock.
+        # Unlinking it would let a third command lock a new file at the same path.
+        if os.name == 'nt':
+            try:
+                lock.path.unlink()
+            except OSError:
+                pass  # Another command may already have the file open.
 
 
 def interrupt_on_termination():
@@ -353,7 +357,7 @@ class Sessions:
                     self.record_undone(kind, section, check, None)
                 return result
             last_checked = folder.as_posix()
-            self.event('check', check='output of the ' + kind + ' session', problems=problems)
+            self.event('check', check='output of the ' + kind + ' session', folder=name, problems=problems)
             if kind in INDEPENDENT_READINGS:
                 # The operator can inspect the detailed diagnostics in the run log.
                 continue

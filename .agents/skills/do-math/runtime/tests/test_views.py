@@ -313,7 +313,8 @@ class ViewTests(ScenarioCase):
 
     def test_render_command_rebuilds_the_views_only_while_the_runner_is_off(self):
         self.direct()
-        views = [self.instance / 'knowledge' / name for name in ('frontier.md', 'index.md', 'board.md', 'state.json')]
+        views = [self.instance / 'knowledge' / name
+                 for name in ('frontier.md', 'index.md', 'board.md', 'state.json', 'folders.md')]
         for path in views:
             path.unlink()
         with InstanceLock(self.instance / 'runner/lock'), patch('builtins.print'):
@@ -329,6 +330,7 @@ class ViewTests(ScenarioCase):
                       'numbers equals n times n.', self.view('index.md'))
         self.assertIn('Research work under way', self.view('board.md'))
         self.assertEqual(read_json(views[3]), knowledge.replay(self.instance))
+        self.assertEqual(self.command_line('index', self.instance), (0, self.view('folders.md')))
 
 
 class CanonToolTests(ScenarioCase):
@@ -524,12 +526,25 @@ class CanonToolTests(ScenarioCase):
                       '  | n + 1 => oddSum n + (2 * n + 1)\n```\n', text)
         # A definition has no proof and none of the four states.
         self.assertFalse([line for line in lines if line.startswith(('proof ', 'rests on', 'settled', 'verdict'))])
-        self.assertIn('stated with   11 statements mention it (list --about Small.oddSum)', lines)
+        self.assertIn('stated with   11 declarations mention it in their types '
+                      '(list --about Small.oddSum also includes uses in bodies)', lines)
 
     def test_view_counts_the_one_statement_that_mentions_an_element_in_the_singular(self):
         # In the instance as `init` created it one statement mentions the definition: the root.
-        self.assertIn('stated with   1 statement mentions it (list --about Small.oddSum)',
+        self.assertIn('stated with   1 declaration mentions it in its type '
+                      '(list --about Small.oddSum also includes uses in bodies)',
                       self.tool('view', 'Small.oddSum').splitlines())
+
+    def test_type_mentions_count_definitions_too(self):
+        canon = Canon(self.instance)
+        index = canon.load_index()
+        index['entries']['Small.sample'] = {**index['entries']['Small.oddSum'], 'name': 'Small.sample',
+                                            'statement_uses': ['Small.oddSum'], 'uses': []}
+        write_json(canon.index, index)
+        self.assertIn('stated with   2 declarations mention it in their types '
+                      '(list --about Small.oddSum also includes uses in bodies)',
+                      self.tool('view', 'Small.oddSum').splitlines())
+        self.assertEqual(self.listed('--about', 'Small.oddSum'), ['root', 'sample'])
 
     def test_lean_text_is_not_cut_from_a_file_that_is_ahead_of_the_index(self):
         # The runner puts the modules of a publication into the canon before its index (Runner.install_canon). A
@@ -1144,6 +1159,22 @@ class DependencyMapTests(ScenarioCase):
         for name in ('dependency_map.svg', 'dependency_map.html'):
             self.assertTrue((out / name).is_file())
         return read_json(out / 'dependency_map.json')
+
+    def test_a_publication_between_derivation_and_record_reads_prevents_a_mixed_map(self):
+        self.ways()
+        derive = depmap.derive
+
+        def intervening(model, everything):
+            data = derive(model, everything)
+            self.note('Each odd number completes the next square.')
+            return data
+
+        out = self.root / 'interrupted-map'
+        with patch.object(depmap, 'derive', side_effect=intervening), contextlib.redirect_stderr(io.StringIO()) as error:
+            self.assertEqual(depmap.main([str(self.instance), '--out', str(out)]), 2)
+        self.assertIn('Run depmap again', error.getvalue())
+        self.assertFalse(out.exists())
+        self.assertEqual(self.run_map()['sequence'], knowledge.replay(self.instance)['sequence'])
 
     def test_two_ways_of_proving_the_root(self):
         self.ways()

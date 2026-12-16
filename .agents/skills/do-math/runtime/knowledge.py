@@ -229,7 +229,12 @@ def apply_findings(model, findings, source, followup=True, installed=()):
             if question:
                 question['resolutions'] = []
         if followup and withdrawals and not finding['concerns']:
-            add_concerns(model, [{'id': 'withdrawal-' + str(number), 'targets': withdrawals,
+            base = local = f'withdrawal-{number}'
+            suffix = 0
+            while f'{source}/{local}' in model['concerns']:
+                suffix += 1
+                local = f'{base}-{suffix}'
+            add_concerns(model, [{'id': local, 'targets': withdrawals,
                                   'reason': finding['reason'],
                                   'evidence': 'The source review explicitly withdrew these confirmations.'}], source)
 
@@ -539,12 +544,12 @@ def replay(instance, index=None, axioms=None):
     carried = carried_events(instance)
     events = sorted((carried.get(name) or read_event(instance, name) for name in event_names(instance)),
                     key=lambda item: item['event']['sequence'])
-    # Publications are made one at a time, so only the last event can be ahead of the index. It is left out
-    # until the index has it: the model is then the research as it stood before that publication.
-    if events and not in_canon(model, events[-1]['event'], events[-1]['files']):
-        events.pop()
+    # A reader may have loaded the index before several publications finished.
+    # Apply only the prefix preceding the first library change absent from that index.
     for item in events:
         event = item['event']
+        if not in_canon(model, event, item['files']):
+            break
         {'change': change_event, 'review': assessment_event, 'organization': organization_event,
          'questions': questions_event}[event['kind']](model, event, item['files'])
         model['sequence'] = event['sequence']

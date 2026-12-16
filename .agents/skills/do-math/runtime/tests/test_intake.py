@@ -207,6 +207,55 @@ class CommandTests(IntakeCase):
         self.assertIn('There is not enough space on the disk', answer['error'])
         self.assertEqual(self.requests(), [])
 
+    def test_failed_rename_or_request_write_leaves_only_the_original(self):
+        good = self.part('good')
+        for command in ('submit', 'intake'):
+            for target in ('coordination.rename_directory', 'runner.write_json'):
+                with self.subTest(command=command, target=target), patch(target, side_effect=OSError('disk full')):
+                    code, answer = self.operator(command, self.instance, '--folder', good, '--reason', REASON)
+                    self.assertEqual(code, 1, answer)
+                    self.assertIn('disk full', answer['error'])
+                    self.assertEqual(self.requests(), [])
+                    self.assertTrue((good / 'report.md').is_file())
+
+    def test_error_after_request_publication_preserves_the_copy(self):
+        def publish_then_fail(path, request):
+            write_json(path, request)
+            raise OSError('interrupted after publication')
+
+        good = self.part('good')
+        for command in ('submit', 'intake'):
+            with self.subTest(command=command), patch('runner.write_json', side_effect=publish_then_fail) as writer:
+                code, answer = self.operator(command, self.instance, '--folder', good, '--reason', REASON)
+                self.assertEqual(code, 1, answer)
+                self.assertIn('interrupted after publication', answer['error'])
+                request = read_json(writer.call_args.args[0])
+                folder = request['folder'] if command == 'submit' else request['folders'][0]
+                self.assertEqual(tree_hashes(Path(folder)), tree_hashes(good))
+
+    def test_memory_pressure_during_collection_leaves_each_request_for_retry(self):
+        import errno
+        for command in ('submit', 'intake'):
+            with self.subTest(command=command):
+                code, answer = self.operator(command, self.instance, '--folder', self.part(command), '--reason', REASON)
+                self.assertEqual(code, 0, answer)
+                name = Path(answer['request']).name
+                engine = Runner(self.instance, self.skill)
+                with patch('runner.submission_folder', side_effect=OSError(errno.ENOMEM, 'out of memory')):
+                    with self.assertRaises(OSError):
+                        engine.ingest_inputs()
+                recovered = Runner(self.instance, self.skill)
+                self.assertNotIn(name, recovered.state['seen_requests'])
+                recovered.ingest_inputs()
+                recovered.ingest_inputs()
+                self.assertEqual(recovered.state['seen_requests'].count(name), 1)
+                self.assertIsNone(recovered.state['last_error'])
+                if command == 'submit':
+                    self.assertEqual([self.given(recovered, pid) for pid in self.submissions(recovered)], [name])
+                else:
+                    self.assertEqual([item['request'] for item in recovered.state['intakes']], [name])
+                    self.assertTrue(intake_hold(recovered.state))
+
     def test_a_request_whose_copy_cannot_be_taken_up_is_refused_and_the_runner_goes_on(self):
         answer = self.give(self.part('one'), self.part('two'))
         path = Path(answer['request'])
@@ -475,6 +524,20 @@ class WithdrawalTests(IntakeCase):
         self.assertTrue(restarted.state['intakes'][0]['withdrawn'])
         for request in (path, withdrawal):
             self.assertEqual(restarted.state['seen_requests'].count(request.name), 1)
+
+    def test_withdrawal_records_the_directory_spelling_on_a_case_insensitive_volume(self):
+        path = Path(self.give(self.part('one'))['request'])
+        alternate = path.with_name(path.name.upper())
+        if not alternate.is_file():
+            self.skipTest('This volume distinguishes filename case.')
+        code, answer = self.operator('intake', self.instance, '--withdraw', alternate.name)
+        self.assertEqual(code, 0, answer)
+        self.assertEqual(read_json(answer['request'])['intake'], path.name)
+        engine = Runner(self.instance, self.skill)
+        engine.ingest_inputs()
+        engine.advance_intake()
+        self.assertEqual(self.submissions(engine), [])
+        self.assertTrue(engine.state['intakes'][0]['withdrawn'])
 
     def test_a_withdrawal_given_before_a_runner_collected_its_intake_gives_no_part(self):
         name = Path(self.give(self.part('one'), self.part('two'))['request']).name

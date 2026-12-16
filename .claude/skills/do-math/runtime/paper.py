@@ -56,13 +56,13 @@ import sys
 import tempfile
 import unicodedata
 
-from canon import BIB_ENTRY, Canon, read_question_account, read_record, sha256_text
+from canon import BIB_ENTRY, WINDOWS_RESERVED, Canon, read_question_account, read_record, sha256_text
 from canon_tool import lean_text
 from cli_adapter import build_command, provider_for_model
 from command_sessions import (PARALLEL, Sessions, Stop, Unusable, alone, collapsed, interrupt_on_termination, is_text,
                               read_file)
 import depmap
-from knowledge import ROOT_QUESTION, STANDINGS, replay, root_settlement
+from knowledge import ROOT_QUESTION, STANDINGS, replay, replay_stamp, root_settlement
 from runtime_support import contain_session_processes, popen_options, read_json, require_current_instance, write_json, write_text
 
 REFERENCE = Path(__file__).resolve().parents[1] / 'reference'
@@ -425,6 +425,30 @@ def reached(elements, name, first=('uses', 'mentions'), through=lambda n: True):
     return found
 
 
+def paper_model(instance):
+    """Start a read outside the interval between publishing an event and installing its files."""
+    stamp = replay_stamp(instance)
+    state = Path(instance) / 'runner' / 'state.json'
+    publication = read_json(state).get('publication') if state.is_file() else None
+    if publication and not publication.get('installed') and publication['event']['id'] + '.json' in stamp[1]:
+        raise Stop('The runner is installing a publication. Retry when it has finished.')
+    return replay(instance), stamp
+
+
+def paper_materials(instance, model, stamp, further, main):
+    """Keep the records and definitions on the revision that supplied the proof verdicts."""
+    try:
+        materials = extract(instance, model, further, main)
+    except KeyError:
+        if replay_stamp(instance) == stamp:
+            raise
+    else:
+        if replay_stamp(instance) == stamp:
+            return materials
+    raise Stop('The research changed while the command was reading the paper materials. Retry the command.')
+
+
+
 def extract(instance, model, further=(), main=None):
     """The declarations and records reached for the paper through the dependencies described below.
 
@@ -779,6 +803,8 @@ def element_files(materials):
     files, taken = {}, set()
     for element in materials['elements']:
         base = re.sub(r'[^A-Za-z0-9_.-]', '_', element['name'])
+        if sys.platform == 'win32' and base.partition('.')[0].upper() in WINDOWS_RESERVED:
+            base = '_' + base
         name, number = base, 1
         while name.lower() in taken:
             number += 1
@@ -930,6 +956,8 @@ def check_plan(materials, plan, keys, *, prior=None):
         elif section['id'] == 'cited' and not legacy:
             bad("Rename section 'cited' and update its references. The proof value 'cited' calls for a citation "
                 "in place of a proof.")
+        elif sys.platform == 'win32' and section['id'].upper() in WINDOWS_RESERVED:
+            bad(f"Rename section {section['id']!r} and update its references. Windows reserves this device name.")
         if not is_text(section.get('title')) or not is_text(section.get('content')):
             bad(f"section {section.get('id')!r} needs nonempty strings for \"title\" and \"content\"")
         # The writer of a section reads these papers whole, so the plan names them for every section.
@@ -1049,11 +1077,12 @@ def check_plan(materials, plan, keys, *, prior=None):
         elif (kind == 'definition') != (element['kind'] == 'definition'):
             bad(f"{name} is a {element['kind']}. In the plan, a definition is numbered as a definition. "
                 'For a statement, choose theorem, proposition, lemma or corollary.')
-        if isinstance(label, str) and LABEL_FORM.fullmatch(label) and not label.startswith('sec:') and label not in labels:
+        if (isinstance(label, str) and LABEL_FORM.fullmatch(label)
+                and not label.startswith(('sec:', 'eq:', 'subsec:')) and label not in labels):
             labels.add(label)
         else:
             bad(f'{name}: replace "label" {label!r} with a unique label matching [a-z]+:[a-z0-9-]+. '
-                'The command reserves sec: for sections.')
+                'The command reserves sec: for sections, eq: for equations and subsec: for subsections.')
         if section not in order:
             bad(f'{name}: "section" {section!r} is not the id of a section')
             continue
@@ -1598,7 +1627,7 @@ def running_text(plan, parts, spans):
     Beside it stand the displayed formulas inside a proof that carry a label to which text outside that
     proof refers: such a formula is used as a result, so it is held to the elements as a statement is.
     The abstract is running text throughout, and it goes with the first section, as in a repair."""
-    texts = {name: '\n'.join(part_lines(parts[name])) for name, _, _ in spans}
+    texts = {name: uncommented('\n'.join(part_lines(parts[name]))) for name, _, _ in spans}
     first = {name: start for name, start, _ in spans}
     home = part_homes(plan)
     found = {section['id']: [] for section in plan['sections']}
@@ -1664,7 +1693,8 @@ def named_part(plan, value):
 # ----------------------------------------------------------------------------- the manuscript
 
 def uncommented(text):
-    return re.sub(r'(?<!\\)%.*', '', text)
+    # Pairs of backslashes leave the percent sign free to start a comment.
+    return re.sub(r'(?<!\\)((?:\\\\)*)%.*', r'\1', text)
 
 
 TEX_SPECIAL = {'\\': r'\textbackslash{}', '{': r'\{', '}': r'\}', '&': r'\&', '%': r'\%', '$': r'\$', '#': r'\#',
@@ -2222,6 +2252,7 @@ contributes to the argument so its writer can explain the connection before seei
 
 List the "sections" in order, starting with the introduction. The abstract and references go outside this list. \
 For each new section choose an "id" matching `[a-z][a-z0-9-]*` other than "abstract" or "cited". \
+The id becomes a file name. On Windows avoid device names such as "aux", "con" and "nul". \
 Include the "id" and "title" in each entry. Use \
 "content" to describe the section in a sentence or two. In "exemplars", list ''' + str(SECTION_PAPERS) + ''' different keys from \
 the chosen set. Select articles with useful examples of this kind of section.
@@ -3310,9 +3341,11 @@ def size(files, wanted):
 
 
 def answered_each(response, count, actions=('revised', 'kept')):
-    """Whether a response answers each of `count` findings: an object with an "action" among `actions` and a "note"."""
-    return len(response) == count and all(isinstance(r, dict) and r.get('action') in actions and is_text(r.get('note'))
-                                          for r in response)
+    """Check the local finding numbers before mapping the answers to the full list."""
+    return len(response) == count and all(
+        isinstance(r, dict) and type(r.get('finding')) is int and r['finding'] == number
+        and r.get('action') in actions and is_text(r.get('note'))
+        for number, r in enumerate(response, 1))
 
 
 def read_draft(folder):
@@ -3338,9 +3371,10 @@ def read_draft(folder):
     # (Paper.cover_section). Each is optional, and each has a fixed form.
     for key, fields in (('instances', ('element', 'key', 'where', 'states', 'specialisation')),
                         ('attributions', ('key', 'declaration', 'sentence', 'place', 'quote'))):
-        if not isinstance(draft.get(key) or [], list) or not all(
+        entries = draft.get(key, [])
+        if not isinstance(entries, list) or not all(
                 isinstance(entry, dict) and all(is_text(entry.get(field)) for field in fields)
-                for entry in draft.get(key) or []):
+                for entry in entries):
             raise Stop(f'In {folder / "draft.json"}, use an array of objects for the optional "{key}" field. '
                        'Each object needs a nonempty string for each of these fields: ' + ', '.join(f'"{field}"' for field in fields))
     return plan, study, draft
@@ -3974,8 +4008,13 @@ class Paper(Sessions):
     def assemble(self):
         """paper.tex, references.bib and the correspondence file from the parts as they stand."""
         tex, spans = assemble(self.plan, self.parts, self.authors, self.codes)
-        write_text(self.out / 'paper.tex', tex)
-        write_text(self.out / 'references.bib', capitals_kept(self.materials['bibliography']))
+        bibliography = capitals_kept(self.materials['bibliography'])
+        inputs = ((self.out / 'paper.tex', tex), (self.out / 'references.bib', bibliography))
+        if (self.out / 'paper.pdf').is_file() and any(
+                not path.is_file() or read_file(path) != content for path, content in inputs):
+            remove_pdf(self.out)
+        for path, content in inputs:
+            write_text(path, content)
         elements = {e['name']: e for e in self.materials['elements']}
         by_label = {item['label']: item for item in self.plan['statements']}
         rows, instances = [], self.instances()
@@ -4192,7 +4231,8 @@ class Paper(Sessions):
                     advice = (' Use "moved" only for a mathematical derivation transferred intact into the '
                               'proof that uses it.' if can_move else '')
                     raise Unusable([f'In output/response.json, give one object per assigned finding in order '
-                                    f'(expected {len(items)}). Include a nonempty "note". Use "revised" for a '
+                                    f'(expected {len(items)}). Number "finding" from 1 in this assignment. '
+                                    'Include a nonempty "note". Use "revised" for a '
                                     'correction or "kept" if you left the passage unchanged.' + advice])
                 faults = [fault for item, r in zip(items, response) if r['action'] == 'moved'
                           for fault in self.move_faults(item, {**self.parts, **changed}, spans)]
@@ -4271,7 +4311,8 @@ class Paper(Sessions):
         elements (running_text). A formula of the passage that carries a label has to stand before
         every reference to it, since a derivation can be moved behind a place that uses it."""
         quote, faults = collapsed(finding['quote']), []
-        inside = collapsed(' '.join(proof[0] for text in parts.values() for proof in PROOF_ENVIRONMENT.finditer(text)))
+        inside = collapsed(' '.join(proof[0] for text in parts.values()
+                                    for proof in PROOF_ENVIRONMENT.finditer(uncommented(text))))
         compared = collapsed(' '.join(entry['text'] for entries in running_text(self.plan, parts, spans).values()
                                       for entry in entries))
         said = shortened(quote, 160)
@@ -4290,7 +4331,7 @@ class Paper(Sessions):
             if at >= 0 and early:
                 faults.append(f'The first reference to \\label{{{label}}} now precedes the formula. '
                               'Put the derivation before its first use.')
-        if faults and 'source' in finding:
+        if 'source' in finding:
             return [f'The finding about "{said}" concerns an attribution. Moving the passage cannot correct it. '
                     'Check the attribution against attributions.json. Use "revised" if you corrected or removed '
                     'it, or "kept" if you left it unchanged. Explain your decision in "note".']
@@ -4711,6 +4752,7 @@ class Paper(Sessions):
             response = self.load(output / 'response.json', list)
             if not answered_each(response, len(findings)):
                 raise Unusable([f'In output/response.json, give one object per finding in order (expected {len(findings)}). '
+                                'Use the integer "finding" from each entry in findings.json. '
                                 'Include a nonempty "note" and set "action" to "revised" or "kept".'])
             plan, problems = self.plan, []
             if (output / 'plan.json').is_file():
@@ -4800,7 +4842,7 @@ class Paper(Sessions):
         self.narrow_end(self.cover_again() if passed else None)
         return passed
 
-    def cover_sections(self, ids, tex, spans):
+    def cover_sections(self, ids, tex, spans, *, closing=False):
         """Sessions that compare the running text of the sections `ids` with the elements, side by side.
 
         Returns for each of these sections what its session reported, in the order of the paper; a
@@ -4815,6 +4857,14 @@ class Paper(Sessions):
         found = {section['id']: [] for section in sections}
         found.update({section['id']: result for section, result in zip(covered, results)})
         found = {sid: findings for sid, findings in found.items() if findings is not None}
+        if closing:
+            # On resumption the coverage event will mark these sections as processed.
+            # Save their findings first, retaining earlier findings for skipped sections.
+            home = part_homes(self.plan)
+            self.closed = [entry for entry in self.closed if entry['kind'] != 'uncovered'
+                           or home.get(named_part(self.plan, entry.get('section'))) not in found] \
+                + [{'kind': 'uncovered', **finding} for findings in found.values() for finding in findings]
+            self.save()
         if covered:  # where no section has running text nothing was compared, and the log receives no event
             self.event('coverage', round=1 + sum(event['event'] == 'coverage' for event in self.log),
                        sections=[section['id'] for section in covered],
@@ -4894,9 +4944,10 @@ class Paper(Sessions):
     def cover_again(self):
         """The running text of the sections that a narrow repair changed, compared with the elements once more.
 
-        The sections are those of which a part differs from the text before the repair, which
-        <out>/narrow/before holds; the abstract counts with the first section. Returns for each of
-        them what is reported now, an empty list where nothing is; narrow_end puts that in the place
+        Check every section with an edited part, counting the abstract with the introduction.
+        Also check a section if references elsewhere change which displays in its proofs count
+        as results. Return the findings for each section, using an empty list when there
+        are none. narrow_end puts that in the place
         of what was open in those sections. A section whose comparison was not made (session) is not
         among them, so what the repair left open in it stays open."""
         before = {name: read_file(self.out / 'narrow' / 'before' / (name + '.tex')) for name in self.parts}
@@ -4905,6 +4956,10 @@ class Paper(Sessions):
         if not changed:
             return {}
         tex, spans, _ = self.assemble()
+        # Use identical offsets here so that line shifts in earlier parts do not trigger a comparison.
+        earlier = running_text(self.plan, before, spans)
+        current = running_text(self.plan, self.parts, spans)
+        changed.update(sid for sid in current if current[sid] != earlier[sid])
         return self.cover_sections(changed, tex, spans)
 
     def cover_repaired(self):
@@ -4932,14 +4987,7 @@ class Paper(Sessions):
         if not due:
             return
         tex, spans, _ = self.assemble()
-        found = self.cover_sections(due, tex, spans)
-        with self.lock:
-            # What an earlier comparison of this kind recorded for the sections that were compared now gives way to
-            # what is reported now. For a section whose comparison was not made (session) it stands.
-            self.closed = [entry for entry in self.closed if entry['kind'] != 'uncovered'
-                           or home.get(named_part(self.plan, entry.get('section'))) not in found] \
-                + [{'kind': 'uncovered', **finding} for findings in found.values() for finding in findings]
-            self.save()
+        self.cover_sections(due, tex, spans, closing=True)
 
     def instances(self):
         """The numbered statements that the paper proves from a cited general theorem, as the draft found them.
@@ -5048,6 +5096,10 @@ class Paper(Sessions):
 
     def finish(self):
         _, _, rows = self.assemble()
+        # A resumed pass can start after its last typesetting with a new title page.
+        if self.recipe and not (self.out / 'paper.pdf').is_file() and not any(
+                item['check'] in (MACHINE, TYPESETTING) for item in self.open):
+            self.settle(0)
         # A verdict of the comparison holds for the text that was compared. A statement without one for its present
         # text stays open, because nothing after this point compares it: the comparison did not reach it, or a repair
         # changed it afterwards, as a repair of the typesetting under --typeset-only can.
@@ -5112,8 +5164,11 @@ class Paper(Sessions):
                 print('Use the same instance and --out with --open-findings --dry-run to list the findings. '
                       'Omit --dry-run to act on all of them or give numbers from that list after --open-findings.')
         if not self.recipe:
-            print('No TeX command was available (none of ' + ', '.join(ENGINES) + ' is on PATH, and --tex was not given), '
-                  'so there is no paper.pdf.')
+            if (self.out / 'paper.pdf').is_file():
+                print('No TeX command was available for this pass. The PDF from the previous pass remains.')
+            else:
+                print('No TeX command was available (none of ' + ', '.join(ENGINES) + ' is on PATH, and --tex was not given), '
+                      'so there is no paper.pdf.')
             if self.gate is None and not any(item['check'] == MACHINE for item in self.open):
                 print('When TeX is available, use --typeset-only with the same instance and --out. '
                       'Omit --resume, --open-findings, --main and --from-draft.')
@@ -5207,7 +5262,9 @@ class Paper(Sessions):
                 failed = [item for item in self.open if item['check'] in (MACHINE, TYPESETTING)]
                 self.open = [item for item in self.open if item not in failed]
                 reason = FAILING + ' '.join(str(problem) for item in failed for problem in item['problems'])
-                self.narrow_undo(before, kept + [{'number': number, 'because': reason} for number in revised])
+                narrow.update(step='undo', restore_all=True,
+                              left=kept + [{'number': number, 'because': reason} for number in revised])
+                self.save()
             else:
                 narrow['step'] = 'read'
                 self.save()
@@ -5249,7 +5306,8 @@ class Paper(Sessions):
             self.narrow_undo(undone, left)
         if narrow['step'] == 'undo':
             folder = self.out / 'narrow' / 'undone'
-            undone = {path.stem: read_file(path) for path in sorted(folder.glob('*.tex'))}
+            undone = {} if narrow.get('restore_all') else {
+                path.stem: read_file(path) for path in sorted(folder.glob('*.tex'))}
             if undone:
                 # Settled also when the texts are already back, as in a run that was stopped after it put them back:
                 # paper.tex and the PDF are then made from the parts as they stand.
@@ -5259,11 +5317,13 @@ class Paper(Sessions):
                     failed = [item for item in self.open if item['check'] in (MACHINE, TYPESETTING)]
                     self.open = [item for item in self.open if item not in failed]
                     reason = FAILING + ' '.join(str(problem) for item in failed for problem in item['problems'])
-                    back = {name: before[name] for name in changed()}
-                    self.narrow_undo(back, kept + [{'number': number, 'because': reason} for number in revised])
-                    self.keep(back)
-                    if not self.settle(0):
-                        return False
+                    narrow.update(restore_all=True,
+                                  left=kept + [{'number': number, 'because': reason} for number in revised])
+                    self.save()
+            if narrow.get('restore_all'):
+                self.keep({name: before[name] for name in changed()})
+                if not self.settle(0):
+                    return False
             narrow['step'] = 'done'
             self.save()
         return True
@@ -5885,19 +5945,13 @@ def produce(instance, out, tex=None, choice=None, parallel=PARALLEL, resume=Fals
     elif out.exists() and any(out.iterdir()):
         raise Stop(f'{out} is not empty; give a new folder to --out, or --resume to continue the run it holds, or '
                    '--typeset-only to typeset the manuscript it holds')
-    model = replay(instance)
+    model, stamp = paper_model(instance)
     settling_proof(model)  # refuses before anything is written
     chosen = chosen_main(model, main)  # and so does a main result that is no settled formal theorem
     authors = read_title_page(title_page) if title_page else None  # a file that cannot be used stops the run here
     codes = read_classification(title_page) if title_page else []
     given = read_draft(from_draft) if from_draft and not resume else None  # and so does a folder that holds no draft
-    if dry:
-        # A paper that is missing is fetched by a run, over the network; a dry run names it and fetches nothing.
-        (manifest, papers, wrong), fetched = unfetched_collection(), None
-    else:
-        manifest, papers, fetched = load_collection()  # stops, before anything is written, when papers stay missing
     run = Paper(instance, out, tex, choice or {}, parallel, dry, gate)
-    run.collection, run.papers = manifest, papers
     # A paper that is written from a draft has among its materials the declarations that closed a gap of the
     # draft. A run that is continued takes them from the draft it recorded when it began, so that the materials
     # are those of materials.json whatever has become of the folder the draft came from.
@@ -5913,7 +5967,13 @@ def produce(instance, out, tex=None, choice=None, parallel=PARALLEL, resume=Fals
                        + (f'{recorded}' if recorded else 'the declaration that settles the root')
                        + f' as its main result. The option --main {main} conflicts with that choice. Omit --main or specify the same result.')
         chosen = recorded
-    materials = extract(instance, model, run.further(model), chosen)
+    materials = paper_materials(instance, model, stamp, run.further(model), chosen)
+    if dry:
+        # A dry run lists missing papers without fetching them.
+        (manifest, papers, wrong), fetched = unfetched_collection(), None
+    else:
+        manifest, papers, fetched = load_collection()
+    run.collection, run.papers = manifest, papers
     said = ['Dry run: no session is launched and nothing is written.'] if dry else []
     if dry and wrong:
         said.append('The byte counts exclude the contents of missing or mismatched articles.')
@@ -6039,15 +6099,15 @@ def ended_run(instance, out, tex, choice, parallel, dry, gate):
                    'after repairs. Retry with --typeset-only before using --open-findings.')
     if not left:
         raise Stop(f"The run in {out} finished ({ended['status']}) with no open findings.")
-    model = replay(instance)
+    model, stamp = paper_model(instance)
     settling_proof(model)
-    run.collection, run.papers, _ = unfetched_collection() if dry else load_collection()
     run.materials = read_json(out / 'materials.json')
     run.sketched = run.recorded_draft()
     # The materials are taken as the run took them: with the declarations of its draft, around its main result.
-    same_canon(out, run.materials, extract(instance, model, run.further(model),
-                                           run.materials['main'] if 'settles' in run.materials else None),
-               'its open findings cannot be repaired from the records as they are now')
+    fresh = paper_materials(instance, model, stamp, run.further(model),
+                            run.materials['main'] if 'settles' in run.materials else None)
+    same_canon(out, run.materials, fresh, 'its open findings cannot be repaired from the records as they are now')
+    run.collection, run.papers, _ = unfetched_collection() if dry else load_collection()
     run.take_up()
     if run.plan is None or not all(run.written(section) for section in run.plan['sections']):
         raise Stop(f'{out} does not hold the plan and every part of the manuscript whose findings its log lists')

@@ -247,6 +247,39 @@ class DrainTests(ScheduleCase):
         shown = status(self.instance)
         self.assertEqual((shown['draining'], shown['stopped']), (False, False))
 
+    def test_drain_between_fresh_launches_holds_the_next_one(self):
+        engine = self.runner()
+        engine.settings['launch_interval'] = 0
+        self.hosts(engine)
+        dispatch = engine.dispatch
+
+        def drain_after_launch(key):
+            started = dispatch(key)
+            self.command('drain')
+            return started
+
+        with patch.object(engine, 'dispatch', side_effect=drain_after_launch):
+            engine.schedule()
+        self.assertEqual(len(engine.active()), 1)
+        self.assertEqual(len(engine.state['pipelines']), 1)
+
+    def test_stop_between_pending_launches_holds_the_next_one(self):
+        engine = self.runner()
+        self.hosts(engine)
+        first, second = self.waiting_peer(engine), self.waiting_peer(engine)
+        dispatch = engine.dispatch
+
+        def stop_after_launch(key):
+            started = dispatch(key)
+            self.command('stop')
+            return started
+
+        with patch.object(engine, 'dispatch', side_effect=stop_after_launch):
+            engine.schedule()
+        self.assertEqual(engine.state['jobs'][first + ':peer']['status'], 'running')
+        self.assertEqual(engine.state['jobs'][second + ':peer']['status'], 'pending')
+        self.assertEqual(self.roles(engine), ['peer'])
+
     def test_a_drain_begins_no_research_and_lets_work_under_way_go_on(self):
         engine = self.runner()
         self.hosts(engine)
@@ -299,6 +332,21 @@ class DrainTests(ScheduleCase):
         self.assertFalse(engine.tick())
         self.assertFalse(engine.state['finished'])
         self.assertEqual(fresh['status'], 'running')
+
+    def test_stop_allows_obsolete_retries_to_close_after_formal_settlement(self):
+        self.formal()
+        engine = self.runner()
+        self.command('stop')
+        keys = [engine.producer(role) for role in ('attempt', 'explore')]
+        for key in keys:
+            engine.state['jobs'][key]['not_before'] = time.time() + 3600
+        engine.save()
+        with patch.object(engine, 'dispatch', side_effect=AssertionError('dispatch during stop')):
+            self.assertTrue(engine.tick())
+        state = read_json(engine.state_path)
+        for key in keys:
+            self.assertEqual(state['jobs'][key]['status'], 'cancelled')
+            self.assertEqual(state['pipelines'][state['jobs'][key]['pipeline']]['stage'], 'done')
 
     def test_a_drain_under_a_stop_ends_once_nothing_is_left(self):
         engine = self.runner()

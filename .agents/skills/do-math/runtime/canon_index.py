@@ -226,8 +226,11 @@ def kept_reports(instance):
     path = Path(instance) / 'runner' / 'index-reports.jsonl'
     try:
         entries = list(appended_objects(path))
-    except OSError:
+    except FileNotFoundError:
         return []
+    except OSError as exc:
+        raise CanonError(f'Cannot read the saved index reports in {path}. '
+                         f'Retry after restoring access to the file. {exc}') from exc
     found, seen, published = [], set(), None
     for entry in entries:
         if entry.get('origin') not in KEPT or type(entry.get('sequence')) is not int or not all(
@@ -331,9 +334,9 @@ def taken_results(candidate, instance, session):
 
     The command `descent-test` does its work in a folder under <instance>/runner/search/ and writes the
     receipt from that folder's result, with the name of the folder under `work` (search.descent_test_command).
-    `prepare` counts the receipt only when that folder is there, its request names this session as the
-    caller, and its result holds the very results of the receipt. A file that was written or changed by
-    hand names no such folder or holds other results, and what it says was not found by a reader.
+    `prepare` checks that the request came from this session and that the receipt matches the
+    saved test, including the reader and the revision shown to that reader. Preparation can
+    take place at a later revision.
 
     Without the file there are no results and no refusal: `prepare` then asks each description for its
     test. Otherwise `refusal` says in a sentence why the file does not count, and the results are empty."""
@@ -357,6 +360,8 @@ def taken_results(candidate, instance, session):
             why = f'test {work} was not a descent test for this session'
         elif tests.get('results') != results:
             why = f'the results differ from those recorded for test {work}'
+        elif data != {**tests, 'work': work} or type(data.get('revision')) is not int:
+            why = f'the receipt differs from the saved record of test {work}'
     if why:
         return [], ('Invalid receipt in descriptions/tests.json: ' + why
                     + '. Run descent-test in this session to generate a new receipt. '

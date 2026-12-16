@@ -43,7 +43,8 @@ class SamplingOfARunningCompile(BrokerFixture):
                     self.broker.sample(job)
             self.assertEqual(listed, [job["pid"]])
             self.assertEqual(len(read), 6)
-            self.assertIn(job["pid"], read[-1])
+            for pids in read:
+                self.assertIn(job["pid"], pids)
             self.assertGreater(job["measured"]["peak_mb"], 0)
         with self.subTest("the listing is renewed when it is due"):
             listed, read, (tree, memory) = self.counted()
@@ -51,8 +52,10 @@ class SamplingOfARunningCompile(BrokerFixture):
             with patch.object(lean_broker, "TREE_SECONDS", 0), tree, memory:
                 for _ in range(3):
                     self.broker.sample(job)
-            self.assertEqual(len(listed), 3)
+            self.assertEqual(listed, [job["pid"]] * 3)
             self.assertEqual(len(read), 3)
+            for pids in read:
+                self.assertIn(job["pid"], pids)
         with self.subTest("a listing made for another process is not used"):
             listed, read, (tree, memory) = self.counted()
             self.broker.trees[job_id] = (job["pid"] + 1, lean_broker.time.monotonic(), [job["pid"] + 1])

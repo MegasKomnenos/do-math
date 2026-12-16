@@ -335,6 +335,24 @@ class JobHostTests(unittest.TestCase):
             "argv": [sys.executable, "-B", str(FAKE), "--threads=1", str(self.lean)], "cwd": str(self.job),
             "env": {"FAKE_ENV": "1"}, "priority": priority, "broker": broker})
 
+    def test_an_unrecorded_host_cannot_use_a_later_launch_of_its_job(self):
+        self.write_launch(runtime_support.process_identity(os.getpid()))
+        path = self.job / "launch.json"
+        first = {**runtime_support.read_json(path), "attempt": "first"}
+        runtime_support.write_json(path, first)
+
+        def relaunch(*args, **kwargs):
+            runtime_support.write_json(path, {**first, "attempt": "second"})
+            (self.job / "GO").touch()
+            return True
+
+        with patch.object(lean_broker, "wait_for_go", side_effect=relaunch):
+            self.assertEqual(lean_broker.job_host(self.job, "first"), 1)
+        self.assertEqual(lean_broker.job_host(self.job, "first"), 1)
+        self.assertFalse((self.job / "stdout.log").exists())
+        self.assertEqual(lean_broker.job_host(self.job, "second"), 0)
+        self.assertEqual(runtime_support.read_json(self.job / "exit.json")["exit_code"], 3)
+
     def launch(self, broker):
         self.write_launch(broker)
         host = subprocess.Popen([sys.executable, "-B", str(lean_broker.SCRIPT), "_job", str(self.job)])
@@ -947,6 +965,20 @@ class BrokerTests(BrokerFixture):
         self.assertEqual(self.calibrations(), [calibration])
         self.assertIsNone(self.broker.calibration.entry(job["closure"]))
 
+    def test_cancellation_before_collection_discards_a_successful_calibration(self):
+        self.start_broker()
+        job_id = self.submit(self.session_file("s1"))
+        self.broker.ingest()
+        [calibration] = self.broker.waiting()
+        calibration.update(status="running", measured={"peak_mb": 30, "current_mb": 30})
+        folder = self.paths.job(calibration["id"])
+        runtime_support.write_json(folder / "exit.json", {"exit_code": 0})
+        (folder / "CANCEL").touch()
+        self.broker.collect()
+        self.assertEqual((calibration["status"], calibration["exit_code"]), ("cancelled", 0))
+        self.assertFalse(self.broker.calibration.known(calibration["closure"]))
+        self.assertEqual([j["id"] for j in self.broker.waiting()], [job_id])
+
     def test_crashed_calibration_is_not_a_verdict_on_its_imports(self):
         # Lean rejecting the imports is recorded for the closure. A calibration ended by a signal or by a
         # Windows crash code failed to execute, so the next compile with those imports calibrates again.
@@ -1528,6 +1560,33 @@ class BuildTests(BrokerFixture):
         self.assertEqual({n: (m["status"], m["exit_code"]) for n, m in modules.items()},
                          {n: ("finished", 0) for n in "ABCD"})
 
+    def test_a_rejected_build_leaves_no_partial_registration(self):
+        self.start_broker()
+        root = self.instance / "sessions/s1/work"
+        targets = [source(root / name, imports=()) for name in ("A.lean", "B.lean")]
+        build = self.build(root, targets)
+        mkdir = Path.mkdir
+        created = []
+
+        def fail_second(path, *args, **kwargs):
+            if path.parent == self.paths.jobs:
+                if created:
+                    raise OSError("cannot create the second job folder")
+                created.append(path)
+            return mkdir(path, *args, **kwargs)
+
+        with patch.object(Path, "mkdir", fail_second):
+            self.broker.ingest()
+        result = lean_broker.job_record(self.paths, build)
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("cannot create the second job folder", result["reason"])
+        self.assertNotIn(build, self.broker.state["builds"])
+        self.assertFalse(self.broker.state["jobs"])
+        self.broker.save(now=True)
+        self.start_broker()
+        self.broker.tick()
+        self.assertEqual(lean_broker.job_record(self.paths, build), result)
+
     def test_a_module_of_a_build_is_calibrated_by_how_it_reads_its_imports(self):
         # The modules of a canon are `module` files, and nearly every compile of an instance is the compile of
         # one. A build finds in each module's header how it reads what it imports (discover_modules), and the
@@ -1568,6 +1627,28 @@ class BuildTests(BrokerFixture):
         self.assertNotEqual(module["key"], first["modules"]["Target"]["key"])
         calibrations = self.calibrations()
         self.assertEqual(len({j["closure"] for j in calibrations}), 2)  # the imports were measured again
+
+    def test_a_queued_module_cannot_populate_an_earlier_versions_cache(self):
+        self.start_broker()
+        root = self.instance / "sessions/s1/work"
+        target = source(root / "Target.lean", imports=())
+        first = self.build(root, [target])
+        self.broker.ingest()
+        self.broker.save(now=True)
+        old = self.module_job(first, "Target")
+        self.write_settings(version_command=[sys.executable, "-c", "print('another Lean')"])
+        self.start_broker()
+        second = self.build(root, [target])
+        self.broker.ingest()
+        self.assertIn(second, self.broker.state["builds"])
+        self.broker.waiting()
+        refused = lean_broker.job_record(self.paths, first)
+        self.assertEqual(refused["status"], "failed")
+        self.assertIn("environment changed", refused["reason"])
+        self.assertFalse((self.paths.job(old["id"]) / "launch.json").exists())
+        self.until(lambda: self.build_record(second)["status"] in lean_broker.FINISHED)
+        self.assertEqual(self.module_statuses(self.build_record(second)), {"Target": ("finished", 0)})
+        self.assertIsNone(self.broker.cached_module(old["key"]))
 
     def test_fresh_review_target_recompiles_while_unchanged_dependency_is_cached(self):
         self.start_broker()
@@ -1617,7 +1698,7 @@ class BuildTests(BrokerFixture):
                       (self.paths.job(target['job']) / 'stdout.log').read_text(encoding='utf-8'))
 
         # An entry whose manifest was never published (its caching was cut short) and an entry missing an artifact are cache misses.
-        for missing in ('.artifacts.json', '.olean.server'):
+        for missing in ('.artifacts.json', '.olean.server', '.stdout.log', '.stderr.log'):
             with self.subTest(missing=missing):
                 (self.paths.cache / (basis['key'] + missing)).unlink()
                 with patch.object(lean_broker, 'ensure_broker', return_value={}):
@@ -1897,6 +1978,27 @@ class BuildTests(BrokerFixture):
         self.assertIn("wrote no .olean", module["reason"])
         self.assertIn("module Target failed", record["reason"])
         self.assertEqual(list(self.paths.cache.iterdir()), [])
+
+    def test_a_partial_cache_repair_cannot_reactivate_the_old_manifest(self):
+        self.start_broker()
+        root = self.instance / "sessions/s1/work"
+        record = self.built(root, [source(root / "Target.lean", imports=())])
+        row = record["modules"]["Target"]
+        key = row["key"]
+        self.assertIsNotNone(self.broker.cached_module(key))
+        files = lean_broker.emitted_files(row["olean"])
+        (self.paths.cache / (key + files[0][0])).unlink()
+        copy = lean_broker.shutil.copyfile
+
+        def interrupted(source, target):
+            if source == files[1][1]:
+                raise OSError("second copy failed")
+            return copy(source, target)
+
+        with patch.object(lean_broker.shutil, "copyfile", side_effect=interrupted):
+            self.broker.cache_module(key, files, lean_broker.output_identities(files), self.paths.job(row["job"]))
+        self.assertTrue((self.paths.cache / (key + files[0][0])).is_file())
+        self.assertIsNone(self.broker.cached_module(key))
 
     def test_the_files_of_a_cache_entry_are_on_the_disk_before_its_manifest_is_written(self):
         # The manifest makes an entry complete and is written through to the disk. A file it names that the

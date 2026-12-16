@@ -62,7 +62,7 @@ Compare the account with the question as worded. Check the proofs and records it
 
 After a merge, an old ID opens the surviving question. Read the reasons for the merge. A resolution accepted for either question can count for the surviving one, even if its current account omits the argument that persuaded the reviewer.
 
-If a candidate included accounts under both IDs and the merge took effect before publication, the runner can write both accounts to the same file in succession without requesting reconciliation. Only the last text and its commentary appear in the current view.
+If a merge brings two accounts in one candidate under the same ID before publication, the runner defers both accounts and their proposed resolutions for reconciliation. Check whether a later publication includes a combined account and which resolutions the new review accepted.
 
 If the history doesn’t show all the texts, open `knowledge/changes/<change>/provenance.json` for the change that proposed the resolution. Use `review_session` to find `sessions/<review_session>/input.json` and follow `task.candidate` to the frozen proposal.
 
@@ -290,11 +290,11 @@ Search figures include tokens, reported cost, ledger lines without cost and tota
 |---|---|
 | `running` | Sessions awaiting collection |
 | `unreported` | Sources without reports |
-| `partial` | Incomplete session or external reports |
+| `partial` | Research sessions, external conversations and search readers with incomplete usage reports |
 | `unpriced` | Sources reporting use without a price |
 | `unreadable_lines` | External JSON objects with missing or invalid fields. The count excludes fragments that can’t be parsed as JSON objects. |
 
-A source can be both partial and unpriced. For sessions and external conversations, `unmeasured` covers `running`, `unreported` and `partial`. Search readers can also have unreported usage.
+A source can be both partial and unpriced. The `unmeasured` count covers `running`, `unreported` and `partial`. If a search reader stops before reporting a later turn, the totals still include its last cumulative report.
 
 The totals count the last cumulative report for each conversation once. Summing turns in `usage.json` or adding Claude’s native subagents again can count work twice. Separate examinations and sub-reviews appear in `external-usage.jsonl` and may contribute to the totals before the session that launched them ends.
 
@@ -311,6 +311,8 @@ python "$skill/runtime/depmap.py" $instance --out $folder
 ```
 
 Check the reported scope and paths. In `dependency_map.json`, compare `sequence` with the publication number on the frontier and `revision` with the structural index revision.
+
+Changing `lean.allowed_axioms` can change which proofs count as formal without changing either number. Keep a record of the allowed list with the map. If the list has changed or you can’t establish which list applied, generate a new map from the instance before using it to describe the current result.
 
 Open `dependency_map.html` offline or use `dependency_map.svg`. To redraw a saved map, pass `dependency_map.json` in place of the instance and omit `--all`. This preserves the saved scope. On exit 2, check stderr for an invalid input or output failure.
 
@@ -330,4 +332,4 @@ When a proof names an alternative declaration, a link can lead to the statement 
 
 In the data for a statement card, `settled` and `formal` can both be true even if no formal proof settles the statement. A written proof may settle it while a separate Lean proof is held for improvement. Check `proof_settled` and `proof_formal` together on the **same declaration**. Also check whether a conflict excludes the statement.
 
-For an older map without these fields, consult the canon views at the corresponding revision if they survive. If you can’t establish which proof settled the statement then, say so. Redrawing the saved file adds no evidence. Read the sources and verdicts before reporting formal settlement.
+For an older map without these fields, look for canon views saved at the corresponding revision under the same allowed axioms. If you can’t establish which proof settled the statement then or whether it qualified as formal, say so. Redrawing the saved file adds no evidence. Read the sources and verdicts before reporting formal settlement.

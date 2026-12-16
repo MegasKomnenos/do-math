@@ -1954,14 +1954,16 @@ class ReviewedCandidateTests(PublicationCase):
         self.assertEqual(recovered.state['jobs'][job['id']]['status'], 'done')
 
     def test_review_output_cannot_collide_with_the_files_publication_adds(self):
-        # Publication copies the review's output into the change's folder and adds change.json, applied.json,
-        # provenance.json and verify.json beside it; a review file of one of those names would be replaced.
+        # Publication adds change.json, applied.json, provenance.json and verify.json to the copied review output.
+        # It removes the top-level file or folder named index_reports.json even if the peer supplied no reports.
         engine, _ = self.candidate_pipeline()
         output = engine.session_dir('sreview') / 'output'
         self.assertEqual(check_session(output.parent), [])
         for name, directory in (('change.json', False), ('Change.JSON', False), ('applied.json', False),
                                 ('applied.json', True), ('provenance.json', False), ('PROVENANCE.JSON', False),
-                                ('verify.json', False), ('verify.json', True)):
+                                ('verify.json', False), ('verify.json', True),
+                                ('index_reports.json', False), ('index_reports.json', True),
+                                ('INDEX_REPORTS.JSON', False), ('INDEX_REPORTS.JSON', True)):
             with self.subTest(name=name, directory=directory):
                 path = output / name
                 if directory:
@@ -3042,6 +3044,32 @@ class TransportCheckTests(PublicationCase):
                                     'which is settled only through the proof of Small.open3Alt that this candidate '
                                     'replaces')
 
+    def test_a_replacement_cannot_detach_the_only_proof_of_a_settled_statement(self):
+        self.settled_canon()
+        description = 'The first three odd numbers sum to nine.'
+        alternate = theorem('open3Alt', SETTLED['open3'][0], doc=description)
+        record = record_text(description, proof='Add one, three and five.', proves='Small.open3')
+        self.publish(self.candidate(modules={'Small/OpenAlt.lean': module_text(alternate, imports=('Small.Settled',))},
+                                    records={'Small/open3Alt.md': record}), engine=self.engine)
+        self.assertEqual(carried_by(replay(self.instance), 'Small.open3Alt'), {'settled'})
+        replace = {'Small.open3Alt': alternate}
+        self.assertEqual(self.peer_errors(replace=replace, records={'Small/open3Alt.md': record}), [])
+        detached = record_text(description, proof='Add one, three and five.')
+        self.assert_refused(self.peer_errors(replace=replace, records={'Small/open3Alt.md': detached}),
+                            'Small.open3 would no longer be settled with the new proofs')
+
+    def test_detaching_the_only_formal_proof_would_leave_just_a_written_proof(self):
+        self.settled_canon()
+        description = 'The first odd number is one by evaluation.'
+        alternate = theorem('lowAlt', SETTLED['low'][0], proof='rfl', doc=description)
+        self.publish(self.candidate(modules={'Small/LowAlt.lean': module_text(alternate)},
+                                    records={'Small/lowAlt.md': record_text(description, proves='Small.low')}),
+                     engine=self.engine)
+        self.assertEqual(carried_by(replay(self.instance), 'Small.lowAlt'), {'formal'})
+        self.assert_refused(self.peer_errors(replace={'Small.lowAlt': alternate},
+                                             records={'Small/lowAlt.md': record_text(description)}),
+                            'would lose formal settlement of Small.low')
+
     def test_a_statement_settled_through_another_proof_as_well_leaves_the_replacement_of_either_unconditioned(self):
         self.settled_canon()
         # Each of the two proofs can give way to one that ends in sorry and names a statement without a proof,
@@ -3733,9 +3761,13 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
         confirmed = self.verdicts(folder)
         self.assertEqual(next(row for row in confirmed['elements'] if row['element'] == 'Small.oddSum_succ')['correct'],
                          'confirmed')
-        # Without confirming that proof, review owes no compile.
-        self.assertEqual(self.review_errors(session, self.judged(confirmed, 'Small.oddSum_succ', correct='not_confirmed',
-                                                                 accepted=False)), [])
+        # An assessment that leaves the proof unconfirmed needs no build evidence.
+        undecided = self.judged(confirmed, 'Small.oddSum_succ', correct='not_confirmed', accepted=False)
+        self.assertEqual(self.review_errors(session, undecided), [])
+        restored = {**undecided, 'findings': [finding('The recurrence follows by unfolding.', status='cleared',
+                                                    version='candidate', validates=['Small.oddSum_succ'], accepted=True)]}
+        self.assert_refused(self.review_errors(session, restored),
+                            'confirming a proof that is complete in Lean needs formal_check')
         self.assert_refused(self.review_errors(session, confirmed),
                             'confirming a proof that is complete in Lean needs formal_check')
         self.assert_refused(self.review_errors(session, {**confirmed, 'formal_check': {'build': 'the build'}}),
@@ -3757,6 +3789,7 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
         self.assertTrue(outcome['ok'])
         self.assertEqual(outcome['tree'], tree_hash(folder, skip=('prepared.json',)))
         self.assertEqual(self.review_errors(session, {**confirmed, 'formal_check': {'build': outcome['build']}}), [])
+        self.assertEqual(self.review_errors(session, {**restored, 'formal_check': {'build': outcome['build']}}), [])
         # The broker answers a submission repeated while the first still ran with a record that points to
         # the first; the ID of the repeat is audited as the build it stands for.
         repeat = 'b' + 'd' * 32
@@ -3876,6 +3909,13 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
                 self.assert_refused(self.organizer_errors(organization, {**change, 'retire': [item]}, receipt=passed), message)
         self.assert_refused(self.organizer_errors(organization, {**change, 'retire': [retire]}),
                             'prepare reported errors: To retire Small.oddSum into Small.root')
+
+    def test_organizers_cannot_submit_evidence_or_bibliography_entries(self):
+        for change in (None, {}):
+            for path in ('evidence/Small/root/table.csv', 'bibliography.bib'):
+                with self.subTest(change=change, path=path):
+                    errors = self.organizer_errors({}, change, files={path: 'Additional material.'})
+                    self.assert_refused(errors, 'Only a peer can submit ' + path.split('/')[0])
 
     def test_what_the_change_of_an_organizer_holds_takes_effect_only_with_a_change(self):
         organization = {'batch': ['c1', 'c2'], 'merge_questions': []}

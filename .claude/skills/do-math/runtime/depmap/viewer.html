@@ -157,10 +157,10 @@ __SVG__
   var live = document.getElementById('live');
 
   // ---- the map's data and the parts of the drawing, by name
-  var unit = Object.create(null), into = {}, out = {};
+  var unit = Object.create(null), into = Object.create(null), out = Object.create(null);
   data.units.forEach(function (u) { unit[u.id] = u; into[u.id] = []; out[u.id] = []; });
   data.edges.forEach(function (e, i) { e.el = 'e' + i; into[e.target].push(e); out[e.source].push(e); });
-  var edgeEl = {}, byNode = Object.create(null), nodeEl = {};
+  var edgeEl = {}, byNode = Object.create(null), nodeEl = Object.create(null);
   function adj(n) { return byNode[n] || (byNode[n] = { into: [], out: [] }); }
   svg.querySelectorAll('g.edge').forEach(function (g) {
     edgeEl[g.id] = g;
@@ -188,7 +188,7 @@ __SVG__
     return node;
   }
 
-  var groupBox = {};
+  var groupBox = Object.create(null);
   svg.querySelectorAll('g.group').forEach(function (g) {
     var rect = g.querySelector('rect');
     if (rect) groupBox[g.dataset.group] = box(rect);
@@ -349,7 +349,7 @@ __SVG__
     mathscr: [0x1D49C, 0x1D4B6, 0, { B: 'ℬ', E: 'ℰ', F: 'ℱ', H: 'ℋ', I: 'ℐ', L: 'ℒ', M: 'ℳ', R: 'ℛ', e: 'ℯ', g: 'ℊ', o: 'ℴ' }],
     mathfrak: [0x1D504, 0x1D51E, 0, { C: 'ℭ', H: 'ℌ', I: 'ℑ', R: 'ℜ', Z: 'ℨ' }] };
   function mathml(tex, display) {
-    var tokens = tex.match(/\\[A-Za-z]+|\\[^A-Za-z]|\d+(?:\.\d+)?|\s+|[^\s]/g) || [], at = 0;
+    var tokens = tex.match(/\\[A-Za-z]+|\\[^A-Za-z]|\d+(?:\.\d+)?|\s+|[^\s]/gu) || [], at = 0;
     function peek() { while (at < tokens.length && /^\s+$/.test(tokens[at])) at++; return tokens[at]; }
     function next() { var token = peek(); at++; return token; }
     function fail(what) { throw new Error(what); }
@@ -494,7 +494,8 @@ __SVG__
           return node;
         case 'begin':
           var kind = written();
-          if (kind === 'array') written();          // the columns of an array; the table sets every column alike
+          // A column specification can insert mathematical content between cells.
+          if (kind === 'array' && !/^[lcr\s]+$/.test(written())) fail('array column specification');
           var rows = table(['\\end']);
           expect('\\end');
           if (written() !== kind) fail(kind);
@@ -621,7 +622,8 @@ __SVG__
     content.textContent = '';
     results.hidden = true;
     if (state.node) {
-      var n = state.node, upN = {}, upE = {}, downN = {}, downE = {}, N = {}, E = {};
+      var n = state.node, upN = Object.create(null), downN = Object.create(null), N = Object.create(null);
+      var upE = {}, downE = {}, E = {};
       walk(n, 'up', upN, upE);
       walk(n, 'down', downN, downE);
       N[n] = true;
@@ -643,7 +645,7 @@ __SVG__
           return via && via.indexOf(state.step) >= 0;
         });
       });
-      var ends = {}, kept = {};
+      var ends = Object.create(null), kept = {};
       lines.forEach(function (e) { ends[e.source] = ends[e.target] = true; kept[e.el] = true; });
       mark(ends, kept, null);
       showStep(state.step, lines);

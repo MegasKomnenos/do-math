@@ -324,6 +324,8 @@ def run_turns(folder, system, requests, *, executable, model, effort, retry_seco
     # the times its turns report, or the time measured around the process where no turn reports one.
     spent = [event['duration_ms'] for event in found if type(event.get('duration_ms')) in (int, float)]
     usage = usage_of(found[-1] if found else None, sum(spent) / 1000 if spent else time.time() - started)
+    if found and len(found) < len(answered) and sent == [True]:
+        usage['partial'] = True
     refused = refusal(folder, 'claude', model, started, retry_seconds)
     if refused is not None:
         # A refusal stands for the turn it stopped; the turns answered before it stand.

@@ -87,8 +87,9 @@ def turn_folder(session):
     """The folder of the turn that is running in a session: the last one under turns/, which the session host
     makes before it starts a resumed turn, and the session folder itself for the first turn (ending.py)."""
     turns = os.path.join(session, 'turns')
-    numbered = sorted(name for name in os.listdir(turns) if name.isdigit()) if os.path.isdir(turns) else []
-    return os.path.join(turns, numbered[-1]) if numbered else session
+    names = os.listdir(turns) if os.path.isdir(turns) else ()
+    latest = max((name for name in names if name.isdigit()), key=lambda name: (len(name), name), default=None)
+    return os.path.join(turns, latest) if latest else session
 
 
 def hold(session, event):

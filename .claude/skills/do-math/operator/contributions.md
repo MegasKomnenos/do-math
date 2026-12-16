@@ -91,7 +91,11 @@ Check the resulting assessment before attributing any effect to the instruction.
 When the user lifts a condition, decide whether future sessions still need to understand why it once applied. Read the reasons for published judgments and the later inputs that refer to the condition.
 
 * **Keep the original visible** if only part of it changes, if published judgments rely on it or if removing it would break a reference in an instruction that must stay. Use `input` to name the earlier file and specify exactly what the user lifted.
-* **Otherwise**, move the entire file and any inputs that only correct it to `control/inputs-removed/`. Create that directory if necessary. In its `README.md`, record what you moved, when and why.
+* **Otherwise**, you can remove the whole input from future packs. The runner lists the files before it reads them. Moving one during a launch can interrupt the runner or leave a session with only part of the instructions.
+
+  If the runner is live, use `input` to record the withdrawal now. A stop can leave a launch in progress. Wait until the runner has exited before moving files.
+
+  Before the next start, check again which instructions and judgments still need the original. If none do, move the file and any inputs that only correct or withdraw it to `control/inputs-removed/`. Create that directory if necessary. In its `README.md`, record what you moved, when and why.
 
   If the user later restores the condition, check how subsequent instructions affect it before returning the files under their original names. If the new decision supersedes those instructions, record it in a new `input` so researchers see it in the right order.
 
@@ -163,7 +167,9 @@ Look for the filename, including `.json`, in `state.seen_requests`. Match it to 
 
 For a controlled launch, confirm that the runner accepted this intake and that `intake.held` is true while the stop is in force. The runner can already assign the first part, but the peer can’t start until you lift the stop.
 
-Follow [Launch and hand over](start.md#launch-and-hand-over) to lift the stop. Choose `resume` if processing is enough. Choose `drain` if you need time to verify publication before fresh research begins.
+For a [first launch](start.md#launch-and-hand-over), use `resume` if processing is enough or `drain` if you need to verify publication before fresh research begins.
+
+For an existing run, keep the user’s dispatch controls in force. If the user wants the run to stay paused, leave the stop in place. If you paused a drain just for the intake, issue `drain` again when processing should continue. Use `resume` only when the user wants fresh research to be eligible as soon as the hold ends. It clears both controls.
 
 While an intake is open, the runner starts no new producer sessions, **even to take over existing tasks**. Once you lift the stop, current sessions can continue across turns. Peers, reviewers and organizers can start, and publication can proceed. The runner can’t finish while any intake remains open, even during a drain or after formal settlement.
 
@@ -184,7 +190,7 @@ A withdrawal affects only the parts still unassigned when the runner processes t
 If you’re replacing parts, first decide whether research must wait between intakes. An intake blocks new producer sessions. A stop also pauses other launches and further turns, but a turn already under way can continue.
 
 * If research can proceed, withdraw first and replace only the parts you confirm were withdrawn.
-* If research must wait and you can pause all new sessions and further turns, [set and verify a stop](../reference/operations.md#verify-a-pause-or-a-drain) before withdrawing. Once you know which parts were withdrawn, submit their replacements. Verify that the runner accepted the new intake before [lifting the stop](start.md#release-a-controlled-launch) in line with the user’s instructions.
+* If research must wait and you can pause all new sessions and further turns, note the current controls and [set and verify a stop](../reference/operations.md#verify-a-pause-or-a-drain) before withdrawing. Once you know which parts were withdrawn, submit their replacements. Verify that the runner accepted the new intake before [deciding whether to lift the stop](#check-the-hold-and-the-results).
 * If the user wants to minimize the gap without pausing other work, submit the replacement first. Leave out parts already assigned. Before withdrawing the original, verify that the runner accepted the new intake and that `intake.held` is true.
 
   The runner can assign another part of the original intake or even finish it before accepting the replacement. Seeing `held: true` later doesn’t establish that the hold was continuous. Check both intakes for duplicate assignments.

@@ -754,6 +754,10 @@ class LibraryCheckTests(FinalizeCase):
                                                        ['Small.Defs'])
         self.assertEqual((sorted(files), deleted, problems),
                          (['Small/Step.lean', 'Small/Sums/New.lean'], ['Small/Helper.lean'], []))
+        for path in ('Small/Step.lean', 'lean/Small/Step.lean'):
+            _, _, conflict = package.part_output(output, {'deleted': [path]}, base, owns, ['Small.Defs'])
+            self.assertEqual(len(conflict), 1)
+            self.assertIn('You returned lean/Small/Step.lean and listed it in "deleted"', conflict[0])
         report = {'deleted': ['Small/Absent.lean', 'Small/Defs.lean', 'Small/Root.lean', 'Small/notes.txt']}
         _, _, problems = package.part_output(output, report, base, owns, ['Small.Defs'], lambda module: False)
         wanted = ('Add new modules only in your assigned folder. Small.Sums.New is outside it.',
@@ -827,6 +831,7 @@ class RecordTests(FinalizeCase):
         now = json.loads(json.dumps(base))
         del now['entries']['Small.unused_two'], now['entries']['Small.stray']
         now['entries']['Small.helper_zero']['source_sha'] = 'another'
+        now['entries']['Small.root']['statement_hash'] = 'another statement with the same source'
         now['entries']['Small.fresh'] = {**now['entries']['Small.simp_one'], 'name': 'Small.fresh'}
         # A record can name what is gone in its header alone, as the statement it proves, and nowhere between backticks.
         (records / 'Small' / 'twice_zero.md').write_text(
@@ -836,7 +841,7 @@ class RecordTests(FinalizeCase):
             record_text('The first odd number is one, the case that `stray` goes on from.'), encoding='utf-8')
         todo = {item['declaration']: item for item in package.record_todo(now, base, records)}
         self.assertEqual({name: item['why'] for name, item in todo.items()},
-                         {'Small.helper_zero': 'changed', 'Small.fresh': 'new',
+                         {'Small.helper_zero': 'changed', 'Small.root': 'changed', 'Small.fresh': 'new',
                           'Small.named_four': 'names a declaration that is gone',
                           'Small.simp_one': 'names a declaration that is gone',
                           'Small.twice_zero': 'names a declaration that is gone'})
@@ -1301,6 +1306,24 @@ class ArchiveTests(FinalizeCase):
         kept = package.archive_members(self.root / 'renamed' / 'odd-knowledge.tar.xz')['canon/questions/q0.md']
         self.assertTrue(kept.endswith(b'Kept in C:\\Users\\<account>\\notes, and before that in C:/Users/<account>/notes.\n'))
 
+    def test_history_without_publications_keeps_undated_accounts_and_can_be_empty(self):
+        rows = package.ledger({'canon/questions/q0.md': b'The initial proof settles the question.'})
+        self.assertEqual([(row['event'], row['kind']) for row in rows], [(1, 'question')])
+        with patch('finalize.REPOSITORY', self.repository):
+            run = finalize.Run(self.instance, 'odd', finalize.default_config())
+        run.root = 'Small.root'
+        run.sessions = finalize.Sessions(self.instance, run.work, parallel=1)
+        package.write_json(run.work / 'history/archive.json', {'archive': 'demo.tar.xz'})
+        package.write_json(run.work / 'history/ledger.json', package.ledger({}))
+        with patch.object(package, 'archive_members', return_value={}), \
+                patch.object(package, 'sha256_file', return_value='digest'), \
+                patch.object(package, 'manifest_sha', return_value='digest'), patch.object(run, 'task') as task:
+            run.history()
+            task.assert_not_called()
+        self.assertTrue((run.work / 'history/entries').is_dir())
+        self.assertEqual(package.files_under(run.work / 'history/entries'), {})
+        self.assertTrue((run.package / 'history/timeline.md').is_file())
+
     def test_independent_history_reader_gets_the_proof_version_at_publication_without_the_ledger(self):
         # A review of the original argument was published after a replacement under the same name.
         members = {name: json.dumps(value).encode() for name, value in {
@@ -1717,6 +1740,15 @@ class DocumentTests(FinalizeCase):
         freeze = package.freeze_hashes(folder)
         (folder / 'MANIFEST.sha256').write_text(package.manifest_text(folder), encoding='utf-8', newline='\n')
         return folder, freeze
+
+    def test_local_links_use_the_decoded_file_name(self):
+        folder = self.root / 'links'
+        path = folder / 'records' / (canon.name_path('Lib.Aux') + '.md')
+        package.write_text(path, 'A record.')
+        package.write_text(folder / 'a%20b.md', 'A different file.')
+        links = ('[record](records/Lib/Aux%25.md#proof) <a href="a%2520b.md">file</a> '
+                 '[missing](a%20b.md) [outside](%2E%2E/README.md)')
+        self.assertEqual(package.unresolved_links(links, folder, folder), ['a%20b.md', '%2E%2E/README.md'])
 
     def test_a_package_that_stands_alone_passes_and_each_fault_is_found(self):
         folder, freeze = self.packed()
@@ -2404,6 +2436,13 @@ class RefusalTests(FinalizeCase):
         remove_tree(self.instance / '.git')
         self.refused('is not an instance of this runtime with a Git repository', config=self.config())
 
+    def test_clearing_the_work_folder_cannot_delete_the_input_instance(self):
+        self.instance = self.work / 'research'
+        shutil.copytree(template(), self.instance)
+        commit = package.head_commit(self.instance)
+        self.refused('contains the research instance', config=self.config())
+        self.assertEqual(package.head_commit(self.instance), commit)
+
     def test_a_root_that_is_not_proved_formally_is_refused(self):
         self.instance = self.root / 'pristine'  # the instance as it was created: its root has no proof
         shutil.copytree(template(), self.instance)
@@ -2448,6 +2487,18 @@ class RefusalTests(FinalizeCase):
         self.configure(lean={'version_command': [sys.executable, '-B', str(CLI), 'version']})
         self.refused('Small.factZero is not proved from the allowed axioms: sorryAx', config=self.config())
 
+    def test_resume_rejects_a_changed_lean_policy_before_launching_sessions(self):
+        self.from_the_records()
+        path = self.work / 'settings.json'
+        settings = read_json(path)
+        settings['lean']['allowed_axioms'] = ['propext']
+        write_json(path, settings)
+        before = self.calls()
+        self.assertEqual(self.run_command(config=self.config(parallel=3)), 1, self.said)
+        self.assertIn('differ from the saved research settings', self.said)
+        self.assertEqual(self.calls(), before)
+        self.assertEqual(read_json(path), settings)
+
     def test_a_run_whose_paper_is_still_to_be_written_is_not_continued_without_a_tex_command(self):
         # Where the configuration names no TeX command, the command is the first engine on PATH. When a run is
         # continued and none is found, the paper command would write the whole paper and end it untypeset, and no
@@ -2470,7 +2521,12 @@ class RefusalTests(FinalizeCase):
             self.refused('another command is at work in', config=self.config())
             self.assertFalse(self.work.exists())
             self.assertTrue(lock.is_file())  # the refused command left the lock of the other alone
-        self.assertFalse(lock.exists())  # and the command that held the folder took its lock away with it
+        if sys.platform == 'win32':
+            self.assertFalse(lock.exists())
+        else:
+            self.assertTrue(lock.is_file())
+        with finalize.alone(self.work):
+            self.assertTrue(lock.is_file())
 
     def test_the_settings_are_the_working_file_and_the_research_is_the_commit(self):
         # The committed settings hold a key the runtime refuses; the working file is valid. The working tree of the
@@ -2989,7 +3045,7 @@ class RunTests(FinalizeCase):
                                                                           'verdict': 'corrected', 'difference': 'A word.'}])},
             'draft-compare': {'output/verdicts.json': json.dumps([{'id': 'g1', 'verdict': 'rewritten', 'text': ''}])},
             'history-write': {'output/entries.json': json.dumps([long_entry])},
-            'history-read': {'output/verdicts.json': json.dumps([dict(long_entry, verdict='corrected'),
+            'history-read': {'output/verdicts.json': json.dumps([{'event': 1, 'verdict': 'corrected', 'text': long_entry['text']},
                                                                  {'event': 2, 'verdict': 'corrected', 'text': ''}])},
             # The first file uses a figure that facts.json does not have. The second links to a file that the package
             # does not have, and holds a placeholder whose key has a form that the program does not fill.
@@ -3029,6 +3085,7 @@ class RunTests(FinalizeCase):
                 ('history-write:01', 'Event 2: provide a nonempty text field in entries.json.'),
                 ('history-write:01', 'event 1 has 121 words'),
                 ('history-read:01', 'event 1 has 121 words'),
+                ('history-read:01', 'Event 1: return the full list with the corrected text.'),
                 ('history-read:01', 'Event 2: include the corrected text.'),
                 ('readme-write:None', 'outline.md: {{facts.pages}} refers to a missing key. Use a key from facts.json'),
                 ('readme-write:None', 'obtained.md: the link to notes/absent.md does not resolve.'),
@@ -3259,6 +3316,28 @@ class RunTests(FinalizeCase):
         self.assertEqual((typeset.call_count, written()), (1, [False, False]))
         self.assertEqual((self.solved / 'paper' / 'paper.pdf').read_bytes(), b'%PDF-1.4 typeset later\n')
 
+    def test_placement_rechecks_the_package_on_either_side_of_the_rename(self):
+        self.from_the_records()
+        with patch('finalize.rename_directory', side_effect=PermissionError('busy')):
+            self.assertEqual(self.run_command(script(), config=self.config()), 2)
+        for folder in (self.work / 'package', self.solved):
+            pdf = folder / 'paper' / 'paper.pdf'
+            manifest = folder / 'MANIFEST.sha256'
+            before, listing = pdf.read_bytes(), manifest.read_bytes()
+            pdf.unlink()
+            self.assertEqual(self.run_command(config=self.config()), 2)
+            self.assertIn('differs from the package', package.read_text(self.work / 'report.md'))
+            package.write_text(manifest, package.manifest_text(folder))
+            self.assertEqual(self.run_command(config=self.config()), 2)
+            self.assertTrue((self.work / 'state.json').is_file())
+            self.assertNotIn('(solved/odd/README.md)', package.read_text(self.repository / 'README.md'))
+            pdf.write_bytes(before)
+            manifest.write_bytes(listing)
+            if folder != self.solved:
+                with patch('package.add_solved_entry', side_effect=PermissionError('busy')):
+                    self.assertEqual(self.run_command(config=self.config()), 2)
+        self.assertEqual(self.run_command(config=self.config()), 0, self.said)
+
     def test_an_end_that_is_held_up_or_interrupted_is_entered_again_or_refused_by_the_next_start(self):
         self.from_the_records()
         held = PermissionError(13, 'It is in use by another program')
@@ -3303,6 +3382,36 @@ class RunTests(FinalizeCase):
         # The run has ended. The next start refuses as after any run that ended, although files of the run are left.
         self.assertEqual(self.run_command(config=self.config()), 1)
         self.assertIn(f'{self.solved} exists', self.said)
+
+    def test_resume_after_repository_readme_lock_timeout_preserves_the_other_entry(self):
+        self.from_the_records()
+        readme = self.repository / 'README.md'
+        lock = self.work.parent / 'solved-readme.lock'
+        with patch('finalize.InstanceLock') as acquire, patch('package.add_solved_entry') as add:
+            acquire.return_value.__enter__.side_effect = RuntimeError('The repository README lock is already held.')
+            self.assertEqual(self.run_command(script(), config=self.config()), 2, self.said)
+            self.assertEqual(acquire.call_args.args[0], lock)
+            add.assert_not_called()
+        self.assertIn('repository README lock', (self.work / 'report.md').read_text(encoding='utf-8'))
+        self.assertTrue((self.solved / 'README.md').is_file())
+        self.assertNotIn('(solved/odd/README.md)', readme.read_text(encoding='utf-8'))
+
+        original = package.add_solved_entry
+        with finalize.InstanceLock(lock):
+            self.assertTrue(original(readme, 'even', '- [Even](solved/even/README.md)'))
+
+        def check_lock(path, name, entry):
+            with self.assertRaises(RuntimeError), finalize.InstanceLock(lock):
+                self.fail('A second writer acquired the repository README lock during the update.')
+            return original(path, name, entry)
+
+        with patch('package.add_solved_entry', side_effect=check_lock) as update:
+            self.assertEqual(self.run_command(config=self.config()), 0, self.said)
+        update.assert_called_once()
+        with finalize.InstanceLock(lock):
+            listing = readme.read_text(encoding='utf-8')
+        for name in ('odd', 'even'):
+            self.assertEqual(listing.count(f'(solved/{name}/README.md)'), 1)
 
     def test_a_state_that_cannot_be_deleted_at_the_end_keeps_the_files_of_the_run_for_the_start_that_ends_it(self):
         self.from_the_records()
@@ -3678,6 +3787,20 @@ class RunTests(FinalizeCase):
         decisions = self.decisions()
         self.assertIn('g1 (draft, `Small.sq_step`): closed by `Small.sq_step_strict`', decisions)
         self.assertIn('r1 (records, `Small.added_six`): closed. Nothing used the lemma, so it is removed.', decisions)
+
+    def test_foldback_rejects_two_answers_to_the_same_request(self):
+        self.from_the_records()
+        plan = script()
+        good = plan['foldback'][0]
+        report = json.loads(good['output/report.json'])
+        report['items'].insert(0, {'id': 'g1', 'closed': 'false', 'declarations': ['Small.root']})
+        plan['foldback'].insert(0, {**good, 'output/report.json': json.dumps(report)})
+        with patch('finalize.Run.records_again', side_effect=paper.Stop('halted for the test')):
+            self.assertEqual(self.run_command(plan, config=self.config()), 2)
+        first, second = self.calls('foldback')
+        self.assertIn('Item g1: give only one answer', second['prompt'])
+        items = read_json(self.work / 'lib/6-folded/foldback.json')['items']
+        self.assertEqual([i['declarations'] for i in items if i['id'] == 'g1'], [['Small.sq_step_strict']])
 
     def test_a_gap_beside_a_declaration_of_a_definition_module_goes_to_the_part_of_its_folder(self):
         # A definition module stays as it was posed. What the draft wants said near a declaration of one can be stated
@@ -4080,6 +4203,22 @@ class RunTests(FinalizeCase):
         self.assertEqual(read_json(self.work / 'lib' / '3-parts' / 'parts.json'), {'accepted': ['core'], 'discarded': ['aux']})
         self.assertNotIn('the simplification of the part core', self.decisions())
 
+    def test_record_comparison_rejects_a_missing_or_contradictory_explanation(self):
+        self.from_the_records()
+        plan = script()
+        first = plan['records-compare:6-01'][0]
+        name = 'Small.sq_step_strict'
+        plan['records-compare:6-01'] = [
+            {**first, 'output/verdicts.json': json.dumps([
+                {'declaration': name, 'verdict': 'corrected', 'difference': ' '}])},
+            {'output/verdicts.json': json.dumps([
+                {'declaration': name, 'verdict': 'agrees', 'difference': 'I could not check the proof.'}])}]
+        self.assertEqual(self.run_command(plan, config=self.config()), 2, self.said)
+        retry = [c for c in self.calls('records-compare') if c['section'] == '6-01'][1]
+        self.assert_independent_retry(retry, f"{name}: explain in 'difference' what you corrected")
+        self.assertIn(f"{name}: leave 'difference' empty for 'agrees'", package.read_text(self.work / 'report.md'))
+        self.assertNotIn('2.6-records', read_json(self.work / 'state.json')['steps'])
+
     def test_a_record_whose_statement_says_more_than_lean_is_written_again_before_the_freeze(self):
         self.from_the_records()
         said = 'The record adds that both sides are 0 for n = 0, which the Lean statement does not say.'
@@ -4211,6 +4350,15 @@ class SelectionTests(FinalizeCase):
             code = self.run_command(plan, config=self.config())
         return code
 
+    def test_an_empty_reading_has_no_verdict_on_the_selected_result(self):
+        plan = script()
+        plan['selection-read'].insert(0, {'output/reading.json': json.dumps({'claims': []})})
+        self.assertEqual(self.stopped_at_the_take(plan), 2)
+        first, retry = self.calls('selection-read')
+        self.assert_independent_retry(retry, 'Report the factual claims you checked')
+        self.assertEqual(len(self.calls('selection')), 1)
+        self.assertIn('1-selection', read_json(self.work / 'state.json')['steps'])
+
     def test_a_derivation_is_compiled_and_becomes_the_module_of_the_root(self):
         derived = module_text(theorem('root', ROOT_STATEMENT, uses=['named_four'], proof='rfl',
                                       doc='The sum of the first `n` odd numbers is the square of `n`.'),
@@ -4219,7 +4367,9 @@ class SelectionTests(FinalizeCase):
                     'for': 'f', 'against': 'a'},
                    {'id': 'b', 'main': 'Small.named_four', 'route': 'derivation', 'proves': 'p', 'rests_on': 'r', 'size': 's',
                     'for': 'f', 'against': 'a'}]
-        reading = {'claims': [{'option': 'b', 'claim': 'It is shorter.', 'holds': False, 'correction': 'It is not shorter.',
+        reading = {'claims': [{'option': 'a', 'claim': 'The root uses Small.sq_step.', 'holds': True,
+                               'changes_comparison': False, 'printed': False},
+                              {'option': 'b', 'claim': 'It is shorter.', 'holds': False, 'correction': 'It is not shorter.',
                                'changes_comparison': True, 'printed': False}]}
         plan = script(selection=[{'output/decision.json': decision(options=options, choice='b', runner_up='a'),
                                   'output/derivations/b.lean': derived}],
@@ -4241,6 +4391,27 @@ class SelectionTests(FinalizeCase):
         # What the session wrote for and against an option ends as a sentence before the words that follow it.
         self.assertIn('- b: `Small.named_four`. For: f. Against: a.\n', self.decisions())
 
+    def test_a_derivation_cannot_replace_the_selected_theorem(self):
+        run = finalize.Run(self.instance, 'odd', finalize.default_config())
+        run.root, run.state = 'Small.root', {'main': None, 'root_module': 'Small.Root'}
+        index = canon.read_index(self.instance / 'canon/index.json')
+        index['entries']['Small.sq_step']['module'] = 'Small.Root'
+        run.statement_hash = index['entries'][run.root]['statement_hash']
+        run.allowed = index['entries'][run.root]['axioms']
+        model = replay(self.instance)
+        output = self.root / 'output'
+        selected = json.loads(decision())
+        selected['options'][0]['route'] = 'derivation'
+        package.write_json(output / 'decision.json', selected)
+        package.write_text(output / 'derivations/a.lean', ROOT_PROOF)
+        for key in ('statement_hash', 'source_sha'):
+            changed = json.loads(json.dumps(index))
+            changed['entries']['Small.sq_step'][key] = 'different'
+            with self.subTest(key=key), patch.object(run, 'library_ok', return_value=([], changed)), \
+                    self.assertRaises(paper.Unusable) as error:
+                run.read_decision(output, index, model, BIBLIOGRAPHY)
+            self.assertIn('Small.sq_step', ' '.join(error.exception.problems))
+
     def test_a_corrected_claim_in_a_text_the_package_prints_sends_the_decision_back(self):
         reading = {'claims': [{'option': 'a', 'claim': 'It settles a conjecture.', 'holds': False,
                                'correction': 'root.md names no conjecture.', 'changes_comparison': False, 'printed': True}]}
@@ -4258,6 +4429,17 @@ class SelectionTests(FinalizeCase):
         self.assertEqual(len(self.calls('selection')), 1)
         self.assertIn('Option a, claim: It has four modules. Reader’s finding: It has three.\n', self.decisions())
         self.assertNotIn('that second decision', self.decisions())
+
+    def test_selection_requires_a_reading_for_each_option(self):
+        option = json.loads(decision())['options'][0]
+        options = [option, dict(option, id='b', main='Small.root')]
+        plan = script(selection=[{'output/decision.json': decision(options=options, runner_up='b')}])
+        plan['selection-read'].insert(0, {'output/reading.json': '{"claims": []}'})
+        self.assertEqual(self.stopped_at_the_take(plan), 2)
+        first, second = self.calls('selection-read')
+        self.assert_independent_retry(second, 'No factual claim was assessed for these options: a, b')
+        self.assertIn('No factual claim was assessed for these options: b', package.read_text(self.work / 'report.md'))
+        self.assertNotIn('1-selection', read_json(self.work / 'state.json')['steps'])
 
     def test_an_accepted_output_inside_a_step_that_stopped_is_not_made_again_and_may_not_change(self):
         unread = {'output/reading.json': json.dumps({'claims': 'none'})}

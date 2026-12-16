@@ -24,7 +24,7 @@ Read both sections of `records-format.md` for the format and the distinction bet
 
 The `why` field gives one reason for the assignment. Several reasons may apply, so read any `disagreement` in the row even if `why` gives a different reason. Always write the complete record.
 
-- `new` means there’s no existing record. For `changed`, the earlier library had no declaration under this name with the same source text.
+- `new` means there’s no existing record. For `changed`, the name is new to the library, the declaration’s text changed or Lean interpreted its statement differently. Check the current notation even if the declaration looks unchanged.
 - `names a declaration that is gone` points to a reference in backticks or in the header. Check which result, if any, now serves the same purpose.
 - `claims what Lean did not confirm` concerns an old `proves` or `refutes` relation. Omit that key.
 - `its statement in words says something that its Lean statement does not` flags a possible overstatement in the record. Check the draft reader’s report against the declaration.

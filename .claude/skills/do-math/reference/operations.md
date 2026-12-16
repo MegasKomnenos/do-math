@@ -80,6 +80,8 @@ The log groups an organizer’s summary with the changes assigned when the task 
 
 Check for reports outside the log as well.
 
+* In `state.sessions`, check reviewers and organizers whose status is `publishing`. They’ve finished their assessments, but an earlier build can hold up publication. Look for notices in `sessions/<id>/output/`. For an organizer, read `description` in `organization.json`. For a comprehensive review, follow the `feedback` path in `assessment.json`. For a candidate, check the review and frozen proposal as described below. Report any warning promptly and verify publication separately.
+
 * Check every organizer decision published since your last check. If a summary is missing, find the organizer job in `state.jobs` and use its `record` as the ID. Read `description` in `knowledge/organizations/<id>/organization.json`.
 * For comprehensive reviews, open `knowledge/reviews/<id>/assessment.json` and follow its `feedback` path from that directory.
 * For candidate reviews, look in `state.sessions` for reviews whose `status` is `integrated`. If `rejected` is true, the reviewer chose to publish nothing. If `withheld` is true, a conflict prevented the runner from publishing any part of the candidate despite a favorable review. For a published change, check `withheld` in `applied.json` to see which parts, if any, the runner deferred because of conflicts.

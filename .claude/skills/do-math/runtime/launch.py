@@ -141,7 +141,7 @@ def codex_refresh(executable):
                               **popen_options())
     except (OSError, subprocess.SubprocessError) as exc:
         raise ValueError(f'The Codex CLI did not bring its model list up to date (`{executable} debug models`: '
-                         f'{type(exc).__name__}: {exc})') from None
+                         f'{type(exc).__name__}: {exc})') from exc
     if done.returncode:
         said = done.stderr.decode('utf-8', errors='replace').strip()[-500:]
         raise ValueError(f'The Codex CLI did not bring its model list up to date (`{executable} debug models` '
@@ -164,7 +164,7 @@ def codex_listed(executable, name):
         age = time.time() - calendar.timegm(time.strptime(fetched[:19], '%Y-%m-%dT%H:%M:%S'))
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise ValueError(f'Cannot read the Codex model list and fetch time for {name} from {source} '
-                         f'({type(exc).__name__}: {exc}).') from None
+                         f'({type(exc).__name__}: {exc}).') from exc
     if age > CODEX_LIST_SECONDS:
         raise ValueError(f'The Codex model list at {source} is still too old after refresh. '
                          f'It was fetched at {fetched}, {age:.1f} seconds ago. '

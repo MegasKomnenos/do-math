@@ -32,7 +32,7 @@ Compare the discoveries with the account itself. A change may have appeared afte
 
 For a narrower question, use `question <id>` to read the account, any review comments and the reasons for decisions on proposed resolutions. After a merge, the visible account may omit the argument behind an accepted answer. Read the reason for the merge and check `question <id> --history` for earlier versions.
 
-If a single publication supplied several accounts for the same surviving question, even the history may omit a version. [Trace the publication](canon.md#what-actually-entered-the-canon) to the frozen candidate. Look under `entry_reviews` in the published `assessment.json` for comments on each submitted path. Compare those comments with the original accounts. Check which answer, if any, the reviewer accepted. If you can’t recover a version, explain what the surviving evidence supports and what you couldn’t verify.
+If the runner deferred several accounts for the same question, check whether a reconciled account was published and which answer, if any, its reviewer accepted. For a partial publication, [trace the publication](canon.md#what-actually-entered-the-canon) to the frozen candidate. Compare each original account with the comment for its submitted path under `entry_reviews` in the original reviewer’s `output/assessment.json`. If you can’t recover a version, explain what the available evidence supports and what you couldn’t verify.
 
 ### Which argument supports the answer?
 

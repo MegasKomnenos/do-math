@@ -47,6 +47,8 @@ Where you put recovered files depends on your role. For reviewers and organizers
 
 Copy the contents of the last session’s `output/` into your working copy. Whenever you copy output, omit the top-level `outcome.json` and `end-decision.json`. Those files belong to the session that wrote them.
 
+**As a peer**, also leave `prepared.json` and `descriptions/tests.json` in the earlier session’s folder. Consult them there. Keep `descriptions/purposes.json` with the candidate if present. If a resumed turn is interrupted, an inherited preparation receipt could send the candidate to review while you’re still checking it. Generate your own receipts when you reach [Preparing and submitting the output](#preparing-and-submitting-the-output).
+
 If the report came from an earlier folder, work backward through `continues`, stopping after you’ve checked the folder that supplied the report. From each `output/`, add only files your copy still lacks. Keep track of those files so you can check later whether they still belong. If versions differ, keep the later session’s version for now and investigate the difference.
 
 If the report came from the last folder or no report survived, the initial copy is enough for now. The comparison below may reveal other files to recover.
@@ -139,7 +141,7 @@ Classify each discrepancy using one of the four categories below.
 | `missing` | The handover neither includes nor identifies the item. |
 | `incomplete` | The handover omits a detail, such as a hypothesis or the reason an approach stopped, without saying where to find it. An account of an unfinished argument is also incomplete if it omits the reasoning needed to continue. |
 | `conflict` | The accounts disagree and the handover doesn’t identify the earlier account as mistaken. |
-| `file` | A file in the earlier `output/` has no matching relative path in the working copy. Exclude the top-level `outcome.json` and `end-decision.json`. |
+| `file` | A file in the earlier `output/` has no matching relative path in the working copy. Exclude the top-level `outcome.json` and `end-decision.json`. For a peer’s output, also exclude `prepared.json` and `descriptions/tests.json`. |
 
 For an established result, the handover can state the claim with its hypotheses, explain how far it was checked and point to the proof.
 
@@ -205,7 +207,7 @@ Before repeating a check, find out what an earlier session verified and which ve
 
 **For peers and organizers**, a completed advisory examination counts for this task whether the session that commissioned it appears in `continues` or `previous_partial_sessions`. In the earlier session’s `work/examinations/<number>/` folder, look for `status: "completed"` in `examination.json` and read `report.md`. Check how the earlier session responded, as described in [Examinations](examinations.md). For an organizer’s proposal, read the examiner’s independent account too.
 
-Check the findings at their sources and decide whether later changes warrant another examination. You can’t resume an unfinished examination from another session by number. Commission one here if it’s still due.
+Check the findings at their sources. If the earlier reports cover only preliminary drafts that lacked the substance of the work, the substantially complete proposal still needs an examination. If an examiner already saw a substantially complete proposal, decide whether later changes warrant another examination. You can’t resume an unfinished examination from another session by number. Commission one here if it’s still due.
 
 **As a reviewer**, keep complete independent reports for this same assignment when you can attribute them to the required models at the required effort. Check their coverage against the current assignment and user conditions. Follow your role guide to commission any missing report here. Use a fresh folder under your own `work/` for a new sub-review.
 

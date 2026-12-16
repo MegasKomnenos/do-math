@@ -18,7 +18,7 @@ For each row in `todo.json`, open the writer’s submission at the path in `reco
 
 The `why` field refers to the **earlier** record. Use it to locate a possible problem, then check whether the writer has already fixed it.
 
-* `new` means there was no record. For `changed`, the earlier library had no declaration under this name with the same source text.
+* `new` means there was no record. For `changed`, the name is new to the library, the declaration’s text changed or Lean interpreted its statement differently. Check the current notation even if the declaration looks unchanged.
 * `names a declaration that is gone` flags an obsolete reference in the earlier text or header.
 * `claims what Lean did not confirm` concerns an earlier `proves` or `refutes` key. If the earlier header had one of these keys, `confirmed` tells you whether Lean confirmed that relation in the current library. The flag stays in `todo.json` even if the writer removed the key. A value of `false` applies only to the earlier relation.
 * `its statement in words says something that its Lean statement does not` flags a possible overstatement in `## Statement`. Read the report in `disagreement` whenever it’s present, even if `why` gives another reason.

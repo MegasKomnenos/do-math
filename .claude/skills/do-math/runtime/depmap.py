@@ -277,14 +277,18 @@ def from_instance(instance, everything=False):
     Publication can intervene between these reads. Packaging supplies a frozen library without
     the original events, so the acceptance labels there come from the initial proof rules."""
     from canon import Canon, read_record
+    from canon_tool import read_revision
     from knowledge import replay
-    data = derive(replay(instance), everything)
+    before = read_revision(instance, 'depmap')
+    model = replay(instance)
+    data = derive(model, everything)
     canon = Canon(instance)
     for unit in data['units']:
         record = read_record(canon, unit['id'])
         words = (record['sections'].get('Statement') or '').strip() if record else ''
         if words:
             unit['statement'] = words
+    read_revision(instance, 'depmap', before, model)
     return data
 
 
@@ -334,15 +338,29 @@ def main(argv=None):
         if source.is_file():
             from runtime_support import read_json
             data = read_json(source)
-            if not isinstance(data, dict) or data.get('schema') != SCHEMA or not isinstance(data.get('units'), list):
+            if (not isinstance(data, dict) or data.get('schema') != SCHEMA
+                    or not all(isinstance(data.get(key), list) for key in ('units', 'edges', 'groups'))
+                    or not isinstance(data.get('counts'), dict) or not isinstance(data.get('folded'), dict)):
                 raise ValueError(f'{source} is not a dependency map written by this command. '
                                  'Use the saved dependency_map.json or the instance folder.')
-            # Identify the missing endpoint before the renderer tries to place a link to it.
-            units = {unit['id'] for unit in data['units']}
-            stray = sorted({edge[end] for edge in data['edges'] for end in ('source', 'target')} - units)
-            if stray:
-                raise ValueError(f'{source} contains a link to or from {stray[0]}, which is not among its units. '
-                                 'Use an intact copy of the map or draw it again from the instance.')
+            try:
+                units = {unit['id'] for unit in data['units']}
+                stray = sorted({edge[end] for edge in data['edges'] for end in ('source', 'target')} - units)
+                if stray:
+                    raise ValueError(f'{source} contains a link to or from {stray[0]}, which is not among its units. '
+                                     'Use an intact copy of the map or draw it again from the instance.')
+                members = {}
+                for unit in data['units']:
+                    members.setdefault(unit['group'], []).append(unit['id'])
+                groups = {group['id']: sorted(group['units']) for group in data['groups']}
+                if (data['root'] not in units or len(units) != len(data['units'])
+                        or len(groups) != len(data['groups'])
+                        or groups != {key: sorted(names) for key, names in members.items()}
+                        or any(data['counts'].get(key) != len(data[key]) for key in ('units', 'edges', 'groups'))):
+                    raise ValueError(f'{source} has inconsistent map entries. Check the root, units, groups and counts. '
+                                     'Use an intact copy of the map or draw it again from the instance.')
+            except (KeyError, TypeError) as exc:
+                raise ValueError(f'{source} has an invalid map entry. Check unit, link and group identifiers.') from exc
             if args.all:
                 raise ValueError('--all needs the instance. Redrawing a saved map keeps its original scope.')
         elif (source / 'instance.json').is_file():

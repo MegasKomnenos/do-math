@@ -924,6 +924,20 @@ class ApplyLeanTests(TempCase):
         self.assertFalse((self.lean / 'Small/Old.lean').exists())
         self.assertTrue((self.lean / 'Small/Defs.lean').exists())
 
+    def test_a_rearrangement_checks_all_deletion_names_before_removing_files(self):
+        folder = self.root / 'organizer'
+        for invalid in (['Small/Lib'], ['Small.Lib', 'Small/Defs'], 'Small.Lib', ['Small..Lib'], [{}], None):
+            with self.subTest(delete=invalid):
+                with self.assertRaisesRegex(CanonError, 'array of module names'):
+                    apply_rearrangement(self.lean, folder, invalid)
+                self.assertEqual(self.text(), LIB)
+                self.assertTrue((self.lean / 'Small/Defs.lean').is_file())
+        if (self.lean / 'Small/lib.lean').is_file():
+            with self.assertRaisesRegex(CanonError, 'capitalization'):
+                apply_rearrangement(self.lean, folder, ['Small.Defs', 'Small.lib'])
+            self.assertTrue((self.lean / 'Small/Defs.lean').is_file())
+            self.assertEqual(self.text(), LIB)
+
     def test_a_rearrangement_without_files(self):
         folder = self.root / 'organizer'
         folder.mkdir()
@@ -1954,7 +1968,7 @@ class CheckAppliedTests(unittest.TestCase):
 
     # -- the organizer -------------------------------------------------------------------------------------
 
-    def organizer_base(self):
+    def organizer_base(self, written=None):
         """An alternative proof of the root, entered earlier in a later module, that an organizer moves under the root."""
         self.old = index_of(entry('Small.oddSum', 'def'), entry('Small.step', statement_uses=['Small.oddSum']),
                             entry('Small.root', statement_uses=['Small.oddSum'], axioms=['sorryAx'], proof='sorry'),
@@ -1968,7 +1982,7 @@ class CheckAppliedTests(unittest.TestCase):
         self.existing = {'Small.oddSum': parse_record(ODD_SUM_RECORD), 'Small.step': parse_record(STEP_RECORD),
                          'Small.root': parse_record(OLD_ROOT_RECORD),
                          'Small.root_alt': parse_record(record_text('Another proof of the root.', proves='Small.root',
-                                                                    proof='By induction on $n$.'))}
+                                                                    proof=written))}
 
     def test_an_organizer_adds_a_theorem_proved_from_the_allowed_axioms(self):
         self.old, self.change = copy.deepcopy(self.new), {'replace': [], 'retire': []}
@@ -2044,20 +2058,32 @@ class CheckAppliedTests(unittest.TestCase):
     def test_a_retired_written_proof_needs_its_text_in_the_record_of_the_statement(self):
         # The alternative's proof was written in its record and ended in sorry in Lean. Under the
         # statement's own name it has a standing only if the statement's record carries the text.
-        self.organizer_base()
+        self.organizer_base(written='By induction on $n$.')
         self.old['entries']['Small.root_alt'].update(lean_proof='sorry', axioms=['sorryAx'])
         self.new['entries']['Small.root'].update(lean_proof='sorry', axioms=['sorryAx'])
         self.refused('after retiring Small.root_alt, the record of Small.root needs the written proof that stood '
                      'in the record of the retired declaration', organizer=True)
         self.records['Small/root'] = parse_record(ROOT_RECORD)
         self.assertIn('## Proof', ROOT_RECORD)
+        self.refused('after retiring Small.root_alt, the record of Small.root needs the written proof', organizer=True)
+        self.records['Small/root']['sections']['Proof'] = self.existing['Small.root_alt']['sections']['Proof']
         self.assertEqual(self.check(organizer=True)['errors'], [])
+
+    def test_a_complete_transfer_drops_the_displaced_argument_and_keeps_the_destination_links(self):
+        self.organizer_base()
+        self.existing['Small.root'] = parse_record(ROOT_RECORD)
+        self.refused('after retiring Small.root_alt', organizer=True)
+        self.records['Small/root'] = parse_record(OLD_ROOT_RECORD)
+        self.assertEqual(self.check(organizer=True)['errors'], [])
+        self.records['Small/root']['meta']['proves'] = 'Small.root'
+        self.new['pairs']['same|Small.root|Small.root'] = True
+        self.refused('Keep the original proves and refutes fields', organizer=True)
 
     def test_a_retired_written_proof_is_carried_by_the_change_where_the_statement_has_a_written_proof_of_its_own(self):
         # The record the canon has for the statement holds a written proof already: that of the proof the
         # retirement displaces. Left there, it would stand under the verdict that moves with the retired proof,
         # so the change carries the record of the statement, with the written proof of the retired declaration.
-        self.organizer_base()
+        self.organizer_base(written='By induction on $n$.')
         self.old['entries']['Small.root_alt'].update(lean_proof='sorry', axioms=['sorryAx'])
         self.new['entries']['Small.root'].update(lean_proof='sorry', axioms=['sorryAx'])
         self.existing['Small.root'] = parse_record(ROOT_RECORD)
@@ -2191,7 +2217,7 @@ class CheckAppliedTests(unittest.TestCase):
 
     def test_the_statement_a_proof_is_retired_into_takes_that_proof(self):
         # Its Lean proof changes, by the retirement's own rule, and its record may take the written proof.
-        self.organizer_base()
+        self.organizer_base(written=parse_record(ROOT_RECORD)['sections']['Proof'])
         self.change['replace'] = [{'declaration': 'Small.root', 'file': 'replace/root.lean', 'imports': ['Small.Step']}]
         self.records = {'Small/root': parse_record(ROOT_RECORD)}
         result = self.check(organizer=True)
@@ -2393,6 +2419,18 @@ class WrittenPartTests(TempCase):
         self.assertIn('Lines marked `+` belong to the earlier version', text)
         self.assertEqual(apply_diff(current.splitlines(), history_diff(text)), OLD_UNDERSTANDING.splitlines())
         self.assertIn('+Nothing is known about why.', history_diff(text).split('\n'))  # what the new text removed
+
+    def test_three_new_accounts_merged_before_publication_all_conflict(self):
+        from canon import publication_conflicts
+
+        paths = ['questions/a.md', 'questions/b.md', 'questions/c.md']
+        for path in paths:
+            write(self.candidate / path, f'Account from {path}.\n')
+        receipt = {'text_bases': dict.fromkeys(paths)}
+        conflicts = publication_conflicts(self.canon, load_change(self.candidate), {}, receipt, empty_index(),
+                                          question_id=lambda qid: 'c')
+        self.assertCountEqual([item['text'] for item in conflicts], paths)
+        self.assertEqual({item['place'] for item in conflicts}, {'questions/c.md'})
 
     def test_without_a_review_no_review_section_is_written(self):
         # An organizer's change has no review: its account of q0 carries no Review section, and the one that stood

@@ -7,7 +7,8 @@ import shutil
 import sys
 from urllib.parse import quote, unquote
 
-from canon import Canon, declaration_text
+from canon import Canon
+from canon_tool import lean_text
 from runtime_support import file_stamp, read_json, write_json, write_text
 from settings import PRODUCERS
 
@@ -49,10 +50,10 @@ def root_in_lean(instance):
     if read_at is None or _ROOT_ENTRY.get(canon.index, (None,))[0] != read_at:
         _ROOT_ENTRY[canon.index] = (read_at, canon.load_index()['entries'][meta['root']])
     entry = _ROOT_ENTRY[canon.index][1]
-    source = (canon.lean / entry['file']).read_text(encoding='utf-8').replace('\r\n', '\n')
+    source = lean_text(canon, entry)
     return (f"The root is `{meta['root']}` in the `{meta['library']}` library. You’ll find its declaration in "
             f"`canon/lean/{entry['file']}` under the instance folder. The statement stays fixed throughout the research run.\n\n"
-            '```lean\n' + declaration_text(source, entry['span']) + '\n```\n\n'
+            '```lean\n' + source + '\n```\n\n'
             f"As Lean prints it: `{entry['statement']}`\n")
 
 

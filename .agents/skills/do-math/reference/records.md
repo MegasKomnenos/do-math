@@ -19,7 +19,7 @@ A record explains one public Lean declaration. Readers may open it without knowi
 
 Write one Markdown file per public declaration. Use the declaration name to determine the path, even when the module has a different name. For example, the record for `Tri.two_mul_tri` goes in `records/Tri/two_mul_tri.md`.
 
-Enclose public declaration names in backticks. Write formulas in LaTeX between dollar signs. Introduce the notation in the record or point to the declaration that defines it.
+In the body of the record, enclose public declaration names in backticks. In the header, give the full Lean name without backticks, as in `proves: Small.root` or `refutes: Small.root`. Write formulas in LaTeX between dollar signs. Introduce the notation in the record or point to the declaration that defines it.
 
 The header tells readers how the declaration fits into the argument. The sections that follow explain the mathematics. Here’s an example for `Tri.two_mul_tri`, an identity for the sum of the integers from $0$ through $n$.
 
@@ -239,7 +239,7 @@ Your comments will replace the previous review in full. Keep earlier observation
 
 If neither an earlier observation nor a new comment would help, use `null` to publish the text without commentary. You still need to include the entry in `entry_reviews`. Omitting it causes the check to fail.
 
-If a merge leaves two accounts in a frozen candidate under the same ID, the runner can write both to the same file. Only the last account and its commentary remain visible there. Check what that account would establish on its own. Withhold any resolution it wouldn’t support and explain what needs to be reconciled. Withholding a resolution leaves the submitted texts unchanged.
+If a merge brings two accounts in a frozen candidate under the same ID, check what each establishes about the surviving question. Withhold any resolution the evidence doesn’t support. Explain what needs to be reconciled, since the runner defers both accounts and their proposed resolutions together.
 
 When the runner publishes the text, it appends any commentary with the change ID and revision. The organizer’s account of `q0` has no such section.
 

@@ -94,6 +94,19 @@ class SubmissionCase(ScenarioCase):
         self.assertEqual(job['status'], 'running')
         return engine.session_dir(job['session'])
 
+    def finish_submission_peer(self, engine, peer):
+        """Prepare and examine an approach entry, then let the runner assign its review."""
+        candidate = self.candidate(approaches={'Small/root/induction.md': ENTRY}, prepare=False)
+        shutil.rmtree(peer / 'output')
+        shutil.copytree(candidate, peer / 'output')
+        self.prepare(peer / 'output')
+        self.examined(peer)
+        authorize(peer, {'maximum': 3, 'resumptions': 1, 'request': None}, 'worker', 'task_completed',
+                  'The candidate is prepared.')
+        session = engine.state['sessions'][peer.name]
+        session.update(exit_code=0, retained=True, retention={'cli_activity': True, 'native_activity': False})
+        engine.finish(peer.name, session)
+
     def ended_review(self, engine, key, assessment):
         """The session sreview, which ran the review job `key` and ended with an output that passed the host's check,
         as the runner finds it to collect: its folder."""
@@ -222,6 +235,22 @@ class SubmissionTests(SubmissionCase):
         code, answer = self.coordination('submit', producer, '--folder', established)
         self.assertEqual(code, 0, answer)
         self.assertEqual(read_json(Path(answer['request']))['task'], task)
+
+    def test_a_late_submission_is_refused_after_the_parent_peer_starts(self):
+        engine = Runner(self.instance, self.skill)
+        producer = self.session(engine, 'sproducer')
+        part = self.work(producer / 'work/part')
+        code, answer = self.coordination('submit', producer, '--folder', part)
+        self.assertEqual(code, 0, answer)
+        request = Path(answer['request'])
+        data = read_json(request)
+        engine.state['pipelines'][data['task']].update(stage='peer', peer='salready')
+        engine.save()
+        engine.ingest_inputs()
+        self.assertEqual(self.submissions(engine), [])
+        self.assertIn(request.name, engine.state['seen_requests'])
+        self.assertIn('peer for the whole task already started', engine.state['last_error']['error'])
+        self.assertTrue((Path(data['folder']) / 'report.md').is_file())
 
     def test_each_refusal_of_the_sessions_command(self):
         engine = Runner(self.instance, self.skill)
@@ -363,6 +392,30 @@ class SubmissionTests(SubmissionCase):
         self.assertIn('has yet to collect', answer['error'])
         self.assertFalse(copied.called)
 
+    def test_submit_during_collection_cannot_write_after_retention(self):
+        import coordination
+        engine = Runner(self.instance, self.skill)
+        producer = self.session(engine, 'sproducer')
+        part = self.work(producer / 'work/part')
+        session = engine.state['sessions']['sproducer']
+        copy_part = coordination.copy_submission
+
+        def collect_during_copy(*args):
+            result = copy_part(*args)
+            with patch('runner.claims_lock', side_effect=RuntimeError('busy')):
+                engine.finish('sproducer', session)
+            self.assertTrue((producer / 'retention.json').is_file())
+            self.assertEqual(session['status'], 'running')
+            return result
+
+        with patch('coordination.copy_submission', side_effect=collect_during_copy):
+            code, reply = self.coordination('submit', producer, '--folder', part)
+        self.assertEqual(code, 1)
+        self.assertIn('No request was written', reply['error'])
+        self.assertEqual(self.requests(), [])
+        engine.finish('sproducer', session)
+        self.assertEqual(session['status'], 'ended')
+
     def test_a_message_to_the_folder_of_a_submission_reaches_its_peer(self):
         engine = Runner(self.instance, self.skill)
         pid, source = self.submitted(engine)
@@ -503,17 +556,7 @@ class SubmissionTests(SubmissionCase):
         pid, = self.submissions(engine)
         source = engine.session_dir(engine.state['pipelines'][pid]['producer'])
         peer = self.dispatched_peer(engine, pid)
-        # The peer writes its candidate from the submitted report, and prepares it.
-        candidate = self.candidate(approaches={'Small/root/induction.md': ENTRY}, prepare=False)
-        shutil.rmtree(peer / 'output')
-        shutil.copytree(candidate, peer / 'output')
-        self.prepare(peer / 'output')
-        self.examined(peer)
-        authorize(peer, {'maximum': 3, 'resumptions': 1, 'request': None}, 'worker', 'task_completed',
-                  'The candidate is prepared.')
-        session = engine.state['sessions'][peer.name]
-        session.update(exit_code=0, retained=True, retention={'cli_activity': True, 'native_activity': False})
-        engine.finish(peer.name, session)
+        self.finish_submission_peer(engine, peer)
         key = pid + ':review:' + peer.name
         review_task = engine.state['jobs'][key]['task']
         self.assertEqual((engine.state['pipelines'][pid]['stage'], review_task['source'], review_task['peer']),
@@ -570,10 +613,13 @@ class RepairTests(SubmissionCase):
             self.drain(engine)
         engine = Runner(self.instance, self.skill)
         self.assertIsNotNone(engine.state['publication'])
+        queued, = self.submissions(engine)
+        producer = engine.state['pipelines'][queued]['producer']
         self.drain(engine)
         self.assertIsNotNone(engine.state['pipelines'][pid]['record'])
         repair, = self.submissions(engine)
         pipeline = engine.state['pipelines'][repair]
+        self.assertEqual((repair, pipeline['producer']), (queued, producer))
         self.assertEqual((pipeline['stage'], pipeline['submission']),
                          ('peer', {'by': 'sreview', 'role': 'review', 'task': pid, 'reason': None}))
         job = engine.state['jobs'][repair + ':peer']
@@ -607,16 +653,32 @@ class RepairTests(SubmissionCase):
     def test_a_copy_that_fails_leaves_the_review_to_the_next_runner_which_sends_the_peer(self):
         for publish in (True, False):
             with self.subTest(publish=publish):
-                engine, pid, _ = self.review(publish=publish, repairs='# To repair\n\nThe record misstates it.\n')
-                with patch.object(Runner, 'submission_source', side_effect=OSError('disk full')), \
-                        self.assertRaises(OSError):
+                engine, pid, review = self.review(publish=publish, repairs='# To repair\n\nThe record misstates it.\n')
+                repairs = review / 'output/repairs'
+                given = tree_hashes(repairs)
+                sessions = set((self.instance / 'sessions').iterdir())
+                copytree = shutil.copytree
+
+                def interrupted(source, target, *args, **options):
+                    if Path(source) == repairs:
+                        return copy_cut_off(source, target, **options)
+                    return copytree(source, target, *args, **options)
+
+                with patch('runner.shutil.copytree', side_effect=interrupted), \
+                        self.assertRaisesRegex(OSError, 'There is not enough space on the disk'):
                     engine.finish('sreview', engine.state['sessions']['sreview'])
                     self.drain(engine)
+                self.assertEqual(set((self.instance / 'sessions').iterdir()), sessions)
+                self.assertEqual(tree_hashes(repairs), given)
                 engine.save()  # as the runner does before it ends on an error (Runner.run)
                 later = Runner(self.instance, self.skill)
                 later.collect()
                 self.drain(later)
-                self.assertEqual((later.state['pipelines'][pid]['stage'], len(self.submissions(later))), ('done', 1))
+                self.assertEqual(later.state['pipelines'][pid]['stage'], 'done')
+                repair, = self.submissions(later)
+                peer = later.state['jobs'][repair + ':peer']
+                self.assertEqual(peer['status'], 'pending')
+                self.assertEqual(tree_hashes(Path(peer['task']['source']) / 'output'), given)
                 for sid in ('sproducer', 'speer', 'sreview'):
                     shutil.rmtree(later.session_dir(sid))
                 later.state['pipelines'].clear()

@@ -863,17 +863,43 @@ class ContextTests(InstanceCase):
             return subprocess.Popen([sys.executable, '-I', str(HOOK), str(folder)], stdin=subprocess.PIPE,
                                     stdout=subprocess.PIPE, cwd=folder)
 
+        from concurrent.futures import ThreadPoolExecutor
+
         handed = []
-        for _ in range(4):
-            together = [started() for _ in range(4)]
-            for process in together:
-                printed = process.communicate(event)[0].decode()
-                self.assertEqual(process.returncode, 0)
-                if printed:
-                    handed += json.loads(printed)['hookSpecificOutput']['additionalContext'].split('\n\n')
+        with ThreadPoolExecutor(max_workers=4) as workers:
+            for _ in range(4):
+                together = [started() for _ in range(4)]
+                replies = [workers.submit(process.communicate, event) for process in together]
+                for process, reply in zip(together, replies):
+                    printed = reply.result()[0].decode()
+                    self.assertEqual(process.returncode, 0)
+                    if printed:
+                        handed += json.loads(printed)['hookSpecificOutput']['additionalContext'].split('\n\n')
         # Each message was handed over by one of them and by no other, and none is left waiting.
         self.assertEqual(sorted(handed), sorted('Message from the operator for this session:\n' + text for text in texts))
         self.assertEqual(list((folder / 'messages').glob('*.json')), [])
+
+    def test_only_the_hook_that_moves_a_message_returns_it(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        from message_hook import deliver
+
+        folder = self.root / 'simultaneous'
+        folder.mkdir()
+        open_messages(folder)
+        queued = send_message(folder, 'operator', 'A correction.')
+        ready = Barrier(2, timeout=10)
+        replace = os.replace
+
+        def move(source, target):
+            ready.wait()
+            replace(source, target)
+
+        with patch('message_hook.os.replace', side_effect=move), ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(deliver, [folder, folder]))
+        self.assertCountEqual(results, [None, HANDED % ('operator', 'A correction.')])
+        self.assertTrue((folder / 'messages/delivered' / queued.name).is_file())
+        self.assertFalse(queued.exists())
 
     def test_a_codex_session_is_not_launched_with_an_entry_that_the_clis_model_list_does_not_give(self):
         home = self.root / 'codex-home'

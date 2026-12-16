@@ -102,6 +102,19 @@ class AdversarialTests(ExaminationCase):
              'at': self.usage(session)[1]['at']}])
         self.assertIsNone(mandate_fault(session, read_json(session / 'input.json')))
 
+    def test_a_peer_waits_for_the_index_of_the_new_root_source(self):
+        session = self.session('peer')
+        source = self.instance / 'canon/lean/Small/Root.lean'
+        original = source.read_bytes()
+        source.write_bytes(b'-- A new line before the declaration.\n' + original)
+        code, result = self.examine(session)
+        self.assertEqual(code, 1)
+        self.assertIn('does not match the index', result['error'])
+        self.assertEqual(self.calls(), [])
+        source.write_bytes(original)
+        self.assertEqual(self.examine(session)[0], 0)
+
+
     def test_a_peer_gives_its_context_and_examines_a_change(self):
         session = self.session('peer')
         code, result = self.examine(session, brief=None)
@@ -113,13 +126,23 @@ class AdversarialTests(ExaminationCase):
         self.assertIn('no change.json', result['error'])
         self.assertEqual(self.calls(), [])
 
+    def test_an_account_reset_blocks_other_models_of_that_provider_only(self):
+        fable = {'model': 'claude/claude-fable-5-2', 'effort': 'high'}
+        session = self.session('peer', adversarial=(fable, OWN, SOL))
+        self.script({'model': 'fable', 'refuse': 'usage_limit'})
+        code, result = self.examine(session)
+        self.assertEqual((code, result['examiner']), (0, SOL))
+        self.assertEqual([call['model'] for call in self.calls()], ['claude-fable-5-2[1m]', 'gpt-6.2-sol'])
+        self.assertIn('usage limit', result['tried'][1]['reason'])
+
+
     def test_unavailable_models_are_passed_over_in_order_down_to_the_sessions_own(self):
         session = self.session('peer', adversarial=(SOL, {'model': 'claude/claude-fable-5-2', 'effort': 'high'}))
         # The runner holds Codex blocked, and the configured Claude model is refused at its usage limit.
         state = read_json(self.instance / 'runner/state.json')
         state['blocks']['provider:codex'] = {'until': time.time() + 600, 'reason': 'usage_limit', 'source': 'provider'}
         write_json(self.instance / 'runner/state.json', state)
-        self.script({'model': 'fable', 'refuse': 'usage_limit'})
+        self.script({'model': 'fable', 'refuse': 'model_limit'})
         code, result = self.examine(session)
         self.assertEqual(code, 0, result)
         self.assertEqual([(t['model'], t['status']) for t in result['tried']],
@@ -156,6 +179,30 @@ class AdversarialTests(ExaminationCase):
         self.assertEqual(code, 0, result)
         self.assertEqual([t['status'] for t in result['tried']], ['failed', 'completed'])
 
+    def test_unrecorded_attempt_and_turn_directories_do_not_prevent_recovery(self):
+        from unittest.mock import patch
+        import examine
+
+        session = self.session('peer')
+        folder = session / 'work/examinations/1'
+        save = examine.save
+
+        def stop_before_first_attempt(record):
+            if record['attempts']:
+                raise InterruptedError('before saving the attempt')
+            save(record)
+
+        with patch('examine.save', side_effect=stop_before_first_attempt):
+            self.assertEqual(self.examine(session)[0], 1)
+        self.assertTrue((folder / '1').is_dir())
+        with patch('examine.write_text', side_effect=InterruptedError('before writing the prompt')):
+            self.assertEqual(self.examine(session, '--resume', 1, brief=None)[0], 1)
+        self.assertTrue((folder / '2/turns/1').is_dir())
+        self.assertEqual(self.examine(session, '--resume', 1, brief=None)[0], 0)
+        self.assertTrue((folder / '2/turns/2/prompt.txt').is_file())
+        self.assertEqual(len(self.calls()), 1)
+
+
     def test_an_organizers_examiner_investigates_before_it_sees_the_output(self):
         session = self.session('organizer', task={'batch': ['c1', 'c2']})
         (session / 'output/questions').mkdir()
@@ -187,6 +234,17 @@ class AdversarialTests(ExaminationCase):
         self.assertEqual({line['invocation'] for line in lines}, {'sexam/work/examinations/1/1'})
         self.assertEqual(lines[-1]['tokens']['output_tokens'], 60)
 
+    def test_a_different_conversation_cannot_complete_the_organizers_examination(self):
+        session = self.session('organizer')
+        self.script({'request': 'Now examine the proposal', 'model': 'sol', 'new_id': True,
+                     'answer': 'I never saw the first stage.'})
+        code, result = self.examine(session, brief=None)
+        self.assertEqual((code, result['examiner']), (0, OWN))
+        self.assertIn('different conversation ID', result['tried'][0]['reason'])
+        self.assertEqual([call['resumed'] for call in self.calls()], [False, True, False, True])
+        self.assertEqual(Path(result['report']).read_text(encoding='utf-8'), 'A stand-in report. 2\n')
+
+
     def test_the_check_of_an_organizer_asks_for_an_examination_of_its_task(self):
         session = self.session('organizer')
         self.assertEqual(check_session(session), [MANDATE_FAULT])
@@ -199,6 +257,28 @@ class AdversarialTests(ExaminationCase):
         other = self.session('organizer', 'sother', task={'batch': [],
                                                           'previous_partial_sessions': [str(self.root)]})
         self.assertEqual(check_session(other), [MANDATE_FAULT])
+
+    def test_a_completed_record_needs_both_readable_texts_for_an_organizer(self):
+        session = self.session('organizer')
+        code, result = self.examine(session, brief=None)
+        self.assertEqual(code, 0)
+        for key in ('report', 'understanding'):
+            path = Path(result[key])
+            original = path.read_bytes()
+            for content in (None, b'  \n', b'\xff'):
+                with self.subTest(key=key, content=content):
+                    if content is None:
+                        path.unlink()
+                    else:
+                        path.write_bytes(content)
+                    self.assertEqual(check_session(session), [MANDATE_FAULT])
+                    code, failed = self.examine(session, '--resume', 1, brief=None)
+                    self.assertEqual((code, failed['ok']), (1, False))
+                    self.assertIn(path.name, failed['error'])
+                    path.write_bytes(original)
+        self.assertEqual(check_session(session), [])
+        self.assertEqual(len(self.calls()), 2)
+
 
     def test_a_peer_cannot_end_before_its_examination(self):
         session = self.session('peer')
@@ -218,6 +298,30 @@ class AdversarialTests(ExaminationCase):
         self.assertEqual(self.examine(session)[0], 0)
         decision, problem = decide()
         self.assertEqual((decision['basis'], problem), ('task_completed', None))
+
+    def test_a_failed_usage_write_reaps_the_examiner_before_returning(self):
+        from unittest.mock import patch
+        session = self.session('peer')
+        children = []
+        spawn = subprocess.Popen
+
+        def start(*args, **kwargs):
+            child = spawn(*args, **kwargs)
+            children.append(child)
+            return child
+
+        with patch('examine.subprocess.Popen', side_effect=start), \
+                patch('examine.log_usage', side_effect=PermissionError('cannot record usage')):
+            code, result = self.examine(session)
+        self.assertEqual((code, result['error']), (1, 'cannot record usage'))
+        [child] = children
+        try:
+            self.assertIsNotNone(child.returncode)
+        finally:
+            if child.poll() is None:
+                child.kill()
+            child.wait()
+
 
     def test_an_ended_command_is_continued_from_the_examiners_conversation(self):
         session = self.session('peer')

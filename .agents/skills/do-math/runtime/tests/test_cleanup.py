@@ -239,6 +239,20 @@ class CleanupTests(BrokerFixture):
         self.assertEqual((code, done['removed']), (0, NOTHING), done)
         self.assertEqual(self.held(), after)
 
+    def test_removing_prefix_alone_does_not_identify_an_interrupted_removal(self):
+        self.research()
+        (self.instance / 'control/STOP').touch()
+        notes = []
+        for parent in (self.paths.jobs, self.paths.builds):
+            folder = parent / 'removing-notes'
+            folder.mkdir()
+            notes.append(folder / 'record.txt')
+            notes[-1].write_bytes(b'keep')
+        code, done = self.command()
+        self.assertEqual(code, 0, done)
+        for note in notes:
+            self.assertEqual(note.read_bytes(), b'keep')
+
     def test_nothing_goes_while_a_condition_does_not_hold(self):
         self.research()
         before = self.held()

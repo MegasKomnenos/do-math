@@ -9,7 +9,7 @@ import canon_index
 from canon import Canon
 from cli_adapter import Command, provider_for_model
 from knowledge import replay
-from lean_broker import terminate_tree
+from lean_broker import Paths, job_record, terminate_tree
 from runner import Runner
 from runtime_support import alive, appended_objects, git, process_identity, read_json, write_json
 from support import InstanceCase, examiner_clis, light_command_file
@@ -89,13 +89,24 @@ class PipelineTests(InstanceCase):
         # took its output, in one call for a peer and two for an organizer, whose examiner investigates first. What
         # each call used is in the session's external-usage.jsonl, which stays beside the work that the runner
         # archives once the pipeline is done.
-        examined = {sid: list(appended_objects(self.instance / 'sessions' / sid / 'external-usage.jsonl'))
-                    for sid, s in runner.state['sessions'].items() if s['role'] in ('peer', 'organizer')}
-        self.assertEqual({(line['model'], line['purpose'], line['reported']) for lines in examined.values()
-                          for line in lines[-1:]}, {('codex/gpt-6.2-sol', 'adversarial', True)})
+        expected_calls = []
+        for sid, session in runner.state['sessions'].items():
+            if session['role'] not in ('peer', 'organizer'):
+                continue
+            lines = list(appended_objects(runner.session_dir(sid) / 'external-usage.jsonl'))
+            self.assertTrue(lines, sid)
+            last = lines[-1]
+            self.assertEqual((last['model'], last['purpose'], last['reported']),
+                             ('codex/gpt-6.2-sol', 'adversarial', True), sid)
+            self.assertEqual({line['invocation'] for line in lines}, {last['invocation']}, sid)
+            self.assertTrue(last['invocation'].startswith(sid + '/'), sid)
+            folder = (self.instance / 'sessions' / last['invocation']).resolve()
+            expected_calls.append((folder, 1, False))
+            if session['role'] == 'organizer':
+                expected_calls.append((folder, 2, True))
         calls = [read_json(path) for path in examiners.glob('calls/*.json')]
-        self.assertEqual(len(calls), sum(1 if runner.state['sessions'][sid]['role'] == 'peer' else 2
-                                         for sid in examined))
+        self.assertCountEqual([(Path(call['cwd']).resolve(), call['turn'], call['resumed']) for call in calls],
+                              expected_calls)
         self.assertEqual(sum(s['role'] == 'attempt' for s in runner.state['sessions'].values()), 1)
         # Each producer and peer ended at the configured limit of resumptions, not through a failed resumption.
         self.assertEqual({s['end_check']['authorization']['basis'] for s in runner.state['sessions'].values()
@@ -117,12 +128,25 @@ class PipelineTests(InstanceCase):
         self.assertIn('public import Small.Step', source)
         self.assertNotIn('sorry', source)
         self.assertTrue(model['elements']['Small.root']['settled'])
+        revision = model['changes'][root['verdict']['change']]['sequence']
+        previous = (canon.history / 'Small/root' / f'{revision:06d}-proof.md').read_text(encoding='utf-8')
+        self.assertIn(root['verdict']['change'], previous)
+        self.assertIn('+  have step := oddSum_succ\n+  sorry', previous)
+        self.assertIn('-  induction n with', previous)
         self.assertTrue((canon.approaches / 'Small/root/induction.md').read_text(encoding='utf-8').endswith(
             '): The text records what the work established.\n'))
         self.assertFalse((canon.lean / 'DoMathExtract.lean').exists())
-        # The review that confirmed a Lean proof compiled it itself.
-        changes = list((self.instance / 'knowledge/changes').iterdir())
-        self.assertTrue(any((c / 'verify.json').is_file() for c in changes))
+        # The earlier review also compiled a proof, that of Small.oddSum_succ.
+        # Check the build of the reviewer who confirmed the final proof of Small.root.
+        published = self.instance / 'knowledge/changes' / root['verdict']['change']
+        reviewer = read_json(published / 'provenance.json')['review_session']
+        verified = read_json(published / 'verify.json')
+        self.assertIs(verified['ok'], True)
+        self.assertEqual(verified['entries']['Small.root']['lean_proof'], 'complete')
+        self.assertEqual(verified['build'], read_json(published / 'assessment.json')['formal_check']['build'])
+        build = job_record(Paths(self.instance), verified['build'])
+        self.assertEqual((build['session'], build['status']), (reviewer, 'finished'))
+        self.assertEqual(build['modules']['Small.Root']['status'], 'finished')
         # The peer that added the module Small.Step wrote its line and took the blind descent test on it, by
         # the command a session has, before `prepare` accepted the change: one light session read the level.
         # The canon carries the line as tested, and the index shows it.

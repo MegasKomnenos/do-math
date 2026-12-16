@@ -17,6 +17,7 @@ import subprocess
 import tarfile
 import time
 import unicodedata
+from urllib.parse import unquote
 import zlib
 
 import canon
@@ -544,10 +545,16 @@ def make_view(view, lean_root, records_root, bibliography, index, source, settin
 
 # ----------------------------------------------------------------------------- records
 
+def declaration_changed(old, current):
+    """An edit outside the declaration can change how Lean interprets its statement."""
+    return (old is None or current is None or old['source_sha'] != current['source_sha']
+            or old.get('statement_hash') != current.get('statement_hash'))
+
+
 def record_todo(index, base, records_root):
     """The elements whose record is to be written, in the form of `todo.json`.
 
-    Those without a record; those whose declaration is not in the base index with the same source;
+    Those without a record; those absent from the base index or with a changed source or elaborated statement;
     and those whose record names a declaration the base index had and the library no longer has:
     between backticks, by its full name or by its name without the library's first component, or
     after `proves:` or `refutes:`, as the declaration it claims to prove or to refute. The check of
@@ -577,7 +584,7 @@ def record_todo(index, base, records_root):
         old = base['entries'].get(name)
         if not path.is_file():
             why = 'new'
-        elif old is None or old['source_sha'] != entry['source_sha']:
+        elif declaration_changed(old, entry):
             why = 'changed'
         elif (set(BACKTICKED.findall(text := read_text(path)))
               | set(re.findall(r'^(?:proves|refutes):[ \t]*(\S+)[ \t]*$', text, re.M))) & names:
@@ -798,6 +805,11 @@ def part_output(output, report, base_lean, owns, definitions, may_add=lambda mod
     if not isinstance(deleted, list) or not all(isinstance(item, str) for item in deleted):
         return files, [], ['"deleted" in report.json is an array of paths under lean/']
     deleted = [item[len('lean/'):] if item.startswith('lean/') else item for item in deleted]
+    returned = {Path(relative) for relative in files}
+    for relative in deleted:
+        if Path(relative) in returned:
+            problems.append(f'You returned lean/{relative} and listed it in "deleted". '
+                            'To keep the file, remove it from "deleted". To delete it, omit the returned file.')
     for relative in list(files) + deleted:
         module = '.'.join(PurePosixPath(relative).with_suffix('').parts)
         if not relative.endswith('.lean'):
@@ -1658,7 +1670,7 @@ def ledger(members):
             if numbered:
                 row['versions_at_publication'] = numbered
         rows.append(row)
-    number = max(row['event'] for row in rows)
+    number = max((row['event'] for row in rows), default=0)
     # The lines after the events, in their order: what stands under the canon's approaches, whether or not its
     # statement is settled, and the questions. Each with its kind and, for an approach, the folder of its statement.
     after = [(name, kind, PurePosixPath(name[len(prefix):]).parent)
@@ -2124,7 +2136,11 @@ def unresolved_links(text, folder, package):
         target = target.split('#')[0].split('?')[0]
         if not target or re.match(r'[A-Za-z][A-Za-z0-9+.-]*:', target) or target.startswith('//'):
             continue
-        resolved = (Path(folder) / target).resolve()
+        try:
+            resolved = (Path(folder) / unquote(target, errors='strict')).resolve()
+        except (OSError, ValueError):
+            broken.append(target)
+            continue
         if not resolved.is_relative_to(package) or not resolved.exists():
             broken.append(target)
     return broken

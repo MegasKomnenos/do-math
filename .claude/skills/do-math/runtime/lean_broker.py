@@ -304,15 +304,19 @@ def output_identities(files):
 def cached_entry(cache, key):
     """A complete entry's emitted suffixes and output identities in the cache folder `cache`, or None.
 
-    An entry is complete when its manifest names the files and the two identities and every
-    named file is there. One whose caching was cut short and one that lost a file are misses."""
+    A complete entry has both output identities, the emitted files including the .olean,
+    and both logs. The logs supply the compiler output for cached targets."""
     cache = Path(cache)
     try:
         manifest = read_json(cache / (key + ".artifacts.json"))
         suffixes, identities = manifest["artifacts"], {"public": manifest["public"], "full": manifest["full"]}
     except (OSError, ValueError, KeyError, TypeError):
         return None
-    if not all((cache / (key + suffix)).is_file() for suffix in suffixes):
+    if (not isinstance(suffixes, list) or ".olean" not in suffixes
+            or not all(isinstance(s, str) and s.startswith(".") and Path(s).name == s for s in suffixes)
+            or not all(isinstance(v, str) and re.fullmatch(r"[0-9a-f]{32}", v) for v in identities.values())):
+        return None
+    if not all((cache / (key + suffix)).is_file() for suffix in (*suffixes, ".stdout.log", ".stderr.log")):
         return None
     return suffixes, identities
 
@@ -477,12 +481,15 @@ def terminate_tree(pid):
 
 # ---------------------------------------------------------------------- job host
 
-def job_host(job_dir):
+def job_host(job_dir, attempt=None):
     """Parent of one Lean process; records its identity and exit like the session host."""
     job_dir = Path(job_dir)
     launch = read_json(job_dir / "launch.json")
     # A GO that the broker wrote as it died belongs to a job that the next broker adopts as started, so Lean runs.
-    if not wait_for_go(job_dir, launch["broker"]):
+    if not wait_for_go(job_dir, launch["broker"], abort=job_dir / "ABORT_HOST"):
+        return 1
+    # A broker that died before saving this host can leave it waiting for a later launch of the same job.
+    if read_json(job_dir / "launch.json").get("attempt") != attempt:
         return 1
     result = {"exit_code": None}
     with (job_dir / "stdout.log").open("wb") as out, (job_dir / "stderr.log").open("wb") as err:
@@ -741,6 +748,7 @@ class Broker:
         self.runner_stamp = None
         self.runner_state = None
         self.last_sessions_check = 0.0
+        self.may_have_running_jobs = True  # unknown until start reads the previous broker's state
 
     # --- plumbing
 
@@ -956,6 +964,12 @@ class Broker:
                     continue
                 source, source_hash = request["source"], request["source_sha256"]  # hashed by the client at submission
             except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                # Expansion can fail after some modules have joined the queue. None has launched yet.
+                partial = self.state["builds"].pop(job_id, None)
+                if partial is not None:
+                    for module in partial["modules"].values():
+                        self.state["jobs"].pop(module.get("job"), None)
+                    self.dirty = True
                 self.log(event="request_rejected", file=path.name, error=str(exc))
                 folder = self.paths.build(job_id) if BUILD_ID.fullmatch(job_id) else \
                     self.paths.job(job_id) if JOB_ID.fullmatch(job_id) else None
@@ -1022,7 +1036,7 @@ class Broker:
                  "expect_mb": request["expect_mb"], "submitted_at": request["submitted_at"],
                  "status": "queued", "modules": {}, "finished_at": None, "reason": None,
                  "fresh_targets": request["fresh_targets"], "sources": {},
-                 "environment_key": self.state["environment_key"]}
+                 "environment_key": self.state["environment_key"], "version": self.state["version"]}
         try:
             resolved = Path(root).resolve()  # once for the build: module_name takes the root resolved
             build["targets"] = [module_name(resolved, t) for t in targets]
@@ -1036,6 +1050,7 @@ class Broker:
                               and b["targets"] == build["targets"] and b["sources"] == build["sources"]
                               and b["fresh_targets"] == build["fresh_targets"]
                               and b["environment_key"] == build["environment_key"]
+                              and b.get("version") == build["version"]
                               and not (self.paths.build(b["id"]) / "CANCEL").exists()), None)
             if duplicate:
                 write_json(folder / "result.json", {"id": build_id, "status": "duplicate", "duplicate_of": duplicate["id"]})
@@ -1119,7 +1134,8 @@ class Broker:
                 continue
             if not all(usable(modules[d]) for d in entry["local"]):
                 continue  # an import is still queued or running
-            if build["environment_key"] != self.state["environment_key"]:
+            if (build["environment_key"] != self.state["environment_key"]
+                    or build.get("version") != self.state["version"]):
                 # The imports were compiled in the environment the build was submitted in.
                 entry.update(status="failed", reason="The Lean environment changed while this work was queued. Resubmit in the current environment.")
                 continue
@@ -1417,7 +1433,8 @@ class Broker:
             identity = {"imports": job["imports"], "version": self.state["version"],
                         "environment_key": job["environment_key"], "direct": job["direct"],
                         "reads": job["reads"]}
-            if job["exit_code"] == 0 and not job.get("unmeasured") and measured["peak_mb"] > 0:
+            if (job["exit_code"] == 0 and not job.get("cancel_requested")
+                    and not job.get("unmeasured") and measured["peak_mb"] > 0):
                 self.calibration.record_baseline(job["closure"], identity, measured["peak_mb"], measured["seconds"],
                                                  self.closure_mb(job["imports"]))
             elif job["exit_code"] is not None and 0 < job["exit_code"] < 2 ** 31 and not job.get("cancel_requested"):
@@ -1530,11 +1547,19 @@ class Broker:
         stored with it."""
         if self.cached_module(key) is not None:
             return
+        # Restoring one missing file could make the old manifest appear complete during this write.
+        manifest = self.paths.cache / (key + ".artifacts.json")
+        try:
+            manifest.unlink(missing_ok=True)
+        except OSError as exc:
+            self.log(event="cache_skipped", key=key, file=manifest.name, error=str(exc))
+            return
         for suffix, source in files + [(".stdout.log", job_dir / "stdout.log"),
                                        (".stderr.log", job_dir / "stderr.log")]:
             target = self.paths.cache / (key + suffix)
             if not source.is_file():
-                continue
+                self.log(event="cache_skipped", key=key, file=target.name, error="missing compiler output")
+                return
             temporary = self.paths.cache / f".{key}{suffix}.{uuid.uuid4().hex}"
             try:
                 shutil.copyfile(source, temporary)
@@ -1671,7 +1696,8 @@ class Broker:
         start once there is room for them (next_start)."""
         jobs = self.state["jobs"]
         queued = sorted((j for j in jobs.values() if j["status"] == "queued"), key=queue_place)
-        stale = [j for j in queued if j['environment_key'] != self.state['environment_key']]
+        stale = [j for j in queued if j['environment_key'] != self.state['environment_key']
+                 or (j.get("build") and self.state["builds"][j["build"]].get("version") != self.state["version"])]
         for job in stale:
             self.finish(job, {'exit_code': None, 'launch_error': 'The Lean environment changed while this work was queued. Resubmit in the current environment.'})
         queued = [j for j in queued if j['status'] == 'queued']
@@ -1766,10 +1792,12 @@ class Broker:
                 for _, leftover in emitted_files(job["olean"]):
                     leftover.unlink()
             argv.append(job["source"])
+            attempt = uuid.uuid4().hex
             write_json(job_dir / "launch.json", {"argv": argv, "cwd": job["cwd"], "env": env,
-                                                 "priority": self.config["priority"], "broker": self.identity})
+                                                 "priority": self.config["priority"], "broker": self.identity,
+                                                 "attempt": attempt})
             with (job_dir / "host.log").open("ab") as log:
-                host = subprocess.Popen([sys.executable, "-B", str(SCRIPT), "_job", str(job_dir)],
+                host = subprocess.Popen([sys.executable, "-B", str(SCRIPT), "_job", str(job_dir), attempt],
                                         cwd=job_dir, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                                         **popen_options(detached=True))
             self.hosts[job["id"]] = host
@@ -1800,15 +1828,14 @@ class Broker:
 
         A running job is followed by identity and its exit read from the job host,
         never relaunched. A job whose host never received GO has not started Lean:
-        its host exits on CANCEL and the job goes back to the queue."""
+        ABORT_HOST stops that host. Only a client's CANCEL cancels the queued work."""
         # A copy: finishing a job below can prune older finished jobs from the state.
         for job_id, job in list(self.state["jobs"].items()):
             if job["status"] != "running":
                 continue
             job_dir = self.paths.job(job_id)
             if not (job_dir / "GO").exists():
-                cancelled = (job_dir / "CANCEL").exists()  # a client's request, not ours: honour it
-                (job_dir / "CANCEL").touch()
+                (job_dir / "ABORT_HOST").touch()
                 deadline = time.monotonic() + 2.0
                 while alive(job.get("host")) and time.monotonic() < deadline:
                     time.sleep(0.05)
@@ -1816,10 +1843,10 @@ class Broker:
                     self.finish(job, {"exit_code": None, "launch_error": "the job host did not exit after startup was cancelled"})
                     continue
                 self.requeue(job)
-                if cancelled:
+                (job_dir / "ABORT_HOST").unlink(missing_ok=True)
+                if (job_dir / "CANCEL").exists():
                     self.cancel(job, "cancelled on request")
                     continue
-                (job_dir / "CANCEL").unlink(missing_ok=True)
                 self.log(event="requeued", job=job_id, reason="Lean had not started")
                 continue
             if job["kind"] == "calibration":
@@ -1831,8 +1858,9 @@ class Broker:
 
     def tick(self):
         asked = self.take_up()
-        for _, job in next_start({self: self.waiting()}, self.log):
-            self.launch(job)
+        if self.settings["lean"]["shared_broker"] is None or not (self.paths.instance / "instance.json").is_file():
+            for _, job in next_start({self: self.waiting()}, self.log):
+                self.launch(job)
         self.settle(asked)
 
     def take_up(self):
@@ -1855,6 +1883,7 @@ class Broker:
     def start(self):
         """Everything a broker does before serving: settings, version, the jobs a predecessor left."""
         self.state = read_json(self.paths.state) if self.paths.state.exists() else self.state
+        self.may_have_running_jobs = bool(self.running())
         # The version a predecessor recorded belongs to the installation it ran. `version` and `status`
         # read this file while this broker is still starting (restart-broker returns once it is alive),
         # so clear the old version before asking Lake. A client can still read the previous
@@ -1895,7 +1924,7 @@ class Broker:
                 self.tick()
                 if self.should_exit():
                     reason = "instance complete and no session active"
-                elif self.settings["lean"]["shared_broker"] is not None and shared_folder(self.paths) is not None:
+                elif self.settings["lean"]["shared_broker"] is not None and (self.paths.instance / "instance.json").is_file():
                     reason = "settings.json names a shared broker"
                 else:
                     time.sleep(POLL)
@@ -2147,6 +2176,8 @@ class SharedBroker:
             return step(*arguments)
         except Exception as exc:
             traceback.print_exc()
+            # Keep the last durable state. This step may have updated only part of a build.
+            self.served[instance]["error"] = exc
             self.let_go(instance, f"error while serving this instance: {exc}", again=True)
             return None
 
@@ -2165,11 +2196,18 @@ class SharedBroker:
         waiting = {}
         for instance in [one for one in asked if one in self.served]:
             broker = self.served[instance]["broker"]
+            named = broker.settings["lean"]["shared_broker"]
+            if named is None or Path(named).resolve() != self.paths.folder:
+                waiting[broker] = []  # count its running jobs until release, but start no more here
+                continue
             jobs = self.guarded(instance, broker.waiting)
             if jobs is not None:
                 waiting[broker] = jobs
-        for broker, job in next_start(waiting, self.log):
-            self.guarded(broker.paths.instance, broker.launch, job)
+        # A host can keep compiling while its instance is still asking Lake for the environment.
+        if all(one["broker"] in waiting or not one["broker"].may_have_running_jobs
+               for one in self.served.values()):
+            for broker, job in next_start(waiting, self.log):
+                self.guarded(broker.paths.instance, broker.launch, job)
         for instance in [one for one in asked if one in self.served]:
             one = self.served[instance]
             broker = one["broker"]
@@ -2273,15 +2311,21 @@ def shared_status(folder):
     state = read_json(shared.state) if shared.state.exists() else {}
     instances = []
     for path in sorted(shared.instances.glob("*.json")):
-        paths = Paths(read_json(path)["instance"])
+        paths = None
         try:
+            try:
+                entry = read_json(path)
+            except FileNotFoundError:
+                continue  # the pool released this member since the listing
+            paths = Paths(entry["instance"])
             # Even a status request can write to the member's queue.
             require_current_instance(paths.instance)
-        except (OSError, ValueError) as exc:
-            instances.append({"instance": str(paths.instance), "error": str(exc), "served": None,
-                              "state_request_answered": False, "queued": None, "running": None})
+            one = broker_status(paths)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            instances.append({"instance": str(paths.instance) if paths else None, "entry": str(path),
+                              "error": str(exc), "served": None, "state_request_answered": False,
+                              "queued": None, "running": None})
             continue
-        one = broker_status(paths)
         instances.append({"instance": one["instance"],
                           "served": (one["broker"] or {}).get("shared") == str(shared.folder),
                           "state_request_answered": one["state_request_answered"],
@@ -2773,6 +2817,7 @@ def main(argv=None):
             continue
         if name == "_job":
             sub.add_argument("job_dir", type=Path)
+            sub.add_argument("attempt", nargs="?")
             continue
         sub.add_argument("instance", type=Path, help="the instance folder or the work root supplied for a package run")
         if name in ("submit", "run"):
@@ -2817,7 +2862,7 @@ def main(argv=None):
         except FileNotFoundError:
             pass
         if args.command == "_job":
-            return job_host(args.job_dir)
+            return job_host(args.job_dir, args.attempt)
         paths = Paths(root)
         # Checked before serve as well: a broker started for an instance that has since been
         # deleted must not recreate its folders.

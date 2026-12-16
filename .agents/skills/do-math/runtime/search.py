@@ -59,7 +59,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -67,8 +66,8 @@ import time
 import traceback
 
 import canon_index
-from canon import (PREPARED, REVIEW_SECTION, Canon, CanonError, declaration_text, history_files, name_path, parse_record,
-                   path_name, read_approaches, sha256_text)
+from canon import (LEAN_TOKEN, NAME_COMPONENT, PREPARED, REVIEW_SECTION, Canon, CanonError, declaration_text,
+                   history_files, name_path, parse_record, path_name, read_approaches, sha256_text)
 from canon_tool import context, head, modules_after, publication_under_way
 from cli_adapter import build_command, provider_for_model
 from knowledge import ROOT_QUESTION, event_names, is_statement, replay
@@ -170,7 +169,7 @@ You’re reading accounts of methods researchers have tried. A method can be use
 
 Each <approaches> block names the target element and its module. The first block for a group of entries gives the Lean statement, followed by entries beginning "- <key>: <title>". An entry gives the idea, any results under "Established", where work stopped and any review comments. A line headed "Review of every approach of this block:" applies to every entry in that block.
 
-A block marked continued="yes" can begin midway through an entry whose key appears in an earlier part. Report an entry only if this part identifies both the element and the entry key. If you report a partial entry, explain in "why" what the fragment tells you about where the work stopped and what remains unclear.
+A block marked continued="yes" repeats the statement, key and title. You may see only some sections of the entry. Explain in "why" what the fragment tells you about where the work stopped and what remains unclear.
 ''',
 }
 
@@ -182,7 +181,7 @@ ASKED = {
     'canon': '''
 Start with the objects and relationships the researcher describes, even if the request contains no Lean. Read the statements alongside their definitions. Look for concepts built from those definitions that could express the same idea. Explain which way each implication goes and what hypotheses it needs. If you lack a definition or part of the argument, say what to check.
 
-The search may suggest declarations that use definitions named in the request. Some may be in another part of the same module. Check the suggestions you can see and examine the rest of this part just as carefully. A result that shares no names with the request may give the best answer.
+The search may suggest declarations that use definitions named in the request. Check those suggestions and examine the rest of this part just as carefully. A result that shares no names with the request may give the best answer.
 ''' + MATCHES + RESPONSE + '''
 Give one row per element.
 {"hits": [{"name": "<full Lean name>", "why": "<what the element gives here and under which assumptions>"}]}
@@ -395,10 +394,30 @@ def pack(units, limit, head=None):
             if texts and (count < len(rest) or room < 0):
                 close()
                 continue
+            tag = unit['tag']
+            if 'names' in unit and (done or count < len(rest)):
+                # A split module starts on an empty part. Count the definitions needed by this
+                # slice, including definitions elsewhere in the same module.
+                budget = limit - measure(intro) - measure(unit['outro'])
+                sizes = [0]
+                for line in rest:
+                    sizes.append(sizes[-1] + measure(line) + 1)
+                    if sizes[-1] > budget:
+                        break
+                low, high = 0, len(sizes) - 1
+                while low < high:
+                    mid = (low + high + 1) // 2
+                    piece = (tag, tuple(unit['names'][done:done + mid]))
+                    if sizes[mid] + measure(top([piece])) <= budget:
+                        low = mid
+                    else:
+                        high = mid - 1
+                count = max(1, low)
+                tag = (tag, tuple(unit['names'][done:done + count]))
             if rest and not count:
                 count = 1  # one line longer than a part: it goes in whole
             texts.append(intro + ''.join(line + '\n' for line in rest[:count]) + unit['outro'])
-            held.append((unit['tag'], count))
+            held.append((tag, count))
             shown, size, done = seen, size + measure(texts[-1]), done + count
             if done >= len(unit['lines']):
                 break
@@ -530,10 +549,9 @@ class Definitions:
     A statement is read through its notions, and a notion is defined in terms of others, filed anywhere in the
     canon. So the head gives, for the elements of a part, the definitions their Lean uses (used_definitions), the
     definitions those use in turn, and so on, leaving out those that the part holds itself, which stand in it
-    with their Lean already. What the head holds follows from the modules of the part alone, so the part stays
-    the same text while those modules and the definitions they use stay the same (pack_whole). The head is
-    counted in the size of the part, and its definitions are sorted by name, each with the module it is filed
-    in."""
+    with their Lean already. A split module contributes only the declarations in this part.
+    The head counts toward the size of the part. It lists definitions in name order with
+    their modules."""
 
     def __init__(self, model, blocks):
         self.elements = model['elements']
@@ -554,13 +572,22 @@ class Definitions:
             return reached[name]
 
         self.needs = {module: set().union(*(reach(name) for name in names)) for module, names in by_module.items()}
+        self.reached = reached
         self.holds = {module: {name for name in names if not is_statement(self.elements[name])}
                       for module, names in by_module.items()}
 
     def names(self, modules):
         """The definitions at the head of a part that holds `modules`, in their order there."""
-        needs = set().union(*(self.needs.get(module, ()) for module in modules))
-        holds = set().union(*(self.holds.get(module, ()) for module in modules))
+        needs, holds = set(), set()
+        for module in modules:
+            if isinstance(module, tuple):
+                _, names = module
+                holds.update(names)
+                for name in names:
+                    needs.update(self.reached[name])
+            else:
+                needs.update(self.needs.get(module, ()))
+                holds.update(self.holds.get(module, ()))
         return sorted(needs - holds)
 
     def __call__(self, modules):
@@ -617,7 +644,8 @@ def point(corpus, model, questions):
             continue
         entries = []
         for found in taken:
-            here = [name for module in part['modules'] for name in by_module.get(module, [])
+            here = [name for module in part['modules']
+                    for name in part.get('partial', {}).get(module, by_module[module])
                     if found and name in found[2]]
             entries.append({'named': found[0], 'most': found[1], 'elements': here} if here else None)
         if any(entries):
@@ -647,7 +675,7 @@ def canon_units(model, summary, modules, blocks):
                      f"{canon_index.one_line(line) if line else NONE_YET['module']}\n")
             return text, shown | set(folders)
 
-        units.append({'tag': module, 'intro': intro, 'outro': '',
+        units.append({'tag': module, 'intro': intro, 'outro': '', 'names': by_module[module],
                       'lines': ['\n'.join(blocks[name]) for name in by_module.get(module, [])]})
     return units
 
@@ -796,14 +824,10 @@ def approach_units(instance, model, modules):
     cannot be read as an approach is left out, as `view` leaves it out. The tag of a unit is its element with
     the keys of its entries, from which parts.json says which entries each part held (build_parts).
 
-    The entries of one element that end in the same assessment of review are one unit, and so are those that
-    end in none. Publication writes beneath each entry review's commentary on that entry (canon.apply_written),
-    so two entries end in the same text only where one review wrote the same commentary on both. Such
-    entries are given without that section, and the last line of their unit gives the assessment once
-    (GIVEN). An entry whose
-    assessment no other entry of its element shares is a unit by itself and keeps the section. A unit is cut
-    inside only where it is longer than a part (pack), so entries and the assessment they share stand in one
-    part otherwise.
+    Group entries of one element by their review text, including entries without comments.
+    When a group fits in one part, show a shared assessment once at the end. Otherwise
+    keep each entry with its own key and assessment. Repeat the statement and title on
+    every continuation of a long entry.
 
     Entries remain searchable when a statement is settled. A limitation of a method can matter elsewhere.
     The entries are read whole, because what bears on a question can stand in any part of one. The first line of
@@ -825,19 +849,38 @@ def approach_units(instance, model, modules):
         groups = {}
         for key, entry in read_approaches(canon, name).items():
             groups.setdefault(entry['sections'].get(REVIEW_SECTION), []).append((key, entry))
+        attributes = {'element': name, 'module': elements[name]['module']}
+        statement = 'Lean: ' + canon_index.one_line(elements[name]['statement'])
         for review, group in groups.items():
             shared = review is not None and len(group) > 1
-            lines = []
+            entries = []
             for key, entry in group:
-                lines.append(f"- {key}: {canon_index.one_line(entry['meta']['title'])}")
-                for title, text in entry['sections'].items():
-                    if text and text.strip() and not (shared and title == REVIEW_SECTION):
-                        lines.append(f'  {title}: ' + canon_index.one_line(text))
+                title = f"- {key}: {canon_index.one_line(entry['meta']['title'])}"
+                sections = [f'  {heading}: ' + canon_index.one_line(text)
+                            for heading, text in entry['sections'].items()
+                            if text and text.strip() and not (shared and heading == REVIEW_SECTION)]
+                entries.append((key, title, sections))
+            lines = [statement]
+            for _, title, sections in entries:
+                lines.extend([title, *sections])
             if shared:
                 lines.append('Review of every approach of this block: ' + canon_index.one_line(review))
-            units.append(marked((name, tuple(key for key, _ in group)),
-                                {'element': name, 'module': elements[name]['module']}, 'approaches',
-                                ['Lean: ' + canon_index.one_line(elements[name]['statement']), *lines]))
+            unit = marked((name, tuple(key for key, _ in group)), attributes, 'approaches', lines)
+            opening, _ = unit['intro'](frozenset(), False)
+            if measure(opening + '\n'.join(lines) + '\n' + unit['outro']) <= PART_CHARS:
+                units.append(unit)
+                continue
+            for key, title, sections in entries:
+                if shared:
+                    sections.append(f'  {REVIEW_SECTION}: ' + canon_index.one_line(review))
+                single = marked((name, (key,)), attributes, 'approaches', sections)
+
+                def intro(shown, continued, start=single['intro'], heading=statement + '\n' + title + '\n'):
+                    opening, seen = start(shown, continued)
+                    return opening + heading, seen
+
+                single['intro'] = intro
+                units.append(single)
     return units
 
 
@@ -915,14 +958,17 @@ def build_parts(instance, request, model, state):
     definitions = Definitions(model, blocks)
     for part in pack_whole(canon_units(model, summary, everything, blocks), PART_CHARS, PART_FILL, top_folder,
                            definitions):
-        held = dict(part['held'])
+        tags = dict(part['held'])
+        partial = {tag[0]: list(tag[1]) for tag in tags if isinstance(tag, tuple)}
+        held = {tag[0] if isinstance(tag, tuple) else tag: count for tag, count in tags.items()}
         mine = {module: count for module, count in held.items() if module in modules}
         if mine:
             # The modules outside the scope whose lines the part holds as well, by which render tells whether a
             # name with a module before its last component is that of one element of the part (last_components).
             outside = [module for module in held if module not in modules]
-            attached = definitions.names(held)
+            attached = definitions.names(tags)
             parts.append({'kind': 'canon', 'modules': mine, **({'outside': outside} if outside else {}),
+                          **({'partial': partial} if partial else {}),
                           **({'definitions': attached} if attached else {})})
             texts.append(part['text'])
     elements = model['elements']
@@ -990,8 +1036,8 @@ def said(value):
 
 def hits_of(kind):
     """How the answer to a part of a search is read: the rows that have the form asked for, or None for an
-    answer that is no such object. A row without a name says nothing and is left out, and so is what a row holds
-    beyond the keys of the form.
+    answer that is no such object. An empty array reports no hits. A nonempty array must
+    identify at least one hit. Ignore unusable rows and extra fields in an otherwise usable answer.
 
     A light session is asked one request in each turn (read_joint), so every row answers that request,
     whatever number it carries and also without one. read_joint gives each row the number that its question
@@ -999,30 +1045,40 @@ def hits_of(kind):
     key, name = ('unpublished', 'session') if kind == 'unpublished' else ('hits', 'name')
 
     def parse(text):
-        rows = next((data[key] for data in reversed(json_objects(text)) if isinstance(data.get(key), list)), None)
-        if rows is None:
-            return None
-        found = []
-        for row in rows:
-            if kind == 'approaches' and not (isinstance(row, dict) and isinstance(row.get('approach'), str)):
-                continue  # an approach is named by its element and its key
-            if isinstance(row, dict) and isinstance(row.get(name), str):
-                found.append({name: row[name].strip().strip('`'), 'why': said(row.get('why')),
-                              **({'where': said(row.get('where'))} if kind == 'unpublished' else {}),
-                              **({'approach': row['approach'].strip().strip('`')} if kind == 'approaches' else {})})
-        return found
+        for data in reversed(json_objects(text)):
+            rows = data.get(key)
+            if not isinstance(rows, list):
+                continue
+            found = []
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                fields = (name, 'approach') if kind == 'approaches' else (name,)
+                if not all(isinstance(row.get(field), str) for field in fields):
+                    continue
+                hit = {field: row[field].strip().strip('`').strip() for field in fields}
+                if not all(hit.values()):
+                    continue
+                hit['why'] = said(row.get('why'))
+                if kind == 'unpublished':
+                    hit['where'] = said(row.get('where'))
+                found.append(hit)
+            if found or not rows:
+                return found
+        return None
 
     return parse
 
 
 def opened_of(count):
-    """How the answer of a blind reader is read: for each purpose, by its number, the names it gave; None for
-    an answer that does not speak of every purpose."""
+    """Take the last object with exactly one list of choices for each numbered purpose."""
     def parse(text):
         for data in reversed(json_objects(text)):
             rows = data.get('answers')
             found = {}
-            for row in rows if isinstance(rows, list) else ():
+            if not isinstance(rows, list) or len(rows) != count:
+                continue
+            for row in rows:
                 if (isinstance(row, dict) and type(row.get('purpose')) is int and isinstance(row.get('open'), list)
                         and all(isinstance(name, str) for name in row['open'])):
                     found[str(row['purpose'])] = [name.strip().strip('`') for name in row['open']]
@@ -1061,10 +1117,10 @@ def request_text(question, pointer=None):
 
 
 def part_sha(text, request):
-    """The identity of a part for its light sessions: the system prompt in system.txt with the model and the
-    effort that read it. Two searches whose parts have the same identity have them read by the same kind of
-    light session from the same text (read_joint)."""
-    return hashlib.sha256('\n'.join((request['model'], request['effort'], text)).encode('utf-8')).hexdigest()[:32]
+    """Share a reading only within one instance, even when several operators use the same
+    output directory. The worker supplies the CLI settings for every question in a reading."""
+    identity = [request['instance'], request['model'], request['effort'], text]
+    return hashlib.sha256(json.dumps(identity, ensure_ascii=False).encode('utf-8')).hexdigest()[:32]
 
 
 def joint_entry(home, sha, base):
@@ -1224,7 +1280,9 @@ def read_joint(home, sha, base, kind, request, refused):
                 outcome = folder / 'parts' / f"{int(entry['part']):02d}" / 'outcome.json'
                 asked = [text for text in entry['questions'] if isinstance(text, str)]
             except (OSError, ValueError, KeyError, TypeError):
-                continue  # being written or taken away at this moment; its search looks again
+                if path == mine:
+                    raise
+                continue  # another search can process its own request
             try:
                 gone = not working(folder)
             except OSError:
@@ -1237,7 +1295,7 @@ def read_joint(home, sha, base, kind, request, refused):
                             'pointers': [pointers[number] if number < len(pointers) else None
                                          for number in range(len(asked))]})
         if not any(entry['path'] == mine for entry in entries):
-            return  # the caller's file is gone or cannot be read now: the caller looks again
+            raise CanonError(f'Cannot find the waiting request at {mine}. Repeat the search command.')
         reader = {**request, 'for': sorted({entry['key'] for entry in entries})}
         asked = [(entry, number, text) for entry in entries for number, text in enumerate(entry['questions'], 1)]
         texts = [request_text(text, entry['pointers'][number - 1]) for entry, number, text in asked]
@@ -1261,6 +1319,7 @@ def read_joint(home, sha, base, kind, request, refused):
                     outcomes[place] = {'ok': False, 'reason': (
                         f"{first['reason']} — second reader ({SEARCH_FALLBACK}) also failed: "
                         f"{outcome['reason']}"), **({'unavailable': unavailable} if unavailable else {})}
+        write_error = None
         for entry in entries:
             mine_ = [(number, outcome) for (owner, number, _), outcome in zip(asked, outcomes) if owner is entry]
             failed = [outcome for _, outcome in mine_ if not outcome['ok']]
@@ -1275,9 +1334,13 @@ def read_joint(home, sha, base, kind, request, refused):
                     written['fallback'] = True
             try:
                 write_json(entry['outcome'], written)
-            except OSError:
-                continue  # its search finds no outcome and has the part read again
+            except OSError as exc:
+                if entry['path'] == mine:
+                    write_error = exc
+                continue  # finish saving the other searches' answers
             drop(entry['path'])
+        if write_error is not None:
+            raise write_error
 
 
 def waiting(folder, number, questions, part):
@@ -1369,6 +1432,8 @@ def record(home, request, usage=None, read=None):
             **({'for': request['for']} if usage is not None and request.get('for') else {})}
     if usage is not None:
         line.update(light_sessions=1, tokens=usage['tokens'], cost_usd=usage['cost_usd'], seconds=usage['seconds'])
+        if usage.get('partial'):
+            line['partial'] = True
     else:
         line.update(light_sessions=0, tokens={}, cost_usd=0, seconds=0, read=read)
     append_lines(home / 'ledger.jsonl', (json.dumps(line, ensure_ascii=False) + '\n').encode('utf-8'))
@@ -1434,13 +1499,16 @@ def named_in(text):
     already knows, and the readers then name them back, the statement to be proved among the closest hits. An
     element whose shorter forms are plain words, such as `Lib.link` or `Lib.Towers.tower`, is named only by its
     full name, since the word itself stands in requests for the mathematics."""
-    tokens = {token.rstrip('.') for token in re.findall(r"[A-Za-z_][A-Za-z0-9_'.]*", text)}
+    tokens = set(LEAN_TOKEN.findall(text))
+    # A final question mark or exclamation point can also be sentence punctuation.
+    tokens.update(token.rstrip('?!') for token in tuple(tokens) if token.endswith(('?', '!')))
 
     def lean_like(short):
         return '_' in short or '.' in short or any(letter.isupper() for letter in short[1:])
 
     def named(name):
-        shorter = {name.split('.', 1)[-1], name.rsplit('.', 1)[-1]}
+        parts = NAME_COMPONENT.findall(name)
+        shorter = {'.'.join(parts[1:]), parts[-1]}
         return name in tokens or any(lean_like(short) and short in tokens for short in shorter)
 
     return named
@@ -1510,6 +1578,23 @@ def render(request, corpus, outcomes, model, folder):
     approaches = {}  # the approach entries of the elements named in approach hits, read once
     not_read = []  # (what a part held, the reason it was not read)
 
+    fragments = {}
+
+    def keep_fragment(bucket, identity, hit):
+        # Each reader reports an item once. Different readers may have seen different
+        # versions, qualifications or review comments for the same item.
+        if identity not in fragments:
+            bucket.append(hit)
+            fragments[identity] = (hit, {hit['part']}, {hit['why']})
+            return
+        first, parts_seen, reasons = fragments[identity]
+        if hit['part'] in parts_seen:
+            return
+        parts_seen.add(hit['part'])
+        if hit['why'] and hit['why'] not in reasons:
+            reasons.add(hit['why'])
+            first['why'] = (first['why'] + ' Another part: ' if first['why'] else '') + hit['why']
+
     def work_source(sid, show_role=False):
         role = corpus['unpublished'][sid]['role']
         if role == 'submission':
@@ -1569,11 +1654,11 @@ def render(request, corpus, outcomes, model, folder):
                 if hit['session'] in part['sessions']:
                     work_hits.append(hit)
             elif kind == 'questions':
-                # Only a question whose account stood in the part, as with the sessions above. An account cut
-                # into several parts is one hit, the first.
-                if hit['name'] in part['questions'] and (asked, kind, hit['name']) not in seen:
-                    seen.add((asked, kind, hit['name']))
-                    account_hits.append(hit)
+                if hit['name'] in part['questions']:
+                    keep_fragment(account_hits, (asked, kind, hit['name']), hit)
+            elif kind == 'history':
+                if hit['name'] in elements and hit['name'] in part['elements']:
+                    keep_fragment(old_hits, (asked, kind, hit['name']), hit)
             elif kind == 'approaches':
                 # Only an approach whose entry stood in the part. The entries of one statement can stand in several
                 # parts, and a light session can name one of another part, whose key it has from an entry it read:
@@ -1582,20 +1667,14 @@ def render(request, corpus, outcomes, model, folder):
                 # settled statement or not, and a later text of the same key takes its place; a hit whose entry
                 # the canon does not hold at all is no hit the answer can point to.
                 name, key = hit['name'], hit['approach']
-                if (name in elements and (asked, kind, name, key) not in seen
-                        and key in part['entries'].get(name, ())):
+                if name in elements and key in part['entries'].get(name, ()):
                     if name not in approaches:
                         approaches[name] = entries_of(canon, name)
                     if key in approaches[name]:
-                        seen.add((asked, kind, name, key))
-                        tried_hits.append(hit)
-            # Only an element that stood in the part and belongs to the scope: for the canon one whose module
-            # parts.json lists for the part, for the history one whose texts it held. A light session can name an
-            # element it knows from elsewhere, as from the request, and the reader of a part that a narrowed search
-            # reads names elements outside the scope that stood in the part beside it (build_parts); such a name
-            # would be a hit outside the scope of a narrowed search, or in a part that stands under "Not read",
-            # and it would keep the sentence of a session that did not read its line. What the answer says
-            # of the element is taken from the canon below and not from the light session.
+                        keep_fragment(tried_hits, (asked, kind, name, key), hit)
+            # Check the module and, for a split module, the declarations in this part.
+            # Readers may copy names from the request or from neighboring modules outside
+            # the scope. Keep only hits supported by this part and take descriptions from the canon.
             else:
                 name = hit['name']
                 if kind == 'canon' and name not in elements and name.startswith(corpus['library'] + '.'):
@@ -1609,10 +1688,18 @@ def render(request, corpus, outcomes, model, folder):
                     if short is None:
                         short = last_components(elements, {*part['modules'], *part.get('outside', ())})
                     name = hit['name'] = short.get(name.rsplit('.', 1)[-1], name)
-                if name in elements and (asked, kind, name) not in seen and (
-                        elements[name]['module'] in part['modules'] if kind == 'canon' else name in part['elements']):
+                if name not in elements or (asked, kind, name) in seen:
+                    continue
+                module = elements[name]['module']
+                if kind == 'canon':
+                    if module not in part['modules']:
+                        continue
+                    partial = part.get('partial', {})
+                    if module in partial and name not in partial[module]:
+                        continue
+                if kind == 'canon' or name in part['elements']:
                     seen.add((asked, kind, name))
-                    (canon_hits if kind == 'canon' else old_hits).append(hit)
+                    canon_hits.append(hit)
     failed = sum(not outcome['ok'] for outcome in outcomes)
     named = {asked: named_in(text) for asked, text in enumerate(questions, 1)}
     primary = f"{request['model']} at {request['effort']} effort"
@@ -2071,6 +2158,10 @@ def search_command(session, files, folders=(), history=False, model=None, effort
             # Asked for before the wait: a command that is ended while it waits has then asked as well.
             ask_notice(folder, told, request['file'])
         result = submit(folder, request, listening)
+        if told and reached and result is not None and not listening():
+            # The answer may have arrived between checks of the shell. Leave the notice
+            # in place and send it after releasing the wait lock.
+            result = None
         if told and reached and result is not None:
             # Taken back while the lock is still held, so that the worker's message, which waits for the lock to
             # be free (tell), does not go out to a session to which this command prints the answer. A command
@@ -2091,7 +2182,7 @@ def search_command(session, files, folders=(), history=False, model=None, effort
     if result.get('error'):
         raise CanonError(f"the search ended with an error: {result['error']}")
     first, _, rest = result['text'].partition('\n')
-    note = reused(folder, published)
+    note = reused(folder, len(event_names(instance)))
     sys.stdout.buffer.write((first + ('\n\n' + note if note else '') + '\n' + rest + '\n').encode('utf-8'))
     sys.stdout.buffer.flush()
     return 0
@@ -2522,8 +2613,18 @@ def descent_test_command(session, folder=None, model=None, effort=None, out=None
         raise CanonError('Only a peer or an organizer can test descriptions from a research session. '
                          'Give descent-test just the session folder.')
     config = configuration(instance, model, effort)
-    replayed = replay(instance, Canon(instance).load_index())
-    levels = levels_of(instance, candidate, replayed)
+    while True:
+        replayed, _ = current_research(instance, len(event_names(instance)))
+        try:
+            levels = levels_of(instance, candidate, replayed)
+        except CanonError:
+            _, stamp, busy = publication_under_way(instance, finishing=True)
+            if not busy and stamp[0] == replayed['sequence']:
+                raise
+            continue
+        _, stamp, busy = publication_under_way(instance, finishing=True)
+        if not busy and stamp[0] == replayed['sequence']:
+            break
     asked = {'levels': [[level['level'], level['listing'],
                          [[item['target'], item['purpose'], [[tested['kind'], tested['text_sha']] for tested in item['tested']]]
                           for item in level['purposes']]] for level in levels],

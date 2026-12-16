@@ -648,6 +648,20 @@ class MemoryReserveTests(InstanceCase):
         self.assertEqual(models, [None])
         self.assertIsNone(support.read_json(engine.state_path)['last_error'])
 
+    def test_settings_read_interrupted_by_memory_pressure_is_retried_without_another_edit(self):
+        engine = runtime.Runner(self.instance, self.skill)
+        engine.reload_settings()
+        path = self.instance / 'settings.json'
+        reduced = {**engine.settings, 'max_sessions': 1}
+        self.assertGreater(engine.settings['max_sessions'], 1)
+        support.write_json(path, reduced)
+        with patch('runner.load_settings', side_effect=MemoryError), self.assertRaises(MemoryError):
+            engine.reload_settings()
+        engine.state = engine.read_state()
+        engine.read_research()
+        engine.reload_settings()
+        self.assertEqual(engine.settings['max_sessions'], 1)
+
     def test_a_process_that_finds_no_memory_to_start_pauses_the_runner_as_well(self):
         # The system refuses the start of a process with an OSError and not with Python's MemoryError.
         engine = runtime.Runner(self.instance, self.skill)
@@ -665,6 +679,20 @@ class MemoryReserveTests(InstanceCase):
             engine.dispatch(key)
         [session] = engine.state['sessions'].values()
         self.assertNotIn('launch_error', session)
+
+    def test_memory_pressure_at_model_refresh_does_not_count_against_the_model(self):
+        from support import CODEX_REFRESH
+        engine = runtime.Runner(self.instance, self.skill)
+        key = engine.enqueue('organizer', {})
+        error = OSError(errno.ENOMEM, 'Cannot allocate memory')
+        with patch('launch.codex_refresh', CODEX_REFRESH), patch('launch.CODEX_LIST_PAUSE', 0), \
+                patch('launch.subprocess.run', side_effect=error) as refresh, self.assertRaises(OSError) as caught:
+            engine.dispatch(key)
+        self.assertIs(caught.exception, error)
+        self.assertEqual(refresh.call_args.args[0][-2:], ['debug', 'models'])
+        engine.collect()
+        self.assertEqual(engine.state['blocks'], {})
+        self.assertEqual(engine.state['jobs'][key]['status'], 'pending')
 
     def test_a_save_that_fails_for_lack_of_memory_is_made_again_once_the_reserve_is_released(self):
         # Runner.save writes once more after it has released the reserve (runtime_support.EmergencyMemory), so

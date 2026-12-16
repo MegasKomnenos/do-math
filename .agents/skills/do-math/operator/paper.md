@@ -144,7 +144,9 @@ For a usage, capacity or credit limit, look for `refused` and `refused_until` in
 
 Each retry recreates the session folder, so the log may be your only evidence of earlier attempts. The runner’s `unblock` command has no effect here.
 
-If the command couldn’t use a submission, look for a `check` event describing the problems. In the session folder named in the log, compare `prompt.txt` with `output/`. On a retry, a writer receives the diagnostics and text copies of any files from the rejected submission. An independent reader receives the assignment again without the previous answer or the diagnostics.
+If the command couldn’t use a submission, find the `check` event for that session’s output. Follow its `folder` path from the run directory and compare `prompt.txt` with `output/`. The preceding `session` event can belong to another section running in parallel.
+
+On a retry, a writer receives the diagnostics and text copies of any files from the rejected submission. An independent reader receives the assignment again without the previous answer or the diagnostics.
 
 If a safeguard stops every attempt at a required writing task, production stops. For some readings and comparisons, the command records that the check was skipped and continues. Even the changes from a narrow repair can go unread.
 

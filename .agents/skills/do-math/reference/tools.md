@@ -92,7 +92,7 @@ Check the evidence for the results you rely on. A written argument can change un
 * **For work in progress**, each row of `board` identifies an unfinished `pipeline`, its original `role` and its current `stage`. If your `input.json` names a pipeline, use that ID to find your row. The latest description under `work`, if present, gives the objective, current investigation and relevant elements. For a formalization, the `elements` list also includes the assigned statement.
 * **For messages**, check the `messages` list. It includes earlier entries as well as new ones. A researcher’s message gives `from` and `text`. A publication notice gives `event`, `kind` and `revision`. The operator can publish module or folder descriptions without a notice. Use `index <name>` in `commands.canon` to check the current description.
 
-If your role is `attempt`, the update also includes an `availability_snapshot` token for this view. Your role guide explains when you can use it to report that every worthwhile route you see would duplicate work already under way.
+If your role is `attempt`, the update also includes an `availability_snapshot` token. It reflects the list of remaining declarations, the pipelines with a description or formalization assignment, the objective and source session of each description, and the operator’s requests for reassessment. Changes to the current investigation alone leave the token unchanged. Your role guide explains when you can use it to report that every worthwhile route you see would duplicate work already under way.
 
 ### Who holds a question?
 

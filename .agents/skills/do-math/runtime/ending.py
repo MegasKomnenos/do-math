@@ -480,9 +480,11 @@ def run_turn(session, folder, command, state, provider='claude'):
         try:
             identity = process_identity(child.pid)
             receipt = {'process': identity, 'pid': child.pid, 'started_at': started}
-            write_json(folder / 'process.json', receipt)
+            # The runner and kill-session read the session receipt even if the host
+            # exits before it can write the per-turn copy.
+            write_json(session / 'process.json', receipt)
             if folder != session:
-                write_json(session / 'process.json', receipt)
+                write_json(folder / 'process.json', receipt)
             while child.poll() is None:
                 if (session / 'CANCEL').exists() and alive(identity):
                     try:
@@ -564,6 +566,14 @@ def supervise(session, launch):
         if (session / 'output/end-decision.json').exists():
             replace_file(session / 'output/end-decision.json', submitted)
         cancelled = (session / 'CANCEL').exists()
+        if number and not cancelled:
+            try:
+                returned = conversation_id(folder, policy['provider'])
+                if returned is not None and returned != state['conversation_id']:
+                    raise ValueError('Resumption returned a different conversation identity')
+            except ValueError as exc:
+                authorize(session, state, 'runner', 'resume_unavailable', str(exc))
+                return result
         # Only the output-token cap is resumable: the conversation and files survive it.
         failed = not cancelled and not signal and result['exit_code'] not in (0, None)
         limit = output_limit(folder, policy['provider']) if failed else None
@@ -598,14 +608,6 @@ def supervise(session, launch):
         if empty is not None:
             authorize(session, state, 'runner', 'no_research', 'The session reported that it ended before starting research.')
             return result
-        if number:
-            try:
-                returned = conversation_id(folder, policy['provider'])
-                if returned is not None and returned != state['conversation_id']:
-                    raise ValueError('Resumption returned a different conversation identity')
-            except ValueError as exc:
-                authorize(session, state, 'runner', 'resume_unavailable', str(exc))
-                return result
         error = rejected
         decision, problem = own_ending(session, submitted, state, policy['role'])
         if decision is not None:
@@ -653,18 +655,26 @@ def supervise(session, launch):
         state['status'] = 'waiting_dispatch'
         write_json(session / 'end-check.json', state)
         write_json(session / 'end-request.json', request)
-        if not wait_to_resume(session, policy, state):
+        while wait_to_resume(session, policy, state):
+            try:
+                selected = worker_command(policy['executable'], policy['model'], policy['effort'], session,
+                                          policy['mcp_servers'], resume_id=state['conversation_id'])
+            except ValueError as exc:
+                if (session / 'CANCEL').exists():
+                    authorize(session, state, 'runner', 'interrupted', 'Operator cancelled the pending resumption.')
+                else:
+                    authorize(session, state, 'runner', 'resume_unavailable', str(exc))
+                return result
+            # Refreshing the Codex catalog can take several attempts. If a stop
+            # or block arrived meanwhile, rebuild the command after the wait.
+            instance = Path(policy['instance'])
+            if (session / 'CANCEL').exists() or (instance / 'control/STOP').exists():
+                continue
+            blocks = read_json(instance / 'runner/state.json')['blocks']
+            if not model_blocked(blocks, policy['provider'], policy['model'], time.time()):
+                break
+        else:
             authorize(session, state, 'runner', 'interrupted', 'Operator cancelled the pending resumption.')
-            return result
-        try:
-            selected = worker_command(policy['executable'], policy['model'], policy['effort'], session,
-                                      policy['mcp_servers'], resume_id=state['conversation_id'])
-        except ValueError as exc:
-            # The command of the turn could not be made: the Codex CLI did not bring its model list up to
-            # date, or the list no longer gives what a session of the model is launched with
-            # (launch.codex_model_list). The conversation is not resumed, and the task goes on as after any
-            # conversation that could not be.
-            authorize(session, state, 'runner', 'resume_unavailable', str(exc))
             return result
         next_folder = turn_directory(session, number + 1)
         next_folder.mkdir(parents=True)

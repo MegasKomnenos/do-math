@@ -634,9 +634,13 @@ If an examiner or sub-reviewer also needs the change, tell the researcher who re
 
 #### Change or lift a condition
 
-To amend a condition, identify the earlier input in a new one and explain what changes. If you’re lifting a condition that an existing judgment or another input depends on, preserve the original and record the withdrawal in a new input. This lets later readers see which condition applied at the time.
+To amend a condition or lift only part of an input, keep the original file. Identify it in a new input and explain what changes and what still applies.
 
-Otherwise, follow the [instructions for contributions](../../.claude/skills/do-math/operator/contributions.md) to move the whole file out of the active set and record the change. Notify affected running sessions too.
+If you’re withdrawing an entire input, check whether an existing judgment or another input depends on it. If so, preserve the original and record the withdrawal in a new input. This lets later readers see which condition applied at the time.
+
+Otherwise, you can [move the whole file out of the active set](../../.claude/skills/do-math/operator/contributions.md#lift-a-condition) and record the change while the runner is down. If it’s running, use a new input to record the withdrawal now and defer the move until the runner has exited. Moving files during a launch can interrupt the runner.
+
+In either case, notify affected running sessions too.
 
 ### Requests the runner processes
 
@@ -675,7 +679,9 @@ To withdraw parts still marked `waiting`, use `python $runner intake $instance -
 
 Trace the withdrawal’s own request. Then check the original intake for parts marked `withdrawn`. A part marked `in_progress` continues even if its peer’s session hasn’t started yet.
 
-If you withdrew first, replace only the parts marked `withdrawn`. If you submitted a replacement first, compare both sets of assignments and address any overlap. When replacing parts under a stop, verify that the runner accepted the replacement before [lifting the stop](#if-you-started-under-a-stop).
+If you withdrew first, replace only the parts marked `withdrawn`. If you submitted a replacement first, compare both sets of assignments and address any overlap. When replacing parts under a stop, verify that the runner accepted the replacement before deciding whether to lift the stop.
+
+Leave the stop in place if you still want a pause. To continue winding down or to check publication before fresh research begins, issue `drain`. Use `resume` only if you want to clear both controls and allow fresh research once the intake ends. [Check the controls](#pause-or-end-a-run) afterward.
 
 ## Read the research
 
@@ -819,6 +825,8 @@ Use `--all` to include statements and definitions marked as units even if they�
 To see whether the map is current, compare the publication sequence the map command reported with the revision shown by `python $canon index $instance`. A higher number in the index listing means the runner has published changes since then.
 
 On a saved map, `sequence` in `dependency_map.json` and “revision” in `dependency_map.svg` give the publication number. In both `dependency_map.json` and `canon/index.json`, the field `revision` identifies the last update to the structural index. A review can change a verdict without changing that index.
+
+Keep the list of allowed axioms with the map. Changing `lean.allowed_axioms` can change the formal status of a proof while both numbers stay the same. If the list has changed or you don’t know which list applied, draw the map from the instance again to see the current result.
 
 A statement card can summarize several proofs. In the JSON, `settled` and `formal` can both be true because one proof settles the claim and a different proof meets the Lean requirements. Check `proof_settled` and `proof_formal` on the same declaration. Check whether a conflict excludes the statement. Older maps can lack these details.
 

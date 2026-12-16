@@ -158,7 +158,7 @@ When you revise a record, an approach entry or a question account, supply the co
 
 - **Record.** You can correct an explanation, description or weight without listing the declaration in `replace`. For such an edit, leave the proof and its relationship to other statements unchanged.
 - **Approach.** Use `approaches/<Name>/<id>.md` under the statement’s own name, even if you developed another proof under a separate name. Keep the ID when revising an approach. For a new approach, choose a distinctive unused ID. The entries remain after settlement.
-- **Question account.** Use `questions/<id>.md` for an existing question. After a merge, check the surviving ID with `question <id>`. Preserve useful material from earlier accounts. If two proposed accounts now address the same question, combine them under the surviving ID before submission. Check any resolution against that question and the combined account. Separate files can overwrite each other at publication. For `q0`, a peer puts the findings in the change description instead.
+- **Question account.** Use `questions/<id>.md` for an existing question. After a merge, check the surviving ID with `question <id>`. If several proposed accounts now address that question, combine them under the surviving ID before submission. Preserve useful material from earlier accounts. Check each proposed resolution against the surviving question and the combined account. If the questions merge after submission but before publication, the runner defers the competing accounts and their proposed resolutions together. For `q0`, a peer puts the findings in the change description instead.
 
 When revising an approach or account, read any existing `## Review` section, then omit it from the candidate. Even in a code block, a line reading `## Review` can be taken as the start of that section. The reviewer supplies any new commentary, and the runner appends it at publication.
 
@@ -289,6 +289,8 @@ A review or an organizer’s decision may wait in the publication queue after th
 
 At publication, the runner compares the current canon with the versions recorded during preparation. For a proof, it compares the Lean declaration, the written proof and any `proves` or `refutes` field in the record. Records, approach entries and question accounts can also conflict, including when another publication filled a previously empty location. An organizer may have retired a proof or merged a question.
 
+If an operator has already published a question under an ID the reviewer admitted from your proposal, the existing question keeps that ID. The runner defers your proposal for reconciliation. Check the log for any independent work that entered the canon.
+
 If a peer’s candidate conflicts with an intervening publication, the runner tries to install the parts it can still publish.
 
 - If either a replacement or its record conflicts, the runner defers them together. Replacements in the same module stay together, along with approach entries on the affected statements.
@@ -309,7 +311,7 @@ When you see a related publication or inherit work that depends on one, check wh
 
 Check each claim against what entered the canon. If an account credits a proof with answering a question but the runner deferred that proof, does the published argument still support the answer?
 
-After a merge, compare the surviving question, its current account and the reasons for any resolutions. Use `question <id> --history` to read earlier versions. If the runner wrote several accounts to the same file in one publication, the current view shows only the last. The history can omit an earlier version too. Check the frozen candidate for the original texts and the assessment for the comments on each submitted path.
+After a merge, compare the surviving question, its current account and the reasons for any resolutions. Use `question <id> --history` to read earlier published versions. For deferred accounts, compare the original texts in the frozen candidate with the comments on each submitted path under `entry_reviews` in the reviewer’s `output/assessment.json`.
 
 Correct your own work and send the evidence to active sessions that need it. Even after you coordinate, another publication can change which parts the runner installs together.
 

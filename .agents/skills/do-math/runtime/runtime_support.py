@@ -660,7 +660,7 @@ def contain_session_processes():
     return {"contained": True}
 
 
-def wait_for_go(folder, starter):
+def wait_for_go(folder, starter, *, abort=None):
     """Wait at a host's gate: True once the host's folder holds GO, False when the host is not to start.
 
     The runner starts a session host and the Lean broker a job host (lean_broker.job_host). Each records
@@ -670,7 +670,7 @@ def wait_for_go(folder, starter):
     right after it wrote GO, and the host outlives it, so a GO that appeared since the loop's test still
     opens the gate."""
     while not (folder / "GO").exists():
-        if (folder / "CANCEL").exists():
+        if (folder / "CANCEL").exists() or (abort is not None and abort.exists()):
             return False
         if not alive(starter):
             return (folder / "GO").exists()
@@ -758,16 +758,19 @@ def remove_tree(path):
 
 
 
-def _packed(session, name, entries):
+def _packed(session, name, scan):
     """Whether the archive `name` of a session holds every entry intact; where there is no archive, it is written first.
 
-    `entries` is what the caller read in the session folder: archive name -> SHA-256 of a file, None for a
+    scan() returns the current contents of the session folder: archive name -> SHA-256 of a file, None for a
     directory. An existing archive is never overwritten. A new one is written beside its place, read back,
     and moved into its place only if it holds exactly the entries, so that no archive stands for files it
     does not hold. The caller removes the originals only when this returns True."""
+    entries = scan()
     archive = session / name
     if archive.exists():
         stored = _archive_entries(archive)
+        if scan() != entries:
+            return False
     else:
         part = session / (name + ".part")
         try:
@@ -779,11 +782,12 @@ def _packed(session, name, entries):
                 for entry in entries:
                     tar.add(session / entry, arcname=entry, recursive=False)
             stored = _archive_entries(part)
-            if stored == entries:
-                # On disk before the originals are removed: the check above read the archive back from the system's cache.
-                with part.open("rb+") as stream:
-                    os.fsync(stream.fileno())
-                os.replace(part, archive)
+            if stored != entries or scan() != entries:
+                return False
+            # Flush the verified archive before replacing the originals.
+            with part.open("rb+") as stream:
+                os.fsync(stream.fileno())
+            os.replace(part, archive)
         finally:
             part.unlink(missing_ok=True)
     return all(stored.get(entry, "missing") == value for entry, value in entries.items())
@@ -802,7 +806,7 @@ def archive_work(session):
     if work.is_symlink() or work.is_junction() or work.resolve().parent != session.resolve():
         raise ValueError('The archiver requires work/ to be a directory inside its session folder. '
                          'It cannot follow a link to that directory.')
-    if not _packed(session, "work.tar.xz", _tree_entries(session, "work")):
+    if not _packed(session, "work.tar.xz", lambda: _tree_entries(session, "work")):
         raise RuntimeError(f"The work/ directory does not match work.tar.xz. "
                            f"The archiver kept the originals in {session}")
     remove_tree(work)
@@ -812,7 +816,8 @@ def archive_work(session):
 def turn_streams(session):
     """The CLI stream of each turn of a session: that of the first turn, cli.stdout.jsonl in the session folder,
     then those of the resumed turns in order, each in its turn's folder under turns/ (ending.turn_directory)."""
-    return [session / "cli.stdout.jsonl", *sorted((session / "turns").glob("*/cli.stdout.jsonl"))]
+    resumed = (session / "turns").glob("*/cli.stdout.jsonl")
+    return [session / "cli.stdout.jsonl", *sorted(resumed, key=lambda p: (len(p.parent.name), p.parent.name))]
 
 
 def archive_raw(session):
@@ -830,11 +835,14 @@ def archive_raw(session):
              if path.is_file()]
     if not files:
         return False
-    entries = {}
-    for path in files:
-        with path.open("rb") as stream:
-            entries[path.relative_to(session).as_posix()] = _digest(stream)
-    if not _packed(session, "raw.tar.xz", entries):
+    def scan():
+        entries = {}
+        for path in files:
+            with path.open("rb") as stream:
+                entries[path.relative_to(session).as_posix()] = _digest(stream)
+        return entries
+
+    if not _packed(session, "raw.tar.xz", scan):
         raise RuntimeError(f"The raw conversation does not match raw.tar.xz. "
                            f"The archiver kept the originals in {session}")
     for path in files:
@@ -857,12 +865,15 @@ def archive_subagents(session):
     folders = [path / "subagents" for path in sorted(session.glob("transcript-*")) if (path / "subagents").is_dir()]
     if not folders:
         return False
-    entries = {}
-    for folder in folders:
-        if any(path.is_symlink() or path.is_junction() for path in (folder, folder.parent)):
-            raise ValueError(f"The archiver cannot follow a path through a link. It skipped {folder}")
-        entries.update(_tree_entries(session, folder.relative_to(session).as_posix()))
-    if not _packed(session, "subagents.tar.xz", entries):
+    def scan():
+        entries = {}
+        for folder in folders:
+            if any(path.is_symlink() or path.is_junction() for path in (folder, folder.parent)):
+                raise ValueError(f"The archiver cannot follow a path through a link. It skipped {folder}")
+            entries.update(_tree_entries(session, folder.relative_to(session).as_posix()))
+        return entries
+
+    if not _packed(session, "subagents.tar.xz", scan):
         raise RuntimeError(f"The set of subagent transcripts does not match subagents.tar.xz. "
                            f"The archiver kept the originals in {session}")
     for folder in folders:

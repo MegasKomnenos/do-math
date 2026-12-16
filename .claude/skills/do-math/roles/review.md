@@ -37,7 +37,9 @@ Earlier instructions and messages may explain a choice the producer or peer made
 
 **For a whole investigation**, examine the producer’s report, conversation, notes, Lean files, computations and sources closely enough to judge what the candidate preserves or omits. To find earlier sessions, check `task.continues` in both the producer’s and the peer’s `input.json` files.
 
-Use `task.submitted` in the peer’s input to trace each submitted part through any repairs and reconciliations. A null `change` tells you only that this pipeline published nothing. A later repair or reconciliation may have supplied the result. Use `log <change>` and `knowledge/changes/<change>/applied.json` to check what entered the canon.
+Use `task.submitted` in the peer’s input to trace each submitted part through any repairs and reconciliations. For each nonempty `change`, use `log <change>` and `knowledge/changes/<change>/applied.json` to check what entered the canon.
+
+A null `change` tells you only that this pipeline published nothing. A later repair or reconciliation may have supplied the result. If the candidate brings back work from that pipeline, examine the work yourself first. Then look up the `pipeline` ID under `pipelines` in the instance’s `runner/state.json`. Use its `review` field to find `sessions/<review>/output/assessment.json` and the feedback it names. Check whether any earlier objection still applies. The `by` field in `task.submitted` identifies the producer for the initial submission and the parent candidate’s reviewer for a repair or reconciliation.
 
 The producer’s report may also name a request the runner refused to collect. Check how the candidate handles that work.
 
@@ -62,6 +64,8 @@ If `commands.check` reports `candidate changed after review assignment`, inspect
 
 Run the check again because the lists can be truncated. If you can’t restore the exact files, leave the assessment unfinished. The runner can recover the candidate for another review or have a peer prepare it again.
 
+Once the files match, check which versions you and each sub-reviewer examined. The file check can’t tell you what anyone read before the repair. Recheck any part of your judgment that may have relied on different material. Count an independent report only if you can establish that it covers the full assigned candidate. Follow [Obtain both independent reports](#obtain-both-independent-reports) to replace any report that falls short before submitting your assessment.
+
 ### A comprehensive assignment
 
 Start with `task.purpose` and the elements, concerns and conflicts listed in your assignment. The operator can ask you to check an element and its uses without suggesting anything is wrong.
@@ -72,7 +76,9 @@ A view can show arguments for both a statement and its negation even if a review
 
 To investigate a conflict, start with the statement named in `task.conflicts`. After the colon you’ll find the publication IDs of the opposing proofs in sorted order. An ID can appear more than once. `None` can stand for a proof supplied at initialization, even if a later review gave it a verdict.
 
-The order of the IDs won’t tell you which side a proof supports. Use the proof lists, sources and current verdicts in the element views to identify the arguments on each side.
+The order of the IDs won’t tell you which side a proof supports. Look up the full conflict string in `task.conflict_proofs`. Under `statement` and `negation` you’ll find the declaration names and their proof versions when the runner requested the review.
+
+Use the proof lists, sources and current verdicts in the element views to check each argument. If a proof has changed, use its history and the original publication to identify the disputed step. Check whether it still occurs in the current argument. Tell both sub-reviewers which versions to compare.
 
 ### Coordinating during review
 
@@ -261,7 +267,7 @@ Only formal settlement of the root or its negation resolves `q0`.
 
 Consider what a reader could justify from the parts that would appear together. If you decline a replacement, check the account against the proof that stays. Even if you select a replacement, the runner can defer it while publishing the account and its resolution. Check the current record and any competing work. If a claim depends on the proposed proof, make that dependence clear in the commentary readers will see beside the text.
 
-After a merge, two accounts in the frozen candidate may refer to the same question ID. If neither question had an account, the runner can write both to the same file without detecting a conflict. Only the last account and its commentary remain visible there. Check what that account establishes about the surviving question. If you select the candidate for publication, give a judgment for each submitted path.
+After a merge, several accounts in the frozen candidate may address the same question. Check what each establishes about the surviving question. If you select the candidate for publication, give a judgment for each submitted path. The runner defers the competing accounts and their proposed resolutions together, so the peer reconciling them will need your assessment of each text.
 
 Withhold any proposed resolution that would lack support in the account readers will see. Explain what’s missing in your commentary, in `contribution` and in any repair request. Withholding a resolution won’t combine the texts or clear an earlier resolution. Consider whether a peer needs to reconcile the accounts or a finding is needed to reopen the question.
 

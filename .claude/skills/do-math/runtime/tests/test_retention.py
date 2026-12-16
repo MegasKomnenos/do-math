@@ -112,6 +112,30 @@ class ArchiveTests(unittest.TestCase):
             with tarfile.open(session / 'work.tar.xz', 'r:xz') as archive:
                 self.assertEqual(archive.extractfile('work/notes.md').read(), b'Mathematics written after the scan')
 
+    def test_work_written_after_tar_read_the_last_file_survives(self):
+        for target in ('notes.md', 'result.csv'):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as tmp:
+                session = Path(tmp)
+                work = session / 'work'
+                work.mkdir()
+                (work / 'notes.md').write_bytes(b'Initial calculation')
+                opened = tarfile.open
+
+                def before_readback(name, mode='r', **options):
+                    if mode.startswith('r'):
+                        (work / target).write_bytes(b'Final calculation')
+                    return opened(name, mode, **options)
+
+                with patch('runtime_support.tarfile.open', side_effect=before_readback):
+                    with self.assertRaisesRegex(RuntimeError, 'does not match'):
+                        archive_work(session)
+                self.assertEqual((work / target).read_bytes(), b'Final calculation')
+                self.assertFalse((session / 'work.tar.xz').exists())
+                self.assertTrue(archive_work(session))
+                with tarfile.open(session / 'work.tar.xz', 'r:xz') as archive:
+                    self.assertEqual(archive.extractfile('work/' + target).read(), b'Final calculation')
+
+
     def test_read_only_work_files_are_removed_once_archived(self):
         # Git creates its object files read-only, and Windows refuses to delete a read-only file;
         # a session that used Git in work/ must still have that work replaced by its archive.
@@ -803,6 +827,9 @@ class RetentionTests(unittest.TestCase):
             self.assertEqual(found(response(), notice), blocked)
             self.assertEqual(found(notice, response(), notice, result), blocked)
             self.assertEqual(found(notice, response(parent='toolu_1'), result), blocked)
+            child_notice = {**notice, 'parent_tool_use_id': 'toolu_1'}
+            self.assertIsNone(found(response(), child_notice, result))
+            self.assertEqual(found(notice, child_notice, result), blocked)
 
     def test_claude_native_api_error_is_not_research_activity(self):
         # A refused Claude launch leaves only a synthetic error message in its native transcript.
@@ -847,6 +874,26 @@ class RetentionTests(unittest.TestCase):
                 self.assertEqual(receipt['streams'], ['cli.stdout.jsonl', 'cli.stderr.log'])
                 self.assertEqual(receipt['conversation_items'], 1)
                 self.assertIn('Available CLI material.', (root / receipt['conversation']).read_text(encoding='utf-8'))
+
+    def test_a_native_log_with_only_metadata_does_not_hide_the_cli_result(self):
+        identity = '01234567-89ab-cdef-0123-456789abcdef'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            native = root / 'profile/sessions/2026/12/16' / ('rollout-' + identity + '.jsonl')
+            native.parent.mkdir(parents=True)
+            native.write_bytes(b'{"type":"session_meta"}\n')
+            rows = [{'type': 'thread.started', 'thread_id': identity},
+                    {'type': 'item.completed', 'item': {'type': 'agent_message', 'text': 'The sum is four.'}}]
+            (root / 'cli.stdout.jsonl').write_text('\n'.join(map(json.dumps, rows)), encoding='utf-8')
+            with patch.dict(os.environ, {'CODEX_HOME': str(root / 'profile')}):
+                receipt = capture(root, 'codex')
+            self.assertEqual((root / receipt['native_transcripts'][0]).read_bytes(), native.read_bytes())
+            self.assertEqual(receipt['conversation_items'], 1)
+            self.assertIn('no readable items', receipt['limitation'])
+            body = (root / receipt['conversation']).read_text(encoding='utf-8')
+            self.assertIn(receipt['limitation'], body)
+            self.assertIn('The sum is four.', body)
+
 
     def test_capture_copies_claude_output_stored_beside_the_transcript(self):
         identity = '01234567-89ab-cdef-0123-456789abcdef'

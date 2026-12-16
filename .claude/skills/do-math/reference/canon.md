@@ -92,7 +92,7 @@ A name such as `Tri.Sums` selects the module `Tri.Sums`, if it exists, and all m
 | Unpublished work | Available producer and submission reports, even in a narrowed search. Once a candidate goes to review, readers can also see descriptions from its records and any available Lean statements or signatures. |
 | Earlier versions | Add `--history` to include the history of elements in scope. To see a question’s history, run `question <id> --history` separately. |
 
-Readers searching current elements see neither theorem bodies nor full records. Private helpers and computation files have no entries of their own. If the search splits a large module among several readers, one may see a statement without a definition it uses.
+Readers searching current elements see neither theorem bodies nor full records. Private helpers and computation files have no entries of their own. When a module spans several parts, readers also get the definitions their declarations use from other parts of that module.
 
 Search always skips the account of the whole problem and the change log. Use `question q0` to read the latest account and `log --full` to read recent change descriptions. To look further back than the last twenty changes, add `--last N` with a larger number.
 
@@ -345,11 +345,11 @@ Use `questions --resolved` to read the statements of resolved questions. Use `qu
 
 **After a merge**, the surviving question can inherit a resolution from either question. Check whether the current account and its evidence support that answer.
 
-If the runner publishes two accounts from one candidate under the same question ID, it writes them in sorted order by submitted path. Only the last account and its commentary appear in the current view. The reviewer’s reason for accepting a resolution may refer to the other account.
+If a merge brings several accounts in one candidate under the same question ID before publication, the runner defers them and their proposed resolutions together. Before relying on an answer, check whether the reconciled account was published and what its reviewer accepted.
 
 For a narrower question, each `Resolved by` line gives the change ID followed by the resolution ID. Use the change ID to [trace the publication](#what-actually-entered-the-canon). Use the resolution ID to match the resolution in `change.json` with the judgment in `assessment.json`. Compare the answer with the surviving question and its history.
 
-If one publication replaced the same account more than once, the history may omit an earlier version. Look for the original accounts in the frozen candidate. In the reviewer’s `output/assessment.json`, look up each submitted path under `entry_reviews`. If you can’t consult the originals within the scope of your assignment, say what you could verify from the published evidence.
+Deferred accounts have no entry in the question’s history. Compare the originals in the frozen candidate with the comments under `entry_reviews` in the reviewer’s `output/assessment.json`. Look up each submitted path there. A partial publication omits comments on deferred paths. If your assignment limits access to the originals, say what you could verify from the published evidence.
 
 **When can another explorer take up the question?** Check the board in `commands.updates` to see who holds it. After a merge, several explorations may hold the same question. All those holds must end before another explorer can take it.
 
@@ -390,7 +390,9 @@ The `instance` field in `input.json` gives the path to the instance folder. Trea
 | Record, evidence and approaches | Follow the declaration name. For `Tri.two_mul_tri`, use `records/Tri/two_mul_tri.md`, `evidence/Tri/two_mul_tri/` and `approaches/Tri/two_mul_tri/`. |
 | Accounts, history and sources | Look in `questions/`, `history/` and `bibliography.bib`. |
 
-When forming a path from a declaration name, the program replaces each character Windows forbids and each literal percent sign with `%` followed by two hexadecimal digits. It appends a `%` to a reserved name such as `Aux` or to a component ending in a dot or space.
+To form a path from a declaration name, split the name at dots outside `«…»`. Remove the quotation marks and keep any dots inside them. For example, the record for `Small.«b.c».d` goes in `records/Small/b.c/d.md`.
+
+Within each component, the program replaces each character Windows forbids and each literal percent sign with `%` followed by two uppercase hexadecimal digits. For example, `Small.«a/b»` gives `Small/a%2Fb`. It appends a `%` to a reserved name such as `Aux` or to a component ending in a dot or space.
 
 The program maintains `index.json`, `records.json` and `descriptions.json` under `canon/`. It stores published changes, comprehensive reviews and organizer decisions separately under `knowledge/changes/`, `knowledge/reviews/` and `knowledge/organizations/`.
 

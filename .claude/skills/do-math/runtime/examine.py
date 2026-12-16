@@ -534,9 +534,7 @@ def run_call(session, record, attempt, phase, prompt, resume):
     wrote are kept in the turn's own folder under turns/, under the names a session's turn has
     (ending.run_turn), so that retention.refusal reads them as it reads a session's."""
     folder = Path(session) / attempt['folder']
-    number = len(attempt['turns']) + 1
-    place = folder / 'turns' / str(number)
-    place.mkdir(parents=True)
+    number, place = numbered_folder(folder / 'turns', len(attempt['turns']) + 1)
     turn = {'number': number, 'phase': phase, 'resumed': resume is not None, 'folder': place.relative_to(session).as_posix(),
             'started_at': time.time(), 'process': None, 'exit_code': None, 'launch_error': None, 'refusal': None,
             'answered': False}
@@ -551,30 +549,33 @@ def run_call(session, record, attempt, phase, prompt, resume):
         turn.update(launch_error=str(exc), ended_at=time.time())
         return turn
     stream = place / 'cli.stdout.jsonl'
-    with (place / 'prompt.txt').open('rb') as inp, stream.open('wb') as out, \
-            (place / 'cli.stderr.log').open('wb') as err:
+    with stream.open('wb') as out, (place / 'cli.stderr.log').open('wb') as err:
         try:
-            child = subprocess.Popen(command.argv, cwd=command.cwd, env=worker_environment(), stdin=inp,
+            child = subprocess.Popen(command.argv, cwd=command.cwd, env=worker_environment(), stdin=subprocess.PIPE,
                                      stdout=out, stderr=err, shell=False, **popen_options())
         except OSError as exc:
             turn.update(launch_error=str(exc), ended_at=time.time())
             return turn
-        turn['process'] = process_identity(child.pid)
-        attempt['usage']['reported'] = False
-        save(record)
-        log_usage(session, attempt, record['purpose'])
         try:
+            turn['process'] = process_identity(child.pid)
+            attempt['usage']['reported'] = False
+            save(record)
+            log_usage(session, attempt, record['purpose'])
+            # The CLI cannot start reading the assignment until recovery can identify the call.
+            data = prompt.encode('utf-8')
             while True:
                 try:
-                    turn['exit_code'] = child.wait(timeout=0.5)
+                    child.communicate(input=data, timeout=0.5)
+                    turn['exit_code'] = child.returncode
                     break
                 except subprocess.TimeoutExpired:
-                    pass
+                    data = None
         except BaseException:
-            # The command is ended while the CLI runs: the CLI ends with it, and the record keeps the turn as
-            # unended, so that the examination is continued from this conversation.
-            child.kill()
+            if child.poll() is None:
+                child.kill()
             child.wait()
+            if child.stdin and not child.stdin.closed:
+                child.stdin.close()
             raise
     conclude(session, record, attempt, turn)
     return turn
@@ -592,10 +593,13 @@ def conclude(session, record, attempt, turn):
     log_usage(session, attempt, record['purpose'])
     turn['refusal'] = refusal(place, provider, attempt['model'], turn['started_at'], record['settings']['retry_seconds'])
     try:
-        attempt['conversation'] = attempt['conversation'] or announced(stream, provider)
+        identity = announced(stream, provider)
+        if attempt['conversation'] and identity and identity != attempt['conversation']:
+            raise ValueError('The resumed CLI announced a different conversation ID.')
+        attempt['conversation'] = attempt['conversation'] or identity
     except ValueError as exc:
         turn['launch_error'] = str(exc)
-    answer = None if turn['refusal'] or turn['exit_code'] else final_message(stream, provider)
+    answer = None if turn['launch_error'] or turn['refusal'] or turn['exit_code'] else final_message(stream, provider)
     if answer is not None:
         turn['answered'] = True
         write_text(Path(record['folder']) / (UNDERSTANDING if turn['phase'] == 'investigate' else REPORT),
@@ -620,11 +624,21 @@ def phases(record, role):
     return ['investigate', 'examine'] if record['purpose'] == 'adversarial' and role == 'organizer' else ['examine']
 
 
+def numbered_folder(parent, number):
+    """Keep directories left by an interruption before the record reached disk."""
+    parent.mkdir(parents=True, exist_ok=True)
+    while True:
+        folder = parent / str(number)
+        try:
+            folder.mkdir()
+            return number, folder
+        except FileExistsError:
+            number += 1
+
+
 def new_attempt(session, record, index):
     choice = record['choices'][index]
-    number = len(record['attempts']) + 1
-    folder = Path(record['folder']) / str(number)
-    folder.mkdir()
+    _, folder = numbered_folder(Path(record['folder']), len(record['attempts']) + 1)
     relative = folder.relative_to(session).as_posix()
     attempt = {'folder': relative, 'choice': index, 'model': choice['model'], 'effort': choice['effort'],
                'provider': provider_for_model(choice['model']), 'invocation': f'{session.name}/{relative}',
@@ -658,6 +672,13 @@ def carry_attempt(session, inp, record, attempt):
             resume = attempt['conversation']
         else:
             prompt, resume = phase_message(inp, record, phase), attempt['conversation']
+        keys = {'provider:' + attempt['provider'], 'model:' + attempt['model']}
+        reset = max((signal['until'] for prior in record['attempts'] for call in prior['turns']
+                     if (signal := call.get('refusal')) and signal['key'] in keys
+                     and signal['reason'] == 'usage_limit' and signal['source'] == 'provider'), default=0)
+        if reset > time.time():
+            return 'unavailable', ('A usage limit reported during this examination applies until '
+                                   + time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(reset)))
         turn = run_call(session, record, attempt, phase, prompt, resume)
         save(record)
         if turn['launch_error']:
@@ -728,6 +749,21 @@ def carry_out(session, inp, record):
         return record
 
 
+def missing_result(folder, record):
+    """Name the first required text that a reader cannot open as a nonempty report."""
+    required = [REPORT]
+    if record.get('role') == 'organizer':
+        required.append(UNDERSTANDING)
+    for name in required:
+        try:
+            if (folder / name).read_text(encoding='utf-8-sig').strip():
+                continue
+        except (OSError, UnicodeError):
+            pass
+        return name
+    return None
+
+
 def summary(session, record):
     """What the command prints: where the report is, or why there is none and how to continue."""
     folder = Path(record['folder'])
@@ -735,6 +771,11 @@ def summary(session, record):
              for a in record['attempts']]
     result = {'ok': record['status'] == 'completed', 'examination': folder.as_posix(), 'tried': tried}
     if result['ok']:
+        missing = missing_result(folder, record)
+        if missing:
+            return {**result, 'ok': False,
+                    'error': f'{missing} is missing, empty or unreadable. Check the saved turns. '
+                             'If you cannot recover the text, request a new examination in a new folder.'}
         result.update(report=(folder / REPORT).as_posix(), examiner=record['examiner'])
         if (folder / UNDERSTANDING).is_file():
             result['understanding'] = (folder / UNDERSTANDING).as_posix()
@@ -854,8 +895,8 @@ def completed_examinations(session):
             record = read_json(path)
         except (OSError, ValueError):
             continue
-        if record.get('purpose') == 'adversarial' and record.get('status') == 'completed' \
-                and (path.parent / REPORT).is_file():
+        if (isinstance(record, dict) and record.get('purpose') == 'adversarial'
+                and record.get('status') == 'completed' and missing_result(path.parent, record) is None):
             found.append(path.parent)
     return found
 

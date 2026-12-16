@@ -29,7 +29,6 @@ never meet.
 """
 import hashlib
 import json
-import os
 from pathlib import Path
 import shutil
 import sys
@@ -67,15 +66,16 @@ def play(scenario, folder, task, names, **more):
     key = next((k for k in names if k in script), None)
     given = sorted(p.relative_to(folder).as_posix() for p in folder.rglob('*')
                    if p.is_file() and not p.name.startswith(('cli.', 'worker-')))
-    lock = scenario / 'calls.lock'
-    while True:
-        try:
-            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
-            break
-        except (FileExistsError, PermissionError):
-            time.sleep(0.01)
-    entry = {}
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     try:
+        from runtime_support import InstanceLock, write_text
+    finally:
+        sys.path.pop(0)
+    # The interruption test in test_finalize.py holds this marker until it releases the session.
+    while (scenario / 'calls.lock').exists():
+        time.sleep(0.01)
+    entry = {}
+    with InstanceLock(scenario / 'calls.os-lock', holder='scenario', wait=float('inf')):
         record = scenario / 'calls.json'
         calls = json.loads(record.read_text(encoding='utf-8')) if record.exists() else []
         if key is not None:
@@ -93,9 +93,7 @@ def play(scenario, folder, task, names, **more):
                     (folder / name).write_text(content, encoding='utf-8', newline='\n')
         calls.append({'key': key, 'kind': task['kind'], 'section': task['section'], 'folder': folder.name,
                       'given': given, 'prompt': prompt, **more})
-        record.write_text(json.dumps(calls), encoding='utf-8')
-    finally:
-        lock.unlink()
+        write_text(record, json.dumps(calls))
     return entry
 
 

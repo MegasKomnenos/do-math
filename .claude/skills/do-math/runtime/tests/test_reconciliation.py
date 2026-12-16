@@ -80,7 +80,15 @@ class PartialPublicationTests(ReconciliationCase):
                                  approaches={'Small/root/induction.md': FURTHER})
         self.publish(self.candidate(approaches={'Small/root/induction.md': PAIRING_APPROACH}), engine=engine)
         newer = entry.read_bytes()
-        cid, engine = self.publish(waiting, engine=engine)
+        flushed = set()
+        fsync = runtime.os.fsync
+
+        def flush(fd):
+            flushed.add(runtime.os.fstat(fd).st_ino)
+            return fsync(fd)
+
+        with patch.object(runtime.os, 'fsync', side_effect=flush):
+            cid, engine = self.publish(waiting, engine=engine)
         self.assertIsNotNone(cid)
         canon = self.canon()
         with self.subTest('the elements are published with the verdicts of the review'):
@@ -121,6 +129,9 @@ class PartialPublicationTests(ReconciliationCase):
             self.assertEqual((output / row['proposed']).read_text(encoding='utf-8'), FURTHER)
             self.assertEqual((output / row['base']).read_bytes(), against)
             self.assertEqual((output / row['current']).read_bytes(), newer)
+            for version in ('proposed', 'base', 'current'):
+                with (output / row[version]).open('rb') as stream:
+                    self.assertIn(runtime.os.fstat(stream.fileno()).st_ino, flushed, version)
             self.assertEqual(row['base_commit'], runtime.git(self.instance, 'log', '-1', '--format=%H', '--',
                                                              f"knowledge/events/{self.events()[0]['id']}.json"))
             self.assertEqual((material['change'], material['whole'], material['candidate'], material['review']),
@@ -201,6 +212,24 @@ class PartialPublicationTests(ReconciliationCase):
         self.assertIn('The written argument can change', report)
         self.assertIn('records/Small/root.md', report)
         self.assertIn('claims that rely on the deferred work', report)
+
+    def test_a_question_id_taken_during_review_defers_only_the_admitted_proposal(self):
+        from check import change_check
+        proposed = {'id': 'speer-scale', 'statement': 'Why this scale?', 'grounds': 'A shared loss.'}
+        independent = {**proposed, 'id': 'speer-limit', 'statement': 'Does the limit exist?'}
+        waiting = self.candidate(questions=[proposed, independent])
+        change_check(waiting, replay(self.instance), 'speer')
+        self.questions('qops', [{**proposed, 'statement': 'Which examples are extremal?'}])
+        cid, engine = self.publish(waiting)
+        model = replay(self.instance)
+        self.assertEqual(model['questions']['speer-scale']['source'], 'qops')
+        self.assertEqual(model['questions']['speer-limit']['source'], cid)
+        self.assertEqual(read_json(self.instance / 'knowledge/changes' / cid / 'change.json')['questions'],
+                         [independent])
+        pipeline, output, _ = self.one_reconciliation(engine, waiting)
+        self.assertEqual(model['changes'][cid]['withheld']['pipeline'], pipeline['id'])
+        self.assertEqual(self.material(output)['conflicts'][0]['question'], 'speer-scale')
+        self.assertIn('the proposal for question speer-scale', log(model, 20, name=cid))
 
     def test_an_understanding_text_replaced_meanwhile_is_held_back_with_the_resolution_it_carries(self):
         self.questions('qops', [{'id': 'op-a', 'statement': 'What does op-a ask?', 'grounds': 'Unexplained.'}])
@@ -410,10 +439,15 @@ class WholeReconciliationTests(ReconciliationCase):
         with patch.object(runtime.Runner, 'close', autospec=True, side_effect=ended), \
                 self.assertRaisesRegex(RuntimeError, 'simulated end of the runner'):
             self.publish(second, engine=engine, expect=False)
-        self.assertIsNotNone(read_json(self.instance / 'runner/state.json')['publication'])
         engine = runtime.Runner(self.instance, self.skill)
+        self.assertIsNotNone(engine.state['publication'])
+        parent = self.parent(engine, second)['id']
+        queued, = self.reconciliations(engine, parent)
+        assignment = (queued['id'], queued['producer'])
         self.drain(engine)
         self.assert_whole(engine, second, 'the proof of Small.root was replaced by another publication', before, [cid])
+        current, = self.reconciliations(engine, parent)
+        self.assertEqual((current['id'], current['producer']), assignment)
 
 
 class InterruptedPartialPublicationTests(ReconciliationCase):
@@ -430,11 +464,12 @@ class InterruptedPartialPublicationTests(ReconciliationCase):
             self.publish(waiting, engine=engine, expect=False)
         saved = read_json(self.instance / 'runner/state.json')
         self.assertTrue(saved['publication']['installed'])
-        self.assertEqual(len([p for p in saved['pipelines'].values()
-                              if (p.get('submission') or {}).get('role') == 'reconciliation']), 1)
+        queued, = [p for p in saved['pipelines'].values()
+                   if (p.get('submission') or {}).get('role') == 'reconciliation']
         engine = runtime.Runner(self.instance, self.skill)
         self.drain(engine)
         pipeline, _, _ = self.one_reconciliation(engine, waiting)
+        self.assertEqual((pipeline['id'], pipeline['producer']), (queued['id'], queued['producer']))
         self.assertEqual(pipeline['id'], read_json(self.instance / 'knowledge/changes' / self.parent(engine, waiting)['record']
                                                    / 'applied.json')['withheld']['pipeline'])
 

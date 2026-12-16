@@ -135,6 +135,24 @@ class QuestionCase(InstanceCase):
 
 
 class QuestionKnowledgeTests(QuestionCase):
+    def test_replay_stops_at_the_first_library_change_missing_from_the_readers_index(self):
+        import knowledge
+        before = replay(self.instance)
+        original = knowledge.new_model
+
+        def publish_between_reads(*args):
+            model = original(*args)
+            with patch.object(knowledge, 'new_model', original):
+                self.prove_root()
+                self.questions('qops', [question('op-scale')])
+            return model
+
+        with patch.object(knowledge, 'new_model', side_effect=publish_between_reads):
+            self.assertEqual(replay(self.instance), before)
+        current = replay(self.instance)
+        self.assertEqual((current['sequence'], current['root_state']), (2, 'formal_proved'))
+        self.assertIn('op-scale', current['questions'])
+
     def test_root_question_is_always_present_open_and_unresolvable(self):
         self.questions('qops', [question('op-scale')])
         model = replay(self.instance)
@@ -183,6 +201,7 @@ class QuestionKnowledgeTests(QuestionCase):
                                 records={'Small/root.md': ROOT_RECORD, 'Small/lemma0.md': record_text('The empty sum is zero.'),
                                          'Small/stray.md': record_text('The first odd number is one.')})
         self.publish(folder, role='formalizer')
+        self.questions('qops', [question('op-scale')])
         model = replay(self.instance)
         self.assertEqual(model['elements']['Small.root']['uses'], ['Small.lemma0'])
         self.assertEqual((model['questions']['q0']['state'], model['questions']['q0']['annotations']), ('resolved', []))
@@ -203,8 +222,9 @@ class QuestionKnowledgeTests(QuestionCase):
         section = self.part(self.frontier(model), 'q0')
         self.assertIn('- Later review (confirmed): The empty sum is taken over the wrong range. — v2', section)
         self.assertNotIn('miscounted', section)
-        # The other questions carry no annotation of it.
-        self.assertFalse([qid for qid, entry in model['questions'].items() if qid != 'q0' and entry['annotations']])
+        # The withdrawal concerns the root alone.
+        self.assertEqual({qid: entry['annotations'] for qid, entry in model['questions'].items() if qid != 'q0'},
+                         {'op-scale': []})
 
     def test_review_admits_declines_or_asks_to_revise_question_proposals(self):
         self.questions('qops', [question('op-existing')])
@@ -346,6 +366,25 @@ class QuestionKnowledgeTests(QuestionCase):
         # A merge the other way round would now join the question to itself, and changes nothing.
         self.organize([{'from': 'op-b', 'into': 'op-a', 'reason': 'The same question again.'}])
         self.assertEqual(replay(self.instance)['question_aliases'], {'op-a': 'op-b'})
+
+    def test_a_merge_defers_competing_accounts_and_their_resolution_but_keeps_independent_work(self):
+        self.questions('qops', [question('op-a'), question('op-b'), question('op-c')])
+        folder = self.candidate(understanding={'op-a.md': LATER_ACCOUNT, 'op-b.md': ACCOUNT, 'op-c.md': ACCOUNT},
+                                resolutions=[resolution('res', 'op-a')])
+        change_check(folder, replay(self.instance), 'speer')
+        self.organize([{'from': 'op-a', 'into': 'op-b', 'reason': 'Same scale.'}])
+        with self.assertRaisesRegex(Invalid, 'Combine the accounts in questions/op-b'):
+            change_check(folder, replay(self.instance), 'speer')
+        cid, _ = self.publish(folder)
+        model = replay(self.instance)
+        held = model['changes'][cid]['withheld']
+        self.assertEqual(held['texts'], ['questions/op-a.md', 'questions/op-b.md'])
+        self.assertEqual(held['resolutions'], ['res'])
+        self.assertEqual(model['questions']['op-b']['state'], 'open')
+        self.assertFalse((Canon(self.instance).questions / 'op-b.md').exists())
+        self.assertIn(ACCOUNT.strip(), question_view(self.instance, model, 'op-c'))
+        published = read_json(self.instance / 'knowledge/changes' / cid / 'assessment.json')
+        self.assertEqual(published['entry_reviews'], {'questions/op-c.md': ENTRY_REVIEW})
 
     def test_a_resolution_against_a_merged_alias_resolves_the_surviving_question(self):
         self.questions('qops', [question('op-a'), question('op-b')])
@@ -867,6 +906,32 @@ class QuestionCheckTests(QuestionCase):
                 change_check(folder, model, 'speer')
             self.assertFalse(self.prepare(folder, expect_ok=False)['ok'])
 
+    def test_peer_must_carry_the_held_question_account_even_without_a_resolution(self):
+        self.questions('qops', [question('op-a'), question('op-b'), question('op-other')])
+        self.organize([{'from': 'op-a', 'into': 'op-b', 'reason': 'Both ask about the same scale.'}])
+        whole = {'source_role': 'explore', 'question': 'op-a'}
+        conflict = {'source_role': 'submission', 'submission': {'role': 'reconciliation', 'held_question': 'op-a'}}
+        part = {'source_role': 'submission', 'submission': {'role': 'explore'}}
+        for number, (task, account, missing) in enumerate((
+                (whole, None, True), (whole, 'op-other', True), (whole, 'op-b', False),
+                (conflict, None, True), (conflict, 'op-a', False), (part, None, False),
+                ({'source_role': 'explore', 'question': 'q0'}, None, False),
+                ({'source_role': 'explore', 'question': None}, None, False))):
+            with self.subTest(task=task, account=account):
+                session = self.instance / 'sessions' / f'speer{number}'
+                session.mkdir(parents=True)
+                write_json(session / 'input.json', {'instance': str(self.instance), 'session': session.name,
+                                                    'role': 'peer', 'pipeline': None, 'task': task})
+                texts = {account + '.md': ACCOUNT} if account else {}
+                shutil.copytree(self.candidate(understanding=texts), session / 'output')
+                self.examined(session)
+                errors = check_session(session)
+                if missing:
+                    self.assertEqual(len(errors), 1)
+                    self.assertIn('questions/op-b.md', errors[0])
+                else:
+                    self.assertEqual(errors, [])
+
     def test_a_peers_check_reads_the_proposal_prefix_from_its_own_session(self):
         self.questions('qops', [question('op-scale')])
         for sid, proposal, errors in (('speer', 'speer-why', None), ('speer2', 'speer-why', 'peer session prefix — speer2-')):
@@ -982,6 +1047,30 @@ class QuestionCoordinationTests(QuestionCase):
         render(self.instance, self.engine.model, board(self.instance, self.engine.state))
         return (self.instance / 'knowledge/board.md').read_text(encoding='utf-8')
 
+    def test_updates_keeps_the_lease_when_the_question_is_taken_during_inbox_reads(self):
+        holder, reader = self.session('sa'), self.session('sb')
+        self.assertTrue(question_lease(holder, 'q0')['leased'])
+        note = reader / 'inbox/note.json'
+        write_json(note, {'from': 'sa', 'text': 'I am choosing.'})
+
+        def read(path):
+            if path == note:
+                self.assertTrue(question_take(holder, 'q0')['taken'])
+            return read_json(path)
+
+        with patch('coordination.read_json', side_effect=read):
+            before = updates(reader)
+        root = next(q for q in before['questions'] if q['id'] == 'q0')
+        self.assertFalse(root['free'])
+        self.assertEqual(root['occupied_by'], [])
+        self.assertEqual(before['question_leases']['q0']['holders'][0]['session'], 'sa')
+
+        after = updates(reader)
+        root = next(q for q in after['questions'] if q['id'] == 'q0')
+        self.assertFalse(root['free'])
+        self.assertEqual(root['occupied_by'], ['sa'])
+        self.assertNotIn('q0', after['question_leases'])
+
     def test_explorer_takes_one_question_through_its_lease(self):
         self.ask('op-scale', 'op-block')
         a, b = self.session('sa'), self.session('sb')
@@ -1030,6 +1119,17 @@ class QuestionCoordinationTests(QuestionCase):
         self.assertIn('· producer: sb · explore · producing · question: (choosing)', visible)
         reported = status(self.instance)['questions']
         self.assertEqual({key: reported[key] for key in ('free', 'occupied', 'choosing')}, view)
+
+    def test_an_ended_explorer_cannot_acquire_a_lease_or_join_a_queue(self):
+        ended = self.session('sended')
+        self.engine.state['sessions']['sended']['status'] = 'ended'
+        self.engine.save()
+        for command in (question_lease, question_wait):
+            with self.subTest(command=command.__name__):
+                answer = command(ended, 'q0')
+                self.assertFalse(answer['leased'])
+                self.assertEqual((answer['holders'], answer['queue']), ([], []))
+                self.assertEqual(question_lease_table(self.instance), {})
 
     def test_waiters_receive_the_question_lease_in_order_and_a_resolved_question_is_refused(self):
         self.ask('op-scale')
@@ -1309,6 +1409,26 @@ class QuestionCoordinationTests(QuestionCase):
         self.assertEqual(code, 0)
         self.assertEqual({q['id']: q['occupied_by'] for q in answer['questions']}, {'q0': ['sa'], 'op-scale': ['sb']})
 
+    def test_updates_reads_occupancy_and_leases_before_releasing_the_lock(self):
+        from contextlib import contextmanager
+        reader, holder = self.session('sa'), self.session('sb')
+
+        @contextmanager
+        def lease_after_unlock(instance):
+            with claims_lock(instance):
+                yield
+            with patch('coordination.claims_lock', claims_lock):
+                self.assertTrue(question_lease(holder, 'q0')['leased'])
+
+        with patch('coordination.claims_lock', lease_after_unlock):
+            before = updates(reader)
+        self.assertTrue(next(q['free'] for q in before['questions'] if q['id'] == 'q0'))
+        self.assertEqual(before['question_leases'], {})
+
+        after = updates(reader)
+        self.assertFalse(next(q['free'] for q in after['questions'] if q['id'] == 'q0'))
+        self.assertEqual(after['question_leases']['q0']['holders'][0]['session'], 'sb')
+
     def lock_free(self):
         """Whether no command holds the coordination lock at this moment. While one holds it, a second
         handle on the lock file is refused, in the same process as well."""
@@ -1429,6 +1549,26 @@ class QuestionCoordinationTests(QuestionCase):
         self.assertEqual(builds, [True, True])
         self.assertEqual({q: [h['session'] for h in e['holders']] for q, e in question_lease_table(self.instance).items()},
                          {'q0': ['sa']})
+
+    def test_wait_sees_settlement_even_if_the_runner_stops_before_saving_state(self):
+        import time
+        from types import SimpleNamespace
+        self.open_root()
+        a, b = self.session('sa'), self.session('sb')
+        self.assertTrue(question_lease(a, 'q0')['leased'])
+        pauses = []
+
+        def pause(seconds):
+            self.assertFalse(pauses)
+            pauses.append(seconds)
+            self.settle_root('v2')
+            question_release(a, 'q0')
+
+        with patch('coordination.time', SimpleNamespace(time=time.time, monotonic=time.monotonic, sleep=pause)):
+            answer = question_wait(b, 'q0', timeout=60)
+        self.assertFalse(answer['leased'])
+        self.assertIn('formally settled', answer['reason'])
+        self.assertEqual(question_lease_table(self.instance), {})
 
     def test_a_waiting_command_builds_under_the_lock_when_the_research_changes_again_while_it_builds_outside(self):
         # As in the test above, a review that settles the root is published during the first pause. While the

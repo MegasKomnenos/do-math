@@ -8,7 +8,7 @@ If you’ve begun an investigation, check what’s changed in the canon since yo
 
 Choose the work that could bring you closest to a solution. A step that several arguments depend on may deserve sustained effort even if you don’t yet see how to prove it. Another approach may bring you closer by avoiding that step entirely.
 
-Compare your plans with the work under way. If you take on the same difficulty as another researcher, use a separate approach. Get in touch when comparing plans would help. Before beginning research, use `commands.work` to post your objective and current investigation unless the board already describes both accurately. Keep the entry up to date.
+Compare your plans with the work under way. If you take on the same difficulty as another researcher, pursue a separate approach. Finding one can be the first part of your investigation. Get in touch when comparing plans would help. Before beginning research, use `commands.work` to post your objective and current investigation unless the board already describes both accurately. Keep the entry up to date.
 
 If the difficulty remains and you see a meaningful way forward, keep working. You can submit a finished part to a peer along the way.
 

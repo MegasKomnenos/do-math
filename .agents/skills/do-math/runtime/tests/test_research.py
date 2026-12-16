@@ -1204,6 +1204,25 @@ class RunnerTests(ScenarioCase):
         self.assertEqual((job['status'], job['task']['continues']), ('pending', [str(folder)]))
         self.assertNotIn(job['pipeline'] + ':peer', runner.state['jobs'])
 
+    def test_collect_reads_the_last_cli_receipt_after_detecting_host_loss(self):
+        runner = self.runner()
+        sid, session, job = self.ended(runner, 'attempt', exit_code=None)
+        folder = runner.session_dir(sid)
+        gone = {'pid': 2 ** 22, 'birth': 'gone'}
+        session['host'] = gone
+        write_json(folder / 'process.json', {'process': gone})
+
+        def check(identity):
+            if identity == gone:
+                write_json(folder / 'process.json', {'process': runner.identity})
+                return False
+            return alive(identity)
+
+        with patch('runner.alive', side_effect=check):
+            runner.collect()
+        self.assertEqual((session['cli'], job['status']), (runner.identity, 'running'))
+        self.assertFalse((folder / 'retention.json').exists())
+
     def test_what_each_session_used_is_recorded_when_it_is_collected_and_status_gives_the_total_of_the_run(self):
         # A call of the CLI ends with a report of what it used. Claude's `result` event gives the cost and, for
         # each model, the token counts and the cost of the whole conversation so far, the turns before it
@@ -1327,13 +1346,23 @@ class RunnerTests(ScenarioCase):
         self.assertEqual(recovered.state['jobs'][job['pipeline'] + ':peer']['status'], 'pending')
 
     def test_a_declaration_that_cannot_be_read_leaves_the_ended_producer_to_be_collected_again(self):
-        # A peer is assigned the sections and the question that the producer's declaration records. A declaration
-        # that does not parse fails that read, on which the runner ends and saves its state (Runner.run). The
-        # producer is not yet marked complete in that state, so once the file is repaired the next runner
-        # collects the session again and its work reaches a peer.
+        self.check_declaration_recovery(restore=False)
+
+    def test_the_peer_receives_the_work_description_restored_before_restart(self):
+        self.check_declaration_recovery(restore=True)
+
+    def check_declaration_recovery(self, restore):
+        # The runner reads the attempt's description before it closes the producing job.
+        # If that read fails, the next runner must collect the same session.
         runner = self.runner()
         sid, session, job = self.ended(runner, 'attempt')
         declaration = runner.session_dir(sid) / 'declaration.json'
+        expected = None
+        if restore:
+            describe(declaration.parent, 'Small.root', objective='Prove the root.', investigation='Pair the terms.')
+            original = declaration.read_bytes()
+            expected = {'objective': 'Prove the root.', 'investigation': 'Pair the terms.',
+                        'elements': ['Small.root'], 'session': sid}
         declaration.write_text('{not json', encoding='utf-8')
         with self.assertRaisesRegex(ValueError, 'Expecting property name'):
             runner.finish(sid, session)
@@ -1341,11 +1370,16 @@ class RunnerTests(ScenarioCase):
         self.assertEqual(runner.state['pipelines'][job['pipeline']]['stage'], 'producing')
         self.assertNotIn(job['pipeline'] + ':peer', runner.state['jobs'])
         runner.save()
-        declaration.unlink()
+        if restore:
+            declaration.write_bytes(original)
+        else:
+            declaration.unlink()
         recovered = self.runner()
         recovered.finish(sid, recovered.state['sessions'][sid])
         self.assertEqual(recovered.state['sessions'][sid]['status'], 'ended')
-        self.assertEqual(recovered.state['jobs'][job['pipeline'] + ':peer']['status'], 'pending')
+        peer = recovered.state['jobs'][job['pipeline'] + ':peer']
+        self.assertEqual(peer['status'], 'pending')
+        self.assertEqual(peer['task']['work'], expected)
 
     def test_a_board_that_cannot_be_read_leaves_an_explorer_that_took_no_question_to_be_collected_again(self):
         # When an explorer ends without research, the runner records the questions it can have left, and it
@@ -1406,6 +1440,25 @@ class RunnerTests(ScenarioCase):
         (profile / 'sessions' / (identity + '.jsonl')).write_text(
             '\n'.join(json.dumps(row) for row in [prompt, *rows]), encoding='utf-8')
         return profile
+
+    def test_restart_keeps_native_only_work_after_the_retention_receipt_was_written(self):
+        runner = self.runner()
+        sid, session, job = self.ended(runner, 'attempt')
+        folder = runner.session_dir(sid)
+        profile = self.native_profile(folder, [{'type': 'response_item', 'payload': {
+            'type': 'message', 'role': 'assistant', 'content': [{'type': 'output_text', 'text': 'A lemma.'}]}}])
+        with patch.dict(os.environ, {'CODEX_HOME': str(profile)}), \
+                patch('runner.write_json', side_effect=OSError('termination failed')), \
+                self.assertRaisesRegex(OSError, 'termination failed'):
+            runner.finish(sid, session)
+        saved = read_json(folder / 'retention.json')
+        self.assertTrue(saved['native_activity'])
+        with patch.dict(os.environ, {'CODEX_HOME': str(self.root / 'empty-profile')}):
+            recovered = self.runner()
+            recovered.finish(sid, recovered.state['sessions'][sid])
+        self.assertEqual(recovered.state['sessions'][sid]['retention'], saved)
+        self.assertIn('A lemma.', (folder / 'conversation.md').read_text(encoding='utf-8'))
+        self.assertEqual(recovered.state['pipelines'][job['pipeline']]['stage'], 'peer')
 
     def test_native_only_research_reaches_peer(self):
         runner = self.runner()
@@ -2608,6 +2661,8 @@ class RunnerTests(ScenarioCase):
     def test_exploration_in_peer_keeps_its_question_and_does_not_hold_a_pending_attempt(self):
         runner = self.runner()
         runner.settings['max_sessions'] = 1
+        # The first attempt must not replace a request lost while q0 was occupied.
+        runner.settings['explore_every'] = 2
         previous = runner.producer('explore')
         runner.state['jobs'][previous]['status'] = 'done'
         pipeline = runner.state['pipelines'][runner.state['jobs'][previous]['pipeline']]
@@ -2675,6 +2730,9 @@ class RunnerTests(ScenarioCase):
         with patch('runner.subprocess.Popen') as host:
             host.return_value.pid = runner.identity['pid']
             self.assertTrue(runner.dispatch(runner.producer('explore')))
+            runner.state['last_launch'] -= runner.settings['launch_interval'] + 1
+            self.assertTrue(runner.launch_due())
+            self.assertEqual(runner.room(), 1)
             before = set(runner.state['sessions'])
             runner.dispatch_pending()
         self.assertEqual(set(runner.state['sessions']), before)
@@ -2916,6 +2974,18 @@ class RunnerTests(ScenarioCase):
         runner = self.runner()
         runner.populate()
         self.assertEqual(comprehensive_jobs(runner), [])
+
+    def test_an_automatic_withdrawal_preserves_concerns_named_by_review(self):
+        self.direct()
+        folder = self.note_candidate('A separate check of the induction.')
+        assessment = self.verdicts(folder)
+        assessment['concerns'] = [concern(key, 'Small.root') for key in ('withdrawal-0', 'withdrawal-0-1')]
+        assessment['findings'] = [finding('The step fails.', version=1, invalidates=['Small.root'])]
+        change, _ = self.publish(folder, assessment, role='explore', question='q0')
+        raised = replay(self.instance)['concerns']
+        for item in assessment['concerns']:
+            self.assertEqual(raised[change + '/' + item['id']]['reason'], item['reason'])
+        self.assertEqual(raised[change + '/withdrawal-0-2']['reason'], 'The step fails.')
 
     def test_candidate_review_withdrawal_without_a_named_concern_opens_a_comprehensive_review(self):
         self.direct()
@@ -3638,7 +3708,11 @@ class ContestedReviewTests(RefutedRootCase):
         sides = sorted(elements[name]['verdict']['change'] for name in ('Small.root', 'Small.notRoot'))
         runner.populate()
         [job] = comprehensive_jobs(runner)
-        self.assertEqual((job['task']['concerns'], job['task']['conflicts']), ([], ['Small.root:' + ','.join(sides)]))
+        key = 'Small.root:' + ','.join(sides)
+        self.assertEqual((job['task']['concerns'], job['task']['conflicts']), ([], [key]))
+        self.assertEqual(job['task']['conflict_proofs'], {
+            key: {'statement': {'Small.root': elements['Small.root']['verdict']['sequence']},
+                  'negation': {'Small.notRoot': elements['Small.notRoot']['verdict']['sequence']}}})
         # The review could not locate the failure, so the statement stays contested.
         publish_comprehensive(runner, job, comprehensive())
         self.assertEqual(runner.model['root_state'], 'contested')

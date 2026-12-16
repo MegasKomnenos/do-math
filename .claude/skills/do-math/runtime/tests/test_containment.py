@@ -16,7 +16,8 @@ RUNTIME = HERE.parent
 sys.path.insert(0, str(RUNTIME))
 
 import lean_broker  # noqa: E402
-from runtime_support import popen_options, process_identity, read_json, remove_tree, write_json  # noqa: E402
+from runtime_support import (alive, popen_options, process_identity, read_json, remove_tree,  # noqa: E402
+                             terminate_process, write_json)
 
 GIT_BASH = Path(os.environ.get('ProgramFiles', r'C:\Program Files')) / 'Git/usr/bin/bash.exe'
 
@@ -33,25 +34,24 @@ CLI = textwrap.dedent("""
 """)
 
 # The shell's computation, started the way nohup or a background job leaves it (detached) or with
-# the request to leave the job that the broker client makes (breakaway). It records the
-# computation's PID, or that the system refused to start it.
+# the request to leave the job that the broker client makes (breakaway).
 SHELL = textwrap.dedent("""
-    import pathlib, subprocess, sys
+    import subprocess, sys
     sys.path.insert(0, sys.argv[1])
-    from runtime_support import popen_options
+    from runtime_support import popen_options, write_json
     try:
-        p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'],
-                             **popen_options(detached=True, breakaway=sys.argv[3] == 'breakaway'))
-        outcome = str(p.pid)
+        subprocess.Popen([sys.executable, '-c', sys.argv[4], sys.argv[2], sys.argv[1]],
+                         **popen_options(detached=True, breakaway=sys.argv[3] == 'breakaway'))
     except PermissionError:
-        outcome = 'refused'
-    pathlib.Path(sys.argv[2]).write_text(outcome)
+        write_json(sys.argv[2], None)
 """)
 
-# A computation that records its own PID, for a shell that cannot report it (Git Bash).
+# Both shells start a computation that records its own creation identity.
 COMPUTATION = textwrap.dedent("""
-    import os, pathlib, sys, time
-    pathlib.Path(sys.argv[1]).write_text(str(os.getpid()))
+    import os, sys, time
+    sys.path.insert(0, sys.argv[2])
+    from runtime_support import process_identity, write_json
+    write_json(sys.argv[1], process_identity(os.getpid()))
     time.sleep(120)
 """)
 
@@ -65,9 +65,13 @@ def wait_for(predicate, seconds):
     return predicate()
 
 
-def kill_if_alive(pid):
-    if process_identity(pid) is not None:
-        subprocess.run(['taskkill', '/F', '/PID', str(pid)], capture_output=True)
+def kill_if_alive(identity):
+    if alive(identity):
+        try:
+            terminate_process(identity)
+        except RuntimeError:
+            if alive(identity):
+                raise
 
 
 @unittest.skipUnless(os.name == 'nt', 'Windows job objects')
@@ -76,8 +80,8 @@ class ContainmentTests(unittest.TestCase):
         """Run the stand-in turn under the production session host, from the files dispatch leaves
         for it, or directly without a host for the control. `shell` builds the shell's command line
         from the folder and the file the computation's outcome goes to. Returns the containment the
-        host recorded (None without a host) and the computation's PID, or None when the system
-        refused to start it."""
+        host recorded (None without a host) and the computation's process identity, or None
+        when the system refused to start it."""
         instance = Path(tempfile.mkdtemp())
         # Windows can hold the working directory briefly after the process exits. Wait for it at cleanup.
         self.addCleanup(remove_tree, instance)
@@ -98,27 +102,27 @@ class ContainmentTests(unittest.TestCase):
             argv = [sys.executable, '-B', str(RUNTIME / 'runner.py'), '_session', str(folder)]
         process = subprocess.Popen(argv, cwd=folder, creationflags=subprocess.CREATE_NO_WINDOW)
         self.addCleanup(lambda: process.poll() is None and process.kill())
-        self.assertTrue(wait_for(lambda: outcome.is_file() and outcome.read_text(), 60))
-        orphan = None if outcome.read_text() == 'refused' else int(outcome.read_text())
+        self.assertTrue(wait_for(outcome.is_file, 60))
+        orphan = read_json(outcome)
         if orphan is not None:
             self.addCleanup(kill_if_alive, orphan)
             # The shell that started it has ended; only job membership can still tie it to the session.
             time.sleep(0.5)
-            self.assertIsNotNone(process_identity(orphan), 'the computation runs while its session lives')
+            self.assertTrue(alive(orphan), 'the computation runs while its session lives')
         (folder / 'release').write_text('')
         self.assertEqual(process.wait(timeout=60), 0)
         return (read_json(folder / 'process-job.json')['contained'] if hosted else None), orphan
 
     @staticmethod
     def python_shell(launch):
-        return lambda folder, outcome: [sys.executable, '-c', SHELL, str(RUNTIME), str(outcome), launch]
+        return lambda folder, outcome: [sys.executable, '-c', SHELL, str(RUNTIME), str(outcome), launch, COMPUTATION]
 
     @staticmethod
     def git_bash_shell(folder, outcome):
         # Git Bash starting a native program in the background, as a session's shell does.
         script = folder / 'computation.py'
         script.write_text(COMPUTATION)
-        command = ' '.join(f'"{Path(part).as_posix()}"' for part in (sys.executable, script, outcome))
+        command = ' '.join(f'"{Path(part).as_posix()}"' for part in (sys.executable, script, outcome, RUNTIME))
         return [str(GIT_BASH), '-c', command + ' &']
 
     def test_a_host_that_cannot_create_its_windows_job_records_the_failure_and_runs_the_session(self):
@@ -146,14 +150,15 @@ class ContainmentTests(unittest.TestCase):
     def test_a_detached_computation_ends_with_its_session_host(self):
         contained, orphan = self.run_turn(self.python_shell('detached'))
         self.assertTrue(contained)
-        self.assertTrue(wait_for(lambda: process_identity(orphan) is None, 10),
+        self.assertIsNotNone(orphan)
+        self.assertTrue(wait_for(lambda: not alive(orphan), 10),
                         'the detached computation outlived its session host')
 
     def test_without_a_host_the_detached_computation_survives(self):
         # Control: the stand-in turn reproduces the leak that the host's containment closes.
         _, orphan = self.run_turn(self.python_shell('detached'), hosted=False)
         time.sleep(1)
-        self.assertIsNotNone(process_identity(orphan))
+        self.assertTrue(alive(orphan))
 
     def test_a_request_to_leave_the_job_is_refused_inside_a_session(self):
         # The request the broker client makes. A job that granted it would also grant it to Git
@@ -169,7 +174,8 @@ class ContainmentTests(unittest.TestCase):
         # outside the job and outlived the session.
         contained, orphan = self.run_turn(self.git_bash_shell)
         self.assertTrue(contained)
-        self.assertTrue(wait_for(lambda: process_identity(orphan) is None, 10),
+        self.assertIsNotNone(orphan)
+        self.assertTrue(wait_for(lambda: not alive(orphan), 10),
                         'a computation started from Git Bash outlived its session host')
 
 

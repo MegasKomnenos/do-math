@@ -133,6 +133,37 @@ class SharedBrokerTests(SharedFixture):
         self.turn(lambda: sorted(self.running(brokers)) == sorted(jobs))
         self.turn(lambda: all(self.result(i, j) for i, j in zip(self.places, jobs)))
 
+    def test_a_member_recovering_a_running_compile_still_uses_the_pool_budget(self):
+        self.write_pool(cpu_threads_budget=1)
+        first, second = self.join()
+        job = self.ask(self.instance, "A.lean", imports=(), sleep=30)
+        self.turn(lambda: job in self.running([first]))
+        self.ask(self.other, "B.lean", imports=())
+        self.served.let_go(self.instance, "restart", again=True)
+        self.served.retry.clear()
+        entered, resume = threading.Event(), threading.Event()
+        read_version = lean_broker.Broker.read_version
+
+        def delayed(broker):
+            entered.set()
+            resume.wait(30)
+            read_version(broker)
+
+        try:
+            with patch.object(lean_broker.Broker, "read_version", delayed):
+                self.served.take_up()
+                self.assertTrue(entered.wait(10))
+                with patch.object(second, "launch") as launch:
+                    self.served.tick()
+                    self.assertTrue(second.waiting())
+                    launch.assert_not_called()
+        finally:
+            resume.set()
+            lean_broker.cancel(self.paths, job)
+        self.turn(lambda: self.result(self.instance, job))
+        for host in first.hosts.values():
+            host.wait(timeout=10)
+
     def test_the_state_of_an_instance_shows_that_its_compile_was_passed_by_one_of_another_instance(self):
         # Nothing else of the instance changes then, and `status` reads its state from the file.
         self.write_pool(memory_budget_mb=400)
@@ -179,6 +210,25 @@ class SharedBrokerTests(SharedFixture):
         self.assertIn(self.other, self.served.served)
         self.served.retry.clear()
         self.turn(lambda: self.result(self.instance, job))  # taken up again, it carries the request on
+
+    def test_rejoining_replays_a_module_exit_after_its_dependent_could_not_be_queued(self):
+        first, _ = self.join()
+        root = self.instance / "sessions/s1/work"
+        source(root / "A.lean", imports=())
+        target = source(root / "B.lean", imports=("A",))
+        with patch.object(lean_broker, "ensure_broker", return_value={}):
+            build = lean_broker.build(self.paths, root, [target], 60, "s1")["build"]
+        self.turn(lambda: any(j.get("module") == "A" for j in first.running()))
+        with patch.object(first, "new_job", side_effect=OSError("cannot queue B")), \
+                patch.object(lean_broker.traceback, "print_exc"):
+            self.turn(lambda: self.instance not in self.served.served)
+        saved = runtime_support.read_json(self.paths.state)["builds"][build]
+        self.assertEqual(saved["modules"]["A"]["status"], "running")
+        self.served.retry.clear()
+        self.turn(lambda: self.result(self.instance, build))
+        result = self.result(self.instance, build)
+        self.assertEqual(result["status"], "finished")
+        self.assertEqual(result["modules"]["B"]["exit_code"], 0)
 
     def test_a_broker_that_did_not_start_is_let_go_and_ends_no_others_service(self):
         with patch.object(lean_broker.Broker, "read_version", side_effect=[KeyError("a defect"), None, None]), \
@@ -263,6 +313,22 @@ class ConnectionTests(SharedFixture):
         (self.instance / "instance.json").unlink()
         self.assertIsNone(lean_broker.shared_folder(self.paths))
 
+    def test_status_keeps_other_members_when_one_leaves_during_the_lookup(self):
+        for instance in self.places:
+            runtime_support.write_json(self.shared.entry(instance), {"instance": str(instance)})
+        first, second = sorted(self.shared.instances.glob("*.json"))
+        kept = runtime_support.read_json(first)["instance"]
+        read = lean_broker.read_json
+
+        def release_during_lookup(path):
+            if path == first:
+                second.unlink()
+            return read(path)
+
+        with patch.object(lean_broker, "read_json", side_effect=release_during_lookup):
+            shown = lean_broker.shared_status(self.folder)
+        self.assertEqual([one["instance"] for one in shown["instances"]], [str(Path(kept).resolve())])
+
     def test_a_folder_that_is_no_shared_broker_is_refused(self):
         self.write_settings(shared_broker=str(self.root / "nowhere"))
         with self.assertRaisesRegex(ValueError, "shared start"):
@@ -285,10 +351,22 @@ class ConnectionTests(SharedFixture):
             lean_broker.ensure_broker(self.paths)
         self.assertIn(str(self.shared.log), str(raised.exception))
 
+    def test_a_dedicated_broker_hands_queued_work_to_a_stopped_pool_without_launching(self):
+        self.write_settings(shared_broker=None)
+        broker = self.start_broker()
+        job = self.submit(self.session_file("s1", imports=()))
+        self.shared.stop.touch()
+        self.write_settings(shared_broker=str(self.folder))
+        with patch.object(broker, "launch") as launch:
+            broker.tick()
+            launch.assert_not_called()
+        broker.save(now=True)
+        self.assertEqual(lean_broker.job_record(self.paths, job)["status"], "queued")
+
     def test_a_broker_of_the_instance_alone_ends_when_its_settings_come_to_name_a_shared_one(self):
         with patch("builtins.print"):
             self.assertEqual(lean_broker.Broker(self.instance, log_path=self.paths.log).serve(), 0)
-        self.paths.process.unlink()  # it names this process, which the fixture would end as a detached broker
+        self.paths.process.unlink()  # the in-process broker has stopped, but the test process still lives
         self.assertIn("names a shared broker", self.paths.log.read_text(encoding="utf-8"))
 
     def test_a_publication_that_needs_a_build_waits_without_reading_the_canon_while_there_is_no_broker(self):

@@ -298,6 +298,25 @@ class RootCheckTests(ScenarioCase):
                          (index['revision'] + 1, 'changed'))
         self.assertEqual(len(self.requests()), 1)
 
+    def test_restart_before_saving_the_root_check_reuses_the_review_request(self):
+        self.formal()
+        source = self.instance / 'canon/lean/Small/Defs.lean'
+        with source.open('a', encoding='utf-8', newline='\n') as stream:
+            stream.write('\n-- Changed since initialization.\n')
+        engine = runtime.Runner(self.instance, self.skill)
+        with patch.object(engine, 'save', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            engine.check_root()
+        request, = (self.instance / 'control/requests').glob('*.json')
+        self.assertEqual(read_json(request)['kind'], 'review')
+
+        restarted = runtime.Runner(self.instance, self.skill)
+        restarted.check_root()
+        self.assertEqual(restarted.state['root_check']['review_request'], str(request))
+        restarted.ingest_inputs()
+        self.assertEqual(len(self.requests()), 1)
+        jobs = [key for key in restarted.state['jobs'] if key.startswith('operator:')]
+        self.assertEqual(jobs, ['operator:' + request.stem])
+
     def test_a_changed_file_of_a_definition_module_is_found_although_the_index_is_the_same(self):
         # The index says of a definition what Lean made of it when its module was last extracted. A source
         # edited behind the runner leaves the index as it was, and the comparison of the files finds it.

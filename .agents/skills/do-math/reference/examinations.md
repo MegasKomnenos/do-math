@@ -134,6 +134,8 @@ If a command stops before printing a result, check the top-level `status` in `ex
 
 The command writes `report.md` before recording completion, so you may find a report even after an interruption. Check the briefing and the recorded attempts. If the status is `completed`, read the report in the same folder. Otherwise, follow the recovery procedure below.
 
+If a completed examination has a missing, empty or unreadable report, check the final messages in the successful attempt’s `turns/` folder. For an organizer, check the initial account as well. Preserve the original files. If the required texts are unavailable, request a new examination. For an advisory examination, omit `--resume`. For an official sub-review, use a new folder and the same required model.
+
 ### Recover an advisory examination
 
 First make sure the original command has ended. Recovery can stop an examiner process left behind by an interrupted command.

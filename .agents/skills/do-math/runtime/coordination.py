@@ -163,7 +163,7 @@ def board(instance, state=None, model=None):
     return rows
 
 
-def question_availability(instance, state=None, model=None, rows=None):
+def question_availability(instance, state=None, model=None, rows=None, *, leases=None):
     """List free questions, the folders holding each occupied question and the pipelines still choosing.
 
     A question is free if it is open, no row holds it and no live session holds or awaits its lease.
@@ -181,7 +181,8 @@ def question_availability(instance, state=None, model=None, rows=None):
     for row in rows:
         if row['question']:
             occupied.setdefault(row['question'], []).append(row['session'])
-    leases = question_lease_table(instance, state, model)
+    if leases is None:
+        leases = question_lease_table(instance, state, model)
     free = [qid for qid, q in model['questions'].items()
             if q['canonical'] == qid and q['state'] == 'open' and qid not in occupied and qid not in leases]
     choosing = [row['pipeline'] for row in rows
@@ -345,7 +346,9 @@ def question_view(question, table, rows):
 
 
 def save_question_leases(instance, table, state):
-    write_json(Path(instance) / 'runner' / 'question-leases.json', normalize(table, state))
+    saved = normalize(table, state)
+    write_json(Path(instance) / 'runner' / 'question-leases.json', saved)
+    return saved
 
 
 def question_lease(session, question):
@@ -368,8 +371,11 @@ def question_lease(session, question):
         leave(table, sid, keep=question)
         if not mine:
             table[question] = {'holders': [{'session': sid, 'since': time.time()}], 'queue': entry['queue']}
-        save_question_leases(instance, table, state)
-        return {'leased': True, **question_view(question, table, rows)}
+        table = save_question_leases(instance, table, state)
+        view = question_view(question, table, rows)
+        if sid not in view['holders']:
+            return {'leased': False, 'reason': 'Your session is no longer active.', **view}
+        return {'leased': True, **view}
 
 
 def question_wait(session, question, timeout=None):
@@ -384,19 +390,17 @@ def question_wait(session, question, timeout=None):
             # Only the first poll after a rebuild uses a fresh model.
             research, fresh = Research(instance), True
         with claims_lock(instance):
-            # Polling under the lock can delay other sessions. Recheck the large model only
-            # when the runner saves state, including after publication. Read declarations and
-            # leases on every poll because sessions change them without updating runner state.
+            # The event and index can become visible before the next runner save.
+            # Check the research independently, but reread the large state only on change.
             current = file_stamp(instance / 'runner/state.json')
+            if not research.stands():
+                if not fresh:
+                    research = model = None
+                    continue
+                research.build()
+            model = research.model
             if current != stamp:
-                if not research.stands():
-                    if not fresh:
-                        # Release the lock and rebuild immediately before polling again.
-                        research = model = None
-                        continue
-                    # A fresh replay is already stale. Rebuild under the lock this time.
-                    research.build()
-                stamp, model, state = current, research.model, read_json(instance / 'runner/state.json')
+                stamp, state = current, read_json(instance / 'runner/state.json')
             fresh = False
             question = known_question(model, question)
             rows, table = board(instance, state, model), question_lease_table(instance, state, model)
@@ -422,14 +426,16 @@ def question_wait(session, question, timeout=None):
                 leave(table, sid, keep=question)
                 entry['queue'].append({'session': sid, 'since': time.time()})
             table = normalize(table, state)
-            leased = any(h['session'] == sid for h in table.get(question, {}).get('holders', []))
             # Every reader normalizes the table, so a session still waiting in the
             # same queue can skip the write.
-            if joined or leased:
-                save_question_leases(instance, table, state)
-            if leased:
-                return {'leased': True, **question_view(question, table, rows)}
-            position = [w['session'] for w in table[question]['queue']].index(sid) + 1
+            if joined or sid in question_view(question, table, rows)['holders']:
+                table = save_question_leases(instance, table, state)
+            view = question_view(question, table, rows)
+            if sid in view['holders']:
+                return {'leased': True, **view}
+            if sid not in view['queue']:
+                return {'leased': False, 'reason': 'Your session is no longer active.', **view}
+            position = view['queue'].index(sid) + 1
         if deadline is not None and time.monotonic() >= deadline:
             return {'leased': False, 'waiting': True, 'position': position, 'timeout': True,
                     'hint': 'The wait timed out. You kept your place. Run commands.question_wait again '
@@ -500,6 +506,7 @@ def updates(session):
         model = research.held()
         state = read_json(instance / 'runner/state.json')
         rows = board(instance, state, model)
+        leases = question_lease_table(instance, state, model)
         snapshot = (retain_snapshot(session, availability_view(
             model, rows, state['attempt_availability_epoch']))
             if inp['role'] == 'attempt' else None)
@@ -524,7 +531,7 @@ def updates(session):
     received = [entry if to is None else {**entry, 'to': to}
                 for entry, to in ((read_json(path), to) for path, to in arrived)
                 if to is None or 'from' in entry]
-    availability = question_availability(instance, state, model, rows)
+    availability = question_availability(instance, state, model, rows, leases=leases)
     # Who holds each question, and whether it is free. What a question asks is not sent again with every call:
     # the frontier lists the open questions with their statements, and the canon commands print any question.
     questions = [{'id': qid, 'state': q['state'],
@@ -536,7 +543,7 @@ def updates(session):
                  'status': s['status']}
                 for sid, s in state['sessions'].items() if s['status'] in ACTIVE_STATUSES]
     return {'revision': model['sequence'], 'root_state': model['root_state'], 'board': rows, 'sessions': sessions,
-            'questions': questions, 'question_leases': question_lease_table(instance, state, model),
+            'questions': questions, 'question_leases': leases,
             'availability_snapshot': snapshot,
             'concerns': model['concerns'],
             # Keep pending jobs visible even before a reviewer has a session.
@@ -638,13 +645,14 @@ def copy_submission(instance, places, kind='submission'):
     try:
         for place, folder in places.items():
             shutil.copytree(folder, staging / place, copy_function=copy_to_disk)
+        files = sum(1 for path in staging.rglob('*') if path.is_file())
+        rename_directory(staging, copy)
     except BaseException:
-        # A copy that stopped part-way is named by no request, and nothing else would remove it.
+        # No request can name the staging folder.
         if staging.exists():
             remove_tree(staging)
         raise
-    rename_directory(staging, copy)
-    return rid, copy, sum(1 for path in copy.rglob('*') if path.is_file())
+    return rid, copy, files
 
 
 def submission_in_process(instance, state, task):
@@ -702,20 +710,26 @@ def submit(session, folder):
     rid, copy, files = copy_submission(instance, {'': folder})
     # Copy outside the lock, then recheck under it so concurrent submissions from the
     # same task cannot both succeed.
+    path = instance / 'control/requests' / (rid + '.json')
     written = None
     try:
         with claims_lock(instance):
-            held = submission_in_process(instance, read_json(instance / 'runner/state.json'), inp['pipeline'])
+            state = read_json(instance / 'runner/state.json')
+            if not session_live(state, sid) or (session / 'retention.json').exists():
+                raise ValueError(f'Session {sid} ended before the submission could be recorded. '
+                                 'No request was written.')
+            held = submission_in_process(instance, state, inp['pipeline'])
             if held is None:
-                path = instance / 'control/requests' / (rid + '.json')
                 write_json(path, {'kind': 'submission', 'folder': str(copy), 'reason': None, 'by': sid,
                                   'role': role, 'task': inp['pipeline']})
                 written = path
     finally:
         if written is None:
-            # No request names the copy: refused, or the lock or the write failed. Left in place, it would stay
-            # under control/requests/ for good.
-            remove_tree(copy)
+            # The runner can see the request before we assign written.
+            try:
+                path.stat()
+            except FileNotFoundError:
+                remove_tree(copy)
     if written is None:
         raise ValueError(held)
     return {'request': str(written), 'files': files}

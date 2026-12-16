@@ -42,6 +42,7 @@ import posixpath
 import re
 import sys
 import tarfile
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -407,8 +408,24 @@ def main(argv=None):
                   % (key, got, want))
             failed.append(key)
             continue
-        with open(path, "wb") as handle:
-            handle.write(text)
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=args.to, prefix="." + key + "-", suffix=".tex",
+                                             delete=False) as handle:
+                temporary = handle.name
+                handle.write(text)
+            os.replace(temporary, path)
+            temporary = None
+        except OSError as exc:
+            print("%s: FAILED, could not save the reading copy: %s" % (key, exc))
+            failed.append(key)
+            continue
+        finally:
+            if temporary is not None:
+                try:
+                    os.unlink(temporary)
+                except FileNotFoundError:
+                    pass
         print("%s: rebuilt, %d bytes, SHA-256 agrees" % (key, len(text)))
 
     if failed:

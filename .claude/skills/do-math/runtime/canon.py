@@ -548,7 +548,13 @@ def apply_rearrangement(lean_root, candidate, delete):
 
     Only the organizer rewrites existing files, and what it may change is checked afterwards from the
     index: every element keeps its name and statement. Returns the modules written and those removed."""
+    from lean_broker import MODULE_PART
+
     lean_root, source = Path(lean_root), Path(candidate) / 'rewrite/lean'
+    if not isinstance(delete, list) or any(
+            not isinstance(name, str) or not all(MODULE_PART.fullmatch(part) for part in name.split('.'))
+            for name in delete):
+        raise CanonError('In organization.json, use an array of module names such as Small.Old for "delete".')
     written = []
     if source.is_dir():
         for path in sorted(p for p in source.rglob('*.lean') if p.is_file()):
@@ -557,12 +563,18 @@ def apply_rearrangement(lean_root, candidate, delete):
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, target)
             written.append('.'.join(relative.with_suffix('').parts))
-    removed = []
-    for module in delete:
-        target = lean_root / module_file(module)
-        if target.is_file():
-            target.unlink()
-            removed.append(module)
+    targets = {}
+    if delete:
+        files = {p.relative_to(lean_root).as_posix(): p for p in lean_root.rglob('*.lean') if p.is_file()}
+        for module in delete:
+            relative = module_file(module)
+            if relative in files:
+                targets[module] = files[relative]
+            elif (lean_root / relative).is_file():
+                raise CanonError(f'Check the spelling and capitalization of {module} in "delete" against the file.')
+    for target in targets.values():
+        target.unlink()
+    removed = list(targets)
     return written, removed
 
 
@@ -785,10 +797,19 @@ def publication_conflicts(canon, change, records, receipt, index, question_id=la
               + [('approaches/' + relative, canon.approaches / relative) for relative in change['approaches']]
               + [('questions/' + relative, canon.questions / (question_id(PurePosixPath(relative).stem) + '.md'))
                  for relative in change['understanding']])
+    account_counts = {}
     for key, path in places:
+        if key.startswith('questions/'):
+            account_counts[path] = account_counts.get(path, 0) + 1
+    for key, path in places:
+        place = path.relative_to(canon.root).as_posix()
+        if account_counts.get(path, 0) > 1:
+            found.append({'text': key, 'place': place, 'reason': (
+                f'Several accounts in this candidate now address {place}. '
+                'Combine them and reassess any proposed resolutions for the surviving question')})
+            continue
         if key not in bases or not path.is_file():
             continue
-        place = path.relative_to(canon.root).as_posix()
         if bases[key] is None:
             found.append({'text': key, 'place': place, 'reason': (
                 f'The preparation receipt lists no earlier text for this item. The current version at {place} '
@@ -852,6 +873,7 @@ def withhold(change, withheld):
             'replace': [item for item in change['replace'] if item['declaration'] not in withheld.get('replace', ())],
             'records': [relative for relative in change['records'] if 'records/' + relative not in texts],
             'approaches': [relative for relative in change['approaches'] if 'approaches/' + relative not in texts],
+            'questions': [item for item in change.get('questions', []) if item['id'] not in withheld.get('questions', ())],
             'understanding': [relative for relative in change['understanding'] if 'questions/' + relative not in texts],
             'resolutions': [item for item in change['resolutions'] if item['id'] not in withheld.get('resolutions', ())]}
 
@@ -1751,16 +1773,25 @@ def check_applied(old, new, change, records_by_path, existing_record, allowed_ax
                           'record paths would collide on a case-insensitive file system. Choose another name.')
     for item in change['retire'] if organizer else []:
         after = new['entries'].get(item['into'])
-        if after is not None and after['lean_proof'] != 'complete':
-            # The change carries the record itself. A written proof that the canon's record of the statement
-            # holds is the one of the proof this retirement displaces, and it would stand under the verdict that
-            # moves with the retired proof (knowledge.organization_event).
-            record = records.get(item['into'])
-            if not (record and record['sections'].get('Proof')):
-                errors.append(f"after retiring {item['alternative']}, the record of {item['into']} needs the written "
-                              'proof that stood in the record of the retired declaration. Transfer that argument '
-                              f"to `## Proof` in records/{name_path(item['into'])}.md and include the complete file. "
-                              'The existing record describes the proof you are displacing')
+        if after is None or item['alternative'] not in old['entries']:
+            continue
+        # The verdict follows the alternative's argument. The destination keeps its own relationships.
+        moving = existing_record(item['alternative']) or {}
+        destination = existing_record(item['into']) or {}
+        record = records.get(item['into'])
+        final = record or destination
+        proof = moving.get('sections', {}).get('Proof', '').strip()
+        if (final.get('sections', {}).get('Proof', '').strip() != proof
+                or (after['lean_proof'] != 'complete' and (not record or not proof))):
+            errors.append(f"after retiring {item['alternative']}, the record of {item['into']} needs the written "
+                          'proof that stood in the record of the retired declaration. Copy that argument intact '
+                          f"into `## Proof` in records/{name_path(item['into'])}.md. If the complete Lean proof "
+                          'has no written argument, remove the displaced one. Keep an unfinished proof under '
+                          'its separate name if it has no written argument')
+        if any(final.get('meta', {}).get(key) != destination.get('meta', {}).get(key)
+               for key in ('proves', 'refutes')):
+            errors.append(f"Keep the original proves and refutes fields of {item['into']} when retiring "
+                          f"{item['alternative']} into it")
     axiom_advice = (' As organizer, check that the proposed theorem falls within your authority and give '
                     'a complete Lean proof using only the allowed axioms.' if organizer else '')
     for name in added:
@@ -1966,9 +1997,7 @@ def apply_written(canon, candidate, change, applied, revision, change_id, entry_
                               old, text, target.relative_to(canon.root).as_posix(), folder=folder)
         target.parent.mkdir(parents=True, exist_ok=True)
         write_text(target, text)
-    # A merge can send several submitted paths to one file, even if all the accounts are new.
-    # Only the last remains current. History has one slot per question and revision, so readers
-    # may need the frozen proposal to recover all the texts and their original paths.
+    # publication_conflicts flags every account that would share a destination after a merge.
     for relative in change['understanding']:
         qid = question_id(PurePosixPath(relative).stem)
         target = canon.questions / (qid + '.md')

@@ -30,8 +30,9 @@ from coordination import (ACTIVE_STATUSES, board, claims_lock, copy_submission, 
                           question_entry, repair_round, submission_folder, work_entry)
 from availability import (NO_NONDUPLICATIVE_WORK, availability_view, no_research_outcome, opening_since,
                           reported_availability)
-from knowledge import (ROOT_QUESTION, canonical_question, carry_events, instance_metadata, record_summary,
-                       refuting_proofs, render, replay, replay_stamp, root_settlement, root_solved, statement_now)
+from knowledge import (ROOT_QUESTION, canonical_question, carry_events, instance_metadata, proof_version,
+                       record_summary, refuting_proofs, render, replay, replay_stamp, root_settlement,
+                       root_solved, statement_now)
 from retention import capture, model_blocked, refusal, usage
 from ending import CONTEXT_LIMIT, HANDED_OVER, authorize, turn_directory
 from runtime_support import (INSTANCE_SCHEMA, EmergencyMemory, InstanceLock, alive, append_lines, archive_raw,
@@ -786,6 +787,8 @@ class Runner:
         except (OSError, ValueError) as exc:
             if out_of_memory(exc):
                 raise  # the runner gives the pass up (run); collect ends a session that has no GO
+            if isinstance(exc, ValueError) and out_of_memory(exc.__cause__):
+                raise exc.__cause__ from None
             s['launch_error'] = str(exc)
             (session / 'CANCEL').touch()
             self.save()
@@ -888,8 +891,10 @@ class Runner:
                           'The host exited without recording a decision in end-check.json. '
                           'The runner is treating this as an interruption.')
         if not s.get('retained'):
-            # File errors leave this stage incomplete for restart recovery.
-            retention = capture(session, s['provider'])
+            # capture publishes its receipt last. A failure writing termination.json or
+            # saving state must not overwrite a completed capture from a different profile.
+            receipt = session / 'retention.json'
+            retention = read_json(receipt) if receipt.is_file() else capture(session, s['provider'])
             last_turn = turn_directory(session, s.get('end_check', {}).get('resumptions', 0))
             signal = refusal(last_turn, s['provider'], s['model'],
                              s.get('invocation_started_at', s['started_at']), self.settings['retry_seconds'])
@@ -930,6 +935,14 @@ class Runner:
         # Whether a refusal that sets a block, on a provider or on a model, ended the session: the block
         # times the job's next session, where a stop by a safeguard leaves the job to its own delay (retry).
         refused = bool(s.get('refusal')) and s['refusal']['reason'] != 'model_refusal'
+        if s['role'] in PRODUCERS:
+            # capture wrote retention.json. Let any submit that checked before
+            # that write finish recording its request before we hand off the task.
+            try:
+                with claims_lock(self.instance):
+                    pass
+            except RuntimeError:
+                return  # Retry on the next collection with the session still active.
         if (s.get('end_check', {}).get('authorization') or {}).get('basis') in (HANDED_OVER, CONTEXT_LIMIT):
             # The session's conversation was nearly full, or full, and its task is not done (ending.py). The
             # task goes on in a new session of the role, and nothing goes to a peer or to review yet.
@@ -937,7 +950,8 @@ class Runner:
             return
         if s['role'] in PRODUCERS:
             if (s.get('exit_code') == 0 and not s.get('refusal') and not s.get('launch_error')
-                    and s.get('end_check', {}).get('authorization', {}).get('basis') != 'interrupted'):
+                    and s.get('end_check', {}).get('authorization', {}).get('basis')
+                    not in ('interrupted', 'resume_unavailable')):
                 try:
                     outcome = no_research_outcome(session, s['role'])
                 except (OSError, ValueError) as exc:
@@ -1798,7 +1812,7 @@ class Runner:
                 # Read by a replay with the rest of the change (knowledge.change_event): what the change leaves out,
                 # and the pipeline that reconciles it (queue_reconciliation).
                 applied['withheld'] = {key: withheld[key] for key in ('pipeline', 'replace', 'texts', 'resolutions',
-                                                                      'conflicts')}
+                                                                      'conflicts', 'questions') if key in withheld}
             publication.update(applied=applied, stage='commit')
             self.save()
         return True
@@ -1836,6 +1850,18 @@ class Runner:
         taken = [{'module': relative, 'reason': f'the module {relative} already exists in the canon. '
                                                 'Another publication added it after the peer prepared this candidate.'}
                  for relative in change['modules'] if (canon.lean / relative).exists()]
+        # An operator may have published a question under a peer's proposed ID.
+        if change['questions']:
+            assessment = read_json(self.session_dir(publication['session']) / 'output/assessment.json')
+            admitted = {row['proposal'] for row in assessment['questions'] if row['verdict'] == 'admitted'}
+            occupied = sorted(admitted & taken_question_ids(self.model))
+            if occupied:
+                withheld['questions'] = occupied
+                conflicts.extend({'question': qid, 'reason': (
+                    f'Proposed question {qid} now names an existing question or alias. Compare the proposal '
+                    'in the frozen candidate with the published question. If a separate question is needed, '
+                    'propose it under your own peer session ID with a new label.')}
+                    for qid in occupied)
         conflicts += taken
         if not conflicts:
             return None
@@ -2010,7 +2036,10 @@ class Runner:
         def kept(kind, relative, data):
             path = target / kind / relative
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(data)
+            with path.open('wb') as stream:
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
             return f'{folder}/{kind}/{relative}'
 
         texts = []
@@ -2242,6 +2271,9 @@ class Runner:
                                  if item.get('declaration') not in withheld['replace']],
                         resolutions=[item for item in published.get('resolutions', [])
                                      if item.get('id') not in withheld['resolutions']])
+                    if withheld.get('questions'):
+                        published['questions'] = [item for item in published['questions']
+                                                  if item['id'] not in withheld['questions']]
                     write_json(stage / 'change.json', published)
                     assessment = read_json(stage / 'assessment.json')
                     if isinstance(assessment.get('entry_reviews'), dict):
@@ -2510,11 +2542,13 @@ class Runner:
                 # first turn (ending.supervise), which the lines above take into the state as `end_check`. A
                 # session that removes GO from its own folder after that is at work, and it is not cancelled.
                 (session / 'CANCEL').touch()
+            # A live host can still replace the receipt with the next turn's process.
+            host_live = alive(s.get('host'))
             data = read_json_cached(session / 'process.json')
             if data is not None and s.get('cli') != data['process']:
                 s['cli'] = data['process']
                 self.save()
-            if alive(s.get('host')) or alive(s.get('cli')):
+            if host_live or alive(s.get('cli')):
                 continue
             # The host has exited, so this poll reaps it. finish() takes the session off the active
             # list, after which no later pass would poll its host again.
@@ -2577,33 +2611,40 @@ class Runner:
         checked = {'proof': proof, 'revision': self.model['revision'], 'compared_with_commit': commit,
                    'status': 'changed' if differences else 'unchanged', 'differences': differences, 'at': time.time()}
         if differences and not (record and record['differences'] == differences):
-            request = self.instance / 'control/requests' / (uid('request') + '.json')
-            write_json(request, {'kind': 'review', 'elements': [proof], 'concerns': [],
-                                 'reason': f'Check whether `{proof}` proves the root as stated in the first commit '
-                                           f'(`{commit}`) or proves its negation. At library revision '
-                                           f'{checked["revision"]}, the runner counted this proof as a formal '
-                                           'solution. Comparing the root and its dependencies with that commit '
-                                           'revealed the differences below. A file can change without changing '
-                                           'the mathematics. Compare the sources and explain how each difference '
-                                           'affects the statement or proof, if at all.\n\n'
-                                           + '\n'.join('- ' + item for item in differences)})
+            # A restart before the state save must reuse the request from this comparison.
+            comparison = json.dumps([record, commit, proof, checked['revision'], differences], sort_keys=True)
+            key = uuid.uuid5(uuid.NAMESPACE_URL, 'do-math:root-check:' + comparison).hex
+            request = self.instance / 'control/requests' / ('request' + key + '.json')
+            if not request.exists():
+                write_json(request, {'kind': 'review', 'elements': [proof], 'concerns': [],
+                                     'reason': f'Check whether `{proof}` proves the root as stated in the first commit '
+                                               f'(`{commit}`) or proves its negation. At library revision '
+                                               f'{checked["revision"]}, the runner counted this proof as a formal '
+                                               'solution. Comparing the root and its dependencies with that commit '
+                                               'revealed the differences below. A file can change without changing '
+                                               'the mathematics. Compare the sources and explain how each difference '
+                                               'affects the statement or proof, if at all.\n\n'
+                                               + '\n'.join('- ' + item for item in differences)})
             checked['review_request'] = str(request)
         self.state['root_check'] = checked
         self.save()
 
     def conflicts(self):
-        """Identify a conflict by the statement and the original publication IDs of the opposing proofs.
+        """Map each conflict key to the declarations and proof versions on each side.
 
         A finding can revise a verdict without changing the proof's original publication ID.
         Reviewing the same proofs again need not produce a new key (knowledge.apply_findings).
         """
         elements = self.model['elements']
-        keys = []
+        conflicts = {}
         for name in self.model['contested']:
-            sides = [p for p in elements[name]['proofs'] if elements[p]['settled']]
-            sides += [p for p in refuting_proofs(self.model, name) if p not in sides]
-            keys.append(name + ':' + ','.join(sorted(str((elements[p]['verdict'] or {}).get('change')) for p in sides)))
-        return keys
+            positive = [p for p in elements[name]['proofs'] if elements[p]['settled']]
+            negative = refuting_proofs(self.model, name)
+            ids = sorted(str((elements[p]['verdict'] or {}).get('change')) for p in set(positive) | set(negative))
+            conflicts[name + ':' + ','.join(ids)] = {
+                'statement': {p: proof_version(self.model, p) for p in positive},
+                'negation': {p: proof_version(self.model, p) for p in negative}}
+        return conflicts
 
     def populate(self):
         model = self.model
@@ -2613,7 +2654,8 @@ class Runner:
             concerns = [key for key, value in model['concerns'].items()
                         if value['status'] != 'cleared' and key not in self.state['processed_concerns']
                         and set(value['targets']) - set(value['earlier'])]
-            conflicts = [key for key in self.conflicts() if key not in self.state['processed_conflicts']]
+            conflicts = {key: proofs for key, proofs in self.conflicts().items()
+                         if key not in self.state['processed_conflicts']}
             if concerns or conflicts:
                 purpose = ('Investigate the concerns or conflicts listed in this assignment. Identify the proof '
                            'versions involved, check whether each problem persists and trace its effects on '
@@ -2622,10 +2664,12 @@ class Runner:
                     purpose += (' Each conflict names a statement followed by the publication IDs of the '
                                 'opposing proofs. None means the proof has no recorded publication ID. '
                                 'The IDs are sorted and can repeat. Their order does not identify the sides. '
-                                'Use `view <element> --full` to check each proof and its current verdict. A later review '
-                                'can change a verdict without changing the ID in this list.')
-                self.enqueue('review', {'kind': 'comprehensive', 'concerns': concerns, 'conflicts': conflicts,
-                                        'purpose': purpose})
+                                'Look up each conflict in `task.conflict_proofs` for the names and versions on '
+                                'each side when the runner requested this review. Use `view <element> --full` '
+                                'to check each proof and its current verdict. A later review can change a '
+                                'verdict without changing the ID in this list.')
+                self.enqueue('review', {'kind': 'comprehensive', 'concerns': concerns, 'conflicts': list(conflicts),
+                                        'conflict_proofs': conflicts, 'purpose': purpose})
         # One formalizer at a time holds a statement whole, whichever of its proofs it was given, so a formalizer
         # still at work keeps the statement when the proof to formalize becomes another declaration of it, and when
         # an organizer retires the declaration it was given into another (knowledge.statement_now).
@@ -2858,7 +2902,7 @@ class Runner:
             return False
         return len(view['free']) > len(view['choosing'])
 
-    def dispatch_pending(self):
+    def dispatch_pending(self, *, stopped=False):
         """Launch the waiting jobs that can launch now, in the order in which a free slot is offered.
 
         A job whose task was handed over (hand_over) comes before every other, whatever its role. The
@@ -2878,8 +2922,6 @@ class Runner:
         ordered = sorted((job for job in self.state['jobs'].values() if job['status'] == 'pending'),
                          key=lambda j: (not j['task'].get('continues'), PRIORITY[j['role']]))
         for place, job in enumerate(ordered):
-            if self.room(ordered[:place + 1]) <= 0:
-                continue
             # A job whose last session handed its task over continues work that is under way (hand_over).
             # What cancels or holds back a new attempt, exploration or formalizer does not apply to it, apart from
             # the hold of an intake (held).
@@ -2894,6 +2936,11 @@ class Runner:
                 job['status'] = 'cancelled'
                 self.state['pipelines'][job['pipeline']]['stage'] = 'done'
                 changed = True
+                continue
+            # A stop prevents launches. Keep checking the rest of the queue for obsolete jobs.
+            if stopped or (self.instance / 'control/STOP').exists():
+                continue
+            if self.room(ordered[:place + 1]) <= 0:
                 continue
             # An intake, a drain, a backlog of peers and reviews or a submission that a peer waits for holds the job
             # back (held). Nothing below is asked of it, so the hold neither spends the launch interval nor uses up a
@@ -2932,6 +2979,8 @@ class Runner:
     def schedule_research(self):
         """Fill the free slots of the research with new attempts and explorations."""
         while self.room() > 0:
+            if (self.instance / 'control/STOP').exists() or self.draining():
+                break
             # Whether another attempt would duplicate work under way is the judgment of the attempts, which
             # report it (finish_no_research); the runner asks only whether work remains for the root.
             available = bool(self.model['remaining'])
@@ -3039,10 +3088,17 @@ class Runner:
             if request['kind'] == 'submission':
                 try:
                     submission = {key: request[key] for key in ('by', 'role', 'task', 'reason')}
+                    if submission['task'] is not None:
+                        parent = self.state['pipelines'][submission['task']]
+                        if parent['peer'] or parent['previous_peers']:
+                            raise ValueError('The peer for the whole task already started. '
+                                             'Check what it received before submitting this work separately.')
                     # The copy that the command made, checked as the command checked the folder it was given.
                     submission_folder(request['folder'])
                     sid = self.submission_source(path.name, request['folder'], submission)
                 except (ValueError, OSError, KeyError, TypeError) as exc:
+                    if out_of_memory(exc):
+                        raise
                     # As for descriptions and questions: the refusal is left in status for the operator, and the
                     # runner goes on. A request without a field, a folder that is no path, a file of the copy that
                     # cannot be read and a copy that cannot be made are refused alike: raised, each would end the
@@ -3064,6 +3120,8 @@ class Runner:
                              for folder in request['folders']]
                     reason = request['reason']
                 except (ValueError, OSError, KeyError, TypeError) as exc:
+                    if out_of_memory(exc):
+                        raise
                     # As for a submission: the refusal is left in status for the operator, and the runner goes on.
                     self.state['last_error'] = {'at': time.time(),
                                                 'error': f'intake request {path.name} refused: {str(exc)[:2000]}'}
@@ -3090,13 +3148,15 @@ class Runner:
                     if intake['request'] == request['intake']:
                         intake['withdrawn'] = True
             elif request['kind'] == 'reconsider-attempts':
-                self.state['attempt_availability_epoch'] += 1
+                epoch = self.state['attempt_availability_epoch'] + 1
                 probe = (self.state['attempt_dispatch_gate'] or {}).get('probe_session')
                 if self.state['sessions'].get(probe, {}).get('status') not in ACTIVE_STATUSES:
                     probe = None
+                baseline = availability_view(self.model, board(self.instance, self.state, self.model), epoch)
+                self.state['attempt_availability_epoch'] = epoch
                 self.state['attempt_dispatch_gate'] = {
                     'mode': 'reassess', 'reported_by': None, 'snapshot': None,
-                    'baseline': self.current_availability(), 'probe_session': probe,
+                    'baseline': baseline, 'probe_session': probe,
                     'reason': 'operator_request'}
             elif request['kind'] == 'unblock':
                 # The operator says that the account of the provider has usage again, for instance because
@@ -3148,8 +3208,8 @@ class Runner:
             stamp = file_stamp(self.instance / 'settings.json')
             if stamp == self.settings_stamp and not self.state.get('settings_error'):
                 return
-            self.settings_stamp = stamp
             self.settings = load_settings(self.instance)
+            self.settings_stamp = stamp
         except (OSError, ValueError, KeyError, TypeError) as exc:
             # As in the Lean broker, a file caught mid-write may not change its stamp again,
             # so a rejected edit is read again on every tick until it is accepted.
@@ -3186,6 +3246,7 @@ class Runner:
             # the follow-ups of a session that ends under it are (finish). Without that, a runner whose root is
             # formally settled finds no job left below, takes itself for finished and exits while work is due.
             self.populate()
+            self.dispatch_pending(stopped=True)
         else:
             self.schedule()
         # A drain ends the run, as a formally settled root does, once all the work under way has been processed. The
@@ -3701,8 +3762,15 @@ def main(argv=None):
             # The copy is complete before the request names it (copy_submission).
             rid, copy, files = copy_submission(instance, {'': submission_folder(args.folder)})
             path = instance / 'control/requests' / (rid + '.json')
-            write_json(path, {'kind': 'submission', 'folder': str(copy), 'reason': args.reason, 'by': 'operator',
-                              'role': None, 'task': None})
+            try:
+                write_json(path, {'kind': 'submission', 'folder': str(copy), 'reason': args.reason, 'by': 'operator',
+                                  'role': None, 'task': None})
+            except BaseException:
+                try:
+                    path.stat()
+                except FileNotFoundError:
+                    remove_tree(copy)
+                raise
             result.update(request=str(path), files=files)
         elif args.command == 'intake' and args.withdraw is not None:
             # The user has decided that the parts of an intake that have not gone to a peer are not to enter: the runner
@@ -3717,8 +3785,14 @@ def main(argv=None):
                 raise ValueError(f'This instance has no intake request named {name}. Use the original intake '
                                  'request filename, including .json. For an intake the runner accepted, '
                                  'look for intake.intakes[].request in status.')
+            # Use the spelling ingest_inputs gets from the directory, including on a
+            # case-insensitive volume where the operator's spelling can differ.
+            actual = next((entry.name for entry in given.parent.glob('*.json')
+                           if entry.name.casefold() == name.casefold() and entry.samefile(given)), None)
+            if actual is None:
+                raise ValueError(f'Use the original intake request filename from control/requests/: {name}')
             path = instance / 'control/requests' / (uid('request') + '.json')
-            write_json(path, {'kind': 'withdrawal', 'intake': name})
+            write_json(path, {'kind': 'withdrawal', 'intake': actual})
             result['request'] = str(path)
         elif args.command == 'intake':
             # The parts of a development, each of which reaches the canon as an operator submission does, one at a
@@ -3735,9 +3809,16 @@ def main(argv=None):
                                            'intake')
             parts = [copy / str(number) for number in range(1, len(args.folder) + 1)]
             path = instance / 'control/requests' / (rid + '.json')
-            write_json(path, {'kind': 'intake', 'folders': [str(part) for part in parts], 'reason': args.reason})
-            result.update(request=str(path),
-                          parts=[sum(1 for item in part.rglob('*') if item.is_file()) for part in parts])
+            try:
+                counts = [sum(1 for item in part.rglob('*') if item.is_file()) for part in parts]
+                write_json(path, {'kind': 'intake', 'folders': [str(part) for part in parts], 'reason': args.reason})
+            except BaseException:
+                try:
+                    path.stat()
+                except FileNotFoundError:
+                    remove_tree(copy)
+                raise
+            result.update(request=str(path), parts=counts)
         elif args.command == 'restart-broker':
             from lean_broker import Paths, ensure_broker, stop_broker
             # The conditions are those under which an instance is cleaned, read by one function for both

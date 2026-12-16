@@ -101,7 +101,7 @@ Read `axioms` in the summary and under each theorem in the `entries` section of 
 
 If another publication changes something your judgment relied on, verify again and check the returned build ID. Repeating the command can return the same build. If the Lean environment changed, follow the [Lean guide](lean.md) to compare the build’s `environment_key` with the current broker information. Report any mismatch and any limits on what you could check.
 
-Include the following field at the top level if you confirm **any** complete Lean proof. This includes a proof you hold for improvement or a replacement you decline.
+Include the following field at the top level if you confirm **any** complete Lean proof in the candidate, whether in `elements` or through `validates` with proof version `"candidate"`. This includes a proof you hold for improvement or a replacement you decline.
 
 ```json
 "formal_check": {"build": "<build ID returned by commands.verify>"}
@@ -130,7 +130,7 @@ Use `null` only if neither earlier observations nor a new comment would help the
 
 The runner appends nonempty commentary under `## Review` with the change ID and revision. When a text is replaced, look for its previous version and comments in the history.
 
-If a merge brings several submitted accounts under the same question ID, check which account readers will see. The runner installs the files in sorted order by submitted path. Only the last account and its commentary remain visible in the current view. Judge each resolution against the surviving question and that account. Withholding a resolution leaves the texts unchanged.
+If a merge brings several accounts in one candidate under the same question ID, assess each account and each proposed resolution against the surviving question. The runner defers them together for reconciliation. Explain what the peer should preserve from each account and where the evidence falls short.
 
 If the runner publishes only part of the candidate, it omits the paths of deferred texts from `entry_reviews` in the published assessment. Your original judgments remain in your session’s `output/assessment.json`. The reviewer of the reconciled candidate decides what commentary the resubmitted texts need.
 

@@ -125,9 +125,12 @@ class LimitTests(SubmissionCase):
             engine.finish('sreview', engine.state['sessions']['sreview'])
             self.drain(engine)
         engine = Runner(self.instance, self.skill)
+        queued, = self.further(engine)
+        producer = engine.state['pipelines'][queued]['producer']
         self.drain(engine)
         self.assertIsNotNone(engine.state['pipelines'][REPAIR]['record'])
         further, = self.further(engine)
+        self.assertEqual((further, engine.state['pipelines'][further]['producer']), (queued, producer))
         submission = {'by': 'sreview', 'role': 'review', 'task': REPAIR, 'reason': None, 'repair_exception': DEFECT}
         self.assertEqual(engine.state['pipelines'][further]['submission'], submission)
         self.assertEqual(engine.state['jobs'][further + ':peer']['task']['submission'], submission)
@@ -137,8 +140,21 @@ class LimitTests(SubmissionCase):
         engine, key, review = self.review(repaired=True, publish=False, exception=DEFECT)
         engine.finish('sreview', engine.state['sessions']['sreview'])
         self.assertEqual(engine.state['pipelines'][REPAIR]['stage'], 'done')
-        further, = self.further(Runner(self.instance, self.skill))
+        engine = Runner(self.instance, self.skill)
+        further, = self.further(engine)
         self.assertEqual(engine.state['pipelines'][further]['submission']['repair_exception'], DEFECT)
+        peer = self.dispatched_peer(engine, further)
+        self.finish_submission_peer(engine, peer)
+        review_job = engine.state['jobs'][further + ':review:' + peer.name]
+        self.assertEqual(review_job['task']['repair_round'], 2)
+        with patch('runner.subprocess.Popen') as host:
+            host.return_value.pid = engine.identity['pid']
+            engine.dispatch_pending()
+        self.assertEqual(review_job['status'], 'running')
+        pack = (engine.session_dir(review_job['session']) / 'pack.md').read_text(encoding='utf-8')
+        lead = pack.split('<!-- begin ', 1)[0]
+        self.assertIn('a repair (round 2)', lead)
+        self.assertIn('`repair_exception`', lead)
 
     def test_an_explanation_stands_only_with_the_folder_of_a_review_of_a_repair(self):
         # The review of work that is no repair gives its folder to a peer without one.

@@ -347,8 +347,16 @@ class PeerDescriptionTests(IndexCase):
             f'descriptions/modules/Small/Step.md failed the blind descent test for "{PURPOSE}". '
             'The reader chose Small.Root. If the module lacks what the purpose asks for, correct the purpose. '
             'Otherwise revise the description. Run descent-test again.'])
+        work = self.receipt(output, ('module', 'Small.Step', PURPOSE, True))
+        path = output / 'descriptions/tests.json'
+        saved = read_json(path)
+        for edit in ({'revision': 2}, {'revision': False}, {'reader': {'model': 'another reader'}}):
+            with self.subTest(edit=edit):
+                write_json(path, {**saved, **edit})
+                self.assertEqual(self.prepare_command(peer)[1]['errors'],
+                                 [refusal.format(f'the receipt differs from the saved record of test {work}')])
+        write_json(path, saved)
         # A test that passed, and the line rewritten after it: the receipt is for another text.
-        self.receipt(output, ('module', 'Small.Step', PURPOSE, True))
         (output / 'descriptions/modules/Small/Step.md').write_text('Another line.\n', encoding='utf-8')
         self.assertIn('1 distinct purpose for the blind descent test. The receipt covers 0 for the current text.',
                       self.prepare_command(peer)[1]['errors'][0])
@@ -438,6 +446,12 @@ class PeerDescriptionTests(IndexCase):
         # runner that starts now, whose model is the research before the publication, leaves that as it is.
         canon, _ = self.interrupted('install_canon')
         self.assertEqual(self.summary()['since'], {'Small.Defs': 0, 'Small.Root': 0, 'Small.Step': 1})
+        for command, args in (('index', ['--due']), ('list', []), ('frontier', []), ('question', ['q0']),
+                              ('questions', ['--resolved']), ('log', [])):
+            with self.subTest(command=command):
+                code, text = self.command_line(command, self.instance, *args)
+                self.assertEqual(code, 1)
+                self.assertIn(f'Run {command} again', json.loads(text)['error'])
         self.completed()
 
     def test_a_peer_carries_the_lines_of_the_modules_it_adds_and_nothing_else(self):
@@ -585,6 +599,20 @@ class OrganizerDescriptionTests(IndexCase):
         write_json(session / 'output/organization.json', [])
         code, printed = self.prepare_command(session)
         self.assertEqual((code, printed['errors']), (1, ['organization.json must contain a JSON object.']))
+
+    def test_prepare_refuses_invalid_deletions_before_predicting_the_index(self):
+        self.filed()
+        session = self.described()
+        path = session / 'output/organization.json'
+        decision = read_json(path)
+        for deleted in ('Small.Sums.Two', None, [{}], ['Small.Sums.Missing'], ['Small/Sums/Two'], ['Small.Sums.two']):
+            with self.subTest(deleted=deleted):
+                write_json(path, {**decision, 'delete': deleted})
+                code, printed = self.prepare_command(session)
+                self.assertEqual((code, printed['ok'], printed['build']), (1, False, None))
+                self.assertIn('"delete"', printed['errors'][0])
+        write_json(path, {**decision, 'delete': []})
+        self.assertEqual(self.prepare_command(session)[0], 0)
 
     def test_prepare_asks_an_organizer_for_three_tests_of_a_folder_and_for_the_line_of_each_module_it_creates(self):
         self.filed()
@@ -1038,6 +1066,23 @@ class ReportTests(IndexCase):
 
     def due(self):
         return self.command_line('index', self.reader(), '--due')[1]
+
+    def test_unreadable_kept_reports_do_not_count_as_an_empty_list(self):
+        self.filed()
+        self.exclude(self.reporting(), 'sexcluding')
+        self.note('Each odd number completes a square.')
+        session = self.described()
+        with patch('canon_index.appended_objects', side_effect=PermissionError('locked')):
+            for args in (('index', self.instance, '--due'), ('prepare', session)):
+                code, text = self.command_line(*args)
+                self.assertEqual(code, 1)
+                self.assertIn('index-reports.jsonl', json.loads(text)['error'])
+        self.assertFalse((session / 'output/prepared.json').exists())
+        self.assertIn(f'{self.TITLE} (1)', self.due())
+        code, printed = self.prepare_command(session)
+        self.assertEqual(code, 0, printed)
+        report, = printed['open_reports']
+        self.assertEqual((report['purpose'], report['answered_at_this_revision']), (MINE['purpose'], True))
 
     def test_what_the_peer_and_review_report_of_the_index_is_listed_until_the_description_is_written_again(self):
         self.filed()

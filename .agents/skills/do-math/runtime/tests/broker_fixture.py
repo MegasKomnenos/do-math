@@ -109,7 +109,7 @@ class BrokerFixture(unittest.TestCase):
 
     def stop_detached_broker(self):
         info = lean_broker.broker_alive(self.paths)
-        if info:
+        if info and info["process"]["pid"] != os.getpid():
             runtime_support.terminate_process(info["process"])
             self.wait_gone(info["process"])
 

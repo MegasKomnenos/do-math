@@ -628,6 +628,10 @@ class CorpusTests(SearchCase):
         # The last part of Small.Huge.One is not read; its first, which holds Small.inHugeOne1, is.
         missed = max(number for number, part in enumerate(corpus['parts']) if 'Small.Huge.One' in part['modules'])
         outcomes[missed] = {'ok': False, 'reason': 'its light session died'}
+        first = next(i for i, part in enumerate(corpus['parts']) if 'Small.Huge.One' in part['modules'])
+        last_name = sorted(name for name, item in model['elements'].items()
+                           if item['module'] == 'Small.Huge.One')[-1]
+        outcomes[first]['answer'].append({'name': last_name, 'why': 'Copied from the request.', 'question': 1})
         request = {'instance': str(self.instance), 'text': 'The statements of the big folders.', 'files': ['/q.md'],
                    'folders': ['Small.Big', 'Small.Huge'], 'history': False, 'model': 'claude/sonnet', 'effort': 'low'}
         (printed,), _, read, hits = search.render(request, corpus, outcomes, search.compact(model), Path('/answers'))
@@ -645,6 +649,23 @@ class CorpusTests(SearchCase):
         # The hits are the elements of the scope that stood in a part that was read, each once.
         self.assertEqual([hit['name'] for hit in hits['canon']], ['Small.inHugeOne1', 'Small.inBigOne1'])
         self.assertNotIn('Small.sumTwo', printed)
+
+    def test_a_split_module_supplies_its_own_definitions_and_only_points_to_visible_statements(self):
+        self.small_parts(900)
+        model = self.grown(replay(self.instance), {'Small.Defs': 12, 'Small.Other': 20})
+        for name, item in model['elements'].items():
+            if name.startswith('Small.inOther'):
+                item['statement_uses'] = []
+        _, corpus, texts = self.parts(model, folders=['Small.Defs'])
+        search.point(corpus, model, ['Where is Small.oddSum used?'])
+        self.assertGreater(len(texts), 1)
+        for part, text in zip(corpus['parts'], texts):
+            self.assertEqual(text.count('- Small.oddSum · '), 1)
+            self.assertIn('def oddSum : Nat → Nat', text)
+            here = [name for name in sorted(model['elements']) if name.startswith('Small.inDefs')
+                    and f'- {name} · ' in text]
+            self.assertEqual([p['elements'] for p in part.get('pointers', [])], [here] if here else [])
+            self.assertLessEqual(search.measure(text), 900)
 
     def test_unpublished_work_and_history_are_parts_of_their_own(self):
         candidate = self.unpublished()
@@ -1037,6 +1058,15 @@ class LightTests(SearchCase):
                                         f'the reader timed out after {light.LIMIT_SECONDS} seconds without answering')}])
         self.assertIsNone(code)  # the CLI was ended here
         self.assertEqual([call['request'] for call in self.calls()], self.REQUESTS[:2])
+        from accounting import usage as totals
+        home = self.instance / 'runner/search'
+        home.mkdir(parents=True, exist_ok=True)
+        search.record(home, {'kind': 'search', 'key': 'two-turns', 'caller': 'operator',
+                             'model': 'claude/sonnet', 'effort': 'low'}, usage=usage)
+        shown = totals(self.instance, {'sessions': {}})
+        self.assertEqual(shown['tokens']['claude']['outputTokens'], 40)
+        self.assertEqual(shown['gaps']['partial'], 1)
+        self.assertEqual(shown['by_role']['operator']['unmeasured'], 1)
 
     def test_a_cli_that_does_not_end_once_its_input_is_closed_is_ended_and_its_answers_stand(self):
         # The stand-in answers its one request and then, at the end of its input, does not end until the file `go`
@@ -1235,7 +1265,8 @@ A search can miss useful work. A part counts as read only if readers answer ever
         # parts.json says what each part holds, and the identity of the whole text its light sessions are given,
         # by which searches of the same part are read together (search.read_joint).
         part, = read_json(folder / 'parts.json')['parts']
-        self.assertEqual(part.pop('sha'), search.part_sha(call['system'], {'model': 'claude/sonnet', 'effort': 'low'}))
+        self.assertEqual(part.pop('sha'), search.part_sha(call['system'], {
+            'instance': str(self.instance.resolve()), 'model': 'claude/sonnet', 'effort': 'low'}))
         self.assertEqual(part, {'kind': 'canon', 'modules': {
             'Small.Defs': 1, 'Small.Root': 1, 'Small.Steps.Next': 1, 'Small.Sums.High': 1, 'Small.Sums.Low': 2}})
         # The part was read, so its text is kept no longer, and neither is the folder of its light session:
@@ -1788,9 +1819,16 @@ Read:
             (history / f'00000{number}-record.md').write_text(
                 ''.join(f'+Line {line} of the wording that publication {number} replaced.\n' for line in range(1, 9)),
                 encoding='utf-8')
+        self.script([{'system': 'file="000002-record.md"', 'answer': answer(hits=[
+                         {'name': 'Small.sumTwo', 'why': 'Revision 2 gives the argument.'}])},
+                     {'system': 'file="000003-record.md"', 'answer': answer(hits=[
+                         {'name': 'Small.sumTwo', 'why': 'Revision 3 identifies a missing assumption.'}])}])
         code, text = self.command(self.searcher(), '--file', self.request(), '--history')
         self.assertEqual(code, 0, text)
         text = self.whole(text)
+        self.assertIn('Hits in the history of the canon (1)', text)
+        self.assertIn('Revision 2 gives the argument.', text)
+        self.assertIn('Revision 3 identifies a missing assumption.', text)
         folder, = (path for path in self.folders())
         self.assertEqual([part['elements'] for part in read_json(folder / 'parts.json')['parts'] if part['kind'] == 'history'],
                          [['Small.sumTwo'], ['Small.sumTwo']])
@@ -1950,6 +1988,18 @@ Read:
         folder, = self.folders()
         self.assertTrue(read_json(folder / 'parts' / '01' / 'outcome.json').get('fallback'))
 
+    def test_an_array_without_a_usable_identifier_needs_another_reading(self):
+        self.script([{'answer': answer(hits=['Small.sumTwo'])}])
+        second = self.second_reader({'text': answer(hits=[{'name': 'Small.sumTwo', 'why': 'Four.'}]),
+                                     'refused': None, 'error': None})
+        code, text = self.command(self.searcher(), '--file', self.request())
+        self.assertEqual(code, 0, text)
+        self.assertEqual((len(self.calls()), second.call_count), (search.LIGHT_TRIES, 1))
+        self.assertIn('why: Four.', self.whole(text))
+        self.assertIsNone(search.hits_of('approaches')(answer(hits=[{'name': 'Small.sumTwo'}])))
+        self.assertIsNone(search.hits_of('unpublished')(answer(unpublished=[{'session': '  '}])))
+        self.assertEqual(search.hits_of('canon')(answer(hits=[])), [])
+
     def test_a_part_that_neither_reader_read_is_not_read_and_its_reason_names_both(self):
         self.script([{'refuse': 'model_refusal'}])
         second = self.second_reader({'text': None, 'refused': None, 'error': 'the Codex CLI ended with exit code 1'}, 1)
@@ -2034,6 +2084,7 @@ Read:
             results.append(folder)
         self.assertNotEqual(*results[:2])
         self.assertEqual(results[:2], results[2:])
+        self.assertNotEqual(*(read_json(path / 'parts.json')['parts'][0]['sha'] for path in results[:2]))
 
     def test_the_operator_chooses_a_configuration_and_a_folder_and_a_session_does_not(self):
         out = self.root / 'kept'
@@ -2405,6 +2456,28 @@ class JointTests(SearchCase):
         self.assertEqual(code, 0, text)
         self.assertIn('Hits in the canon (1)', self.whole(text))
         self.assertEqual(self.entries(), [])
+
+    def test_a_failure_to_save_our_outcome_does_not_repeat_the_reading(self):
+        attempts = []
+
+        def save(path, value):
+            if path.name == 'outcome.json':
+                attempts.append(path)
+                if len(attempts) > 1:
+                    raise AssertionError('repeated the reading after a write error')
+                raise PermissionError('cannot save reader outcome')
+            write_json(path, value)
+
+        arguments = (self.searcher(), '--file', self.request())
+        with patch.object(search, 'write_json', side_effect=save), patch.object(search.traceback, 'print_exc'):
+            code, text = self.command(*arguments)
+        self.assertEqual(code, 1, text)
+        self.assertIn('PermissionError: cannot save reader outcome', json.loads(text)['error'])
+        self.assertEqual((len(attempts), len(self.calls())), (1, 1))
+        code, text = self.command(*arguments)
+        self.assertEqual(code, 0, text)
+        self.assertNotIn('Incomplete:', text)
+        self.assertEqual(len(self.calls()), 2)
 
     def test_a_joint_reading_that_was_not_had_leaves_the_part_not_read_for_every_search_it_answered(self):
         self.script([{'exit': 3}])
@@ -2798,6 +2871,22 @@ Read:
         self.assertIn('  why: It paired the terms.\n', text)
         self.assertNotIn('Named by its key', text)
 
+    def test_a_group_too_large_for_one_part_keeps_each_key_with_its_entry(self):
+        self.small_parts()
+        for key in ('folding', 'pairing'):
+            self.approach('Small.sumTwo', key, key.title(), 'Try this. ' * 50, 'No conclusion.')
+        self.script([{'system': '- folding: Folding', 'answer': answer(hits=[
+            {'name': 'Small.sumTwo', 'approach': 'pairing', 'why': 'Guessed.'}])},
+            {'system': '- pairing: Pairing', 'answer': answer(hits=[
+                {'name': 'Small.sumTwo', 'approach': 'pairing', 'why': 'Read here.'}])}])
+        code, text = self.command(self.searcher(), '--file', self.request())
+        self.assertEqual(code, 0, text)
+        parts = read_json(self.folders()[0] / 'parts.json')['parts']
+        self.assertEqual([part['entries'] for part in parts if part['kind'] == 'approaches'],
+                         [{'Small.sumTwo': ['folding']}, {'Small.sumTwo': ['pairing']}])
+        self.assertIn('why: Read here.', self.whole(text))
+        self.assertNotIn('Guessed.', self.whole(text))
+
     def test_a_hit_whose_entry_the_canon_no_longer_holds_is_left_out_of_the_answer(self):
         # An approach entry stays in the canon once it is written, whether or not its statement is settled since,
         # and a later text of the same key takes its place. Should the canon still not hold an entry that a
@@ -3130,6 +3219,19 @@ class ReuseTests(SearchCase):
         self.assertTrue(text.startswith('Search of the canon · revision 2 · '), text)
         self.assertNotIn('These answers date from', text)
 
+    def test_a_publication_while_readers_work_is_reported_when_the_command_prints(self):
+        read_parts = search.read_search_parts
+
+        def publish_then_read(folder, corpus, request):
+            self.note('The sum grows by one odd number at a time.')
+            return read_parts(folder, corpus, request)
+
+        with patch.object(search, 'read_search_parts', side_effect=publish_then_read):
+            code, text = self.command(self.searcher(), '--file', self.request())
+        self.assertEqual(code, 0, text)
+        self.assertIn('revision 1 ·', self.whole(text))
+        self.assertIn('Since the revision searched, the runner has recorded 1 publication.', text)
+
     def test_a_publication_between_the_command_and_the_reading_of_the_canon_is_none_that_came_since(self):
         arguments = (self.searcher(), '--file', self.request())
         # A publication comes after the command was given and before its process reads the canon, as while the
@@ -3367,6 +3469,15 @@ class NoticeTests(SearchCase):
         self.assertFalse((folder / 'request.json').exists())  # the work was not started again
         self.assertFalse((folder / 'delivered').exists())
 
+    def test_a_result_ready_before_the_next_shell_check_still_reaches_the_session(self):
+        session, request = self.told(), self.request()
+        with patch.object(search, 'listener', return_value=(lambda: False, True)):
+            code, text = self.command(session, '--file', request)
+        self.assertEqual((code, json.loads(text)['waiting']), (124, True))
+        message, = self.messages(session)
+        self.assertIn(f'- Question in {request.resolve()}: ', message['text'])
+        self.assertEqual(len(self.calls()), 1)
+
     def test_a_command_whose_shell_has_gone_ends_and_the_session_is_told_by_a_message(self):
         session = self.told()
         self.script([{'answer': answer(hits=[{'name': 'Small.sumTwo', 'why': 'Four.'}])}])
@@ -3516,6 +3627,11 @@ class PiecesTests(unittest.TestCase):
         for name in ('Small.link', 'Small.tower', 'Small.Towers.tower'):
             self.assertFalse(named(name), name)
         self.assertTrue(named('Small.star'))
+        named = search.named_in('Compare Small.width₁, Small.α and Small.«odd.sum».')
+        for name in ('Small.width₁', 'Small.α', 'Small.«odd.sum»'):
+            self.assertTrue(named(name), name)
+        self.assertFalse(named('Small.width'))
+        self.assertFalse(named('Small.sum'))
 
     def test_a_last_component_gives_an_element_of_the_modules_only_where_exactly_one_ends_in_it(self):
         elements = {'Lib.sumTwo': {'module': 'Lib.Sums.Low'}, 'Lib.Odd.step': {'module': 'Lib.Sums.Low'},
@@ -3569,16 +3685,17 @@ class PiecesTests(unittest.TestCase):
         self.assertEqual([row['session'] for row in rows], [f's{number}' for number in range(25)])
         self.assertTrue(all(row['where'] == row['why'] == canon_index.one_line(long) for row in rows))
 
-    def test_the_identity_of_a_part_is_that_of_its_text_the_model_and_the_effort(self):
-        asked = {'model': 'claude/sonnet', 'effort': 'low'}
+    def test_a_joint_reading_depends_on_the_instance_text_model_and_effort(self):
+        asked = {'instance': 'first', 'model': 'claude/sonnet', 'effort': 'low'}
         sha = search.part_sha('The text of a part.', asked)
         self.assertRegex(sha, r'^[0-9a-f]{32}$')
         self.assertEqual(search.part_sha('The text of a part.', dict(asked)), sha)
         # A search read by another model, or at another effort, has its parts read by a light session of its own.
-        others = {search.part_sha('The text of a part.', {**asked, 'model': 'claude/opus'}),
+        others = {search.part_sha('The text of a part.', {**asked, 'instance': 'second'}),
+                  search.part_sha('The text of a part.', {**asked, 'model': 'claude/opus'}),
                   search.part_sha('The text of a part.', {**asked, 'effort': 'medium'}),
                   search.part_sha('Another text.', asked)}
-        self.assertEqual(len(others), 3)
+        self.assertEqual(len(others), 4)
         self.assertNotIn(sha, others)
 
     def test_what_every_answer_repeats_stays_short_however_much_was_not_read(self):
@@ -3950,6 +4067,26 @@ END LEVEL
         self.assertEqual(taken[0][0], 0, taken[0][1])
         self.assertEqual(len(self.calls()), 1)
 
+    def test_a_descent_listing_is_rebuilt_if_publication_intervenes(self):
+        session, output = self.peer()
+        initial = replay(self.instance)['sequence']
+        levels_of = search.levels_of
+        revisions = []
+
+        def during_listing(instance, candidate, model):
+            revisions.append(model['sequence'])
+            if len(revisions) == 1:
+                self.note('The sum grows by one odd number at a time.')
+            return levels_of(instance, candidate, model)
+
+        self.script([{'answer': self.opens(['Small.Sums.Four'])}])
+        with patch.object(search, 'levels_of', side_effect=during_listing):
+            code, text = self.command('descent-test', session, main=canon_tool_main)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(revisions, [initial, initial + 1])
+        self.assertEqual(len(self.calls()), 1)
+        self.assertEqual(read_json(output / 'descriptions' / 'tests.json')['revision'], initial + 1)
+
     def test_a_purpose_fails_when_the_reader_does_not_open_the_target_and_a_new_text_is_tested_anew(self):
         session, output = self.peer()
         self.script([{'system': 'BEGIN LEVEL', 'answer': self.opens(['Small.Sums.High', 'Small.Sums.Low'])}])
@@ -4142,6 +4279,18 @@ END LEVEL
         self.assertEqual((code, len(self.calls())), (0, 5), text)
         self.assertEqual(read_json(output / 'descriptions' / 'tests.json')['results'],
                          [{**row, 'opened': ['Small.Sums.Four'], 'passed': True}])
+
+    def test_conflicting_choices_for_one_purpose_do_not_certify_a_description(self):
+        session, output = self.peer()
+        rows = [{'purpose': 1, 'open': []}, {'purpose': 1, 'open': ['Small.Sums.Four']}]
+        self.script([{'answer': answer(answers=rows)}])
+        code, text = self.command('descent-test', session, main=canon_tool_main)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(len(self.calls()), search.LIGHT_TRIES)
+        result, = read_json(output / 'descriptions' / 'tests.json')['results']
+        self.assertEqual(result['unavailable'], 'the reader returned an answer in the wrong format')
+        self.assertNotIn('passed', result)
+        self.assertIsNone(search.opened_of(1)(answer(answers=rows[::-1])))
 
     def candidate_peer(self, sid='swriter'):
         """A peer whose change adds the module Small.Sums.Four with its record and its line: (its session

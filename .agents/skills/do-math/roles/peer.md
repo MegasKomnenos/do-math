@@ -155,7 +155,7 @@ When the runner publishes any part of your candidate for the whole exploration, 
 
 Results from attempts and formalizations normally go into elements. Supply the account of a narrower question as well if you propose a resolution, repair that account at a reviewer’s request or reconcile a deferred version.
 
-If you’re preparing accounts for several questions, check their IDs again before submission. If two questions have merged, combine the accounts under the surviving ID. Reconsider any proposed resolution in light of the surviving question’s wording. Separate files can overwrite each other at publication.
+If you’re preparing accounts for several questions, check their IDs again before submission. The output check allows only one account per surviving question. If questions have merged, combine their accounts under the surviving ID. Reconsider any proposed resolution in light of the surviving question’s wording and the combined evidence.
 
 ### Propose a question or a resolution
 
@@ -263,13 +263,17 @@ For each nonempty `change`, read `log <change>` and open `knowledge/changes/<cha
 
 Check `added`, `replaced`, `records` and any `withheld` in `applied.json` to find out what entered the canon and what went to another peer. Check the current texts and proof verdicts too.
 
-A null `change` tells you only that this pipeline published nothing. Check its follow-ups too. For a repair or reconciliation, `by` identifies the reviewer. Read the assessment and feedback in `sessions/<by>/output/`. Check the grounds for any objections before bringing back material that didn’t enter the canon.
+For a repair or reconciliation, `by` identifies the reviewer of the parent pipeline’s candidate. Read that reviewer’s assessment and feedback in `sessions/<by>/output/` to understand the earlier decision.
+
+A null `change` tells you only that this pipeline published nothing. To find the review of its own candidate, look up the `pipeline` ID under `pipelines` in the instance’s `runner/state.json`. The `review` field gives the session ID. Read `sessions/<review>/output/assessment.json` and the feedback it names. Check whether the reviewer excluded the candidate or the runner deferred publication in full. Follow any repairs and reconciliations to see what they supplied. Before bringing back work that didn’t enter the canon, check whether the grounds for any objections still apply.
 
 Use published results under their current names. Remove duplicates from the files you bring into your candidate, even if the producer used different names. Take up the remaining work on the whole task, including anything a submission peer left for you.
 
 #### If a request has no matching pipeline
 
-If the producer’s report names a request with no matching pipeline, find out what happened even if there’s no list. Open [Following a submission](../reference/retained-work.md#following-a-submission) and read the instance’s `runner/state.json` without changing it. The runner normally collects requests before launching your session.
+If a producer was interrupted, check for requests they had no chance to record. Follow [the submission guide](../reference/retained-work.md#did-the-runner-collect-the-request) to find requests for your pipeline in the instance’s `control/requests/`.
+
+For each reported or recovered request with no matching pipeline, find out what happened even if there’s no list. Read the instance’s `runner/state.json` without changing it. The runner normally collects requests before launching your session.
 
 * If the filename is missing from `seen_requests`, check it against the producer’s retained command output. If you still can’t account for the request, report the discrepancy in the change description and continue with the available work.
 * If the filename appears in `seen_requests`, look in `pipelines` for entries whose `submission.task` matches the top-level `pipeline` ID in your `input.json`. You share that ID with the producer. For each match, use the entry’s `producer` field to find `sessions/<producer>/submission.json` and check the request filename.

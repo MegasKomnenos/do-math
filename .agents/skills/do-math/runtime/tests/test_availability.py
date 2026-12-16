@@ -408,6 +408,18 @@ class AvailabilityTests(ScenarioCase):
         self.assertEqual(self.runner.state['attempt_dispatch_gate']['reason'], 'operator_request')
         self.assertTrue((self.instance / 'control/STOP').exists())
 
+    def test_failed_board_read_does_not_spend_a_reconsideration_epoch(self):
+        with patch('builtins.print'):
+            self.assertEqual(main(['reconsider-attempts', str(self.instance)]), 0)
+        with patch('runner.board', side_effect=OSError('unreadable board')), self.assertRaises(OSError):
+            self.runner.ingest_inputs()
+        self.runner.save()  # the fatal-error path
+        recovered = Runner(self.instance, self.skill)
+        self.assertEqual(recovered.state['attempt_availability_epoch'], 0)
+        recovered.ingest_inputs()
+        self.assertEqual(recovered.state['attempt_availability_epoch'], 1)
+        self.assertEqual(recovered.state['attempt_dispatch_gate']['baseline']['epoch'], 1)
+
     def test_suppression_stops_pending_attempt_and_fills_free_questions_with_explorers(self):
         self.assertEqual(self.runner.settings['launch_interval'], 0)  # launch spacing has its own test
         self.underway()

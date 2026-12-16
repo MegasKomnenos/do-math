@@ -154,7 +154,7 @@ def survey_compiles(folder, pattern, finished, waiting):
         with os.scandir(folder) as listing:
             names = sorted(item.name for item in listing if item.is_dir(follow_symlinks=False))
     for name in names:
-        if name.startswith(REMOVING):
+        if name.startswith(REMOVING) and pattern.fullmatch(name[len(REMOVING):]):
             unread.append(name)
             continue
         if not pattern.fullmatch(name):

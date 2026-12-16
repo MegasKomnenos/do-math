@@ -958,6 +958,32 @@ class EndingTests(InstanceCase):
                 engine.state['pipelines'][pipeline]['stage'] = 'done'
                 engine.save()
 
+    def test_a_different_conversation_cannot_finish_the_investigation(self):
+        for failure in (False, True):
+            with self.subTest(failure=failure):
+                engine, sid, directory = self.prepare(config={'no_research': True})
+                write_json(directory / 'work/ending-test.json',
+                           {'change_identity_at': 1, 'idle_at': [0, 1], 'fail_at': 1 if failure else None})
+
+                def turn(session, folder, command, state, provider):
+                    result = run_turn(session, folder, command, state, provider)
+                    if folder != directory:
+                        if failure:
+                            write_json(directory / 'output/end-decision.json', {
+                                'request_id': state['request']['id'], 'decision': 'end',
+                                'basis': 'task_completed', 'explanation': 'Finished.'})
+                        else:
+                            write_json(directory / 'output/outcome.json', {'disposition': 'no_research'})
+                    return result
+
+                with patch('ending.run_turn', side_effect=turn):
+                    state = self.run_host(directory)
+                self.assertEqual(state['authorization']['basis'], 'resume_unavailable')
+                _, job = self.collected(engine, sid, directory)
+                self.assertEqual(job['task']['continues'], [str(directory)])
+                engine.state['pipelines'][job['pipeline']]['stage'] = 'done'
+                engine.save()
+
     def test_missing_or_changed_identity_does_not_start_a_fresh_conversation(self):
         for config in ({'omit_identity': True}, {'change_identity_at': 1, 'end_after': 1}):
             engine, sid, directory = self.prepare(config=config)
@@ -966,6 +992,19 @@ class EndingTests(InstanceCase):
             pipeline = engine.state['jobs'][engine.state['sessions'][sid]['job']]['pipeline']
             engine.state['pipelines'][pipeline]['stage'] = 'done'
             engine.save()
+
+    def test_cancellation_during_command_preparation_starts_no_resumed_turn(self):
+        _, _, directory = self.prepare(maximum=1)
+
+        def cancel(*args, **kwargs):
+            (directory / 'CANCEL').touch()
+            return self.command(*args, **kwargs)
+
+        with patch('ending.worker_command', side_effect=cancel):
+            self.assertEqual(session_host(directory), 0)
+        state = read_json(directory / 'end-check.json')
+        self.assertEqual((state['resumptions'], state['authorization']['basis']), (0, 'interrupted'))
+        self.assertFalse((directory / 'turns').exists())
 
     def test_stop_holds_same_host_and_scope_until_resumed(self):
         engine, sid, directory = self.prepare(maximum=1)
@@ -1620,6 +1659,22 @@ class EndingConfigurationTests(unittest.TestCase):
         for value in (-1, True, 1.5, '3', None):
             with self.assertRaises(ValueError):
                 validate({'max_end_resumptions': value})
+
+    def test_turn_order_survives_a_fifth_digit(self):
+        import tempfile
+        from ending import turn_directory
+        from message_hook import turn_folder
+        from retention import usage
+
+        with tempfile.TemporaryDirectory() as tmp:
+            session = Path(tmp)
+            for number in (9999, 10000):
+                folder = turn_directory(session, number)
+                folder.mkdir(parents=True)
+                write_json_line = json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': number}})
+                (folder / 'cli.stdout.jsonl').write_text(write_json_line + '\n', encoding='utf-8')
+            self.assertEqual(Path(turn_folder(session)), folder)
+            self.assertEqual(usage(session, 'codex', 'codex/example')['tokens'], {'input_tokens': 10000})
 
     def test_resume_cli_keeps_isolation_and_context_options(self):
         import tempfile

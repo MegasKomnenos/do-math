@@ -138,7 +138,7 @@ def conversation(source, destination, native, *, append=False, label=None, note=
                       'This record shows selected messages and tool results from the session. '
                       'See `retention.json` for the source files and any known gaps. If you can’t find '
                       'a check here, the record alone can’t tell you whether it ran.\n\n')
-            if not native:
+            if not native and not note:
                 out.write('No native transcript was available. This account uses the CLI stream. '
                           'Messages and tool results may be missing.\n\n')
             out.write('Each heading gives the source file, line number and event type. To inspect the original event '
@@ -444,6 +444,16 @@ def capture(session, provider):
                                                         append=i > 0, label=source.relative_to(session).as_posix(),
                                                         note=note)
                                             for i, source in enumerate(sources))
+        if copied and not receipt['conversation_items']:
+            fallback = [stream for stream in streams if stream.is_file()]
+            if fallback:
+                receipt['limitation'] = ('The native transcript yielded no readable items. This account uses the '
+                                         'CLI stream. Messages and tool results may be missing.')
+                warning = receipt['limitation'] + ('\n\n' + note if note else '')
+                receipt['conversation_items'] = sum(
+                    conversation(stream, session / 'conversation.md', False, append=i > 0,
+                                 label=stream.relative_to(session).as_posix(), note=warning)
+                    for i, stream in enumerate(fallback))
         receipt['conversation'] = 'conversation.md'
     write_json(session / 'retention.json', receipt)
     return receipt
@@ -514,12 +524,9 @@ def refusal(folder, provider, model, started, retry_seconds):
     `folder` is the folder of that turn, which holds its cli.stdout.jsonl and cli.stderr.log: the session
     folder for a first turn and the turn's own folder for a resumed one (ending.turn_directory).
 
-    A refusal of the model, and Claude's notice that a model requires usage credits, count on the condition on
-    which a refusal of the provider counts (cli_adapter.detect_usage_limit): no response of a model to the
-    session itself follows it in the stream. The CLI writes the notice into the stream where it occurs, also
-    when a sub-agent of the session met it under another model, and a call can go on after the result
-    of a turn that the model refused (model_refused). A response that follows shows that the turn went on
-    under the session's model.
+    A model refusal or a request for usage credits counts only if no model response to the session
+    itself follows it in the stream. A later response shows that the turn continued (model_refused).
+    A credit notice for a sub-agent does not establish that the session's model requires credits.
 
     A usage limit is keyed by its scope (cli_adapter.detect_usage_limit): `model:<model>` where it is that
     of the session's model alone, so that the provider's other models go on taking sessions, and
@@ -539,7 +546,7 @@ def refusal(folder, provider, model, started, retry_seconds):
         if provider == 'claude' and claude_answer(event):
             notice = None
         if provider == 'claude' and event.get('type') == 'assistant' and event.get('is_api_error_message') is True:
-            if event.get('api_error') == 'model_requires_usage_credits':
+            if event.get('api_error') == 'model_requires_usage_credits' and not event.get('parent_tool_use_id'):
                 notice = {'key': 'model:' + model, 'until': time.time() + retry_seconds,
                           'reason': 'model_requires_usage_credits', 'source': 'backoff'}
         if provider == 'claude' and model_refused(event):

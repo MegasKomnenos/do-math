@@ -84,6 +84,8 @@ Before sending the copy, check `commands.updates` and read any new work that aff
 
 Replace `<folder>` in `commands.submit` with the folder path. On success, the command returns a `request` path and a file count under `files`. This confirms that the command copied the folder. The runner still has to collect the request and can refuse the copy. Later edits to the original won’t reach the peer.
 
+If the command stops before you receive the path, [look for the request](#did-the-runner-collect-the-request) before sending the part again. The command can leave a request even if you never see the reply.
+
 If the command refuses the folder, correct the reported problem before trying again. If it names an earlier request or pipeline, [follow that submission](#following-a-submission) first.
 
 When the command returns a `request` path, record the request filename, submitting session, date, scope and declarations in your own report. Keep the evidence for this part with the rest of your work. If the runner refuses the copy, the peer responsible for the whole task will still need that material.
@@ -98,7 +100,11 @@ As a producer, check `commands.updates` while you continue working and again bef
 
 #### Did the runner collect the request?
 
-The producer and the peer responsible for the whole task share the `pipeline` ID at the top level of `input.json`. Each submitted part the runner accepts gets its own pipeline and a folder under `sessions/`. In that folder, `output/` holds the copy and `submission.json` identifies the request. Match these three fields in `submission.json` against the producer’s report and assignment.
+The producer and the peer responsible for the whole task share the `pipeline` ID at the top level of `input.json`.
+
+After an interruption, check for requests missing from the report. In the instance’s `control/requests/`, look for JSON files with `kind` set to `submission` and `task` equal to that pipeline ID. Check `by` for the submitting session. Compare the copy named by `folder` with the part you’re tracing if you can recover it. Use the JSON filename to follow each request below. A copy alone doesn’t show that the command issued a request. If the original command is still running, let it finish before deciding whether to retry.
+
+Each submitted part the runner accepts gets its own pipeline and a folder under `sessions/`. In that folder, `output/` holds the copy and `submission.json` identifies the request. Match these three fields in `submission.json` against the producer’s report, assignment and any requests you recovered.
 
 | Field | What to match |
 |---|---|

@@ -838,6 +838,25 @@ class Drawing(MapCase):
         shown.flush()
         self.assertEqual(shown.buffer.getvalue(), b'Lib.\\u03b1 \\u2192 out\n')
 
+    def test_redraw_checks_isolated_cards_before_replacing_any_output(self):
+        data = self.map([statement('Lib.root', 'unit'), statement('Lib.stray', 'unit')], everything=True)
+        self.assertEqual(data['edges'], [])
+        with tempfile.TemporaryDirectory() as folder:
+            depmap.write(data, folder)
+            path = Path(folder) / 'dependency_map.json'
+            before = {file: file.read_bytes() for file in Path(folder).iterdir()}
+            for edit in ({'units': data['units'][:1]}, {'root': 'Lib.absent'},
+                         {'counts': {**data['counts'], 'units': 3}},
+                         {'groups': [{**data['groups'][0], 'units': ['Lib.root']}]}):
+                with self.subTest(edit=edit):
+                    write_json(path, {**data, **edit})
+                    with contextlib.redirect_stderr(io.StringIO()) as errors:
+                        self.assertEqual(depmap.main([str(path), '--out', folder]), 2)
+                    self.assertIn('inconsistent map entries', errors.getvalue())
+                    for file, content in before.items():
+                        if file != path:
+                            self.assertEqual(file.read_bytes(), content)
+
     def test_the_drawing_is_redone_from_the_data_without_the_instance(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -931,13 +950,13 @@ class Page(MapCase):
 
     def test_the_page_finds_selects_follows_and_restores(self):
         data = self.map(wide_canon())
-        # The records write formulas in TeX. One description gets three: two in the TeX the page knows, one of them an
-        # array with its column specification, and one that the page does not know.
+        # Keep the original TeX when a column specification would lose the equality between cells.
         self.unit(data, 'Lib.count')['description'] = (
             r'The sum $\sum_{i=1}^{n} a_i \le \frac12\binom{n}{2}$, the array $\begin{array}{ll} p & q \end{array}$, '
-            r'and $\notacommand x$.')
+            r'$\notacommand x$ and $\begin{array}{r@{=}l}a&b\end{array}$.')
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
+        self.unit(data, 'Lib.diag')['description'] = 'Square $𝑥^2$.'
         depmap.write(data, temp.name)
         address = (Path(temp.name) / 'dependency_map.html').resolve().as_uri()
         seen = '''() => ({hash: location.hash, focus: document.body.classList.contains('focus'),
@@ -974,13 +993,16 @@ class Page(MapCase):
                 page.keyboard.press('0')
                 # A formula is typeset by the browser, and the cells of an array hold what stands between its column
                 # specification and its end; one with a command the page does not know is shown as written.
+                page.goto(address + '#node=Lib.diag')
+                page.reload()
+                self.assertEqual(page.text_content('#content math msup > :first-child'), '𝑥')
                 page.goto(address + '#node=Lib.count')
                 page.reload()
                 self.assertEqual(page.evaluate('''() => [document.querySelectorAll('#content math').length,
                     document.querySelectorAll('#content math mfrac').length,
                     [...document.querySelectorAll('#content math mtd')].map(cell => cell.textContent),
                     [...document.querySelectorAll('#content span.tex')].map(s => s.textContent)]'''),
-                                 [2, 2, ['p', 'q'], [r'\notacommand x']])
+                                 [2, 2, ['p', 'q'], [r'\notacommand x', r'\begin{array}{r@{=}l}a&b\end{array}']])
                 page.goto(address)
                 page.reload()
                 # A name typed in the search is found, among the units and among the folded steps.
@@ -1057,14 +1079,17 @@ class Page(MapCase):
                     self.assertIn('no card or intermediate step named ' + missing, page.inner_text('#content'))
                 # A unit may itself carry a name that every object of the page's script answers to. Its card is a card
                 # like any other: with the root selected, what the root rests on is followed through that unit.
-                inherited = tempfile.TemporaryDirectory()
-                self.addCleanup(inherited.cleanup)
-                depmap.write(self.map([statement('Lib.root', 'unit', uses=['constructor']),
-                                       statement('constructor', 'unit', uses=['Lib.a']), statement('Lib.a', 'unit')]),
-                             inherited.name)
-                page.goto((Path(inherited.name) / 'dependency_map.html').resolve().as_uri() + '#node=Lib.root')
-                page.reload()
-                self.assertEqual(page.evaluate(seen)['kept'], ['Lib.a', 'Lib.root', 'constructor'])
+                for name in ('constructor', '__proto__'):
+                    with self.subTest(name=name), tempfile.TemporaryDirectory() as folder:
+                        depmap.write(self.map([statement('Lib.root', 'unit', uses=[name]),
+                                               statement(name, 'unit', uses=['Lib.a']), statement('Lib.a', 'unit')]),
+                                     folder)
+                        page.goto((Path(folder) / 'dependency_map.html').resolve().as_uri() + '#node=Lib.root')
+                        page.reload()
+                        self.assertEqual(page.evaluate(seen)['kept'], sorted(['Lib.a', 'Lib.root', name]))
+                        self.assertEqual(page.get_attribute(f'g.node[data-node="{name}"]', 'tabindex'), '0')
+                        page.locator('#content .extent button').nth(1).click()
+                        self.assertEqual(page.evaluate(seen)['kept'], sorted(['Lib.root', name]))
                 # The panel tells each relation of a line whole. Here the definition is mentioned in the root's
                 # statement itself and through a folded definition, and the lemma is named in the root's proof and
                 # mentioned in its statement: the panel of the root names the folded step, and says both of the lemma.
