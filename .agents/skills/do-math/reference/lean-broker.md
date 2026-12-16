@@ -136,8 +136,9 @@ The runner publishes changes to the canon one at a time. A publication waiting f
 
 * At `apply`, the runner may be waiting for service before it has a build ID. Check whether someone deliberately stopped the shared broker. Read `state.last_error` and check its timestamp.
 * At `build`, use `state.publication.build`. The runner can retry an interrupted build under another ID, so check which build it’s waiting for now.
+* At `check`, look for `state.publication.comparison`. It identifies a separate build that checks possible matches for new theorems.
 
-**For a session’s build**, start with the submission receipt. If you don’t have it, look for the session and targets under `builds` in that instance’s broker status. For a candidate check, look for `build` in the session’s `work/prepare/state.json` or `work/verify/state.json`. Make sure the record belongs to the check you’re investigating.
+**For a session’s build**, start with the submission receipt. If you don’t have it, look for the session and targets under `builds` in that instance’s broker status. For a candidate check, look for `build` and any subsequent `comparison` in the session’s `work/prepare/state.json` or `work/verify/state.json`. Make sure the record belongs to the check you’re investigating.
 
 Set `$id` to the build ID or, for a single compile, the job ID. A record may still be available after it disappears from the status listing.
 

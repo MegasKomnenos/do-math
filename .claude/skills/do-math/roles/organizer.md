@@ -100,7 +100,7 @@ Weigh the disruption of a move against the cost of leaving the theorem where it 
 
 Delaying the move can make it more expensive as more modules come to depend on the old one. If you defer it, point to the existing proof where researchers are likely to look so they can avoid duplicating it.
 
-Rearranging modules may also let you dispense with a separate proof declaration. If the original module can now import the lemmas the alternative proof needs, consider whether to [move that proof under the statement’s own name](../reference/organizer-output.md#retiring-a-separate-proof). The move would displace the original proof. Check what depends on it before proposing the change.
+Check `index --proofs` for opportunities to [move a separate argument under the statement’s own name](../reference/organizer-output.md#retiring-a-separate-proof). Rearranging imports can make other transfers possible too. If both proofs teach researchers something, consider keeping both.
 
 ### Decide which private lemmas to make public
 
@@ -111,6 +111,8 @@ A reusable lemma deserves a public declaration and its own record. Preserve the 
 If a public version already exists, help readers find it. Switching existing proofs to a theorem that was already public requires a peer and official review.
 
 ### Connect different formulations
+
+The runner compares new theorems with the latest library at publication. For unlinked matches in `index --proofs`, compare the records and explain the connection in their descriptions. If the statements should share proofs, give a peer the names and evidence. Adding `proves` to an existing record requires official review.
 
 When the same object has two definitions, a researcher who knows only one name can miss results stated under the other. A reviewer may have flagged the duplication in a verdict. Read both definitions, run `list --about <element>` for each and compare the listings. Search for work in both formulations. Check the domains, indexing and boundary conventions in Lean.
 

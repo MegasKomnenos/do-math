@@ -2392,6 +2392,61 @@ theorem root_alt (n : Nat) : oddSum n = n * n := by
         self.assertEqual([e['kind'] for e in self.events()], ['change', 'change'])
         self.assertFalse(self.leftovers())
 
+    def test_linking_and_retiring_keep_both_approaches_with_the_same_key_searchable(self):
+        from search import approach_units, approach_details
+        from canon_tool import proof_inventory
+        code = PAIRING.replace('theorem root ', 'theorem root_alt ')
+        record = record_text('The pairing proof.', proof=self.GNOMON)
+        first = self.candidate(modules={'Small/Alt.lean': module_text(code)},
+                               records={'Small/root_alt.md': record},
+                               approaches={'Small/root_alt/induction.md': APPROACH,
+                                           'Small/root/induction.md': FURTHER})
+        change_check(first, replay(self.instance), 'speer')
+        self.assertEqual(read_json(first / 'prepared.json')['matching_statements'],
+                         [['Small.root', 'Small.root_alt']])
+        self.publish(first)
+        self.assertEqual(replay(self.instance)['root_state'], 'unresolved')
+        linked = self.candidate(replace={'Small.root_alt': code}, records={
+            'Small/root_alt.md': record_text('The pairing proof.', proof=self.GNOMON, proves='Small.root')})
+        change_check(linked, replay(self.instance), 'speer')
+        cid, engine = self.publish(linked)
+        canon = self.canon()
+        key = 'induction@Small.root_alt'
+        def check_entries():
+            model = replay(self.instance)
+            self.assertEqual(model['root_state'], 'informal_proved')
+            self.assertIn('slater', view(self.instance, model, 'Small.root', approach=['induction']))
+            text = view(self.instance, model, 'Small.root', approach=[key])
+            self.assertIn(ENTRY_REVIEW, text)
+            self.assertNotIn('slater', text)
+            self.assertEqual(approach_details(canon, 'Small.root', key)[0], 'Induction on the number of terms')
+            found = approach_units(self.instance, model, model['modules'])
+            self.assertEqual({(name, k) for unit in found for name, keys in [unit['tag']] for k in keys},
+                             {('Small.root', key), ('Small.root', 'induction')})
+            self.assertEqual(model['frontier'][0]['approaches'], 2)
+            return proof_inventory(self.instance, canon.load_index(), model)
+        self.assertIn('Small.root_alt into Small.root', check_entries())
+        sid, output = self.retirement(engine, cid)
+        self.prepare(output, role='organizer')
+        job = self.finish(engine, sid)
+        self.assertEqual(job['status'], 'done', job.get('last_error'))
+        self.assertNotIn('Small.root_alt into Small.root', check_entries())
+
+    def test_unlinked_matches_arriving_during_review_remain_advisory(self):
+        from canon_tool import proof_inventory
+        def proposal(name):
+            return self.candidate(modules={f'Small/{name}.lean': module_text(theorem(name, SUM_ZERO, proof='rfl'))},
+                                  records={f'Small/{name}.md': record_text('Empty sum.')})
+        first, second = proposal('one'), proposal('two')
+        self.assertFalse(read_json(second / 'prepared.json').get('matching_statements'))
+        self.publish(first)
+        self.publish(second)
+        model = replay(self.instance)
+        self.assertEqual(model['elements']['Small.two']['statement_of'], 'Small.two')
+        self.assertIn('Small.one, Small.two', proof_inventory(self.instance, self.canon().load_index(), model))
+        self.assertEqual(knowledge.library_counts(model), dict(elements=4, definitions=1, statements=3,
+                                                               alternatives=0, settled=2, formally_settled=2))
+
     def test_a_rearrangement_puts_an_alternative_proof_under_the_statement_s_own_name(self):
         cid, engine = self.alternative_proof()
         model = replay(self.instance)

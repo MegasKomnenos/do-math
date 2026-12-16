@@ -9,17 +9,19 @@ import argparse
 import json
 from pathlib import Path
 import sys
+import time
 
 import canon_index
 from canon import (BESIDE_CANDIDATE, EXTRACTION, PREPARED, Canon, CanonError, apply_lean, apply_rearrangement,
                    build_outcome, check_applied, check_definition_modules, copy_canon,
-                   declaration_text, drop_modules, history_files, load_candidate, name_path, needs_lean_tree,
+                   confirm_matches, declaration_text, definition_modules, drop_modules, history_files,
+                   load_candidate, match_plan, name_path, needs_lean_tree, path_name,
                    read_approaches, read_question_account, read_record, remove_derived,
                    required_pairs, REVIEW_SECTION, sha256_text, start_build, text_bases, tree_hash, update_index,
                    wait_build, with_importers, with_review, written_base)
 from coordination import board
 from knowledge import (REMAINS, canonical_question, event_names, frontier_lines, frontier_notes, is_statement,
-                       line_standing, proof_version, question_aliases, question_lines, question_outcome,
+                       library_counts, line_standing, proof_version, question_aliases, question_lines, question_outcome,
                        question_proposal_lines, replay, resolved_question_lines, root_words, status_parts)
 from runtime_support import LEAN_DEFAULTS, read_json, require_current_instance, write_json
 from settings import allowed_axioms
@@ -153,7 +155,7 @@ def approach_texts(entries, keys):
     return '\n\n'.join(texts)
 
 
-def tried_on_statement(canon, element):
+def tried_on_statement(canon, element, inherited):
     """What the view of a declaration that is another proof of a statement says of the approaches tried on that
     statement; None where the declaration is no such proof or the statement carries none.
 
@@ -164,7 +166,7 @@ def tried_on_statement(canon, element):
     statement = element['statement_of']
     if statement in (None, element['name']):
         return None
-    tried = len(read_approaches(canon, statement))
+    tried = len(read_approaches(canon, statement, also=inherited.get(statement, ())))
     return (f"{tried} approach{'' if tried == 1 else 'es'} recorded under the statement’s own name. "
             f"Use view {statement} --part approaches to read {'it' if tried == 1 else 'them'}.") if tried else None
 
@@ -193,12 +195,14 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
     element = model['elements'].get(name)
     if element is None:
         raise no_such_element(model, name)
+    inherited = model.get('inherited_approaches', {})
+    also = inherited.get(name, ())
     if approach:
         keys = list(dict.fromkeys(approach))
-        entries = read_approaches(canon, name, include_text=True, keys=set(keys))
+        entries = read_approaches(canon, name, include_text=True, keys=set(keys), also=also)
         missing = [key for key in keys if key not in entries]
         if missing:
-            entries = read_approaches(canon, name)
+            entries = read_approaches(canon, name, also=also)
             raise CanonError(f"no approach {', '.join(missing)} is recorded on {name}"
                              + (f": its approaches are {', '.join(entries)}" if entries else ''))
         return approach_texts(entries, keys)
@@ -221,9 +225,9 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
                           'The record and earlier versions under the old name follow.', *held]
         return '\n\n'.join(texts) or 'No history.'
     if part == 'approaches':
-        entries = read_approaches(canon, name, include_text=True)
+        entries = read_approaches(canon, name, include_text=True, also=also)
         if not entries:
-            elsewhere = tried_on_statement(canon, element)
+            elsewhere = tried_on_statement(canon, element, inherited)
             return f'No approaches recorded under {name}; {elsewhere}' if elsewhere else 'No approaches recorded.'
         return approach_texts(entries, entries)
     if part:
@@ -356,14 +360,14 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
             aim = (' '.join(row['work']['objective'].split()) if row['work'] else
                    f"Assigned to formalize the statement {row['element']}." if row['element'] else 'no description yet')
             lines.append(f"under way     {row['session'] or row['pipeline']} ({row['role']}, {row['stage']}): {aim}")
-    approaches = read_approaches(canon, name, include_text=full)
+    approaches = read_approaches(canon, name, include_text=full, also=also)
     for key, entry in approaches.items():
         # The beginning only: the line is one of a list, and `--part approaches` prints every entry whole, which for
         # one statement can be many pages. A text that goes on beyond the line ends there in ` ...`.
         stops = ' '.join(entry['sections']['Where it stops'].split())
         lines.append(f"approach      {key}: {entry['meta']['title']} — stops: "
                      + (stops if len(stops) <= 200 else stops[:200] + ' ...'))
-    elsewhere = tried_on_statement(canon, element)
+    elsewhere = tried_on_statement(canon, element, inherited)
     if elsewhere:
         lines.append('approaches    ' + elsewhere)
     available = [title for title in ('Statement', 'Explanation', 'Proof', 'Literature') if sections.get(title)]
@@ -384,6 +388,52 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
     return '\n'.join(lines)
 
 
+def unlinked(index, model, links=None):
+    """The names that still represent separate statements after the proposed links, if any."""
+    links = links or {}
+    for group in index.get('matches', ()):
+        heads = [n for n in group if not links.get(n, model['elements'].get(n, {}).get('proves'))]
+        if len(heads) > 1:
+            yield heads
+
+
+def proof_inventory(instance, index, model):
+    elements = model['elements']
+    counts = library_counts(model)
+    lines = [f"Research revision {model['sequence']}",
+             canon_index.plural(counts['elements'], 'element') + ' = ' +
+             ' + '.join(canon_index.plural(counts[key], noun) for key, noun in (
+                 ('definitions', 'definition'), ('statements', 'statement'), ('alternatives', 'alternative declaration'))),
+             f"Settled statements: {counts['settled']} ({counts['formally_settled']} formally)", '',
+             'Matching theorem statements with separate records and no link between them:']
+    groups = list(unlinked(index, model))
+    lines.extend(['  ' + ', '.join(group) for group in groups] or ['  None found.'])
+    if index.get('match_check_failed'):
+        lines.append('Comparison incomplete. Check build ' + index['match_check_failed'] + '.')
+    if any(e['kind'] == 'theorem' and not e.get('match_hash') for e in index['entries'].values()):
+        lines.append('Earlier declarations lack a comparison hash. Some matches may be missing.')
+    fixed = set(definition_modules(instance))
+    lines += ['', 'Protected modules: ' + (', '.join(sorted(fixed)) or 'none'), '',
+              'Possible transfers into declarations with no proof of their own and one alternative:',
+              'Check the argument, imports and surviving uses before proposing a transfer.']
+    candidates = []
+    for name, item in elements.items():
+        if item['standing'] != 'no_proof' or len(item['proofs']) != 2 or item['module'] in fixed:
+            continue
+        other = item['proofs'][1]
+        proof = elements[other]
+        if (other == model['root_declaration'] or proof['module'] in fixed or proof['standing'] == 'no_proof'
+                or name in proof['uses']):
+            continue
+        count = len(set(proof['used_by']) | set(proof['mentioned_by']))
+        same = item['module'] == proof['module']
+        candidates.append((not same, count, name, other))
+    for separate, count, name, other in sorted(candidates):
+        where = 'different modules' if separate else 'same module'
+        lines.append(f'  {other} into {name} ({where}, {canon_index.plural(count, "user")} of {other})')
+    return '\n'.join(lines if candidates else lines + ['  None found.'])
+
+
 def listing(model, names, units=False):
     names = [n for n in names if n in model['elements'] and (not units or model['elements'][n]['weight'] == 'unit')]
     return '\n'.join([head(model['elements'][n]) for n in names] + [canon_index.plural(len(names), 'element') + '.'])
@@ -394,10 +444,16 @@ def select(model, args):
     if args.module:
         prefix = args.module
         return sorted(n for n, e in elements.items() if e['module'] == prefix or e['module'].startswith(prefix + '.'))
-    for start, key in ((args.uses, 'uses'), (args.used_by, 'used_by')):
+    for start, key in ((args.uses, 'uses'), (args.used_by, 'used_by'), (args.used_by_statement, 'used_by')):
         if start:
             # The keys of a dict, in the order in which the elements are reached.
-            closure, pending = {}, list(elements[start][key])
+            sources = [start]
+            if args.used_by_statement:
+                statement = elements[start]['statement_of']
+                if not statement:
+                    raise CanonError('--used-by-statement needs the name of a theorem.')
+                sources = elements[statement]['proofs']
+            closure, pending = {}, [n for source in sources for n in elements[source][key]]
             for name in pending:  # which grows while it is gone through
                 if name in elements and name not in closure:
                     closure[name] = None
@@ -625,6 +681,7 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
     canon = Canon(instance)
     meta = read_json(Path(instance) / 'instance.json')
     candidate, folder = Path(candidate), Path(folder)
+    started = time.monotonic()
     tree = tree_hash(candidate, skip=BESIDE_CANDIDATE)
     command = 'prepare' if descriptions else 'verify' if fresh else None
     if command:
@@ -787,6 +844,28 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
     checked = check_applied(index, new_index, change, records, lambda name: read_record(canon, name),
                             allowed_axioms(instance), organizer=organizer,
                             sources=(canon.lean, lean_root) if touches_lean else None)
+    if checked['added'] and not checked['errors']:
+        # Keep the comparison separate so a timeout can resume it and verification always
+        # cites the build that actually compiled the changed targets afresh.
+        pairs = match_plan(new_index, checked['added'], records)
+        if pairs:
+            if 'comparison' not in state:
+                state['comparison'] = start_build(instance, lean_root, meta['library'], session_id, expect_mb,
+                                                  [], pairs, targets=[], index=new_index)
+                write_json(state_path, state)
+            remaining = None if timeout is None else max(0, timeout - (time.monotonic() - started))
+            comparison = wait_build(instance, state['comparison'], remaining)
+            if comparison is None:
+                return None
+            confirm_matches(new_index, pairs, comparison)
+            if new_index.get('match_check_failed') == comparison['build']:
+                result['match_check_failed'] = comparison['build']
+        added = set(checked['added'])
+        if any(added.intersection(group) for group in new_index['matches']):
+            if model is None:
+                model = replay(instance, index)
+            links = {path_name(path): record['meta'].get('proves') for path, record in records.items()}
+            result['matching_statements'] = [g for g in unlinked(new_index, model, links) if added.intersection(g)]
     paths = {name_path(name): name for name in new_index['entries']}
     by_name = {paths[path]: record for path, record in records.items() if path in paths}
 
@@ -813,6 +892,7 @@ def report(result):
     """Print the summary of a result of build_candidate for the session and give the exit code: 124 while the
     build runs, 0 for a candidate in order, 1 otherwise.
 
+    Report any unlinked matches or failed comparison separately from the candidate's build.
     The summary holds `ok`, `build`, `added`, `replaced`, `records` and `errors` as the result has them and,
     under `axioms`, the axioms of each theorem the candidate adds or whose proof it replaces. For a candidate
     in order it holds `replaced_texts`: the approach entries and understanding texts of the candidate, by their
@@ -831,6 +911,9 @@ def report(result):
     if result['ok']:
         summary['replaced_texts'] = sorted(path for path, held in result['text_bases'].items()
                                            if held is not None and not path.startswith('records/'))
+    for key in ('matching_statements', 'match_check_failed'):
+        if result.get(key):
+            summary[key] = result[key]
     if 'open_reports' in result:
         # Only for a change that carries a description of a module or folder the canon already has
         # (build_candidate).
@@ -894,7 +977,7 @@ def main(argv=None):
         'frontier': 'see which premises the proposed proofs of the root still need',
         'view': 'inspect a declaration and see which proofs support its statement',
         'list': 'list public elements by module, dependency or remaining work on the frontier',
-        'index': 'browse the library or find index descriptions that need attention',
+        'index': 'browse the library, compare proofs or find descriptions that need attention',
         'question': 'see why researchers asked a question and what they’ve learned so far',
         'questions': 'list resolved questions or proposals that reviewers returned or declined',
         'log': 'inspect published changes and the organizer’s summaries',
@@ -914,7 +997,9 @@ def main(argv=None):
         if name == 'index':
             # The descent through the index of the canon, one level for each command (canon_index).
             p.add_argument('name', nargs='?', help='folder or module name. Omit it to see the top level of the index.')
-            p.add_argument('--due', action='store_true',
+            group = p.add_mutually_exclusive_group()
+            group.add_argument('--proofs', action='store_true', help='count statements and show unlinked matches and possible proof transfers')
+            group.add_argument('--due', action='store_true',
                            help='show missing, outdated or untested descriptions and reported problems')
         if name == 'view':
             p.add_argument('element', help='full Lean name of the declaration')
@@ -929,9 +1014,10 @@ def main(argv=None):
             group.add_argument('--module', help='include the named module and all modules below it')
             group.add_argument('--uses', metavar='ELEMENT', help='declarations used in this proof or definition body')
             group.add_argument('--used-by', metavar='ELEMENT', help='proofs and definition bodies using this declaration')
+            group.add_argument('--used-by-statement', metavar='ELEMENT', help='users of any proof of this statement')
             group.add_argument('--about', metavar='ELEMENT', help='declarations that refer directly to ELEMENT in a statement, type, proof or body')
             group.add_argument('--remaining', action='store_true', help='frontier declarations whose own proofs need attention. An empty list alone cannot establish settlement.')
-            p.add_argument('--deep', action='store_true', help='follow --uses or --used-by recursively, using the declarations named in each body')
+            p.add_argument('--deep', action='store_true', help='follow body dependencies recursively after the initial selection')
             p.add_argument('--units', action='store_true', help='show only units. A deep traversal still follows dependencies through steps.')
         if name == 'question':
             p.add_argument('question', help='current question ID or an earlier ID from a merge')
@@ -999,10 +1085,14 @@ def main(argv=None):
                                  'Remove --part and --full, or omit --approach to read the record.')
             text = view(instance, model, args.element, args.part, args.full, index, args.approach)
         elif args.command == 'list':
-            for name in (args.uses, args.used_by, args.about):
+            for name in (args.uses, args.used_by, args.used_by_statement, args.about):
                 if name and name not in model['elements']:
                     raise no_such_element(model, name)
             text = listing(model, select(model, args), args.units)
+        elif args.command == 'index' and args.proofs:
+            if args.name:
+                raise CanonError('index --proofs covers the whole library. Omit the folder or module name.')
+            text = proof_inventory(instance, index, model)
         elif args.command == 'index':
             if args.due and args.name:
                 raise CanonError('index takes the name of a folder or a module, or --due, and not both')

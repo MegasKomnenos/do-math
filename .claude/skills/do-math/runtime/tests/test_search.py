@@ -415,6 +415,32 @@ class CorpusTests(SearchCase):
                                            read_json(self.instance / 'runner' / 'state.json'))
         return model, corpus, texts
 
+    def test_group_hits_by_published_statement_without_enlarging_the_search(self):
+        self.publish(self.candidate(
+            modules={'Small/Other.lean': module_text(theorem('empty', ': oddSum 0 = 0', proof='rfl'))},
+            records={'Small/empty.md': record_text('Direct computation.', proves='Small.sumZero')}))
+        def results(folders):
+            model, corpus, _ = self.parts(folders=folders)
+            request = dict(instance=str(self.instance), text='Small.sumZero', files=['q.md'], folders=folders,
+                           history=False, model='claude/sonnet', effort='low')
+            outcomes = [dict(ok=True, answer=[
+                dict(name='Small.empty', why='Computation.', question=1),
+                dict(name='Small.sumTwo', why='Two terms.', question=1),
+                dict(name='Small.sumZero', why='Original.', question=1)]) for _ in corpus['parts']]
+            (answer,), _, read, hits = search.render(
+                request, corpus, outcomes, search.compact(model, corpus['modules']), Path('/answers'))
+            return answer, [hit['name'] for hit in hits['canon']]
+        answer, hits = results([])
+        self.assertEqual(hits, ['Small.empty', 'Small.sumZero', 'Small.sumTwo'])
+        self.assertIn('2 hits for the statement of Small.sumZero', answer)
+        self.assertIn('filed in Small.Sums.Low · named in your request', answer)
+        self.assertIn('why: Computation.', answer)
+        self.assertIn('why: Original.', answer)
+        answer, hits = results(['Small.Other'])
+        self.assertEqual(hits, ['Small.empty'])
+        self.assertNotIn('2 hits for', answer)
+        self.assertNotIn('why: Original.', answer)
+
     def grown(self, model, modules):
         """A copy of the model with further modules in it, as their publication would leave it for the corpus:
         {module: number of elements}. An element is a copy of one of the canon under a name and a description

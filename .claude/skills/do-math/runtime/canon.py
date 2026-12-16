@@ -990,10 +990,11 @@ def extraction_source(library, modules, pairs, imports=None):
 
     It is not a `module` file, so it reads the private data of the modules it imports and sees the
     proof terms. A row gives what Lean alone can know: the kind, the source span, the printed
-    statement, two hashes of the statement, the canon constants the statement and the proof use, the
+    statement, hashes of the statement, the canon constants the statement and the proof use, the
     library theorems the proof uses, whether the constant's own term contains `sorry`, and the axioms
     the constant depends on. The hash `statement` is of the type as it prints, the names of its binders
-    included. The hash `term` is the one Lean keeps of the type, which leaves those names out.
+    included. `term` is Lean's expression hash, independent of binder names. For discovery only,
+    `match_hash` also numbers universe parameters in declaration order, as samePair aligns them.
 
     The axioms are the answer of `Lean.collectAxioms`, the function behind `#print axioms`: every
     axiom reached from the constant through everything it uses, in the canon and in the imported
@@ -1069,12 +1070,15 @@ def row (env : Environment) (name : Name) (ci : ConstantInfo) : MetaM Json := do
     catch _ => pure (toString (← ppExpr ci.type))
   let text := toString ci.type ++ "|" ++ toString ci.levelParams.length
   let prop ← try isProp ci.type catch _ => pure false
+  let levels := (List.range ci.levelParams.length).map fun i => mkLevelParam (Name.num Name.anonymous i)
+  let normalized := ci.type.instantiateLevelParams ci.levelParams levels
   return Json.mkObj [
     ("name", toString name), ("kind", kindOf ci), ("module", toString ((moduleOf env name).getD .anonymous)),
     ("private", isPrivateName name), ("internal", (privateToUserName name).isInternal),
     ("user", toString (privateToUserName name)), ("span", span), ("sig", sig), ("prop", prop),
     ("statement", toString (fnv 14695981039346656037 text) ++ "-" ++ toString (fnv 1099511628211 text)),
     ("term", toString ci.type.hash),
+    ("match_hash", toString levels.length ++ "-" ++ toString normalized.hash),
     ("type_uses", toJson ((typeUses.filter (inCanon env)).map toString)),
     ("value_uses", toJson ((value.filter (inCanon env)).map toString)),
     ("library", toJson (lib.map toString)), ("sorry", used.contains ``sorryAx),
@@ -1264,6 +1268,8 @@ def update_index(index, rows, pairs, lean_root, revision, modules=()):
             'library': sorted(folded['library']), 'axioms': sorted(row['collected']),
             'lean_proof': None if row['kind'] not in ('theorem', 'def', 'opaque')
             else 'sorry' if folded['sorry'] else 'complete'}
+        if row['kind'] == 'theorem':
+            entries[name]['match_hash'] = row.get('match_hash', row.get('term'))
     for row in rows:
         name = row['name']
         if name in new or (aux.get(name) is not None and row['kind'] != 'axiom'):
@@ -1282,7 +1288,9 @@ def update_index(index, rows, pairs, lean_root, revision, modules=()):
         else:
             table.pop(module, None)
     return {'revision': revision, 'modules': table, 'entries': entries, 'aux': aux, 'hidden': hidden,
-            'pairs': {**index['pairs'], **pairs}}
+            'pairs': {**index['pairs'], **pairs},
+            'matches': surviving_matches(index, entries),
+            **({'match_check_failed': index['match_check_failed']} if 'match_check_failed' in index else {})}
 
 
 def retained_declarations(index, modules):
@@ -1503,6 +1511,70 @@ def required_pairs(records_by_path):
         if record['meta'].get('refutes'):
             pairs.append(('negation', name, record['meta']['refutes']))
     return pairs
+
+
+def surviving_matches(index, entries):
+    # A rearrangement can move a theorem out of a deleted module. Its old entry has already
+    # been dropped, but check_applied still requires the statement to survive under this name.
+    result = []
+    for group in index.get('matches', ()):
+        remaining = [name for name in group if name in entries]
+        if len(remaining) > 1:
+            result.append(remaining)
+    return result
+
+
+def combine_matches(index, links):
+    """Keep equivalence classes of theorem types, separate from the relationships in reviewed records.
+    Only comparisons Lean confirmed supply edges. Removing a name needn't disconnect the others."""
+    groups = {g[0]: set(g) for g in index.get('matches', ())}
+    owners = {n: head for head, group in groups.items() for n in group}
+    for a, b in links:
+        left, right = owners.get(a, a), owners.get(b, b)
+        if left == right:
+            continue
+        if len(groups.get(left, ())) < len(groups.get(right, ())):
+            left, right = right, left
+        moving = groups.pop(right, {right})
+        groups.setdefault(left, {left}).update(moving)
+        owners.update(dict.fromkeys(moving, left))
+    index['matches'] = sorted(sorted(group) for group in groups.values())
+
+
+def match_plan(index, added, records):
+    """Compare one representative per known class in each hash bucket touched by an addition.
+    Existing types cannot change. A declared alternative already checked by the main build needs
+    no second comparison. Older entries without a normalized hash can still match by printed type."""
+    entries = index['entries']
+    combine_matches(index, ((a, b) for kind, a, b in required_pairs(records)
+                            if kind == 'same' and index['pairs'].get(f'same|{a}|{b}')))
+    added = set(added)
+    reps = {}
+    for group in index['matches']:
+        reps.update(dict.fromkeys(group, min(group, key=lambda n: (n in added, n))))
+    fresh = {n for n in added if entries[n]['kind'] == 'theorem' and reps.get(n, n) == n}
+    if not fresh:
+        return []
+
+    def hashes(item):
+        return item['statement_hash'], item.get('match_hash')
+
+    buckets = {key: set() for n in fresh for key in hashes(entries[n]) if key}
+    for name, item in entries.items():
+        if item['kind'] == 'theorem':
+            for key in hashes(item):
+                if key in buckets:
+                    buckets[key].add(reps.get(name, name))
+    return sorted({('same', a, b) for group in buckets.values() for a in group & fresh
+                   for b in group if b not in fresh or a < b})
+
+
+def confirm_matches(index, pairs, outcome):
+    """A failed extra build leaves the research intact. Never use its results for settlement."""
+    if not outcome['ok'] or any(f'same|{a}|{b}' not in outcome['pairs'] for _, a, b in pairs):
+        index['match_check_failed'] = outcome['build']
+        return
+    combine_matches(index, ((a, b) for _, a, b in pairs if outcome['pairs'][f'same|{a}|{b}']))
 
 
 def candidate_records(candidate, change):
@@ -2140,7 +2212,7 @@ def read_approach(path):
     return entry, text
 
 
-def read_approaches(canon, name, *, include_text=False, keys=None):
+def read_approaches(canon, name, *, include_text=False, keys=None, also=()):
     """Read valid entries in file order, optionally limiting the keys or retaining the original text."""
     folder = canon.approaches / name_path(name)
     entries = {}
@@ -2155,4 +2227,11 @@ def read_approaches(canon, name, *, include_text=False, keys=None):
             if include_text:
                 entry['text'] = text
             entries[path.stem] = entry
+    # Keep the original files, review and history under their original names. An approach ID
+    # cannot contain @, so an inherited key remains distinct even when two authors used the same ID.
+    for source in also:
+        wanted = None if keys is None else {k.partition('@')[0] for k in keys if k.partition('@')[2] == source}
+        if wanted is None or wanted:
+            for key, entry in read_approaches(canon, source, include_text=include_text, keys=wanted).items():
+                entries[f'{key}@{source}'] = entry
     return entries

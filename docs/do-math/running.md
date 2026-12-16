@@ -169,7 +169,7 @@ Follow the `module`, `public import` and `@[expose] public section` conventions 
 
 **Keep the root in its own module.** New lemmas can then import the definitions, and the root module can import those lemmas to prove the theorem. Putting the definitions in the root module could force the files to import each other, a cycle Lean won’t allow.
 
-When it creates the instance, the runner locks every local module the root module imports, directly or indirectly. Researchers can’t fill a gap in a locked module later. Even if they prove the same statement elsewhere and solve the root, the unfinished proof can prevent packaging. Put any other unfinished theorem outside that chain of imports.
+Keep the root’s imports narrow. The runner locks every local module the root module imports, directly or indirectly. In these modules `init` rejects unfinished proofs, including private ones, and checks public theorems against the allowed axioms. Put work the researchers will need to edit outside those imports.
 
 If you may submit the result to a registry, check the [starting procedure](../../.claude/skills/do-math/operator/start.md) now for constraints on the combined challenge file.
 
@@ -348,7 +348,7 @@ python $runner init $instance --root C:/research-input/root.md --canon C:/resear
 
 Allow time for compilation. With Mathlib, this can take several minutes. By the time `init` exits with code 0, it has copied the files, written the full settings, extracted a structural index from the compiled library and made the first Git commit. Research hasn’t started yet.
 
-Inspect the copied files and settings. Open `knowledge/frontier.md` to see the **frontier**, which shows what the proposed proofs of the root still need. The root should be open. If another declaration already proves or refutes it, check what the initial library establishes before launching research.
+Check the fixed modules and their public declarations under `protected_modules` in the response. Inspect the copied files and settings. Open `knowledge/frontier.md` to see the **frontier**, which shows what the proposed proofs of the root still need. The root should be open. If another declaration already proves or refutes it, check what the initial library establishes before launching research.
 
 **If initialization failed or was interrupted, don’t launch the runner.** Even a partial directory can contain `instance.json`. After a timeout or interruption, follow [the operator’s initialization procedure](../../.claude/skills/do-math/operator/start.md#initialize-and-inspect-the-result) to find out whether `init` finished and whether a private broker or compilation process is still running. Leave the shared broker running.
 
@@ -692,7 +692,9 @@ python $canon view $instance OddSum.sum_eq_square --full
 python $canon view $instance OddSum.sum_eq_square --part source
 ```
 
-Use `index` with a folder or module name to browse the library. For a definition, `list --about` finds indexed declarations that refer to it directly in either the statement or the body.
+Use `index` with a folder or module name to browse the library. Run `python $canon index $instance --proofs` to see how many statements the library contains and where Lean has found matching propositions that researchers still treat separately. A match alone changes no proof verdict or settlement.
+
+For a definition, `list --about` finds indexed declarations that refer to it directly in either the statement or the body.
 
 In `view`, compare the `statement` line, which gives the status of the claim across all proofs, with `this proof`, which describes the argument you opened. Look under `proofs` for alternatives. Run `view` for each relevant name and read the verdict, the reviewer’s reasons and any later findings.
 

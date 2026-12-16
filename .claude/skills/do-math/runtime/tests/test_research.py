@@ -3812,6 +3812,26 @@ class InitializeTests(unittest.TestCase):
         self.assertIn('fixture-compiler-value', pack)
         self.assertIn('fixture-server-value', pack)
 
+    def test_init_finds_open_proofs_in_indirect_imports_and_lists_only_fixed_files(self):
+        root = ROOT.replace('import Small.Defs', 'import Small.Middle')
+        modules = {'Small/Middle.lean': module_text('', imports=('Small.Facts',)),
+                   'Small/Facts.lean': module_text(theorem('gap', SUM_ZERO) + '\n\nprivate ' +
+                                                  'theorem hidden : True := by\n  sorry'),
+                   'Small/Side.lean': module_text(theorem('side', SUM_ZERO))}
+        records = {'Small/gap.md': record_text('Empty sum.'), 'Small/side.md': record_text('Side claim.')}
+        with self.assertRaises(ValueError) as refused:
+            initialized(self.root, 'open', root=root, modules=modules, records=records)
+        reason = str(refused.exception)
+        self.assertIn('Small.gap', reason)
+        self.assertIn('hidden', reason)
+        self.assertNotIn('Small.side', reason)
+        self.assertFalse((self.root / 'open/.git').exists())
+        (self.root / 'open-canon/lean/Small/Facts.lean').write_text(
+            module_text(theorem('gap', SUM_ZERO, proof='rfl')), encoding='utf-8')
+        fixed = initialize(self.root / 'fixed', self.root / 'goal.md', self.root / 'open-canon',
+                           'Small.root', self.root / 'settings.json')
+        self.assertEqual(fixed, {'Small.Defs': ['Small.oddSum'], 'Small.Middle': [], 'Small.Facts': ['Small.gap']})
+
     def test_a_canon_refused_after_the_folder_was_created_leaves_no_instance(self):
         # After creating the folder, init can still reject the library (operator/start.md). Change one thing
         # in each case so the library fails to compile, the root is not a theorem, or the root already has a

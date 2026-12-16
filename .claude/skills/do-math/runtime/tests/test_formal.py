@@ -386,8 +386,9 @@ class DefinitionModuleTests(InstanceCase):
         self.assertIsNone(receipt['build'])  # refused before anything is compiled
         # The runner makes the same check itself: with a receipt that claims success the candidate is still
         # refused, the module stays as it was, and a replacement peer receives the reason.
-        write_json(folder / 'prepared.json', {**receipt, 'ok': True, 'errors': []})
-        _, engine = self.publish(folder, expect=False)
+        with patch.object(canon_tool, 'check_definition_modules'):
+            self.prepare(folder)
+            _, engine = self.publish(folder, expect=False)
         peers = [job for job in engine.state['jobs'].values() if job['role'] == 'peer' and job['status'] == 'pending']
         self.assertEqual(len(peers), 1)
         self.assertIn('could not be published on the current canon: ' + self.LOCKED, peers[0]['task']['previous_error'])
@@ -401,7 +402,7 @@ class DefinitionModuleTests(InstanceCase):
 
     def test_a_rearrangement_that_rewrites_or_deletes_a_definition_module_is_refused(self):
         facts = (self.instance / 'canon/lean/Small/Facts.lean').read_text(encoding='utf-8')
-        for label, rewritten, delete in (('rewritten', facts.replace('  sorry', '  rfl'), []),
+        for label, rewritten, delete in (('rewritten', facts.replace('  exact rfl', '  rfl'), []),
                                          ('deleted', None, ['Small.Facts'])):
             with self.subTest(label):
                 folder = self.candidate(prepare=False)
@@ -583,6 +584,26 @@ class LeanItselfTests(BothCompilers, ScenarioCase):
         # A runner does not start on such a canon at all.
         with self.assertRaisesRegex(ValueError, 'root statement changed'):
             runtime.Runner(self.instance, self.skill)
+
+    def test_matching_uses_normalized_types_and_keeps_a_separate_review_build(self):
+        terms = {
+            'identity': '(n : Nat) : n = n', 'renamed': '(k : Nat) : k = k',
+            'universeA': '{α : Type u} (a : α) : a = a', 'universeB': '{α : Type v} (b : α) : b = b',
+            'reducible': '(n : Nat) : n + 0 = n'}
+        folder = self.candidate(
+            modules={'Small/Compare.lean': module_text('\n\n'.join(
+                theorem(name, text, proof='rfl') for name, text in terms.items()))},
+            records={f'Small/{name}.md': record_text('Reflexivity.') for name in terms})
+        receipt = read_json(folder / 'prepared.json')
+        self.assertNotEqual(receipt['entries']['Small.identity']['statement_hash'],
+                            receipt['entries']['Small.renamed']['statement_hash'])
+        self.assertEqual(receipt['matching_statements'], [
+            ['Small.identity', 'Small.renamed'], ['Small.universeA', 'Small.universeB']])
+        self.publish(folder)
+        index = Canon(self.instance).load_index()
+        self.assertEqual(index['matches'], receipt['matching_statements'])
+        self.assertEqual(index['pairs'], {})
+        self.assertEqual(self.element('Small.renamed')['statement_of'], 'Small.renamed')
 
     def test_lean_decides_a_claim_of_another_proof_or_a_refutation_and_keeps_what_an_open_proof_names(self):
         # The stand-in compiler decides both from the text: a pair by comparing two statements as they are

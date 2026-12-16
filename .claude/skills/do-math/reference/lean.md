@@ -101,7 +101,7 @@ For a refutation, use `refutes` instead. Lean then checks that the new declarati
 
 First check whether the theorem is in a protected module. Every canon module the root module imported at initialization must remain byte for byte unchanged. This includes indirect imports but excludes the root module itself.
 
-To identify the protected files, open the instance’s first Git commit. Find the root declaration under `entries` in that commit’s `canon/index.json`. Start at its `module` and trace the imports through the `canon/lean/` sources in the same commit.
+Run `index --proofs` to see the protected modules. The list comes from the instance’s first Git commit. Imports added later don’t extend it.
 
 For a theorem in a protected file, give the new proof a separate name in a new module. Elsewhere, you can try a replacement in your copy by changing the proof while preserving the name and statement.
 
@@ -287,6 +287,8 @@ Read the command’s response before relying on the receipt on disk.
 * On exit 124 with `"waiting": true`, **repeat the same candidate command**. A broker `wait` alone can’t finish the checks or write the receipt. An older receipt may still be on disk.
 * On failure, read `errors` or the client’s `error`. If you see only the end of a diagnostic, open the logs it names.
 * On success, confirm `ok: true` and inspect `build`. An edit to a question account alone needs no build. A proof replacement triggers a build even when only the written argument changed.
+
+If Lean runs a separate [comparison of theorem statements](change-format.md#compare-the-result-with-what-you-meant-to-submit), the original `build` ID still identifies the check of the candidate.
 
 If the candidate files and the Lean index revision haven’t changed, repeating the command can reuse this session’s running build, successful build or compiler rejection. Changing the estimate alone won’t force another compile.
 

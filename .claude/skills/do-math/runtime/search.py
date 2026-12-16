@@ -856,11 +856,13 @@ def approach_units(instance, model, modules):
     the statement and not only the words of the entries."""
     canon = Canon(instance)
     elements = model['elements']
-    names = set()
+    inherited = model.get('inherited_approaches', {})
+    names = {name for name in inherited if elements[name]['module'] in modules}
     if canon.approaches.is_dir():
         for path in canon.approaches.rglob('*.md'):
             name = path_name(path.parent.relative_to(canon.approaches).as_posix())
-            if name in elements and elements[name]['module'] in modules:
+            if (name in elements and elements[name]['module'] in modules
+                    and elements[name].get('statement_of') in (None, name)):
                 names.add(name)
     units = []
     for name in sorted(names, key=lambda name: (bool(top_folder(elements[name]['module'])),
@@ -868,7 +870,7 @@ def approach_units(instance, model, modules):
         # The entries by the assessment of review they end in, None for those that end in none, in the order of
         # the first entry of each.
         groups = {}
-        for key, entry in read_approaches(canon, name).items():
+        for key, entry in read_approaches(canon, name, also=inherited.get(name, ())).items():
             groups.setdefault(entry['sections'].get(REVIEW_SECTION), []).append((key, entry))
         attributes = {'element': name, 'module': elements[name]['module']}
         statement = 'Lean: ' + canon_index.one_line(elements[name]['statement'])
@@ -1516,7 +1518,7 @@ def where_filed(corpus, modules):
     return '; '.join(named)
 
 
-def section(place, hits, entry, after='', preface=(), last=None):
+def section(place, hits, entry, after='', preface=(), last=None, group_by=None):
     """The lines of one section of an answer, and its hits in the order in which they stand there.
 
     The heading is `Hits in <place> (<number of hits>)<after>`. Under it stand `preface`, in a section that has
@@ -1524,15 +1526,25 @@ def section(place, hits, entry, after='', preface=(), last=None):
     judged them: the closest hit of each part first, in the order of the parts, then the second of each, and so
     on (`rank` and `part`, which render gives each hit). A light session names the hits of its part closest
     first, so the closest of every part come before the rest of any one. The hits for which `last` is true
-    follow the others, in the same order among themselves. In the canon section these are the elements
-    named in the request (named_in), whether or not the researcher knows their results."""
+    follow the others, in the same order among themselves. This gives the initial order before grouping
+    canon hits by statement. Within a group, hits named in the request still come last."""
     order = sorted(hits, key=lambda hit: (bool(last and last(hit)), hit['rank'], hit['part']))
     lines = [f'Hits in {place} ({len(hits)}){after}', '']
     if hits:
         lines += list(preface)
-    for hit in order:
-        lines += entry(hit) + ['']
-    return lines, order
+    # Place a statement at its first hit. Keep each proof's own location and reason, and
+    # never introduce a declaration from outside the search as a hit.
+    groups = {}
+    for number, hit in enumerate(order):
+        groups.setdefault(group_by(hit) if group_by else number, []).append(hit)
+    ordered = []
+    for name, group in groups.items():
+        if len(group) > 1:
+            lines.append(f'{len(group)} hits for the statement of {name}:')
+        for hit in group:
+            lines += entry(hit) + ['']
+            ordered.append(hit)
+    return lines, ordered
 
 
 def named_in(text):
@@ -1561,7 +1573,8 @@ def named_in(text):
 def approach_details(canon, name, key):
     """Read the current title and length together for a key found in the search part."""
     try:
-        entry, text = read_approach(canon.approaches / name_path(name) / (key + '.md'))
+        key, _, owner = key.partition('@')
+        entry, text = read_approach(canon.approaches / name_path(owner or name) / (key + '.md'))
     except (FileNotFoundError, CanonError):
         return None
     return canon_index.one_line(entry['meta']['title']), len(text.removeprefix('\ufeff'))
@@ -1863,7 +1876,8 @@ def render(request, corpus, outcomes, model, folder):
             found[kind] = found.get(kind, 0) + len(ordered)
 
         put('canon', 'the canon', [hit for hit in canon_hits if hit['question'] == asked], in_canon,
-            last=lambda hit: named[hit['question']](hit['name']))
+            last=lambda hit: named[hit['question']](hit['name']),
+            group_by=lambda hit: elements[hit['name']].get('statement_of') or hit['name'])
         put('approaches', 'approaches tried on statements of the canon',
             [hit for hit in tried_hits if hit['question'] == asked], in_approaches)
         if any(part['kind'] == 'questions' for part in parts):
@@ -1962,6 +1976,8 @@ def compact(model, modules):
         elements[name] = {'module': module}
         if module in modules:
             elements[name]['head'] = head(element)
+            if element.get('statement_of') not in (None, name):
+                elements[name]['statement_of'] = element['statement_of']
     return {'elements': elements}
 
 

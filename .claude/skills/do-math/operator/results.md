@@ -27,6 +27,8 @@ The `frontier` command reconstructs the current state of the research. The file 
 
 The revision in `canon/index.json` tracks the structure of the Lean library. It can lag behind the publication count. Publishing a question account alone, for instance, leaves the structural index unchanged.
 
+In `status`, `library_counts` gives separate counts of definitions, statements and alternative declarations. Each statement counts once across its linked proofs. The formally settled count is part of the settled count. Run `python $canon index $instance --proofs` to see the counts alongside matching propositions that still count separately.
+
 ### Follow the proposed proofs
 
 Trace each proposed proof back to the premises it still needs. The indentation shows which premises a proof needs together. The frontier can skip intermediate steps and show their premises directly. A line marked `other proof` starts a separate route to the same statement.

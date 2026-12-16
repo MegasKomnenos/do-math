@@ -575,6 +575,11 @@ def replay(instance, index=None, axioms=None):
          'questions': questions_event}[event['kind']](model, event, item['files'])
         model['sequence'] = event['sequence']
     model['module_since'] = {module: model['module_since'].get(module, 0) for module in model['modules']}
+    # Retired declarations have no row in records.json. Their earlier approaches are still on disk.
+    canon = Canon(instance)
+    model['retired_approaches'] = {name: len(read_approaches(canon, name))
+                                   for names in model['retired'].values() for name in names
+                                   if name not in model['elements']}
     settle(model)
     # The runner asks for these on every pass (Runner.populate), and they change only with the research.
     model['formalizable'] = formalizable(model)
@@ -761,6 +766,15 @@ def settle(model, *, settlement_only=False):
                 elements[name]['findings'].append(number)
     if model['root'] not in elements:
         raise ValueError('the root declaration is missing from the canon: ' + model['root'])
+    # A later link or retirement changes where readers look for earlier attempts.
+    inherited = {}
+    for name, item in elements.items():
+        if item['approaches'] and item['statement_of'] not in (None, name):
+            inherited.setdefault(item['statement_of'], {})[name] = len(item['approaches'])
+    for name, count in model.get('retired_approaches', {}).items():
+        if count:
+            inherited.setdefault(statement_now(model, name), {})[name] = count
+    model['inherited_approaches'] = inherited
     settle_root(model)
     settle_questions(model)
 
@@ -880,6 +894,17 @@ def rests_on(model, name):
     return reached
 
 
+def library_counts(model):
+    """Count a statement once, even when it has several declarations or still has no proof."""
+    elements = model['elements']
+    statements = [e for n, e in elements.items() if e['statement_of'] == n]
+    definitions = sum(not is_statement(e) for e in elements.values())
+    return {'elements': len(elements), 'definitions': definitions, 'statements': len(statements),
+            'alternatives': len(elements) - definitions - len(statements),
+            'settled': sum(e['statement_settled'] for e in statements),
+            'formally_settled': sum(e['statement_formal'] for e in statements)}
+
+
 def formalizable(model):
     """For each settled statement the root, or a refutation of it, rests on that has no formal proof yet, one proof to formalize.
 
@@ -929,7 +954,8 @@ def frontier(model):
         return {'name': name, 'depth': depth, 'kind': kind, 'weight': element['weight'],
                 'standing': element['standing'], 'short': element['short'] or element['description'],
                 'reason': verdict.get('reason') if element['standing'] in ('not_confirmed', 'held') else None,
-                'approaches': len(element['approaches']), 'settled': element['statement_settled'],
+                'approaches': len(element['approaches']) + sum(model.get('inherited_approaches', {}).get(name, {}).values()),
+                'settled': element['statement_settled'],
                 'formal': element['statement_formal'],
                 'contested': element['contested'], 'refuted_by': element['refuted_by'],
                 'names_refuted': element['names_refuted'] if has_proof(element) else [],

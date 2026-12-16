@@ -120,6 +120,8 @@ For any other mismatch, give both versions in your reason for the element and ex
 
 For a definition, test whether it denotes the intended object throughout its domain. Check known values and look for duplicates in the canon and the imported library. Use the search answers, the results of `list --about` for the underlying objects and the index to examine likely locations. If you find an equivalent definition, name it in your reason so others can establish the relationship.
 
+For a candidate, check any `matching_statements` in the receipt or your verification. Compare the premises and explain what a separate argument contributes or where it repeats earlier work. Judge the links the peer actually proposed.
+
 For a statement offered without proof, explain what would follow from it and whether a known result already implies it. Judge the formulation of both definitions and unproved statements, even though there’s no proof to confirm.
 
 ### Follow the argument

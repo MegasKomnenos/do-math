@@ -49,7 +49,7 @@ Inspect everything in `canon/lean/` and `canon/records/`, including files Git no
 
 Separate the definitions from the theorem the researchers will work on. New lemmas can then import the definitions without importing the root, and the root module can use those lemmas without creating a cycle.
 
-At initialization, the runner locks every local module the root module imports, directly or indirectly. Finish the definitions and declare no axioms. Researchers can’t fill a gap in a locked module later. Even if they prove the same statement elsewhere, the unfinished proof in the locked module would prevent packaging.
+Keep the root’s imports narrow. Every local module it imports, directly or indirectly, will stay unchanged throughout research and packaging. Declare no axioms. `init` rejects unfinished proofs in those modules, including private ones, and checks each public theorem against the allowed axioms.
 
 For open claims or proofs that exist only in writing, use modules outside those imports or submit the work through [intake](contributions.md#bring-in-a-development-in-order).
 
@@ -269,7 +269,9 @@ python $runner init $instance --root "$prep/root.md" --canon "$prep/canon" --roo
 
 Omit `--settings` to use the defaults. Allow several minutes for calibration and compilation. The command copies the sources and records, writes `settings.json`, compiles the library and creates `canon/index.json`. It then generates the views and makes the first Git commit. No research session starts.
 
-After a successful `init`, inspect the copied files and settings. Read the initial frontier in `knowledge/frontier.md` and look up the root under `entries` in `canon/index.json`. The root should be open. If another declaration already settles or refutes it, investigate what the initial library establishes before proposing a launch.
+After a successful `init`, inspect the copied files and settings. Check `protected_modules` in the response. It lists each fixed module and its public declarations. If it includes work researchers will need to edit, change the layout and initialize at a new path.
+
+Read the initial frontier in `knowledge/frontier.md` and look up the root under `entries` in `canon/index.json`. The root should be open. If another declaration already settles or refutes it, investigate what the initial library establishes before proposing a launch.
 
 Follow [Contributions](contributions.md) to give future sessions standing instructions with `input`. If the user wants earlier mathematics processed first, submit it in dependency order with `intake`. Check the copies and their order. The runner can refuse the intake and start research in the same pass. To prevent that, [launch under a stop](#launch-and-hand-over) once you have permission.
 

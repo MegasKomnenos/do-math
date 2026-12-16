@@ -2523,12 +2523,13 @@ class RefusalTests(FinalizeCase):
         self.refused('the definition module Small.Defs is not the file it was when the root was posed', config=self.config())
 
     def test_a_research_that_left_a_proof_open_in_a_definition_module_is_refused(self):
-        # Every theorem of a package is proved, and no step changes a definition module. The canon of the variant
-        # 'layered' (tests/support.py) has a definition module with a theorem that has no proof, and this research
-        # proved its root without that theorem. A run on it would stop at the merge, after the sessions of the
-        # selection, the review and the simplification, and no new start would get past it.
-        self.instance = self.root / 'layered'
-        shutil.copytree(template('layered'), self.instance)
+        # Simulate an older research that began before init checked the fixed modules.
+        from test_research import initialized
+        with patch.object(package, 'proof_problems', return_value=[]):
+            self.instance = initialized(
+                self.root, 'layered', ROOT.replace('import Small.Defs', 'import Small.Facts'),
+                modules={'Small/Facts.lean': module_text(theorem('factZero', ': oddSum 0 = 0'))},
+                records={'Small/factZero.md': record_text('The empty sum is zero.')})
         self.addCleanup(stop_broker, self.instance)
         proved = theorem('root', ROOT_STATEMENT, proof='rfl', doc='The sum of the first `n` odd numbers is the square of `n`.')
         self.publish(self.candidate(replace={'Small.root': proved}, records={'Small/root.md': record_text(

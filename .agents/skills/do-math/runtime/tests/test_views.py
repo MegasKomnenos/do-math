@@ -965,6 +965,12 @@ class CanonToolTests(ScenarioCase):
         self.assertEqual(self.listed('--used-by', 'Small.leafH'), ['colA', 'monoBAlt'])
         self.assertEqual(self.listed('--used-by', 'Small.leafH', '--deep'), ['colA', 'monoBAlt', 'root', 'rootAlt'])
         self.assertEqual(self.listed('--used-by', 'Small.strayS'), [])
+        self.assertEqual(self.listed('--used-by', 'Small.monoBAlt'), [])
+        self.assertEqual(self.listed('--used-by-statement', 'Small.monoBAlt', '--deep'),
+                         self.listed('--used-by', 'Small.monoB', '--deep'))
+        self.assertTrue(self.listed('--used-by-statement', 'Small.monoBAlt'))
+        self.assertIn('12 elements = 1 definition + 9 statements + 2 alternative declarations',
+                      self.tool('index', '--proofs'))
         # Object: every element whose statement mentions a definition, or whose proof uses a statement.
         self.assertEqual(self.listed('--about', 'Small.oddSum'), [name for name in everything if name != 'oddSum'])
         self.assertEqual(self.listed('--about', 'Small.colA'), ['root', 'rootAlt'])

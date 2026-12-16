@@ -79,9 +79,7 @@ Before interpreting a Lean body that ends in `sorry`, read the current record. A
 
 A replacement can also correct a defective argument or simplify a sound one. If you can’t preserve [the guarantees below](#what-must-survive), offer the new proof separately.
 
-Check which files the root module imported when the instance began. Every canon module it imported, directly or indirectly, must remain byte for byte unchanged. If you’re unsure which modules are protected, trace those imports in the instance’s first commit.
-
-If you have a new Lean proof of a theorem in a protected module, give it a separate name in a new module. You can still replace the proof of the root itself.
+Check the protected modules in `index --proofs`. Leave those files unchanged. For a theorem there, offer a new Lean proof [under a separate name](#another-proof-or-a-refutation). You can replace the proof of the root itself.
 
 ### What goes in a replacement
 
@@ -267,6 +265,10 @@ Read the command’s result before relying on `output/prepared.json`. A timeout 
 
 Compare `added`, `replaced` and `records` with the changes you intended to submit. For a peer’s candidate, the reviewer gives a verdict on every element in `added` and `replaced`. Look for omissions, such as a helper you expected to be public.
 
+If `matching_statements` lists a new theorem alongside another declaration, Lean found the same proposition under separate names. Compare the arguments and their premises. Reuse an existing result where it suffices. As a peer, consider [supplying the missing proof](#replacing-a-proof) under the existing name or recording a distinct route with [`proves`](#another-proof-or-a-refutation). A match alone leaves the statements separate.
+
+A `match_check_failed` value identifies a failed comparison build. Check its diagnostics and search for related work yourself. Even a successful comparison can miss equivalent formulations.
+
 Look up each added or replaced theorem under `entries` in `output/prepared.json`. Check its `axioms`. The `uses` list can include definitions as well as theorems. Compare the theorems there with the premises of the argument. If a written proof relies on a premise missing from `uses`, check how the Lean body refers to it.
 
 On success, look under `replaced_texts` in the printed summary. It lists the approach entries and question accounts that would replace existing texts. It omits records.
@@ -363,7 +365,7 @@ theorem oddSum_succ (n : Nat) : oddSum (n + 1) = oddSum n + (2 * n + 1) := by
 end Small
 ```
 
-In `replace/root.lean`, the peer keeps the original statement and names the recurrence in the proof body. This tells the runner that the induction depends on `Small.oddSum_succ`. The final `sorry` leaves the Lean proof unfinished.
+In `replace/root.lean`, the peer keeps the original statement. The induction needs the recurrence at every step, so `have step := oddSum_succ` names the whole theorem without supplying a particular index. The final `sorry` leaves the Lean proof unfinished.
 
 ```lean
 /-- The sum of the first `n` odd numbers is the square of `n`. -/

@@ -59,7 +59,7 @@ Writing the definitions and statements of helper lemmas first lets you check typ
 
 A replacement puts your proof under the existing name. A separate declaration lets both arguments stand, each with its own verdict.
 
-Check the root module’s imports in the instance’s first commit. Every canon module it imported directly or indirectly is protected. For a theorem in a protected module, give your proof a separate declaration. You can propose a replacement in the root module itself.
+If `index --proofs` lists the assigned theorem’s module as protected, give your proof a separate declaration. You can propose a replacement in the root module itself.
 
 Also check which imports your proof needs. If the module containing a lemma you need already imports the module you’re editing, importing it back would create a cycle. A separate proof in a new module can import both.
 

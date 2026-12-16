@@ -86,7 +86,7 @@ Change the written proof only when you [retire a separate proof](#retiring-a-sep
 
 You can rearrange modules, make a private theorem public, prove that existing formulations agree or move a separate proof under its statement’s own name. In each case, preserve the mathematics behind the existing judgments. If you need to change an argument or introduce a research claim beyond these permissions, the work requires a peer and official review.
 
-Start with a current checkout and follow the [Lean guide](lean.md) to compile through the broker. In the instance’s first commit, trace the imports of the module that states the root. Keep every canon module it imported, directly or indirectly, byte for byte unchanged. This protection excludes the root module itself.
+Start with a current checkout and follow the [Lean guide](lean.md) to compile through the broker. Keep the protected files listed by `index --proofs` byte for byte unchanged.
 
 Keep the sources you worked from. Before preparing a change, compare every module you plan to rewrite or delete with the current file. Include private helpers and imports in the comparison. If the file has changed, start again from the current version. An old copy can compile and still put an earlier argument back under a later verdict.
 
@@ -130,7 +130,7 @@ Lean can elaborate the same text differently after an import or a move. For exam
 
 ### Retiring a separate proof
 
-A proof may have needed a separate declaration because the original module couldn’t import one of its lemmas without creating a cycle. If rearranging the modules has removed that obstacle, consider whether researchers still need both proofs.
+The transfer list in `index --proofs` highlights statements with one separate argument and none under their own name. It puts transfers within a module first and counts direct references to the alternative in indexed declarations. A short list of users can make a move easier. Even a transfer with no listed users can fail if the proof needs a lemma declared later in the file.
 
 To **retire** an alternative, move its proof under the statement’s own name and remove the alternative declaration. For example, if you retire `Small.bound_alt` into `Small.bound`, you keep the statement of `Small.bound` and give it the argument and verdict of `Small.bound_alt`. The original proof of `Small.bound` disappears from the current library.
 

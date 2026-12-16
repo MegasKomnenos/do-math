@@ -158,12 +158,12 @@ def module_text(body, imports=('Small.Defs',)):
 
 
 # The canon of the variant 'layered'. The root's module imports `Small.Facts`, which imports the definitions
-# and holds a theorem without a proof. `Small.Side` imports the definitions as well, and the root's module does
+# and holds a proved theorem. `Small.Side` imports the definitions as well, and the root's module does
 # not import it. The modules that the root's module imports, directly or through one another, are `Small.Defs`
 # and `Small.Facts` (canon.definition_modules).
 ROOTS['layered'] = ROOT.replace('public import Small.Defs', 'public import Small.Facts')
 LAYERED = {
-    'lean/Small/Facts.lean': module_text(theorem('factZero', ': oddSum 0 = 0')),
+    'lean/Small/Facts.lean': module_text(theorem('factZero', ': oddSum 0 = 0', proof='exact rfl')),
     'lean/Small/Side.lean': module_text(theorem('sideOne', ': oddSum 1 = 1')),
     'records/Small/factZero.md': record_text('The empty sum is zero.', weight='unit'),
     'records/Small/sideOne.md': record_text('The first odd number is one.'),

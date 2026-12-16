@@ -14,7 +14,7 @@ import uuid
 
 from canon import (BUILD_AGAIN, EXTRACT_MODULE, EXTRACTION, Canon, CanonError, apply_lean, apply_rearrangement,
                    apply_written, beneath_sections, build_outcome, carries_anything, check_applied,
-                   check_definition_modules, copy_tree, declaration_text,
+                   check_definition_modules, confirm_matches, copy_tree, declaration_text, match_plan,
                    definition_modules, drop_modules, empty_index, ended_early, history_entry, library_modules,
                    load_candidate, load_change, module_file, name_path, needs_lean_tree, parse_record, path_name,
                    publication_conflicts,
@@ -33,7 +33,7 @@ from coordination import (ACTIVE_STATUSES, board, claims_lock, copy_submission, 
 from availability import (NO_NONDUPLICATIVE_WORK, availability_view, no_research_outcome, opening_since,
                           reported_availability)
 from knowledge import (ROOT_QUESTION, canonical_question, carry_events, instance_metadata, proof_version,
-                       merge_question, question_aliases,
+                       library_counts, merge_question, question_aliases,
                        record_summary, render, replay, replay_stamp, root_settlement,
                        root_solved, statement_now)
 from retention import capture, model_blocked, refusal, usage
@@ -460,6 +460,12 @@ def initialize(instance, root_file, canon_folder, root_declaration, settings_fil
         index = update_index(empty_index(), outcome['rows'], outcome['pairs'], stage, 0)
         checked = check_applied(empty_index(), index, {'replace': [], 'retire': []}, records, lambda name: False,
                                 config['lean']['allowed_axioms'])
+        if not checked['errors']:
+            pairs = match_plan(index, checked['added'], records)
+            if pairs:
+                comparison = start_build(instance, stage, library, 'operator', config['lean']['calibration_expect_mb'],
+                                         [], pairs, targets=[], index=index)
+                confirm_matches(index, pairs, wait_build(instance, comparison))
     finally:
         # No session exists yet; the runner starts the broker it needs when it runs. The broker is gone
         # before this command returns or refuses, so that a refused instance's folder can be removed at once:
@@ -476,6 +482,16 @@ def initialize(instance, root_file, canon_folder, root_declaration, settings_fil
         # The research is what proves or refutes the root, and the frontier begins at a root without a proof.
         checked['errors'].append(f'the root declaration {root_declaration} already has a proof. '
                                  'Use `by sorry` for the initial Lean proof and omit "## Proof" from the record.')
+    else:
+        import package
+        fixed = package.definition_modules(stage, library, entry['module'])
+        problems = package.proof_problems(index, config['lean']['allowed_axioms'], fixed)
+        if problems:
+            checked['errors'].append(
+                'The root imports these local modules directly or indirectly: ' + ', '.join(fixed) +
+                '. Their files must stay unchanged. Finish their proofs using only allowed axioms or '
+                'move the open work outside these imports before initialization.')
+            checked['errors'].extend(problems)
     if checked['errors']:
         raise ValueError('Initialization stopped after the build. Do not start the runner in this folder. '
                          'Correct the source files and run init with a new destination.\n' + '\n'.join(checked['errors']))
@@ -493,6 +509,11 @@ def initialize(instance, root_file, canon_folder, root_declaration, settings_fil
     # root read the index and the files of the modules from (canon.definition_modules, Runner.check_root).
     git(instance, 'add', '-f', '--', 'root.md', 'settings.json', 'instance.json', '.gitignore', 'knowledge', 'canon')
     git(instance, 'commit', '-m', 'Initialize autonomous mathematical research')
+    protected = {module: [] for module in fixed}
+    for name, item in sorted(index['entries'].items()):
+        if item['module'] in protected:
+            protected[item['module']].append(name)
+    return protected
 
 
 class Runner:
@@ -1729,12 +1750,14 @@ class Runner:
             # A runner with another extraction staged this publication, and the index it staged holds rows of
             # another form. The candidate is staged again; the modules come from the broker's cache.
             publication['stage'] = 'apply'
-        if publication['stage'] == 'build' and self.build_seen == publication['build']:
+        waiting = publication.get('comparison') if publication['stage'] == 'check' else (
+            publication.get('build') if publication['stage'] == 'build' else None)
+        if waiting and self.build_seen == waiting:
             # Asked on every pass while the build runs. The broker writes a build's result file when the build
             # ends and at no other time. Until that file is there, nothing has changed since this runner read
             # the build's record below, and the broker's state and the index, each read whole, stay unread.
             from lean_broker import Paths, result_file
-            if not result_file(Paths(self.instance), publication['build']).exists():
+            if not result_file(Paths(self.instance), waiting).exists():
                 return False
         if publication['stage'] == 'apply':
             # Asked on every pass until a broker comes. Until then a publication that needs a build would read the
@@ -1749,6 +1772,7 @@ class Runner:
         index = canon.load_index()
         applying = publication['stage'] == 'apply'
         if applying:
+            publication.pop('comparison', None)
             if not organizer and not self.candidate_matches(publication):
                 return False
             try:
@@ -1861,6 +1885,11 @@ class Runner:
             publication['stage'] = 'check'
             self.save()
         if publication['stage'] == 'check':
+            if publication.get('comparison'):
+                self.build_seen = publication['comparison']
+                outcome = build_outcome(self.instance, self.build_seen)
+                if outcome is None:
+                    return False
             if not organizer and (not applying or publication.get('build')) and not self.candidate_matches(publication):
                 return False
             change, records = self.effective_change(publication)
@@ -1898,6 +1927,25 @@ class Runner:
                     'conflicts': [*earlier.get('conflicts', []), *({'reason': error} for error in errors)]})
             if errors:
                 return self.publication_failed(publication, '; '.join(errors))
+            # A concurrent publication can bring in the same proposition under another name.
+            # Run the advisory comparison only after validating the effective, still frozen proposal.
+            if checked['added'] or checked['replaced']:
+                before = new.get('matches')
+                pairs = match_plan(new, checked['added'], records)
+                if pairs and not publication.get('comparison'):
+                    from lean_broker import NoBroker
+                    try:
+                        publication['comparison'] = start_build(
+                            self.instance, stage / 'lean', self.model['library'], 'runner',
+                            self.settings['lean']['calibration_expect_mb'], [], pairs, targets=[], index=new)
+                    except NoBroker:
+                        return False
+                    self.save()
+                    return False
+                if pairs:
+                    confirm_matches(new, pairs, outcome)
+                if pairs or new['matches'] != before:
+                    write_json_compact(stage / 'index.json', new)
             # The index records the axioms Lean reported. Compilation alone cannot establish that
             # kernel checking was enabled for every declaration. See operator/results.md.
             applied = {key: checked[key] for key in ('added', 'replaced', 'records', 'retired')}
@@ -3476,6 +3524,7 @@ def status(instance):
     rows = board(instance, state, model)
     return {'instance': str(instance), 'runner_alive': runner_alive(instance),
             'root_state': model['root_state'], 'finished': state['finished'],
+            'library_counts': library_counts(model),
             # The last comparison with the first commit can outlive formal settlement (Runner.check_root).
             'root_check': state.get('root_check'),
             'stopped': (instance / 'control/STOP').exists(),
@@ -3720,7 +3769,8 @@ def main(argv=None):
         if args.command == '_archive':
             return archive_finished(instance)
         if args.command == 'init':
-            initialize(instance, args.root, args.canon, args.root_declaration, args.settings)
+            result['protected_modules'] = initialize(
+                instance, args.root, args.canon, args.root_declaration, args.settings)
         elif args.command == 'run':
             runner = Runner(instance)
             try:

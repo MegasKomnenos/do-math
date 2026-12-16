@@ -1567,6 +1567,24 @@ class UpdateIndexTests(TempCase):
         together = update_index(empty_index(), rows_a() + rows_b(), {}, self.lean, 2)
         self.assertEqual(together, self.both)
 
+    def test_only_lean_can_confirm_a_hash_match_and_a_missing_answer_is_reported(self):
+        from canon import match_plan, confirm_matches, surviving_matches
+        index = empty_index()
+        for name in ('a', 'b', 'c'):
+            index['entries'][name] = dict(kind='theorem', statement_hash=name, match_hash='collision')
+        index['matches'] = [['a', 'b']]
+        pairs = match_plan(index, ['c'], {})
+        self.assertEqual(pairs, [('same', 'c', 'a')])
+        confirm_matches(index, pairs, dict(ok=True, pairs={'same|c|a': False}))
+        self.assertEqual(index['matches'], [['a', 'b']])
+        self.assertEqual(index['pairs'], {})
+        missing = copy.deepcopy(index)
+        confirm_matches(missing, pairs, dict(ok=True, pairs={}, build='lost'))
+        self.assertEqual(missing['match_check_failed'], 'lost')
+        confirm_matches(index, pairs, dict(ok=True, pairs={'same|c|a': True}))
+        self.assertEqual(surviving_matches(index, {'b', 'c'}), [['b', 'c']])
+        self.assertEqual(surviving_matches(index, {'c'}), [])
+
     def test_pairs_are_merged(self):
         index = update_index(empty_index(), rows_a(), {'same|Small.main|Small.lemma1': True}, self.lean, 1)
         self.assertEqual(index['pairs'], {'same|Small.main|Small.lemma1': True})
@@ -2960,6 +2978,32 @@ class CandidateToolTests(InstanceCase):
                                             'Put Lean code in Small.lean or in files under Small/'])
         self.assertIsNone(result['build'])  # refused before anything is compiled
         self.assertNotIn('Other.thing', result['added'])
+
+    def test_prepare_resumes_a_separate_comparison_and_reports_its_failure_as_advice(self):
+        session = self.session()
+        output = session / 'output'
+        self.fill(output, modules={'Small/Again.lean': module_text(
+            'theorem again (n : Nat) : oddSum n = n * n := by\n  sorry')},
+            records={'Small/again.md': record_text('A second statement of the root.')})
+        self.with_line(output, 'Small.Again')
+        wait = canon_tool.wait_build
+        builds = []
+        def pause(instance, build, timeout):
+            builds.append(build)
+            return wait(instance, build, 120) if len(builds) == 1 else None
+        with patch.object(canon_tool, 'wait_build', side_effect=pause):
+            self.assertEqual(self.tool('prepare', session)[0], 124)
+        self.assertEqual(len(set(builds)), 2)
+        with patch.object(canon_tool, 'start_build', side_effect=AssertionError('unnecessary rebuild')):
+            code, summary = self.tool('prepare', session)
+            self.assertEqual((code, summary['build']), (0, builds[0]))
+            self.assertEqual(summary['matching_statements'], [['Small.again', 'Small.root']])
+            def failed(instance, build, timeout):
+                return dict(ok=False, build=build) if build == builds[1] else wait(instance, build, timeout)
+            with patch.object(canon_tool, 'wait_build', side_effect=failed):
+                code, summary = self.tool('prepare', session)
+            self.assertEqual((code, summary['build'], summary['match_check_failed']), (0, builds[0], builds[1]))
+            self.assertNotIn('matching_statements', summary)
 
     def test_proves_added_to_the_record_of_a_published_declaration(self):
         # Which declarations are proofs of one statement is stated in their records, and the check confirms by

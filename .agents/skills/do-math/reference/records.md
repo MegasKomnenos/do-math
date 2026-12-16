@@ -159,7 +159,7 @@ An approach entry helps a researcher decide whether to pursue a method. Describe
 
 File the entry under the statement’s own declaration, even if the work produced a separate proof. The entry stays searchable after another method settles the statement.
 
-As a peer, add an entry for a new idea. If the work takes an existing idea further, replace the entire entry under its current key. Preserve the earlier contribution and its limits. If repeating the work taught you nothing new, leave the entry as it stands.
+As a peer, add an entry for a new idea. To extend an existing entry, replace it under its current key and preserve the earlier contribution and its limits. If the [displayed key](canon.md#following-up-on-an-approach) includes `@`, leave that earlier entry intact and file the advance under a new ID, citing the earlier key. Omit repetitions that taught you nothing new.
 
 Write `approaches/<Name>/<id>.md` in the candidate. Use the same declaration path as for the record. For a new entry, choose an unused key for `<id>`. Start with an ASCII letter or digit and use only ASCII letters, digits, `_` and `-`.
 

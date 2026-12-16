@@ -125,7 +125,7 @@ If you stop waiting, the runner may send you a message with the list or an error
 
 The heading gives the research revision, the reader settings and the question. Keep your request file for comparison, since the answer may show only the beginning of a long question.
 
-Each section combines results from the readers who searched that material. The canon section puts hits marked `named in your request` last, even if one of them is the most useful.
+The canon section groups hits for the same statement. Each declaration keeps its own location and `why` line. Hits marked `named in your request` come last unless grouped with an earlier hit. The count includes each matching declaration.
 
 The `why` line explains the connection a reader saw. Follow it to the source. A reader may have recognized the right theorem but missed an extra hypothesis or a restriction on its range. Check what the theorem requires and what it implies in your setting.
 
@@ -155,7 +155,7 @@ Even when every reader answers, a connection may go unnoticed or a report may be
 
 ### How current is the evidence?
 
-Compare the research revision in the answer with the one shown by `index` or with `revision` in `commands.updates`. A publication can change the records without changing the Lean library, so the revision reported by `checkout` can lag behind.
+Compare the research revision in the answer with the one shown by `index` or with `revision` in `commands.updates`. `checkout` reports the Lean library revision. It can lag behind the research revision when a publication changes only the records.
 
 At the same revision, the search may return a saved answer. It can reuse a search from the same pipeline if the questions, their order, the scope, the history option and the reader settings match. Renaming a request file doesn’t force a fresh reading. The answer may still show the original paths.
 
@@ -188,6 +188,7 @@ The first line of `index` counts folders at the top level and modules and elemen
 | `index <module>` | The module line and every element in the module, with a final count. If the name also denotes a folder, the folder listing follows. |
 | `list` | One line per public element, followed by a count. |
 | `list --module Tri.Bounds` | All elements of `Tri.Bounds` and its descendants, including `Tri.Bounds.Upper`. The command matches whole name components. |
+| `index --proofs` | Counts of statements and proofs, matching statements with no recorded link, protected modules and possible proof transfers. |
 | `index --due` | Missing or outdated descriptions, untested entries, reports about navigation, marked folder boundaries and unusually long listings for the organizer to investigate. |
 
 If a folder or module description led you to overlook a useful element you later found another way, identify the description and the element. Explain what you were looking for in the terms you used at the time.
@@ -196,20 +197,21 @@ Producers put this information in their reports, peers in `descriptions/reports.
 
 ### Follow a dependency
 
-Use `list --uses <element>` to see what a proof depends on. To find arguments that a defect in the proof might affect, follow the dependencies in the other direction with `list --used-by <element>`. Add `--deep` to either command to follow the chain as far as it goes. Use one selector at a time with `list`.
+Use `list --uses <element>` to see what a proof depends on. To find arguments that a defect in the proof might affect, follow the dependencies in the other direction with `list --used-by <element>`. Use one selector at a time with `list`.
 
 | Command | What it selects |
 |---|---|
 | `list --uses <element>` | Canon declarations used in this proof or in the body of this definition. |
 | `list --used-by <element>` | Proofs and definition bodies that use this particular declaration. |
-| `list --about <element>` | Those uses plus references in statements and types. |
+| `list --used-by-statement <theorem>` | Users of any proof of this statement. You can start from any of its declarations. |
+| `list --about <element>` | Direct uses of this declaration plus references in statements and types. |
 | `list --remaining` | Frontier entries with a missing, defective, unconfirmed or held proof, or with a refuted premise. Settled statements and settled refutations close their branches. |
 
 A theorem can mention a definition in its statement without using it in the proof body. For each definition on the `objects` line of `view <element>`, run `list --about <name>` and read the listing. It includes direct references in both places.
 
 Another theorem about the same object may give a stronger conclusion or need fewer assumptions. If the library has several definitions of the same object, follow any proofs of agreement and repeat the listing for the other names.
 
-Each dependency leads to the particular declaration the proof names. Even `--deep` won’t switch to another proof of the same statement. To find uses of **any** proof, open the statement’s own declaration, identify the alternatives under `proofs` and run `list --used-by` for each name. Read the arguments to see what each use requires. Even if one proof loses support, another may preserve settlement.
+Add `--deep` to `--uses`, `--used-by` or `--used-by-statement` to follow the chain. Only `--used-by-statement` starts from all proofs. Every later step follows the declarations actually named in the code. Read each use to see which argument it needs.
 
 A `unit` is a result you would single out when explaining the argument. A `step` is a move within a proof. Add `--units` to any `list` command to display just the units. A deep traversal still follows dependencies through steps.
 
@@ -223,7 +225,7 @@ If the organizer retired a name, the error tells you where the proof moved. A pr
 
 | What you need | What to add to `view <element>` |
 |---|---|
-| The record and approach entries together | `--full` adds the available sections and entries filed under this name. To see the raw header, open the record file itself. |
+| The record and approach entries together | `--full` adds the available sections and approach entries, including those inherited by a statement. To see the raw header, open the record file itself. |
 | A single written section | `--part statement`, `--part explanation`, `--part proof` or `--part literature` |
 | The Lean declaration, including the proof body | `--part source`. Inspect the enclosing module or compile a copy if notation or implicit arguments are unclear. |
 | The methods tried on a statement | Use `--part approaches` for all entries or `--approach <key>` for one. Repeat `--approach` to request several keys. Use that option on its own, without `--part` or `--full`. Identical review comments appear once, with pointers from the other entries. |
@@ -240,7 +242,9 @@ The summary also points to related work.
 
 Before trying a method, search for the idea across the canon. Other researchers may have tried it on a different statement. To look up the approach entries for a particular statement, use its own name. If you opened an alternative proof, you’ll find that name on the `statement` line.
 
-Use the previews to identify the relevant entries. You can read them in the full view or open them by key. Read each entry and any review comments in full, even if another proof has since settled the statement.
+If an approach predates a `proves` link or a proof transfer, you may see a key such as `induction@Tri.other`. Give `--approach` the whole key. The part after `@` identifies the declaration that originally held the entry and its review comments.
+
+Use the previews to identify the relevant entries. Read each entry and any review comments in full, even if another proof has since settled the statement.
 
 Compare the point where earlier work stopped with the step you need. A counterexample may rule out one lemma while leaving another route open. If nobody tried the step, you may be able to start there. If the method failed on a different statement, check whether the features that caused the failure occur here too.
 
