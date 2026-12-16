@@ -115,9 +115,10 @@ Keep kernel checking enabled. Exclude `debug.skipKernelTC`, commands such as `#e
 
 ### Allow for a possible registry submission
 
-Leave room for a separate main statement if a stronger result might lead the package. Put lengthy checks in a module outside the root’s imports.
+If the user plans to submit the result, check `Challenge.lean` before initialization. The [package command](package.md) checks size and imports later, when the file is already fixed in the first commit.
 
-For `Challenge.lean`, the command checks limits of 1,000 lines and 100 KiB. Each external import must begin with `Init`, `Lean`, `Std` or `Mathlib`. Importing another package directly may violate that rule even if Mathlib depends on it. Exceeding these limits can leave a completed package unsuitable for submission.
+* Keep the file within 1,000 lines and 100 KiB. Leave room for a separate main statement if a stronger result might lead the package. Put lengthy checks in a module outside the root’s imports.
+* Check the first component of each imported module’s name. It must be `Init`, `Lean`, `Std` or `Mathlib`. This restriction applies even to direct imports of packages Mathlib depends on.
 
 ### Write the records and preserve the sources
 
@@ -258,7 +259,7 @@ python $runner init $instance --root "$prep/root.md" --canon "$prep/canon" --roo
 
 Look for `challenge_checked: true`. Whenever you supply `Challenge.lean`, the runner compiles it independently and compares the elaborated root statement with the one in the research library. Check the definitions and the statement against `root.md` yourself. Neither compilation proves a theorem left open with `sorry`.
 
-The flag requires the challenge file. For research alone, `init` also accepts a library supplied entirely under `canon/lean/` without the flag. You won’t be able to package that instance.
+The flag requires the challenge file. For research alone, you can omit the flag and supply the library entirely under `canon/lean/`. Packaging requires `canon/Challenge.lean` in the first commit.
 
 Omit `--settings` to use the defaults. Allow several minutes for calibration and compilation. The command copies the sources and records, writes `settings.json`, compiles the library and creates `canon/index.json`. It then generates the views and makes the first Git commit. No research session starts.
 

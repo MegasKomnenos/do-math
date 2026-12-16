@@ -88,7 +88,7 @@ Look for local modules under `lean/` and any accompanying records under `records
 
 A module named `A.B` has the path `lean/A/B.lean`. Wherever `A.B.c` is declared, its record belongs at `records/A/B/c.md`. Some names need encoding to form valid file paths. Use the supplied paths when available.
 
-The module that originally stated the root may have imported other local modules. Those imports, both direct and indirect, are the **definition modules**. You can consult their original files under `{{work}}/first/lean/`.
+The **definition modules** are the local modules that the original root module imported directly or indirectly. You can consult their original files under `{{work}}/first/lean/`. The root module itself is outside that set.
 
 When looking for earlier work, use the canon’s mathematical terms, names and formulations in your searches and in any question you give a helper. If you don’t yet know the terminology, start with the objects and relationships you recognize. Use the names and definitions you find to refine the search. Check whether a result stated in a different form gives you what you need.
 
@@ -96,7 +96,7 @@ For results imported from Lean or an external library, check the names and state
 
 {{imported_source}}
 
-If the directory listed here contains a Lake project, look for `packagesDir` in `lake-manifest.json` to locate the dependencies. The usual location is `.lake/packages/`, with Mathlib sources under `mathlib/Mathlib/`. Limit file searches to the supplied locations and give helpers the same paths.
+If a Lake project path appears above, look for `packagesDir` in its `lake-manifest.json` to locate the dependencies. The usual location is `.lake/packages/`, with Mathlib sources under `mathlib/Mathlib/`. Limit file searches to the supplied locations and give helpers the same paths.
 
 ## Compiling
 
@@ -137,7 +137,7 @@ The broker prints diagnostics only for targets. If an import failed, follow `rea
 
 ## Requirements for Lean files
 
-These rules apply to the files you return. Make only the edits your assignment allows. During selection and restoration, you may encounter unfinished proofs in the larger library. Lean can compile files that still contain gaps. The program checks the combined library again after merging changes.
+Make only the edits your assignment allows. During selection and restoration, leave any unfinished proofs you lack authority to change in place. The program checks the combined library again after merging changes.
 
 * After any opening comments, begin each module with `module`. Use `public import` and `@[expose] public section` as in the supplied files. Keep each file within the registry limit of 10,000 physical lines. Declaration names must remain distinct even on a case-insensitive file system.
 * Introduce no `axiom`, `sorry` or `native_decide`. The finished library needs complete proofs using only the allowed axioms ({{allowed_axioms}}). Lean reports axioms transitively, including `sorryAx` from an admitted step and auxiliary axioms from native decisions. Even an unused private lemma must have a complete proof.

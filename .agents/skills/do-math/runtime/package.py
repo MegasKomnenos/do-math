@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import tarfile
 import time
+import tomllib
 import unicodedata
 from urllib.parse import unquote
 import zlib
@@ -24,6 +25,7 @@ import canon
 from canon import (BIB_ENTRY, CanonError, declaration_text, header_scan, library_modules, module_file,
                    name_path, parse_record, path_name, sha256_text, tree_hash)
 from command_sessions import read_file as read_text
+from launch import toml
 from runtime_support import git, git_environment, popen_options, read_json, write_text as write_file
 
 MAX_LINES = 10_000       # physical lines of a Lean file, the registry's rule
@@ -966,18 +968,25 @@ def build_files(library, name, project, version, top_module):
         lakefile = project / 'lakefile.toml'
         if not lakefile.is_file():
             raise CanonError(f'Cannot prepare build files. The package requires lakefile.toml in {project}.')
-        requires = re.findall(r'^\[\[require\]\]\n(?:(?!\[).*\n?)*', read_text(lakefile), re.M)
+        requires = tomllib.loads(read_text(lakefile)).get('require', [])
         environment = read_json(project / 'lake-manifest.json')
         packages, form = environment['packages'], environment['version']
     else:
         toolchain = toolchain_of(version)
     blocks = [f'name = "{package}"\ndefaultTargets = ["{library}", "Challenge", "Solution"]\n']
-    blocks += [block.strip() + '\n' for block in requires]
+    # A dependency can have comments on its header and nested options in a separate table.
+    for dependency in requires:
+        fields = [f'{key if re.fullmatch("[A-Za-z0-9_-]+", key) else toml(key)} = {toml(value)}'
+                  for key, value in dependency.items()]
+        blocks.append('[[require]]\n' + '\n'.join(fields) + '\n')
     blocks.append(f'[[lean_lib]]\nname = "{library}"\nglobs = ["{library}.{"*" if top_module else "+"}"]\n')
     blocks += [f'[[lean_lib]]\nname = "{target}"\nroots = ["{target}"]\n' for target in ('Challenge', 'Solution')]
     manifest = {'version': form, 'packagesDir': '.lake/packages', 'packages': packages, 'name': package,
                 'lakeDir': '.lake'}
-    return {'lean-toolchain': toolchain + '\n', 'lakefile.toml': '\n'.join(blocks),
+    generated = '\n'.join(blocks)
+    if tomllib.loads(generated).get('require', []) != requires:
+        raise CanonError('The generated lakefile.toml does not preserve the project dependencies.')
+    return {'lean-toolchain': toolchain + '\n', 'lakefile.toml': generated,
             'lake-manifest.json': json.dumps(manifest, indent=1) + '\n'}
 
 

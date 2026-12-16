@@ -3793,7 +3793,8 @@ def main(argv=None):
             p.add_argument('--canon', required=True, type=Path,
                            help='folder containing Challenge.lean and records/ or a research-only lean/ tree')
             p.add_argument('--check-challenge', action='store_true',
-                           help='require a package-ready input with Challenge.lean. Every supplied challenge is compiled')
+                           help='require Challenge.lean. Initialization checks compilation and statement agreement. '
+                                'Packaging checks publication limits separately.')
             p.add_argument('--root-declaration', required=True, help='the Lean name of the root statement')
             p.add_argument('--settings', type=Path, help='UTF-8 JSON settings file')
         if name == 'run':

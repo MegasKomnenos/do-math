@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -1215,6 +1216,26 @@ class RegistryTests(FinalizeCase):
         write_json(project / 'lake-manifest.json', {'version': '1.1.0', 'packagesDir': '.lake/packages', 'packages': [entry]})
         earlier = json.loads(package.build_files('Small', 'odd', project, None, True)['lake-manifest.json'])
         self.assertEqual((earlier['version'], earlier['packages']), ('1.1.0', [entry]))
+
+    def test_package_preserves_lake_dependencies_with_comments_and_options(self):
+        project, _ = self.lake_project('v4.36.0')
+        source = '''name = "env"
+[[require]] # match the Lean toolchain
+name = "mathlib"
+rev = "v4.36.0"
+  [[require]]
+name = "local"
+path = "../local"
+[require.options]
+"a.b" = "enabled"
+[[lean_lib]]
+name = "Env"
+'''
+        (project / 'lakefile.toml').write_text(source, encoding='utf-8')
+        generated = package.build_files('Small', 'odd', project, None, True)
+        lakefile = tomllib.loads(generated['lakefile.toml'])
+        self.assertEqual(lakefile['require'], tomllib.loads(source)['require'])
+        self.assertNotIn('Env', [lib['name'] for lib in lakefile['lean_lib']])
 
     def test_the_lake_program_is_the_one_of_the_lean_command(self):
         self.assertEqual(package.lake_command({'lean': {'command': ['C:/t/bin/lake.exe', 'env', 'lean']}}), ['C:/t/bin/lake.exe'])

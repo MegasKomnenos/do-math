@@ -1098,9 +1098,8 @@ class Run:
                              for name in package.open_under(found, names, self.allowed)
                              if entries[name]['module'] in changeable})
 
-        # Reduction can leave a private proof behind after removing the declaration
-        # that the original index grouped it under. A successful build can still contain
-        # sorry. Use the new index when possible and check again after restoration.
+        # A surviving private lemma can contain sorry even if the reduced library
+        # builds. Use the new index when possible and check again after restoration.
         problems, built = self.library_ok('take', files=files, extract=True, whole=False)
         opened = open_proofs(index, plan['kept']) if problems else open_proofs(built, built['entries'])
         if problems or opened:

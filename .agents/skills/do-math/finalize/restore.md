@@ -16,9 +16,12 @@ The file `removed.json` lists the public declarations the program removed from s
 
 If a build failed, trace the first error in `lean/` back to the corresponding file in `before/`. A single missing name may explain several later errors. The program follows the dependencies Lean found in statements and proofs. It also looks for instances and lemmas with attributes. Even so, a private declaration, notation or command left in the file may need a name the program removed.
 
-Even a successful build can leave an unfinished proof. A private lemma can contain `sorry` even if nothing uses it. The diagnostic may name a public theorem `X` because the index grouped a private lemma `X.step` with it. Find the actual unfinished declaration in that module.
+Even a successful build can leave an unfinished proof. Follow the diagnostic in `errors.txt`.
 
-If the reduced library fails to build, the program has to rely on the earlier index. That index may miss a private declaration grouped under a name the program removed. Check the remaining files for `sorry` as well.
+* If it names a private lemma such as `X.step`, inspect that lemma even if nothing uses it. Check actual references before attributing the gap to a public theorem named `X`.
+* If it says the index groups a declaration under `X`, inspect the source of `X` and the helpers Lean generates for it. Locate the unfinished proof before deciding what you can delete.
+
+If the reduced library fails to build, the program has to rely on the earlier index. Check the remaining files for `sorry` as well.
 
 ## Restore what is needed
 
@@ -33,13 +36,13 @@ Never restore an entry marked `false`. It may be an unfinished theorem or a defi
 You may delete material outside the retained public declarations in two cases.
 
 * A private declaration or command, such as a notation or an `attribute` line, requires an entry marked `false`.
-* A declaration without a record of its own has an unfinished proof.
+* A private or generated declaration has an unfinished proof.
 
 In either case, delete the entire declaration or command, removing whole lines. Include any attached comment, attributes and commands ending in `in`. Trace its uses through the surviving files. Remove nonpublic declarations or commands that can’t stand without the deleted material, including those that depend on it indirectly.
 
 Keep every retained or restored public declaration intact. Do not edit a proof, add imports, reformat lines or change a definition module. The program records deleted lines for the user because it can’t judge whether those lines were expendable.
 
-Leave an unfinished proof in place if removing it would change a retained or restored public declaration. This can happen when the unfinished proof belongs to a helper in the declaration’s `where` clause. If a protected public declaration needs something you can’t restore, the same limit applies. Leave that dependency unresolved and continue with the other diagnostics.
+Leave an unfinished proof in place if removing it would change a retained or restored public declaration. This can happen when the unfinished proof belongs to a helper in the declaration’s `where` clause. If a retained or restored declaration needs something you can’t restore, leave that dependency unresolved and continue with the other diagnostics.
 
 ## Build and return the changes
 

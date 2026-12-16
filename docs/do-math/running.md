@@ -333,7 +333,7 @@ For a new run, choose a destination that doesn’t exist yet. Use a path outside
 python $runner init $instance --root C:/research-input/root.md --canon C:/research-input/canon --root-declaration OddSum.sum_eq_square --settings C:/research-input/settings.json --check-challenge
 ```
 
-Look for `challenge_checked: true`. The runner compiles `Challenge.lean` on its own and compares the root statement with the one in the research library. The [package command](../../.claude/skills/do-math/operator/package.md) uses the challenge from the first commit. Pass `--check-challenge` to require that file at initialization.
+The flag `--check-challenge` requires `Challenge.lean`. The result `challenge_checked: true` means the runner compiled the file on its own and compared the root statement with the one in the research library. The [package command](../../.claude/skills/do-math/operator/package.md) checks size and imports later, using the challenge from the first commit.
 
 Allow time for compilation. With Mathlib, this can take several minutes. By the time `init` exits with code 0, it has copied the files, written the full settings, extracted a structural index from the compiled library and made the first Git commit. Research hasn’t started yet.
 
