@@ -68,7 +68,7 @@ You may need a new concept to capture what the existing methods miss. An earlier
 
 Keep your report and board entry up to date. Check `commands.updates` at natural pauses and before you finish. Read any new work that affects your argument. If someone has proved a missing premise or refuted one you rely on, reconsider what you can establish with your approach. Check for overlap again as the investigations develop.
 
-When you find a useful result in another researcher’s report, check which assumptions the proof requires and whether the result has since entered the canon. If the report points to private notes, a working folder or a conversation on another task, ask the researcher for the evidence you need or work out the argument independently. Leave those originals to the researchers assigned to examine them. If you use the result while it’s still unpublished, give the argument yourself and credit the source.
+When you find a useful result in another researcher’s report, check which assumptions the proof requires and whether the result has since entered the canon. If you use it while it’s still unpublished, give the argument yourself and credit the source.
 
 If your results affect another researcher’s argument, send them the evidence while they can still use it. Identify the step it affects and tell them where to check it. This applies even after you’ve submitted part of your work to a peer.
 
@@ -114,7 +114,7 @@ If you choose `no_research` because every worthwhile route would duplicate ongoi
 }
 ```
 
-Before requesting a pause, check the live board and messages again. Reassess any changes that affect what others are likely to contribute, even if the token is unchanged. A researcher can switch methods without changing their objective or the token. Use the token from the update you assessed.
+Before requesting a pause, check the live board and messages again. A researcher can switch methods without changing their objective or the token. Reassess any changes that affect what others are likely to contribute.
 
 The runner considers your request to pause new attempts separately from your decision to end this one. If `commands.check` rejects the optional report, correct it or omit it and check again. The runner ignores reports it finds stale or invalid. A valid `no_research` outcome can still close your task without a peer.
 

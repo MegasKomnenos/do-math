@@ -301,6 +301,7 @@ def change_event(model, event, files):
     # pipeline that reconciles it (Runner.separate_candidate); its title and description are those of the whole
     # candidate.
     model['changes'][cid] = {'id': cid, 'sequence': event['sequence'], 'title': change['title'],
+                             'review_session': event['session'],
                              'description': change['description'], 'contribution': assessment['contribution'],
                              'role': event['producer_role'], 'added': applied['added'], 'replaced': applied['replaced'],
                              'records': applied['records'], 'question': event.get('question'),
@@ -339,6 +340,15 @@ def change_event(model, event, files):
     apply_findings(model, assessment.get('findings', []), cid, installed=installed)
 
 
+def merge_question(model, merge):
+    """Resolve both IDs after all preceding merges in this decision."""
+    source = canonical_question(model, merge['from'])
+    target = canonical_question(model, merge['into'])
+    if source != target:
+        model['question_aliases'][source] = target
+    return source, target
+
+
 def organization_event(model, event, files):
     """An organizer's change. A statement it adds was proved in Lean from the allowed axioms and enters accepted.
     A definition it adds has no proof, and its verdict says so."""
@@ -347,9 +357,8 @@ def organization_event(model, event, files):
     modules_brought(model, applied, event['sequence'])
     record_versions(model, 'organization', applied, event['sequence'])
     for merge in data.get('merge_questions', []):
-        source, target = canonical_question(model, merge['from']), canonical_question(model, merge['into'])
+        source, target = merge_question(model, merge)
         if source != target:
-            model['question_aliases'][source] = target
             model['questions'][target]['resolutions'] += model['questions'][source]['resolutions']
             model['question_merges'].append({'from': source, 'into': target, 'organization': oid,
                                              'reason': merge['reason']})

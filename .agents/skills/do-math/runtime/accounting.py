@@ -75,11 +75,13 @@ def session_sources(state):
             continue
         if not used['turns']:
             continue
-        if used['turns'] == used['turns_without_report'] or not used['models']:
+        if used['turns'] == used['turns_without_report']:
             yield {**base, 'provider': session['provider'], 'model': session['model'], 'tokens': {}, 'cost_usd': None,
                    'gap': 'unreported'}
             continue
-        for model, entry in used['models'].items():
+        # Claude can report zero cost and no per-model entries when it refuses the first request.
+        models = used['models'] or {session['model']: used}
+        for model, entry in models.items():
             yield {**base, 'provider': session['provider'], 'model': model, 'tokens': entry['tokens'],
                    'cost_usd': entry['cost_usd'], 'gap': 'partial' if used['turns_without_report'] else None}
 

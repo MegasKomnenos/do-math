@@ -2415,8 +2415,11 @@ class PromptTests(FinalizeCase):
             self.assertEqual(separator in text, name != 'package-read', name)
             if name == 'package-read':
                 self.assertNotIn(run.root, text)
-            self.assertEqual('## Interpreting a publication in the timeline' in text,
-                             name in ('history-write', 'history-read'), name)
+            guide = '## Interpreting a publication in the timeline'
+            self.assertEqual(guide in text, name in ('history-write', 'history-read'), name)
+            if guide in text:
+                rows = 'ledger.json' if name == 'history-write' else 'entries.json'
+                self.assertLess(text.index(rows), text.index(guide), name)
             given = name not in ('history-write', 'history-read', 'readme-write', 'package-read')
             self.assertEqual(reading in text, given, name)
             compiles = name in ('selection', 'restore', 'simplify', 'arrange', 'foldback')
@@ -3856,8 +3859,9 @@ class RunTests(FinalizeCase):
         self.assertEqual(read_json(self.work / 'lib' / '6-draft' / 'draft.json')['gaps'][-1]['closed_by'], 'Small.block_sum')
         self.assertIn('- `Small.helper_zero`: the source reader reported a stronger or more general form in '
                       '`euler1748` (Chapter 1, section 2): For all $m$ and $n$, $s(m+n) = s(m) + n(2m+n)$. '
-                      'The editor identified `Small.block_sum` as the declaration to check against that passage. '
-                      'The source reader reported an exact match in euler1748.', self.decisions())
+                      'It has every block. The editor identified `Small.block_sum` as the declaration to check '
+                      'against that passage. The source reader reported an exact match in euler1748. '
+                      'It is Theorem 2.', self.decisions())
         self.assertIn('Check the final paper and `paper/correspondence.json` for actual uses.', self.decisions())
 
     def test_a_source_whose_form_the_library_cannot_be_given_is_recorded_and_the_paper_proves_the_result(self):
@@ -3987,6 +3991,9 @@ class RunTests(FinalizeCase):
         answer, = json.loads(search['output/requests.json'])
         answer['instance'] = {**self.STRONGER, 'specialisation': 'Take m and n equal to zero.'}
         search['output/requests.json'] = json.dumps([answer])
+        search['output/records/Small/helper_zero.md'] = (
+            record_text('The empty sum is zero.')
+            + '## Literature\n\nThe block sum formula [euler1748, Chapter 1, section 2] includes the empty sum.\n')
         self.assertEqual(self.run_command(plan, config=self.config()), 2, self.said)
         report = package.read_text(self.work / 'report.md')
         self.assertIn('to propose a stronger result for Small.helper_zero', report)
@@ -4037,18 +4044,6 @@ class RunTests(FinalizeCase):
         self.assertEqual(read_json(self.work / 'lib' / '6-draft' / 'draft.json')['attributions'],
                          [{'key': 'gauss1801', **QUOTED}])
         self.assertEqual([row.get('attributions') for row in read_json(folded / 'sources.json')], [[QUOTED]])
-
-    def test_only_sentences_in_records_citing_the_work_reach_the_draft(self):
-        plan = script()
-        response = plan['sources'][0]
-        work, = json.loads(response['output/sources.json'])
-        work['attributions'].extend([
-            {**QUOTED, 'sentence': 'The author omits the empty case.'},
-            {**QUOTED, 'declaration': 'Small.helper_zero', 'sentence': 'The empty sum is zero.'}])
-        response['output/sources.json'] = json.dumps([work])
-        self.halted_after_the_freeze(plan)
-        draft = read_json(self.work / 'lib/6-draft/draft.json')
-        self.assertEqual(draft['attributions'], [{'key': 'gauss1801', **QUOTED}])
 
     def test_a_result_that_a_cited_theorem_contains_is_proved_in_the_paper_from_that_theorem(self):
         self.from_the_records()
@@ -4116,7 +4111,11 @@ class RunTests(FinalizeCase):
             '@copy': [['bibliography.bib', 'output/bibliography.bib']],
             'output/requests.json': json.dumps([{'declaration': 'Small.helper_zero', 'found': False}]),
             'output/records/Small/sq_step.md': RECORDS['Small/sq_step.md'].replace(QUOTED['sentence'], sentence),
-            'output/sources.json': json.dumps([{**work, 'attributions': [revised]}])}]
+            # Only the revised sentence belongs to a current record that cites this work.
+            'output/sources.json': json.dumps([{**work, 'attributions': [
+                revised,
+                {**QUOTED, 'sentence': 'The author omits the empty case.'},
+                {**QUOTED, 'declaration': 'Small.helper_zero', 'sentence': 'The empty sum is zero.'}]}])}]
         self.assertEqual(self.run_command(plan, config=self.config()), 0, self.said)
         record = package.read_text(self.solved / 'records/Small/sq_step.md')
         self.assertIn(sentence, record)

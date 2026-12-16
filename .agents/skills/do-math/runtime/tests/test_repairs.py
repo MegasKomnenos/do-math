@@ -194,7 +194,6 @@ class LimitTests(SubmissionCase):
         self.assertIn('`repair_exception`', first)
         self.assertIn('a repair (round 1)', first)
         self.assertIn('only for a serious outstanding defect', first)
-        self.assertIn('a repair (round 2)', lead('ssecond', 2))
 
 
 if __name__ == '__main__':

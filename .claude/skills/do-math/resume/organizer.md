@@ -12,7 +12,7 @@ If there’s no published account of `q0`, write one or continue your draft. Oth
 
 Check for a completed advisory examination in this session or an earlier one on the same task. Look for `status: "completed"` in `work/examinations/<number>/examination.json` and make sure `report.md` is in the same folder.
 
-The output check accepts a completed examination even if you’ve since revised the proposal. Compare what the examiner saw with what you intend to submit. If examiners saw only early drafts that lacked the substance of the proposal, have the substantially complete proposal examined. Otherwise, decide whether the changes warrant another examination.
+The output check counts a completed examination even after revisions. If an examiner saw a substantially complete proposal, decide whether the changes since then warrant another examination. Otherwise, you still need one.
 
 If `commands.examine` was interrupted in this session, confirm that the command has ended. Then use `--resume` with the number from `work/examinations/<number>/`. Follow `context/reference/examinations.md` to recover the report.
 

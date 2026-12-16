@@ -195,9 +195,10 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
         raise no_such_element(model, name)
     if approach:
         keys = list(dict.fromkeys(approach))
-        entries = read_approaches(canon, name, include_text=True)
+        entries = read_approaches(canon, name, include_text=True, keys=set(keys))
         missing = [key for key in keys if key not in entries]
         if missing:
+            entries = read_approaches(canon, name)
             raise CanonError(f"no approach {', '.join(missing)} is recorded on {name}"
                              + (f": its approaches are {', '.join(entries)}" if entries else ''))
         return approach_texts(entries, keys)
@@ -442,14 +443,10 @@ def question_view(instance, model, qid, history=False):
     if question['resolutions'] and aliases:
         lines += ['A resolution may refer to an account filed under an earlier ID. Compare the current '
                   'account with the reviewer’s reason and check the evidence behind the answer.', '']
-    # A merge moves only the account, leaving earlier files under the former IDs. In a chain processed
-    # in reverse order an account can even remain under an alias. It is no longer the current account.
+    # Merges move current accounts. Earlier versions stay under their original IDs.
     earlier = []
     for key in [qid, *aliases]:
-        folder = canon.history / 'questions' / key
-        earlier.extend(folder.glob('*.md'))
-        if key != qid and (path := canon.questions / (key + '.md')).is_file():
-            earlier.append(path)
+        earlier.extend((canon.history / 'questions' / key).glob('*.md'))
     if history:
         texts = [f"### {path.relative_to(canon.root).as_posix()}\n\n" + path.read_text(encoding='utf-8')
                  for path in sorted(earlier, key=lambda path: path.name)]

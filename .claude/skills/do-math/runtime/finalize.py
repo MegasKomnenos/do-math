@@ -79,7 +79,7 @@ ATTRIBUTION = ('declaration', 'sentence', 'place', 'quote')
 PARTLY_OPENED = {'parts': 'parts of it', 'abstract': 'the abstract only'}
 KEPT_AT_END = ('report.md', 'decisions.md', 'log.json')
 # Products used for the repository listing and report, both before placement and on a retry.
-REPORT_INPUTS = ('source', 'lib/0-selected', 'freeze.json', 'facts.json', 'findings.json', 'draft', 'paper')
+REPORT_INPUTS = ('lib/0-selected', 'freeze.json', 'facts.json', 'findings.json', 'draft', 'paper')
 # Why a record is written again although its declaration did not change (records_again).
 DISAGREES = 'its statement in words says something that its Lean statement does not'
 # Why a record is written again after the check of the sources (bring_records).
@@ -338,22 +338,22 @@ class Run:
         folder = SKILL / 'finalize'
         common = package.read_text(folder / 'common.md')
         left_out = LEAN_SECTIONS if instruction in WITHOUT_LEAN else () if instruction in COMPILING else LEAN_SECTIONS[1:]
-        if instruction not in ('history-write', 'history-read'):
-            left_out += ('Interpreting a publication in the timeline',)
         if left_out:
             common = re.sub(r'^## (?:' + '|'.join(map(re.escape, left_out)) + r')\n.*?(?=^## |\Z)', '',
                             common, flags=re.M | re.S)
         # A visitor should have to learn the result and the package layout from the package itself.
         if instruction == 'package-read':
             common = common.split('## The result and its history\n', 1)[0]
-        # Let editors see their assignment and its limits before the shared Lean instructions.
+        # Each timeline assignment introduces its own input before explaining the publication fields.
         context, heading, reference = common.partition('## ' + LEAN_SECTIONS[0] + '\n')
+        context, title, guide = context.partition('## Interpreting a publication in the timeline\n')
         text = context + '\n' + package.read_text(folder / (instruction + '.md'))
         if heading:
             text += '\n# Lean reference for this assignment\n\n' + heading + reference
         source = self.settings['lean']['cwd']
         values = {'work': self.work.as_posix(), 'skill': SKILL.as_posix(), 'python': Path(sys.executable).as_posix(),
                   'library': self.library, 'root': self.root, 'main': self.state.get('main') or '',
+                  'publication_guide': (title + guide).rstrip(),
                   'imported_source': source if source else
                   'There is no project path configured. Use the supplied files and do not search for another checkout.',
                   'expect_mb': str(self.expect_mb),
@@ -2066,7 +2066,8 @@ class Run:
         gaps = {gap['element']: gap for gap in raised}
         # The works that are verified now, after the records of the fold-back were written: a theorem of which a
         # result is an instance is cited by the paper only while a record still cites its work.
-        verified = {row.get('key') for row in read_json(folded / 'sources.json') if row.get('status') == 'verified'}
+        rows = [row for row in read_json(folded / 'sources.json') if row.get('status') == 'verified']
+        verified = {row['key'] for row in rows}
         lines = []
         for answer in read_json(searched / 'requests.json'):
             name = answer.get('declaration') if isinstance(answer, dict) else None
@@ -2084,13 +2085,16 @@ class Run:
                 said = (f"- `{name}`: the source reader reported a stronger or more general form in "
                         f"`{gap['source']}` ({gap['where']}): "
                         f"{package.sentence(gap['wanted'])}")
+                if note:
+                    said += ' ' + package.sentence(note)
                 if item.get('closed'):
                     new = item['declarations'][0]
                     checked = entered.get(new, {})
-                    lines.append(f'{said} The editor identified `{new}` as the declaration to check against that passage. ' + (
-                        f"The source reader reported an exact match in {checked.get('key')}."
-                        if checked.get('found') else 'The source reader did not confirm an exact match.'
-                        + (f" {checked['note'].strip()}" if is_text(checked.get('note')) else '')))
+                    result = (f"The source reader reported an exact match in {checked.get('key')}."
+                              if checked.get('found') else 'The source reader did not confirm an exact match.')
+                    if is_text(checked.get('note')):
+                        result += ' ' + package.sentence(checked['note'])
+                    lines.append(f'{said} The editor identified `{new}` as the declaration to check against that passage. {result}')
                 else:
                     lines.append(f'{said} The request remains open. '
                                  + package.sentence(item.get('note', '').strip() or 'No change was made.'))
@@ -2104,10 +2108,9 @@ class Run:
                 '', *lines]))
         # Record the scope of the evidence behind header citations before cleanup.
         # The finished paper can use a different set of citations.
-        rows = [row for row in read_json(folded / 'sources.json') if row.get('status') == 'verified']
+        cited = package.cited(folded / 'records', index, verified) if verified else []
         partly = partly_opened(rows, [(item['key'], record['declaration'])
-                                      for item in package.cited(folded / 'records', index, {row['key'] for row in rows})
-                                      for record in item['records'] if record['header']])
+                                      for item in cited for record in item['records'] if record['header']])
         if partly:
             self.decide('Step 6: limits on source access for the final records', '\n'.join([
                 'The headers of the records below name these works. The source checks retained for the final '
@@ -2213,9 +2216,9 @@ class Run:
                               if entry['element'] in entries and entry['element'] not in given_form
                               and entry['key'] in verified]
         # A later revision can remove a citation or a sentence without removing the declaration.
+        cited = package.cited(folded / 'records', index, verified) if verified else []
         current = {(item['key'], record['declaration']): collapsed(record['text'])
-                   for item in package.cited(folded / 'records', index, verified)
-                   for record in item['records']}
+                   for item in cited for record in item['records']}
         draft['attributions'] = []
         for row in sources:
             for entry in row.get('attributions') or []:

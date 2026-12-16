@@ -30,13 +30,11 @@ Canon search omits both the log and the account of `q0`. Use `log --full --last 
 
 Compare the discoveries with the account itself. A change may have appeared after the organizer finished writing but before the runner published the account. Go back far enough to cover anything the account might have missed. If there’s no account or you can’t tell which changes it covers, read the log from the beginning.
 
-For a narrower question, use `question <id>` to read the account, any review comments and the reasons for decisions on proposed resolutions. If the questions have merged, include `--history` to read the earlier versions in the same view. Check the reason for the merge. The current account may omit the argument behind an accepted answer.
-
-If the runner deferred several accounts for the same question, check whether a reconciled account was published and which answer, if any, its reviewer accepted. For a partial publication, [trace the publication](canon.md#what-actually-entered-the-canon) to the frozen candidate. Compare each original account with the comment for its submitted path under `entry_reviews` in the original reviewer’s `output/assessment.json`. If you can’t recover a version, explain what the available evidence supports and what you couldn’t verify.
-
 ### Which argument supports the answer?
 
-Check the sources even for a question marked resolved. The runner may publish an account and its resolution while deferring the very proof the account cites as the basis for the answer. Use `log <change>` to see what entered the canon in that publication. Check whether a later change supplied the missing proof. If the earlier proof is still in place, determine what it establishes.
+For a narrower question, check what the reviewer accepted and why. After a merge, the current account may omit the argument behind an accepted answer. Use [the question’s history and review records](canon.md#questions-and-their-accounts) to trace that argument, including any accounts deferred for reconciliation.
+
+An account can appear with an accepted resolution even when the runner defers the proof it cites. [Trace the publication](canon.md#what-actually-entered-the-canon) and any later changes to see which proof is in place. Check how much of the argument about the root that proof supports. If you can’t recover an earlier version, distinguish what you verified from what remains uncertain.
 
 Explain any remaining gap where it affects the larger argument. If a peer is reconciling the deferred work and could use the correction, send them the passage and the evidence.
 

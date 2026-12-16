@@ -310,24 +310,22 @@ def unsettled_after(model, receipt, records, replaced, rows=None):
     the first.
 
     So the standings are computed on the research as the candidate leaves it (trial_model, knowledge.settle).
-    Each declaration of `replaced` whose statement is settled has the proof that the receipt gives it. Each
-    element the candidate adds is there, and a theorem whose record says `proves` is a further proof of the
-    statement named: such a proof can be what keeps a statement settled whose new proofs rest on one another.
+    Include every selected replacement whose declaration still exists and every addition. A theorem
+    whose record says `proves` can supply an independent proof of a statement whose other proofs
+    would depend on one another.
     `records` are the candidate's, by name path (canon.candidate_records); the receipt of `prepare` does not
     hold `proves`. `rows` are the elements of an assessment, and the new and the added proofs have its
     verdicts. Without `rows` each of them counts as confirmed and accepted, which is all that can be asked
     of a peer's candidate before its review.
 
-    A statement is named only where the replacements make the difference: it is settled with the additions
-    alone in place and not with the new proofs as well. An added proof of a refuted statement that review
-    accepts makes that statement contested, and what rests on either side is then no longer settled
-    (knowledge.settle); that is what such a proof is published for, and no effect of a replacement. For the
-    same reason an added theorem is not counted as a refutation here. A replaced proof of a statement that
-    is not settled stays as the canon has it: nothing settled rests on it."""
+    Compare settlement before and after replacing proofs of settled statements. Both trials include
+    additions and replacements for open statements. They can supply a missing premise or expose a
+    conflict independently of the proofs being displaced. As with additions, a newly proposed
+    refutation is left to the conflict calculation at publication."""
     elements = model['elements']
-    held = {name: elements[name]['statement_of'] for name in replaced
-            if elements.get(name, {}).get('statement_of')
-            and elements[elements[name]['statement_of']]['statement_settled']}
+    current = {name: elements[name]['statement_of'] for name in replaced
+               if elements.get(name, {}).get('statement_of')}
+    held = {name: statement for name, statement in current.items() if elements[statement]['statement_settled']}
     if not held:
         return []
     given = {row['element']: row for row in rows or []}
@@ -363,7 +361,7 @@ def unsettled_after(model, receipt, records, replaced, rows=None):
         settle(trial, settlement_only=True)
         return trial['elements']
 
-    without, under = after([]), after(list(held))
+    without, under = after(current.keys() - held.keys()), after(current)
     # A declaration may now be an alternative itself. Read settlement at the statement it represents.
     affected = set(held.values())
     if any(under[name]['statement_of'] != original for name, original in held.items()):

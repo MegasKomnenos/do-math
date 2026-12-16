@@ -209,7 +209,7 @@ Use `python $canon <command> $instance <arguments>`. Read long outputs in consec
 | `index` | Start with `knowledge/folders.md` or run `index`. Give a folder name to see its contents or a module name to see its declarations. The file `knowledge/index.md` lists the entire canon, including unrelated results. Use `index --due` to find missing, outdated and untested descriptions and reports of missed results. |
 | `view` | Give an element’s full name and `--full` to read its record and any approaches filed under that name. Use `--part source` for the Lean text, `--part history` for earlier versions or `--approach <key>` for a particular approach entry. |
 | `list` | Use `--module <prefix>` for a module or subtree. Use `--remaining` for frontier declarations whose own proofs need work. An accepted deduction may be absent even while its premises remain open. The `--units` option hides intermediate steps. |
-| `question` | Give the ID to read the grounds and account. Add `--history` for earlier texts. If an account is missing after a chain of merges, check the old IDs under `canon/history/questions/` and the organization records. |
+| `question` | Give the ID to read the grounds and account. Add `--history` for earlier texts, including those filed under former IDs. |
 | `questions` | Use `--resolved` for resolved questions. Use `--proposals` to see which questions reviewers returned or declined and why. |
 | `log` | Give a change ID to read that change. Without an ID, the command shows the latest 20 changes by default. Use `--full --last <n>` for details and organizer summaries. |
 

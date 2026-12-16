@@ -75,14 +75,12 @@ Check delivery in the session folder.
 
 A new session taking over the task receives the standing instructions in force at that point. Check its own pack. If you sent a message only to its predecessor, determine whether the instruction also applies to the successor before forwarding it.
 
-If an examination or sub-review is under way, tell the session that requested it which instruction changed and when. Check the briefing the independent reader actually received.
+If an examination or sub-review is under way, tell the session that requested it which instruction changed and when. Check when the independent reader received it.
 
-* For a peer or organizer, `commands.examine` gives the examiner the user’s conditions as they stood when the peer or organizer launched. The peer or organizer must include any relevant later changes in the briefing. The organizer’s examiner studies the research independently first and receives the proposal and briefing only in the second stage.
-* For each of the two official sub-reviews, the reviewer must include the conditions in the briefing.
+* For an advisory examination, `commands.examine` supplies the conditions in force when the peer or organizer launched. A peer includes later changes in the briefing. An organizer uses `--conditions` for changes that apply during the examiner’s independent study. The examiner receives the proposal and any briefing only in the second stage. [Resuming an examination](../reference/examinations.md) reuses the original conditions and briefing.
+* For each of the two official sub-reviews, the reviewer must include all applicable conditions in the briefing.
 
-For an advisory examination, open `work/examinations/<number>/` in the session that requested it. For an external sub-review, open the folder the reviewer chose. In either folder, compare the condition with `brief.md` if supplied. A resumed advisory examination reuses its original briefing.
-
-Use `examination.json` to identify the recorded attempts and turns. From the same examination or sub-review folder, check each `<attempt>/turns/<turn>/prompt.txt` to see when the condition appeared. An interruption can leave gaps in the numbering.
+For an advisory examination, open `work/examinations/<number>/` in the requesting session. For an external sub-review, open the folder the reviewer chose. Check `brief.md` if present and, for an organizer, `conditions` in `examination.json`. For each recorded turn of each attempt, follow its `folder` path from the requesting session to read `prompt.txt`.
 
 For a native sub-review, look for the briefing in the retained conversation. See [Recovery](recovery.md#recover-the-underlying-evidence) for archived files.
 

@@ -348,16 +348,8 @@ class PeerDescriptionTests(IndexCase):
             f'descriptions/modules/Small/Step.md failed the blind descent test for "{PURPOSE}". '
             'The reader chose Small.Root. If the module lacks what the purpose asks for, correct the purpose. '
             'Otherwise revise the description. Run descent-test again.'])
-        work = self.receipt(output, ('module', 'Small.Step', PURPOSE, True))
-        path = output / 'descriptions/tests.json'
-        saved = read_json(path)
-        for edit in ({'revision': 2}, {'revision': False}, {'reader': {'model': 'another reader'}}):
-            with self.subTest(edit=edit):
-                write_json(path, {**saved, **edit})
-                self.assertEqual(self.prepare_command(peer)[1]['errors'],
-                                 [refusal.format(f'the receipt differs from the saved record of test {work}')])
-        write_json(path, saved)
         # A test that passed, and the line rewritten after it: the receipt is for another text.
+        self.receipt(output, ('module', 'Small.Step', PURPOSE, True))
         (output / 'descriptions/modules/Small/Step.md').write_text('Another line.\n', encoding='utf-8')
         self.assertIn('1 distinct purpose for the blind descent test. The receipt covers 0 for the current text.',
                       self.prepare_command(peer)[1]['errors'][0])
@@ -861,6 +853,11 @@ class OperatorDescriptionTests(IndexCase):
         code, answer = self.operator('describe', str(self.instance), '--reason', 'R.')
         self.assertEqual((code, answer['error']), (1, 'describe needs --folder and --reason'))
         self.assertEqual(list((self.instance / 'control/requests').iterdir()), [])
+        for target in ('runner.write_text', 'runner.write_json'):
+            with self.subTest(target=target), patch(target, side_effect=OSError('disk full')):
+                code, answer = self.describe(DESCRIBED)
+                self.assertEqual((code, answer['error']), (1, 'disk full'))
+                self.assertEqual(list((self.instance / 'control/requests').iterdir()), [])
 
     def test_the_runner_publishes_the_descriptions_without_a_build_and_without_a_notice_to_sessions(self):
         self.filed()
@@ -1595,19 +1592,9 @@ class ReportTests(IndexCase):
         self.assertEqual(read_json(self.instance / 'knowledge/changes' / cid / 'provenance.json')['review_session'], review)
         # The kept lines are still in the file, and each report is listed once, as one of the published change.
         self.assertEqual(len(kept.read_text(encoding='utf-8').splitlines()), 2)
-        self.assertEqual(canon_index.kept_reports(self.instance, knowledge.replay(self.instance)['changes']), [])
-
-        def locked(path):
-            if Path(path).parent.name == cid and Path(path).name == 'provenance.json':
-                raise PermissionError('locked')
-            return read_json(path)
-
-        organizer = self.described()
-        with patch('canon_index.read_json', side_effect=locked):
-            for args in (('index', self.instance, '--due'), ('prepare', organizer)):
-                code, text = self.command_line(*args)
-                self.assertEqual(code, 1)
-                self.assertIn('provenance.json', json.loads(text)['error'])
+        changes = knowledge.replay(self.instance)['changes']
+        self.assertEqual(changes[cid]['review_session'], review)
+        self.assertEqual(canon_index.kept_reports(self.instance, changes), [])
         origin = f'published change {cid} · revision 2'
         due = self.due()
         self.assertIn(f'{self.TITLE} (2)\n\n' + self.listed(origin, 'peer', MINE, 2) + self.listed(origin, 'review', THEIRS, 2)

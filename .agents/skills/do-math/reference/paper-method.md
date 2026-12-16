@@ -495,6 +495,6 @@ If the paper log survives, look under `closed` in its final `end` event. Each `r
 
 Check the final manuscript for the claim itself and any argument that still needs it. A later edit can restore a passage. Deleting a claim alone triggers no further check of the surrounding prose.
 
-If a LaTeX repair changes a section during this pass, the command requests another check of its running text. Any new finding appears under `closed` as `uncovered` without another repair. Even a successful run can leave such concerns for the user.
+The command checks the running text again in sections changed by a LaTeX repair. It also checks a section if a restatement or LaTeX repair changes a display used outside its proof or introduces its first outside reference. Any new finding appears under `closed` as `uncovered` without another repair. Even a successful run can leave such concerns for the user.
 
 See [the operator’s paper guide](../operator/paper.md) for instructions on running the command and following up on the result.

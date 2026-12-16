@@ -205,9 +205,7 @@ Before repeating a check, find out what an earlier session verified and which ve
 
 **As a peer**, use the source material to decide what still deserves development within your assignment. If you’re responsible for the whole investigation, check which results from earlier submissions, repairs and reconciliations actually entered the canon. Start each proposed question ID with your current session ID and a hyphen, even for proposals you inherited.
 
-**For peers and organizers**, a completed advisory examination counts for this task whether the session that commissioned it appears in `continues` or `previous_partial_sessions`. In the earlier session’s `work/examinations/<number>/` folder, look for `status: "completed"` in `examination.json` and read `report.md`. Check how the earlier session responded, as described in [Examinations](examinations.md). For an organizer’s proposal, read the examiner’s independent account too.
-
-Check the findings at their sources. If the earlier reports cover only preliminary drafts that lacked the substance of the work, the substantially complete proposal still needs an examination. If an examiner already saw a substantially complete proposal, decide whether later changes warrant another examination. You can’t resume an unfinished examination from another session by number. Commission one here if it’s still due.
+**For peers and organizers**, follow [When you continue a task](examinations.md#when-you-continue-a-task) to check earlier advisory reports and responses. Check the findings at their sources. If no examiner saw a substantially complete proposal, you still need an examination in this session once the proposal is ready. Otherwise, decide whether the revisions warrant another.
 
 **As a reviewer**, keep complete independent reports for this same assignment when you can attribute them to the required models at the required effort. Check their coverage against the current assignment and user conditions. Follow your role guide to commission any missing report here. Use a fresh folder under your own `work/` for a new sub-review.
 

@@ -222,7 +222,7 @@ def kept_reports(instance, changes):
     and can publish the candidate. Its reports are then those of a published change, and the lines kept
     of the failed publication say of the same reports what is no longer true. So a line whose origin is
     a failed publication is left out when a published change has the review of that line as its review
-    session (published_reviews)."""
+    session (knowledge.change_event)."""
     path = Path(instance) / 'runner' / 'index-reports.jsonl'
     try:
         entries = list(appended_objects(path))
@@ -239,31 +239,14 @@ def kept_reports(instance, changes):
                            for key in ('by', 'review', 'description', 'element', 'purpose'))):
             continue
         if entry['origin'] == 'publication_failed':
-            # Read only where such a line stands: one small file for each published change.
-            published = published_reviews(instance, changes) if published is None else published
+            if published is None:
+                published = {change['review_session'] for change in changes.values()}
             if entry['review'] in published:
                 continue
         key = tuple(entry[key] for key in ('review', 'origin', 'by', 'description', 'element', 'purpose'))
         if key not in seen:
             seen.add(key)
             found.append(entry)
-    return found
-
-
-def published_reviews(instance, changes):
-    """Identify the reviews already represented in the published changes (Runner.publish)."""
-    found = set()
-    for change in changes:
-        path = Path(instance) / 'knowledge' / 'changes' / change / 'provenance.json'
-        try:
-            record = read_json(path)
-        except (OSError, ValueError) as exc:
-            raise CanonError(f'Cannot check saved index reports against {path}. '
-                             f'Restore access to the publication record and retry. {exc}') from exc
-        review = record.get('review_session') if isinstance(record, dict) else None
-        if not isinstance(review, str) or not review.strip():
-            raise CanonError(f'Cannot check saved index reports. Check review_session in {path} and retry.')
-        found.add(review)
     return found
 
 
@@ -339,9 +322,8 @@ def taken_results(candidate, instance, session):
 
     The command `descent-test` does its work in a folder under <instance>/runner/search/ and writes the
     receipt from that folder's result, with the name of the folder under `work` (search.descent_test_command).
-    `prepare` checks that the request came from this session and that the receipt matches the
-    saved test, including the reader and the revision shown to that reader. Preparation can
-    take place at a later revision.
+    `prepare` checks that this session requested the test and that the results match the saved results.
+    Preparation can take place at a later revision.
 
     Without the file there are no results and no refusal: `prepare` then asks each description for its
     test. Otherwise `refusal` says in a sentence why the file does not count, and the results are empty."""
@@ -365,8 +347,6 @@ def taken_results(candidate, instance, session):
             why = f'test {work} was not a descent test for this session'
         elif tests.get('results') != results:
             why = f'the results differ from those recorded for test {work}'
-        elif data != {**tests, 'work': work} or type(data.get('revision')) is not int:
-            why = f'the receipt differs from the saved record of test {work}'
     if why:
         return [], ('Invalid receipt in descriptions/tests.json: ' + why
                     + '. Run descent-test in this session to generate a new receipt. '

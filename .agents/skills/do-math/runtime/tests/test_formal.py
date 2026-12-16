@@ -284,6 +284,19 @@ class RootCheckTests(ScenarioCase):
             engine.check_root()
         self.assertEqual(engine.state['root_check'], record)
 
+    def test_root_check_compares_the_original_declaration_when_another_name_represents_it(self):
+        other = self.root_text().replace('theorem root ', 'theorem other ')
+        _, engine = self.publish(self.candidate(
+            modules={'Small/Other.lean': module_text(other)},
+            replace={'Small.root': self.root_formal()},
+            records={'Small/other.md': record_text('The same sum.'),
+                     'Small/root.md': record_text('The sum of odd numbers.', proves='Small.other')}))
+        self.assertEqual(engine.model['root'], 'Small.other')
+        engine.check_root()
+        record = engine.state['root_check']
+        self.assertEqual((record['proof'], record['status'], record['differences']), ('Small.root', 'unchanged', []))
+        self.assertEqual(self.requests(), [])
+
     def test_a_definition_that_changed_since_the_first_commit_is_found_and_sent_to_review(self):
         self.formal()
         rewrite(self.instance / 'canon/lean/Small/Defs.lean', '| 0 => 0', '| 0 => 0 * 1')

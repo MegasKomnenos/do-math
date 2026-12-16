@@ -96,6 +96,21 @@ class AccountingTests(unittest.TestCase):
         self.assertEqual(model_totals({}, 'claude', 'claude/opus'), {})
         self.assertEqual(model_totals({}, 'codex', 'codex/gpt-6.2-sol'), {})
 
+    def test_a_refusal_with_a_reported_cost_of_zero_has_no_usage_gap(self):
+        from retention import usage as session_usage
+
+        model = 'claude/claude-fable-5-2'
+        self.session('sreview', 'review', model=model)
+        folder = self.instance / 'sessions/sreview'
+        event = {'type': 'result', 'is_error': True, 'api_error': 'usage_limit_reached',
+                 'total_cost_usd': 0, 'modelUsage': {}}
+        (folder / 'cli.stdout.jsonl').write_text(json.dumps(event), encoding='utf-8')
+        self.state['sessions']['sreview']['usage'] = session_usage(folder, 'claude', model)
+        shown = usage(self.instance, self.state)
+        self.assertEqual(shown['gaps']['unreported'], 0)
+        self.assertEqual(shown['by_model'][model],
+                         {'cost_usd': 0, 'tokens': {}, 'unmeasured': 0, 'unpriced': 0})
+
     def test_an_empty_terminal_event_preserves_the_previous_report(self):
         from examine import turn_result
         from retention import usage as session_usage

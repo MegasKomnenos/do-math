@@ -179,7 +179,7 @@ class QuestionKnowledgeTests(QuestionCase):
         self.assert_settlement('formal_proved', ['Small.root'])
 
     def test_withdrawing_the_root_formal_settlement_reopens_the_root_question(self):
-        self.prove_root()
+        self.scenario('formal root', self.prove_root)
         model = replay(self.instance)
         self.assertEqual(model['questions']['q0']['state'], 'resolved')
         self.event('v1', 'review', comprehensive([finding('The Lean proof does not establish the root proposition.',
@@ -533,9 +533,15 @@ class UnderstandingTests(QuestionCase):
                     self.assertEqual(canonical_question(model, name), c)
                     now = question_view(self.instance, model, name)
                     history = question_view(self.instance, model, name, history=True)
+                    if order == 'only-absorbed':
+                        self.assertIn(earlier[0], now)
+                        self.assertNotIn('--history', now)
+                        self.assertIn('## Earlier texts\n\nNone.', history)
+                        self.assertEqual([p.stem for p in Canon(self.instance).questions.glob(order + '-*.md')], [c])
+                        continue
                     self.assertIn(str(len(earlier)) + ' earlier text', now)
                     self.assertIn('--history', now)
-                    self.assertEqual(current in now, order != 'only-absorbed')
+                    self.assertIn(current, now)
                     # An account replaced before the merge appears on the + side of a reverse diff.
                     # Its successor is on the - side as well as in the full text retained at the merge.
                     entries = history.partition('## Earlier texts\n\n')[2].splitlines()
@@ -549,9 +555,6 @@ class UnderstandingTests(QuestionCase):
                         self.assertIn('+' + earlier[0], entries)
                         self.assertIn('-' + earlier[1], entries)
                         self.assertIn(earlier[1], entries)
-                    if order == 'only-absorbed':
-                        self.assertIn('No current account is available for this question.', now)
-                        self.assertIn(f'### questions/{b}.md', paths)
 
     def test_the_questions_command_prints_what_the_list_of_questions_leaves_out(self):
         self.questions('qops', [question('op-scale'), question('op-open')])
@@ -1450,7 +1453,7 @@ class QuestionCoordinationTests(QuestionCase):
     def open_root(self):
         """The root formally proved, after which a comprehensive review has withdrawn the confirmation of its
         proof: q0 is open again, and its lease can be taken."""
-        self.prove_root(engine=self.engine)
+        self.scenario('formal root', self.prove_root)
         self.event('v1', 'review', comprehensive([finding('The induction step fails.',
                                                           version=1, invalidates=['Small.root'])]))
 
@@ -1504,7 +1507,7 @@ class QuestionCoordinationTests(QuestionCase):
         # builds, after the build has read the research, a comprehensive review that withdraws the confirmation
         # of the root's proof is published. The command decides under the lock, so it decides against the
         # research with that review: it builds once more, under the lock, and the lease is given.
-        self.prove_root(engine=self.engine)
+        self.scenario('formal root', self.prove_root)
         a = self.session('sa')
         self.assertIn('formally settled', question_lease(a, 'q0')['reason'])
         builds = []

@@ -6,7 +6,6 @@ import subprocess
 import sys
 import tempfile
 import textwrap
-import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -216,10 +215,9 @@ class BrokerClientTests(unittest.TestCase):
             requests.append(options)
             raise PermissionError('this job forbids breakaway')
 
-        runner = threading.Timer(0.3, self.started, [paths])
-        runner.start()
-        self.addCleanup(runner.cancel)
-        with patch.object(lean_broker.subprocess, 'Popen', side_effect=start):
+        with patch.object(lean_broker.subprocess, 'Popen', side_effect=start), \
+                patch.object(lean_broker, 'time', wraps=time) as clock:
+            clock.sleep.side_effect = lambda seconds: self.started(paths)
             info = lean_broker.ensure_broker(paths)
         self.assertEqual(info['process'], process_identity(os.getpid()))
         self.assertEqual(len(requests), 1, 'the refused client started a broker inside its job')

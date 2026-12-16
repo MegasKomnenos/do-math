@@ -37,10 +37,9 @@ A handover covers earlier sessions on **this task**. For earlier assignments, lo
 
 For each change, open `knowledge/changes/<change>/` in the instance. Compare `change.json`, `assessment.json`, the feedback file named in the assessment and `applied.json`. Find out which helpers and proofs entered the canon, which replacements the reviewer declined and what the runner deferred. Trace any reconciliation to its outcome.
 
-An earlier helper lemma may still be useful in a different proof. Even a replacement the reviewer declined may contain the argument you need. To see exactly what the reviewer examined, open the frozen proposal. The published `change.json` may omit part of it, and the peer’s working files may differ from the reviewed copy.
+An earlier helper lemma may still be useful in a different proof. Even a replacement the reviewer declined may contain the argument you need. To see exactly what the reviewer examined, open the [frozen proposal](../reference/canon.md#what-actually-entered-the-canon). The published `change.json` may omit part of it, and the peer’s working files may differ from the reviewed copy.
 
-1. In the published change folder, find `review_session` in `provenance.json`. Open `sessions/<review_session>/input.json` in the instance and follow `task.candidate` to the frozen proposal.
-2. In that folder’s `change.json`, find the declaration under `replace`. Open the path in the entry’s `file` field, starting from the frozen folder. Before reusing the argument, compare the proposed proof and any revised record with the review and the current sources.
+Look for new lemmas and separate proofs in the modules under `lean/`. For a replacement, follow `file` in the `replace` entry of the frozen `change.json`, starting from the proposal folder. Before reusing an argument, compare the proposed proof and any revised record with the review and the current sources.
 
 The list in `task.previous_changes` covers publications for the assigned declaration. Even if it’s empty, look for unpublished attempts and for work under other proof names. Run `view <element>` with the statement’s own name and look under `proofs` for alternatives.
 

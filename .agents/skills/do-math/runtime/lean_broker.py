@@ -327,9 +327,7 @@ def cached_entry(cache, key):
         suffixes, identities = manifest["artifacts"], {"public": manifest["public"], "full": manifest["full"]}
     except (OSError, ValueError, KeyError, TypeError):
         return None
-    if (not isinstance(suffixes, list) or ".olean" not in suffixes
-            or not all(isinstance(s, str) and s.startswith(".") and Path(s).name == s for s in suffixes)
-            or not all(isinstance(v, str) and re.fullmatch(r"[0-9a-f]{32}", v) for v in identities.values())):
+    if not isinstance(suffixes, list) or ".olean" not in suffixes:
         return None
     if not all((cache / (key + suffix)).is_file() for suffix in (*suffixes, ".stdout.log", ".stderr.log")):
         return None
@@ -1517,8 +1515,8 @@ class Broker:
     def finish_module(self, job, *, defer_build=False):
         """Record the module's outcome and cache successful output.
 
-        Normally advance the build immediately. When cancelling the whole build,
-        cancel_build advances and settles it once after updating all queued jobs.
+        Normally advance the build immediately. When cancelling several jobs,
+        cancel_build and cancel_orphans advance each affected build once.
         """
         identities = {}
         if job["status"] == "finished" and job["exit_code"] == 0:
@@ -1680,16 +1678,24 @@ class Broker:
         if not state:
             return
         sessions = state.get("sessions", {})
+        builds = set()
         for job in self.state["jobs"].values():
             if job["status"] not in ACTIVE or job["session"] == BROKER_SESSION or job.get("cancel_requested"):
                 continue
             session = sessions.get(job["session"])
             if session is None or session_live(state, job["session"]):
                 continue
+            if job["status"] == "queued" and job.get("build"):
+                builds.add(job["build"])
             if session["status"] in ("starting", "running"):
-                self.cancel(job, f"session {job['session']} is no longer alive")
+                reason = f"session {job['session']} is no longer alive"
             else:
-                self.cancel(job, f"session {job['session']} ended ({session['status']})")
+                reason = f"session {job['session']} ended ({session['status']})"
+            self.cancel(job, reason, defer_build=True)
+        for build_id in builds:
+            build = self.state["builds"][build_id]
+            self.advance_build(build)
+            self.settle_build(build)
 
     # --- scheduling
 
@@ -2632,13 +2638,16 @@ def job_record(paths, job_id, current=False):
     """
     is_build = BUILD_ID.match(job_id) is not None
     result = result_file(paths, job_id)
+    if current and not result.exists():
+        # A duplicate can get its only answer in result.json during this poll.
+        request_state(paths)
     # Check the queue first. The broker saves a result or registration before
     # removing the request, so a request that disappears during this lookup
     # will still have a record. Until the first save it can look submitted.
     submitted = (paths.queue / (job_id + ".json")).exists()
     if result.exists():
         return read_json(result)
-    record = saved_state(paths, current).get("builds" if is_build else "jobs", {}).get(job_id)
+    record = saved_state(paths).get("builds" if is_build else "jobs", {}).get(job_id)
     if record:
         return record
     if submitted:

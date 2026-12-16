@@ -873,6 +873,8 @@ class ContextTests(InstanceCase):
                     self.assertEqual(process.returncode, 0)
                     if printed:
                         handed += json.loads(printed)['hookSpecificOutput']['additionalContext'].split('\n\n')
+                if not any((folder / 'messages').glob('*.json')):
+                    break
         # Each message was handed over by one of them and by no other, and none is left waiting.
         self.assertEqual(sorted(handed), sorted('Message from the operator for this session:\n' + text for text in texts))
         self.assertEqual(list((folder / 'messages').glob('*.json')), [])

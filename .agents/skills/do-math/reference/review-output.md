@@ -132,8 +132,6 @@ Use `null` only if neither earlier observations nor a new comment would help the
 
 The runner appends nonempty commentary under `## Review` with the change ID and revision. When a text is replaced, look for its previous version and comments in the history.
 
-If a merge brings several accounts in one candidate under the same question ID, assess each account and each proposed resolution against the surviving question. The runner defers them together for reconciliation. Explain what the peer should preserve from each account and where the evidence falls short.
-
 If the runner publishes only part of the candidate, it omits the paths of deferred texts from `entry_reviews` in the published assessment. Your original judgments remain in your session’s `output/assessment.json`. The reviewer of the reconciled candidate decides what commentary the resubmitted texts need.
 
 ### Questions and resolutions

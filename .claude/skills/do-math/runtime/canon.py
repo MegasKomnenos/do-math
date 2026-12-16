@@ -2140,12 +2140,14 @@ def read_approach(path):
     return entry, text
 
 
-def read_approaches(canon, name, *, include_text=False):
-    """Return valid entries by key in file order, with the original text on request."""
+def read_approaches(canon, name, *, include_text=False, keys=None):
+    """Read valid entries in file order, optionally limiting the keys or retaining the original text."""
     folder = canon.approaches / name_path(name)
     entries = {}
     if folder.is_dir():
         for path in sorted(folder.glob('*.md')):
+            if keys is not None and path.stem not in keys:
+                continue
             try:
                 entry, text = read_approach(path)
             except CanonError:

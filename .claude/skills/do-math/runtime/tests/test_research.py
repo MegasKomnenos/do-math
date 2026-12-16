@@ -1490,6 +1490,24 @@ class RunnerTests(ScenarioCase):
         self.assertIn('A lemma.', (folder / 'conversation.md').read_text(encoding='utf-8'))
         self.assertEqual(recovered.state['pipelines'][job['pipeline']]['stage'], 'peer')
 
+    def test_restart_recovers_a_transcript_copied_before_the_retention_receipt(self):
+        runner = self.runner()
+        sid, session, job = self.ended(runner, 'attempt')
+        folder = runner.session_dir(sid)
+        profile = self.native_profile(folder, [{'type': 'response_item', 'payload': {
+            'type': 'message', 'role': 'assistant', 'content': [{'type': 'output_text', 'text': 'A lemma.'}]}}])
+        with patch.dict(os.environ, {'CODEX_HOME': str(profile)}), \
+                patch('retention.write_json', side_effect=OSError('receipt failed')), \
+                self.assertRaisesRegex(OSError, 'receipt failed'):
+            runner.finish(sid, session)
+        self.assertFalse((folder / 'retention.json').exists())
+        with patch.dict(os.environ, {'CODEX_HOME': str(self.root / 'empty-profile')}):
+            recovered = self.runner()
+            recovered.finish(sid, recovered.state['sessions'][sid])
+        self.assertTrue(read_json(folder / 'retention.json')['native_activity'])
+        self.assertIn('A lemma.', (folder / 'conversation.md').read_text(encoding='utf-8'))
+        self.assertEqual(recovered.state['pipelines'][job['pipeline']]['stage'], 'peer')
+
     def test_native_only_research_reaches_peer(self):
         runner = self.runner()
         sid, session, job = self.ended(runner, 'attempt')

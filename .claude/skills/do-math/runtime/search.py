@@ -25,8 +25,8 @@ and the message of a search goes into the messages/ folder of the session that a
                                   where that name was taken (search_folder)
     <key>/parts.json              a search: the parts it reads, and what each holds of its scope, with the
                                   definitions at the head of a part of the index and, for each question, the
-                                  elements its reader is pointed at (build_parts, point). It also keeps the
-                                  element headings and modules for answers at that revision (compact).
+                                  elements its reader is pointed at (build_parts, point). It keeps the headings
+                                  in scope and the module of each declaration at that revision (compact).
     <key>/parts/<n>/system.txt    the system prompt of the part's light sessions: the instructions and the text.
                                   It is removed once the part has been read, and kept for the next command
                                   while it has not (remove_read)
@@ -75,7 +75,7 @@ from knowledge import ROOT_QUESTION, event_names, is_statement, replay
 from launch import receives_messages, send_message
 import light
 from runtime_support import (InstanceLock, alive, append_lines, popen_options, process_identity, read_json, remove_file,
-                             require_current_instance, runner_alive, write_json, write_text)
+                             require_current_instance, runner_alive, write_json, write_json_compact, write_text)
 from settings import load_settings, validate
 
 # The most characters of one part of what a search reads, the text that one light session is given (build_parts).
@@ -1954,11 +1954,15 @@ def current_research(instance, published):
         time.sleep(INDEX_POLL_SECONDS)
 
 
-def compact(model):
-    """What the answers need of the elements of a research (render): for each element its line and its module;
-    a few megabytes, where the research read into memory is a hundred."""
-    return {'elements': {name: {'head': head(element), 'module': element['module']}
-                         for name, element in model['elements'].items()}}
+def compact(model, modules):
+    """Keep all names and modules for name resolution, and headings for hits in scope."""
+    elements = {}
+    for name, element in model['elements'].items():
+        module = element['module']
+        elements[name] = {'module': module}
+        if module in modules:
+            elements[name]['head'] = head(element)
+    return {'elements': elements}
 
 
 def search_work(folder, request):
@@ -1977,10 +1981,10 @@ def search_work(folder, request):
     instance = Path(request['instance'])
     with light.slot(folder.parent, request['parallel'], 'turn'):
         while True:
-            model, state = current_research(instance, request['published'])
             corpus = None
             if (folder / 'parts.json').is_file():
-                break  # cut by an earlier run of this search
+                break  # The saved parts include the model for this revision.
+            model, state = current_research(instance, request['published'])
             try:
                 corpus, texts = build_parts(instance, request, model, state)
                 # An organizer can move question accounts before writing the event.
@@ -2018,8 +2022,8 @@ def search_work(folder, request):
             write_json(folder / 'request.json', {**request, 'published': model['sequence']})
             # Written last: the file says that every part stands on the disk, so a process that was ended while
             # it wrote the parts leaves none of them to be taken for the whole.
-            model = compact(model)
-            write_json(folder / 'parts.json', {**corpus, 'model': model})
+            model = compact(model, corpus['modules'])
+            write_json_compact(folder / 'parts.json', {**corpus, 'model': model})
         else:
             # A publication may have finished since the command selected this folder.
             corpus = read_json(folder / 'parts.json')

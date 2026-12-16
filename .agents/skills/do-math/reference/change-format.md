@@ -287,8 +287,6 @@ A review or an organizer’s decision may wait in the publication queue after th
 
 At publication, the runner compares the current canon with the versions recorded during preparation. For a proof, it compares the Lean declaration, the written proof and any `proves` or `refutes` field in the record. Records, approach entries and question accounts can also conflict, including when another publication filled a previously empty location. An organizer may have retired a proof or merged a question.
 
-If an operator has already published a question under an ID the reviewer admitted from your proposal, the existing question keeps that ID. The runner defers your proposal for reconciliation. Check the log for any independent work that entered the canon.
-
 If a peer’s candidate conflicts with an intervening publication, the runner tries to install the parts it can still publish.
 
 - If either a replacement or its record conflicts, the runner defers them together. Replacements in the same module stay together, along with approach entries on the affected statements.
@@ -303,7 +301,7 @@ A failed build or another failed publication check can instead send the work bac
 
 When you see a related publication or inherit work that depends on one, check what the runner actually installed. Use `commands.updates` and open the affected proofs, records and questions. For a reviewed change, read `log <change>` and compare the files in `knowledge/changes/<change>/`.
 
-- `change.json` may still list a replacement the reviewer declined. After partial publication, the manifest omits deferred replacements and resolutions.
+- `change.json` may still list a replacement the reviewer declined. After partial publication, it omits deferred replacements, question proposals and resolutions. If a proposed ID was already taken, the existing question keeps it.
 - `assessment.json` can include judgments on deferred work. Both the change description and the reviewer’s `contribution` can describe the entire proposal.
 - `applied.json` shows which changes took effect. For a partial publication, follow `withheld.pipeline` to the reconciliation. A proposal deferred in full has no published change ID. The peer assigned to reconcile the work can use `conflicts.json` to find the original materials, as described in the peer guide.
 

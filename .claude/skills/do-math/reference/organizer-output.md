@@ -38,19 +38,11 @@ You can include either or both of the following arrays. Omit an array if you hav
 
 Use `question <id>` to follow aliases and compare the wording, grounds, accounts and resolutions. Give two distinct current IDs other than `q0`. Use `into` for the ID you’re keeping and `from` for the ID that will become its alias. In `reason`, explain why an answer to either question would answer both.
 
-If you merge several equivalent questions, give the final surviving ID in every `into` field. A chain of merges in one decision can leave the only account under an intermediate ID, accessible only through the history.
-
 The runner processes merges in the order you list them. The surviving question keeps its own account if it has one. Otherwise, it takes the first available account among the questions it absorbs. The other accounts go into the history.
 
 An accepted resolution of either question counts for the surviving question, even if the account explaining it moves into the history. Check that the published work supports the answer. Neither a merge nor an edit to an account clears a resolution. A reviewer can reopen the question through a finding.
 
 Readers see your reason for the merge in `question <id>`. Mention any leads or qualifications they would otherwise miss and direct them to `question <id> --history`. Leave combining the accounts to a peer.
-
-#### Accounts awaiting publication
-
-Check whether one candidate includes accounts for both questions. If the peer is still preparing it, explain which question you propose to keep. A merge before submission lets the peer combine the accounts under the surviving ID and reconsider any proposed resolutions.
-
-Once the candidate is frozen, the reviewer can withhold a resolution but can’t combine the accounts. If you merge the questions before publication, the runner defers both accounts and their proposed resolutions for reconciliation and a new review. Weigh that delay when deciding when to merge.
 
 #### Explorations already under way
 
@@ -148,7 +140,7 @@ Before making that choice, check what each proof contributes. One proof may sugg
 
 For each name, use `view <element> --part source` for the declaration and `view <element> --full` for the record sections and verdict. Read the record headers too. Check that both names are current and that the canon lists the alternative as another proof of the statement you intend to keep.
 
-Keep the root declaration named in `instance.json` even if its record lists it as another proof. The runner checks that declaration against the original statement at startup. You can still move another proof into the root declaration.
+Keep the root declaration named in `instance.json` even if its record lists it as another proof. The runner uses that declaration to check the original statement.
 
 Choose at most one alternative per destination. If the alternative’s Lean proof is unfinished, you can move it only if its record supplies the written argument to transfer.
 

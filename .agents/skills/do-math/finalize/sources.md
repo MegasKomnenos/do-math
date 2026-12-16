@@ -145,7 +145,7 @@ If they match, enter the source and supporting evidence as for an exact match. O
 
 ### Evidence by work
 
-Write `output/sources.json` with one row per bibliography key. Group the attributions you report for each key in that row’s `attributions` array. Include each key in `cited.json`, each key you added and each existing key for which you added or changed an attribution. Omit a required verdict only for an inconclusive search, as described above.
+In `output/sources.json`, give one row for each key in `cited.json`, each new key and each existing key you used for a search result or for a new or revised attribution. Group all your evidence for the same key in that row’s `attributions` array. Omit a required verdict only for an inconclusive search, as described above.
 
 ```json
 [{"key": "abel1826", "status": "verified", "identifier": "...", "opened": "full", "note": "...",
@@ -167,7 +167,7 @@ Proposing a stronger form under `stronger` doesn’t by itself require an attrib
 
 ### Revised files
 
-Return the complete bibliography in `output/bibliography.bib`. Start each entry at the beginning of a line, as in `@article{Example2003,`. Keep existing keys. For a new key, start with an ASCII letter or digit and use only ASCII letters, digits and `_.+:-` throughout. Otherwise the program can read the bibliography entry but miss a bracketed citation to it in a record.
+Return the complete bibliography in `output/bibliography.bib`. Start each entry at the beginning of a line, as in `@article{Example2003,`. Keep the original key of each entry you retain. For a new key, start with an ASCII letter or digit and use only ASCII letters, digits and `_.+:-` throughout. Otherwise the program can read the bibliography entry but miss a bracketed citation to it in a record.
 
 For each record you change, return the complete file at `output/records/<path>.md`, using its path under `records/`. Keep the header between two `---` lines with one `key: value` pair per line. Follow it with sections under level-two headings.
 

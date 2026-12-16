@@ -156,13 +156,12 @@ class AdversarialTests(ExaminationCase):
         self.assertEqual([call['model'] for call in self.calls()], ['claude-fable-5-2[1m]', 'claude-opus-5-5[1m]'])
         record = read_json(session / 'work/examinations/1/examination.json')
         self.assertEqual([c['source'] for c in record['choices']], ['configured', 'configured', 'own'])
-        # The blocked model was never launched and used nothing. The refused call ended with a report of its CLI,
-        # which named no use; the last line of each invocation is what counts.
+        # The blocked model has no invocation. Fable reported a refusal without usage figures.
         last = {}
         for line in self.usage(session):
             last[line['invocation']] = line
         self.assertEqual({key: (line['tokens'], line['cost_usd'], line['reported']) for key, line in last.items()},
-                         {'sexam/work/examinations/1/2': ({}, None, True),
+                         {'sexam/work/examinations/1/2': ({}, None, False),
                           'sexam/work/examinations/1/3': (
                               {'inputTokens': 10, 'outputTokens': 20, 'cacheReadInputTokens': 300,
                                'cacheCreationInputTokens': 40}, 0.25, True)})
@@ -195,7 +194,9 @@ class AdversarialTests(ExaminationCase):
             self.assertEqual(self.examine(session)[0], 1)
         folder = session / 'work/examinations/1'
         record = read_json(folder / 'examination.json')
-        self.assertEqual((record['status'], record['attempts'][0]['status']), ('running', 'completed'))
+        [attempt] = record['attempts']
+        self.assertEqual((record['status'], attempt['status']), ('running', 'running'))
+        self.assertTrue(attempt['turns'][-1]['answered'])
         original = (folder / 'report.md').read_bytes()
         with patch('examine.blocked_until', return_value=time.time() + 600):
             self.assertEqual(self.examine(session, '--resume', 1, brief=None)[0], 0)
@@ -231,10 +232,14 @@ class AdversarialTests(ExaminationCase):
         session = self.session('organizer', task={'batch': ['c1', 'c2']})
         (session / 'output/questions').mkdir()
         (session / 'output/questions/q0.md').write_text('The account.\n', encoding='utf-8')
-        code, result = self.examine(session, brief='Is the account fair to the second line of work?')
+        conditions = session / 'work/conditions.md'
+        conditions.write_text('Do not run additional computations.', encoding='utf-8')
+        code, result = self.examine(session, '--conditions', conditions,
+                                    brief='Is the account fair to the second line of work?')
         self.assertEqual(code, 0, result)
         first, second = self.calls()
         output = (session / 'output').as_posix()
+        self.assertIn('Do not run additional computations.', first['prompt'])
         self.assertNotIn(output, first['prompt'])
         self.assertNotIn('second line of work', first['prompt'])
         self.assertIn('publication without an official review', first['prompt'])
@@ -313,23 +318,7 @@ class AdversarialTests(ExaminationCase):
                                                           'previous_partial_sessions': [str(self.root)]})
         self.assertEqual(check_session(other), [MANDATE_FAULT])
 
-    def test_the_independent_study_receives_later_conditions_without_the_proposal(self):
-        session = self.session('organizer')
-        path = session / 'work/conditions.md'
-        path.write_text('Do not run additional computations.', encoding='utf-8')
-        code, result = self.examine(session, '--conditions', path, brief='Compare the two proofs.')
-        self.assertEqual(code, 0, result)
-        first, second = self.calls()
-        self.assertIn('Do not run additional computations.', first['prompt'])
-        self.assertNotIn('Compare the two proofs.', first['prompt'])
-        self.assertNotIn((session / 'output').as_posix(), first['prompt'])
-        self.assertIn('Compare the two proofs.', second['prompt'])
-        self.assertEqual(first['conversation'], second['conversation'])
-
-    def test_a_completed_record_needs_both_readable_texts_for_an_organizer(self):
-        session = self.session('organizer')
-        code, result = self.examine(session, brief=None)
-        self.assertEqual(code, 0)
+        # The completed examination must still supply both texts when the task is checked or resumed.
         for key in ('report', 'understanding'):
             path = Path(result[key])
             original = path.read_bytes()

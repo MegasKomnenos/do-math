@@ -476,11 +476,9 @@ In `status`, compare the number of free questions in `questions.free` with the n
 
 A question can be missing from both `questions.occupied` and `questions.free` while someone holds a lease but hasn’t taken it yet. Once taken, it normally stays occupied until the runner publishes the contribution or the reviewer excludes the candidate. See [what releases a question](../../README.md#following-a-question) when the runner publishes only part of a proposal.
 
-After a failed launch, the board and `questions.occupied` may still show the earlier assignment.
+When the runner queues a failed exploration to start from scratch, it releases the question. A task waiting for a successor keeps its question.
 
-The runner counts again when deciding whether to retry a launch from scratch. It leaves out that job and any other pending explorations that would also start from scratch. Those jobs count neither as holders nor as explorers still choosing. A question held only by those jobs may therefore be available for the retry.
-
-A task waiting for a successor keeps its question. See [the recovery guide](../../.claude/skills/do-math/operator/recovery.md#why-no-new-session-has-started) for other reasons an exploration might have to wait.
+If the runner stops between saving an assignment and registering the session, the board can still show a provisional hold. When deciding whether to launch a pending exploration from scratch, the runner leaves all such pending jobs out of both counts. A question only those jobs hold can therefore be free for the launch. See [the recovery guide](../../.claude/skills/do-math/operator/recovery.md#why-no-new-session-has-started) for other reasons an exploration might have to wait.
 
 #### Are attempts or models on hold?
 
@@ -865,7 +863,7 @@ The canon can change between preview and production. If the command stops becaus
 
 Once the command has saved the materials, find the `materials` event in the output folder’s `log.json`. Check `state` to see whether the researchers proved or refuted the root and `settled_by` to identify the proof. If you chose a different theorem to lead the paper, check `main` too.
 
-Compare the saved proof and verdict with the records at the research revision given in `materials.json`. If they don’t match that revision, preserve the output and start again in a new folder with consistent materials. If you can’t reconstruct the evidence, say what remains uncertain.
+If the current result differs, [check what the paper used](../../.claude/skills/do-math/operator/paper.md#verify-what-the-paper-is-based-on). In `materials.json`, `revision` counts publications. A change to `allowed_axioms` can change which proofs qualify as formal even at the same revision.
 
 #### Check the outcome
 

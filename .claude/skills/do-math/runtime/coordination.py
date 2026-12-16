@@ -3,6 +3,7 @@ working on what and read your messages. Use the command arrays in input.json. Fo
 commands.question_wait runs question-wait."""
 import argparse
 import json
+import os
 from pathlib import Path
 import shutil
 import time
@@ -674,6 +675,14 @@ def copy_submission(instance, places, kind='submission'):
     return rid, copy, counts
 
 
+def unseen_requests(instance, state, ignored=()):
+    """Propagate listing errors so callers cannot mistake an unreadable queue for an empty one."""
+    folder = Path(instance) / 'control/requests'
+    seen = set(state['seen_requests'])
+    return [folder / name for name in os.listdir(folder)
+            if name not in seen and name not in ignored and os.path.normcase(name).endswith('.json')]
+
+
 def submission_in_process(instance, state, task):
     """Return the reason a direct submission blocks another one, or None.
 
@@ -688,15 +697,13 @@ def submission_in_process(instance, state, task):
                     'You can submit another part once that pipeline finishes. You can continue or finish '
                     'your investigation without waiting. Check what entered the canon '
                     'before relying on the earlier result.')
-    seen = set(state['seen_requests'])
-    for path in sorted((Path(instance) / 'control/requests').glob('*.json')):
-        if path.name not in seen:
-            request = read_json(path)
-            if request.get('kind') == 'submission' and request.get('task') == task:
-                return (f'The runner has yet to collect your earlier submission request {path}. '
-                        'You can continue your investigation without waiting. Check the earlier request '
-                        'before submitting another part. See "Following a submission" in '
-                        'context/reference/retained-work.md.')
+    for path in sorted(unseen_requests(instance, state)):
+        request = read_json(path)
+        if request.get('kind') == 'submission' and request.get('task') == task:
+            return (f'The runner has yet to collect your earlier submission request {path}. '
+                    'You can continue your investigation without waiting. Check the earlier request '
+                    'before submitting another part. See "Following a submission" in '
+                    'context/reference/retained-work.md.')
     return None
 
 
@@ -715,7 +722,8 @@ def submit(session, folder):
     if role not in PRODUCERS:
         raise ValueError('Only attempts, explorers and formalizers can submit a part. '
                          f'Follow the {role} guide to hand on your work.')
-    if not session_live(read_json(instance / 'runner/state.json'), sid):
+    state = read_json(instance / 'runner/state.json')
+    if not session_live(state, sid):
         raise ValueError(f'The runner does not show session {sid} as active. Only a running session can submit.')
     supplied = Path(folder)
     folder = supplied.resolve()
@@ -724,7 +732,8 @@ def submit(session, folder):
                          'Assemble the part in its own folder under work/ and submit that folder.')
     submission_folder(supplied)
     # Avoid copying a large folder if an earlier submission already blocks this one.
-    held = submission_in_process(instance, read_json(instance / 'runner/state.json'), inp['pipeline'])
+    held = submission_in_process(instance, state, inp['pipeline'])
+    del state
     if held is not None:
         raise ValueError(held)
     rid, copy, (files,) = copy_submission(instance, {'': folder})

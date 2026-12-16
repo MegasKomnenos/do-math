@@ -15,7 +15,7 @@ Update your board description if it no longer reflects what you’re developing.
 
 Look for a completed advisory examination in this session or an earlier peer session on the same task. Check for `status: "completed"` in `work/examinations/<number>/examination.json` and read `report.md` in the same folder.
 
-If you have a completed report, compare the version the examiner saw with the current candidate. Check the findings at their sources. If examiners saw only early drafts that lacked the substance of the contribution, you still need an examination of the substantially complete candidate. Once an examiner has seen a substantially complete candidate, decide whether later changes warrant another examination.
+Check the findings at their sources. If an examiner saw a substantially complete candidate, compare it with the current one and decide whether the changes warrant another examination. Otherwise, you still need one.
 
 If you’re waiting for a report, check whether `commands.examine` is still running. Once the command has ended, follow `context/reference/examinations.md` to recover the report or resume an interrupted examination. Only the session that started the examination can use `--resume <number>`.
 

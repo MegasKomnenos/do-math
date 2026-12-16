@@ -861,8 +861,10 @@ class BrokerTests(BrokerFixture):
         first = self.submit(path, expect_mb=40)
         self.until(lambda: self.broker.state["jobs"].get(first))
         second = self.submit(path, expect_mb=40)
-        self.until(lambda: (self.paths.job(second) / "result.json").exists())
-        self.assertEqual(runtime_support.read_json(self.paths.job(second) / "result.json")["duplicate_of"], first)
+        with patch.object(lean_broker, "request_state", side_effect=lambda paths: self.broker.tick()):
+            record = lean_broker.job_record(self.paths, second, current=True)
+        self.assertEqual(record["duplicate_of"], first)
+        self.assertEqual(runtime_support.read_json(self.paths.job(second) / "result.json"), record)
         self.assertNotIn(second, self.broker.state["jobs"])
         self.assertEqual(lean_broker.job_record(self.paths, second)["status"], "duplicate")
         # Another session compiling the same file is not a duplicate.
@@ -2146,7 +2148,12 @@ class BuildTests(BrokerFixture):
 
     def test_build_cancellation_closes_queued_modules_in_one_pass(self):
         self.start_broker()
-        root = self.instance / "sessions/s1/work"
+        for cause in ("request", "session ended"):
+            with self.subTest(cause=cause):
+                self.check_build_cancellation(cause)
+
+    def check_build_cancellation(self, cause):
+        root = self.instance / "sessions/s1/work" / cause
         for name in ("A", "B"):
             source(root / f"{name}.lean", imports=())
         target = source(root / "Top.lean", imports=("A", "B"))
@@ -2155,9 +2162,16 @@ class BuildTests(BrokerFixture):
         rows = self.build_record(build_id)["modules"]
         jobs = [rows[name]["job"] for name in ("A", "B")]
         self.assertIsNone(rows["Top"]["job"])
-        lean_broker.cancel(self.paths, build_id)
         with patch.object(self.broker, "advance_build", wraps=self.broker.advance_build) as advance:
-            self.broker.collect()
+            if cause == "request":
+                lean_broker.cancel(self.paths, build_id)
+                self.broker.collect()
+            else:
+                path = self.instance / "runner/state.json"
+                state = runtime_support.read_json(path)
+                state["sessions"]["s1"] = {"status": "ended"}
+                runtime_support.write_json(path, state)
+                self.broker.cancel_orphans()
         advance.assert_called_once()
         result = lean_broker.job_record(self.paths, build_id)
         self.assertEqual(result["status"], "cancelled")
@@ -2209,39 +2223,31 @@ class BuildTests(BrokerFixture):
         self.assertLess(started["runner"]["second"], started["runner"]["between"])
 
     def test_a_pruned_build_loses_its_lib_folder_and_keeps_its_result(self):
-        # At the next state write after KEEP_BUILD_SECONDS the broker removes the finished
-        # build and its lib folder. The result remains available from result.json.
-        self.start_broker()
-        def build_once(name):
-            root = self.instance / "sessions/s1/work" / name
-            build_id = self.build(root, [source(root / "Target.lean", imports=(), marker=name)])
-            self.until(lambda: self.build_record(build_id)["status"] in lean_broker.FINISHED)
-            return build_id
-        first = build_once("first")
-        first_lib = Path(self.build_record(first)["lib"])  # within the time: the end of its own compile left it
-        self.assertTrue((first_lib / "Target.olean").is_file())
-        self.build_record(first)["finished_at"] -= lean_broker.KEEP_BUILD_SECONDS  # the time has passed
-        second = build_once("second")
-        self.assertNotIn(first, self.broker.state["builds"])
-        self.assertFalse(first_lib.exists())
-        self.assertTrue((Path(self.build_record(second)["lib"]) / "Target.olean").is_file())
-        self.assertEqual(lean_broker.job_record(self.paths, first)["status"], "finished")
-
-    def test_an_all_cached_build_does_not_keep_expired_builds_in_the_next_save(self):
         self.start_broker()
         root = self.instance / "sessions/s1/work"
         target = source(root / "Target.lean", imports=())
         first = self.built(root, [target])
-        self.assertEqual(self.module_statuses(first), {"Target": ("finished", 0)})
-        saved = lean_broker.job_record(self.paths, first["id"])
-        first["finished_at"] -= lean_broker.KEEP_BUILD_SECONDS + 1
+        self.assertTrue((Path(first["lib"]) / "Target.olean").is_file())
+        first["finished_at"] -= lean_broker.KEEP_BUILD_SECONDS
+
+        source(target, imports=(), marker="second")
         second = self.built(root, [target])
-        self.assertEqual(self.module_statuses(second), {"Target": ("cached", 0)})
-        self.broker.save(now=True)
-        self.assertEqual(list(self.on_disk()["builds"]), [second["id"]])
         self.assertNotIn(first["id"], self.broker.state["builds"])
         self.assertFalse(Path(first["lib"]).exists())
-        self.assertEqual(lean_broker.job_record(self.paths, first["id"]), saved)
+        self.assertEqual(lean_broker.job_record(self.paths, first["id"])["status"], "finished")
+        self.assertEqual(self.module_statuses(second), {"Target": ("finished", 0)})
+        self.assertTrue((Path(second["lib"]) / "Target.olean").is_file())
+
+        # An all-cached build finishes without calling Broker.finish.
+        saved = lean_broker.job_record(self.paths, second["id"])
+        second["finished_at"] -= lean_broker.KEEP_BUILD_SECONDS + 1
+        cached = self.built(root, [target])
+        self.assertEqual(self.module_statuses(cached), {"Target": ("cached", 0)})
+        self.broker.save(now=True)
+        self.assertEqual(list(self.on_disk()["builds"]), [cached["id"]])
+        self.assertNotIn(second["id"], self.broker.state["builds"])
+        self.assertFalse(Path(second["lib"]).exists())
+        self.assertEqual(lean_broker.job_record(self.paths, second["id"]), saved)
 
     def test_pruning_finished_jobs_leaves_a_waiting_module_what_it_needs(self):
         # A waiting module learns that its imports compiled, and what they emitted, from the build's own

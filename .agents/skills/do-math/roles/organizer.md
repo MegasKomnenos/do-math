@@ -132,9 +132,9 @@ Use `question <id>` to compare the wording, grounds, accounts and reasons for re
 
 Keep the question whose wording and grounds will best serve future explorers. If both questions have accounts, the ordinary view will show only the account of the question you keep. In your reason for merging, explain what readers should take from the other account and where to find it.
 
-Before proposing a merge, check work in progress on both questions. Explorers who already hold either question can continue. A peer may be preparing accounts for both in one candidate. Tell the peer which ID you propose to keep while there’s still time to plan a single account for the merged question.
+Before proposing a merge, check work in progress on both questions. Explorers who already hold either question can continue. If a peer is preparing both accounts in one candidate, tell them which ID you propose to keep so they can combine the accounts and reconsider any proposed resolutions.
 
-If the candidate is already frozen, the reviewer can’t combine the texts. [Check what readers would see](../reference/organizer-output.md#accounts-awaiting-publication) if the merge took effect first. If the reviewer is still working on the candidate, point out the overlap. When a merge could hide the argument behind an answer, consider keeping the questions separate until you can compare the published accounts.
+Once the candidate is frozen, a reviewer can withhold a resolution but can’t combine the texts. Point out the overlap if the review is still under way. If the merge takes effect before publication, the runner defers both accounts and their proposed resolutions for reconciliation and a new review. Weigh that delay when deciding when to merge.
 
 ## Coordinate while the work can still change
 

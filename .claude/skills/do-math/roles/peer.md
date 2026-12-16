@@ -221,9 +221,9 @@ If `task.previous_review` names a folder, the earlier candidate reached review b
 
 ### The whole investigation
 
-For a whole investigation, `task.source` points to the final producer’s session folder. Read its `pack.md` to understand the assignment, the state of the research and the conditions at launch. Base your own decisions on your current instructions.
+For a whole investigation, `task.source` points to the final producer’s session folder. Read its `pack.md` in full to understand the assignment, the state of the research and the conditions at launch. Resolve relative links in that pack from the producer’s session folder. Base your own decisions on your current instructions.
 
-To avoid rereading shared guides, use a tool to compare the full text between each guide’s `<!-- begin … -->` and `<!-- end … -->` markers in both packs. You can skip a second reading only if the texts match exactly and the guide you read in full is still in context. Read the rest of the producer’s pack in full, including any guide you couldn’t compare. Resolve relative links in that pack from the producer’s session folder.
+If you’ve read a shared guide in full and still have it in context, you can skip rereading it once you’ve verified that the full text matches exactly in both packs. The `<!-- begin … -->` and `<!-- end … -->` markers show where each guide starts and ends.
 
 For an exploration, look for `question` in your assignment. It can be empty if the session never took a question. For a formalization, `element` names the assigned declaration.
 
@@ -231,7 +231,7 @@ The `work` field gives a snapshot of the task description, if any. Check your pi
 
 Read the final session’s `output/report.md` if it exists. Read the retained conversation from beginning to end and inspect everything the session left, including notes, Lean sources, calculations, inputs, outputs and the literature log. An interrupted or canceled session may leave no final report. Even a complete report can omit a derivation from a discarded trial or miss a later calculation that overturned a claim.
 
-Check `retention.json` to see what was captured and what limitations apply. Follow references in `conversation.md` to text kept in other files. When a reference points to the full launch message, use the producer’s pack you just read. When a tool read `pack.md`, the call shows the range requested. Check the original result to see how much the tool returned. Before relying on lines from an earlier output, compare the output file’s SHA-256 with the recorded value.
+Check `retention.json` to see what was captured and what limitations apply. Follow the instructions at the start of `conversation.md` to recover and verify the passages it refers to in other files.
 
 For the original events, consult the named streams or transcripts in the session folder or its `raw.tar.xz`. Look for archived working files in `work.tar.xz`. Use copies under your own `work/` for any extraction or calculation. If evidence is missing, say which checks you couldn’t make.
 

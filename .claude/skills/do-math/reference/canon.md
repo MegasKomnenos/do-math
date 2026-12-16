@@ -115,7 +115,7 @@ In Codex, save the printed list to a file under `work/`. Wait for the running co
 | Exit 1 with `error` | Read the reason. Correct an invalid request. If the worker stopped before returning an answer, repeat the command to resume from the saved work. |
 | Exit 2 | Check the arguments against the usage message. |
 
-Search waits while the runner installs a publication. Report the problem to the operator if the runner is unavailable to finish the installation or if the files and index persistently disagree.
+When gathering material for a new search, the worker waits for the runner to finish installing any publication in progress. A resumed search uses the material it saved. Report the problem to the operator if the runner is unavailable to finish the installation or if the files and index persistently disagree.
 
 If you stop waiting, the runner may send you a message with the list or an error. Check which request the message concerns. It may refer to a search a delegate ran from your session folder. If the message reports an incomplete search, you can repeat the request to retry the missing parts.
 
@@ -240,7 +240,7 @@ The summary also points to related work.
 
 Before trying a method, search for the idea across the canon. Other researchers may have tried it on a different statement. To look up the approach entries for a particular statement, use its own name. If you opened an alternative proof, you’ll find that name on the `statement` line.
 
-Use the previews in the view to identify the relevant entries, then open them by key. Read those entries and any review comments in full, even if another proof has since settled the statement.
+Use the previews to identify the relevant entries. You can read them in the full view or open them by key. Read each entry and any review comments in full, even if another proof has since settled the statement.
 
 Compare the point where earlier work stopped with the step you need. A counterexample may rule out one lemma while leaving another route open. If nobody tried the step, you may be able to start there. If the method failed on a different statement, check whether the features that caused the failure occur here too.
 

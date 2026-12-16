@@ -32,9 +32,11 @@ A publication’s heading gives its number (`event`), its `date` when available 
 
 Start with `title` and `description`. The program supplies titles for reviews and operator actions. A change can keep the title and description of the entire proposal even when the program published only part of it.
 
-Use the publication guide above with each row of `ledger.json`. Check the verdict on every proof in `assessment.json` even if the ledger’s `review` and `contribution` fields give no overall reason or assessment of the contribution. For numbered proofs, look for `versions_at_publication` on the ledger row. In `questions`, `reopens` records the reviewer’s request.
+For a reviewed change, read the verdict on each proof in `assessment.json` even if `review` and `contribution` in the ledger are empty. In `questions`, `reopens` records the reviewer’s request.
 
 For `descriptions`, look in `descriptions.json` under `modules` and `folders` for the descriptions the operator published. The names under `skipped` no longer matched the library. The publication supplied no new descriptions for those names.
+
+{{publication_guide}}
 
 ## Approaches and question accounts
 

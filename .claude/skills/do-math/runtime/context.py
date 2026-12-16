@@ -180,10 +180,6 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
     if task.get('continues'):
         chain = [Path(folder) for folder in task['continues']]
         place = 'output/report.md' if role in PRODUCERS else 'work/report.md'
-        parts += ['You’re continuing an earlier task in a fresh conversation. The folders in `continues` belong to '
-                  'earlier sessions in your role, listed oldest first. Use the user’s conditions in this pack and '
-                  'any later instructions addressed to you. An instruction addressed only to a predecessor can '
-                  'help explain the work you inherit.', '']
 
         def cut_off(folder):
             ended = read_json(folder / 'end-check.json') if (folder / 'end-check.json').is_file() else {}
@@ -199,8 +195,7 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
                       else 'The last session was cut off.')
             notice = (single if cut == 1 else
                       f'The last {cut} sessions in `continues` were cut off in succession.')
-            parts += [notice + ' Look for results that never made it into a report. The working files and '
-                      'retained conversations may be the only places you can find them.', '']
+            parts += [notice, '']
         else:
             parts += ['The last session in `continues` handed the task over to you.'
                       if task.get('previous_partial_sessions') else 'The last session handed the task over to you.', '']
@@ -211,18 +206,11 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
         if held != report:
             parts += [f'The last folder has no report at `{report}`.', '']
         if held:
-            parts += [f'Start with the latest available report, `{held}`.'
-                      + (' It may be incomplete or unchanged from an earlier session.' if cut else ''), '']
-            if held != report:
-                parts += ['Recover the output files from the last folder in `continues` first. They may include '
-                          'work done since the report was written.', '']
+            parts += [f'Start with the latest available report, `{held}`.', '']
         else:
             missing = ('None of the sessions in `continues` left a report.' if task.get('previous_partial_sessions')
                        else 'None of the earlier sessions left a report.')
-            parts += [missing + ' Use your assignment and the surviving files to find out where the work stopped.', '']
-        if held != report and not cut:
-            parts += ['Check `authorization.explanation` in the last folder’s `end-check.json` for any '
-                      'handover notes or file locations.', '']
+            parts += [missing, '']
         parts += ['Follow the last guide in this pack, `context/reference/taking-over.md`, before you '
                   'begin work. It explains what to carry forward and how to check for omissions.', '']
     if task.get('previous_partial_sessions'):

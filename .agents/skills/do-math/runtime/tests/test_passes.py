@@ -17,51 +17,36 @@ class StudyTests(InstanceCase):
     def changes(self, count):
         return [self.note(f'Note {number}.')[0] for number in range(count)]
 
-    def assigned(self):
-        """The task the runner gives an organizer that it launches now."""
-        job = {'role': 'organizer', 'pipeline': None, 'task': {}}
-        with patch('context.assemble'):
-            Runner(self.instance, self.skill).make_pack('sorganizer', job)
-        return job['task']
-
-    def test_the_changes_that_set_an_organizer_off_are_its_batch_and_no_older_change_is_assigned(self):
-        # The published changes no organizer has answered for set one off, and are recorded as its batch. They are
-        # the runner's account of what made the organizer due: nothing assigns older changes to study again,
-        # since the organizer studies the whole research on the same footing.
-        self.configure(organizer_every_records=2)
-        first = self.changes(3)
-        self.assertEqual(self.assigned(), {'batch': first, 'batch_frozen': True})
-        self.organize()
-        second = self.changes(1)
-        self.assertEqual(self.assigned(), {'batch': second, 'batch_frozen': True})
-        self.assertEqual(replay(self.instance)['organized'], {cid: 4 for cid in first})
-
-    def test_the_runner_records_the_batch_whatever_the_output_says_of_it(self):
-        # The organizer's output does not name its batch, and the transport check asks nothing of it. The
-        # publication records the changes the runner gave the organizer, so a list in the output, as an older
-        # guide asked for, changes nothing.
+    def test_each_pass_records_only_the_changes_assigned_at_launch_whatever_the_organizer_reports(self):
         from check import organization_check
         model, folder = replay(self.instance), self.root / 'out'
         folder.mkdir()
         organization_check(dict(PASS), folder, model)
         organization_check({**PASS, 'batch': ['cother'], 'reread': ['cother']}, folder, model)
-        one, two = self.changes(2)
-        oid, _ = self.organize(batch=[one, two], **{'reread': [one]})
-        published = read_json(self.instance / 'knowledge/organizations' / oid / 'organization.json')
-        self.assertEqual(published['batch'], [one, two])
-        engine = Runner(self.instance, self.skill)
-        three, = self.changes(1)
-        sid = 'sstale'
-        output = engine.session_dir(sid) / 'output'
-        output.mkdir(parents=True)
-        write_json(engine.session_dir(sid) / 'input.json', {
-            'instance': str(self.instance), 'session': sid, 'role': 'organizer', 'pipeline': None,
-            'task': {'batch': [three], 'batch_frozen': True}})
-        write_json(output / 'organization.json', {**PASS, 'batch': [one]})
-        oid, _ = self.publish_organization(engine.session_dir(sid))
-        published = read_json(self.instance / 'knowledge/organizations' / oid / 'organization.json')
-        self.assertEqual(published['batch'], [three])
-        self.assertEqual(replay(self.instance)['organized'], {one: 3, two: 3, three: 5})
+
+        def publish_pass(sid, expected, **reported):
+            engine = Runner(self.instance, self.skill)
+            job = {'role': 'organizer', 'pipeline': None, 'task': {}}
+            session = engine.session_dir(sid)
+            (session / 'output').mkdir(parents=True)
+            engine.make_pack(sid, job)
+            self.assertEqual(job['task'], {'batch': expected, 'batch_frozen': True})
+            write_json(session / 'output/organization.json', {**PASS, **reported})
+            oid, _ = self.publish_organization(session, engine)
+            published = read_json(self.instance / 'knowledge/organizations' / oid / 'organization.json')
+            self.assertEqual(published['batch'], expected)
+
+        # The batch records what prompted a pass. The organizer studies the whole research.
+        self.configure(organizer_every_records=2)
+        first = self.changes(3)
+        publish_pass('sfirst', first, reread=[first[0]])
+        organized = {cid: 4 for cid in first}
+        self.assertEqual(replay(self.instance)['organized'], organized)
+
+        # An old batch in the output cannot bring an earlier change into the next assignment.
+        second = self.changes(1)
+        publish_pass('sstale', second, batch=[first[0]])
+        self.assertEqual(replay(self.instance)['organized'], {**organized, second[0]: 6})
 
     def test_the_log_shows_what_the_organizer_wrote_above_the_changes_of_its_batch(self):
         one, two = self.changes(2)

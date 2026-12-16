@@ -76,9 +76,7 @@ For each ID in `task.concerns`, find the concern in `commands.updates`. Open the
 
 A view can show arguments for both a statement and its negation even if a reviewer has held one proof for improvement. The runner flags a conflict for comprehensive review when accepted proofs with settled premises would establish both sides. Until someone resolves the conflict, neither side can serve as a premise for settlement.
 
-To investigate a conflict, start with the statement named in `task.conflicts`. After the colon you’ll find the publication IDs of the opposing proofs in sorted order. An ID can appear more than once. `None` can stand for a proof supplied at initialization, even if a later review gave it a verdict.
-
-The order of the IDs won’t tell you which side a proof supports. Look up the full conflict string in `task.conflict_proofs`. Under `statement` and `negation` you’ll find the declaration names and their proof versions when the runner requested the review.
+For each entry in `task.conflicts`, use the full string as the key in `task.conflict_proofs`. The `statement` and `negation` fields give the declarations on each side and their proof versions when the runner requested the review.
 
 Use the proof lists, sources and current verdicts in the element views to check each argument. If a proof has changed, use its history and the original publication to identify the disputed step. Check whether it still occurs in the current argument. Tell both sub-reviewers which versions to compare.
 
@@ -267,7 +265,7 @@ Only formal settlement of the root or its negation resolves `q0`.
 
 Consider what a reader could justify from the parts that would appear together. If you decline a replacement, check the account against the proof that stays. Even if you select a replacement, the runner can defer it while publishing the account and its resolution. Check the current record and any competing work. If a claim depends on the proposed proof, make that dependence clear in the commentary readers will see beside the text.
 
-After a merge, several accounts in the frozen candidate may address the same question. Check what each establishes about the surviving question. If you select the candidate for publication, give a judgment for each submitted path. The runner defers the competing accounts and their proposed resolutions together, so the peer reconciling them will need your assessment of each text.
+After a merge, several accounts in the frozen candidate may address the same question. Assess each account and proposed resolution against the surviving question. If you select the candidate for publication, the runner defers them together for reconciliation. In your judgment for each submitted path, explain what the peer should preserve and where the evidence falls short.
 
 Withhold any proposed resolution that would lack support in the account readers will see. Explain what’s missing in your commentary, in `contribution` and in any repair request. Withholding a resolution won’t combine the texts or clear an earlier resolution. Consider whether a peer needs to reconcile the accounts or a finding is needed to reopen the question.
 

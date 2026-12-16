@@ -120,9 +120,9 @@ Invalid output ordinarily delays the job itself. The delay starts at `retry_seco
 
 A `model_refusal` affects only the job that received it. Other jobs can still use the same provider and model. Check the retained decisions and files before concluding that the stage failed.
 
-To see which model the runner will try next, first rule out models with an active model or provider block. For the remaining models, check every session of this job, including those before a handover. Count only entries where `refusal.reason` is `model_refusal`. A usage limit that has expired leaves the model’s priority unchanged.
+To see which model the runner can try next, exclude models with an active model or provider block from the role’s list. If several remain, check this job’s sessions, including those before a handover, for `refusal.reason` set to `model_refusal`.
 
-The runner tries models with no such refusal first, in the configured order. If every available model has refused this job in that way, the runner chooses the one whose most recent refusal was longest ago.
+The runner prefers the first available model in the configured order with no such refusal on this job. If all have refused it this way, it chooses the one whose most recent refusal was longest ago.
 
 For an advisory examination, check the [examiner’s model choices](start.md#choose-capacity-and-models). An official review still requires both independent reports.
 

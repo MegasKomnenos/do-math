@@ -16,9 +16,7 @@ Once you can explain how your understanding changed and why, you can finish if y
 
 If you or a predecessor submitted part of the work, check what entered the canon and what’s still pending. If you resume the investigation, update `output/report.md` as you go.
 
-If you’re interrupted on this turn, the runner may send your work straight to a peer. This can happen if your last turn ended successfully with a report and you wrote a final `output/outcome.json` on that turn. An outcome identical to a predecessor’s doesn’t qualify.
-
-The runner checks whether `output/` or anything in it has a modification time later than this request. If nothing does, the earlier outcome can stand. Edits confined to `work/` won’t show up in that check. Once the runner issues a warning about space, this exception no longer applies.
+If you’ve already written `output/outcome.json`, an interruption on this turn can send your work straight to a peer unless the runner has warned you about space. Edits under `work/` alone won’t show that you resumed research. See “If you resume work after writing an outcome” in `context/reference/retained-work.md`.
 
 ### If you’re still choosing a question
 

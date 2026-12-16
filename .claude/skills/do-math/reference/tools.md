@@ -94,8 +94,6 @@ Check the evidence for the results you rely on. A written argument can change un
 * **For work in progress**, each row of `board` identifies an unfinished `pipeline`, its original `role` and its current `stage`. If your `input.json` names a pipeline, use that ID to find your row. The latest description under `work`, if present, gives the objective, current investigation and relevant elements. For a formalization, the `elements` list also includes the assigned statement.
 * **For messages**, check the `messages` list. It includes earlier entries as well as new ones. A researcher’s message gives `from` and `text`. A publication notice gives `event`, `kind` and `revision`. The operator can publish module or folder descriptions without a notice. Use `index <name>` in `commands.canon` to check the current description.
 
-If your role is `attempt`, the update also includes an `availability_snapshot` token. It reflects the list of remaining declarations, the pipelines with a description or formalization assignment, the objective and source session of each description, and the operator’s requests for reassessment. Changes to the current investigation alone leave the token unchanged. Your role guide explains when you can use it to report that every worthwhile route you see would duplicate work already under way.
-
 ### Who holds a question?
 
 Check `questions` for the question’s `state` and whether it’s `free`. To see which investigations hold it, find every row on the live board whose `question` matches the current ID. After a merge, several pipelines can hold the same question. If the runner deferred the account of a narrower question, look for that question in the submission sent for reconciliation.
@@ -264,7 +262,7 @@ When a guide calls for parallel work, start as many of the assigned tasks togeth
 
 Peers and organizers use `commands.examine` for the required advisory examination. Reviewers need two independent sub-reviews. If you can’t select a required model and effort in a fresh native conversation, use `commands.subreview` for that combination. These commands preserve the exchanges and record usage. Starting a separate CLI yourself would bypass that accounting.
 
-Follow [Examinations](examinations.md) for the briefing, reports and recovery commands. Pass on relevant user instructions received after launch. An organizer’s examiner sees the briefing only after studying the research independently, so use `--conditions` for instructions that apply during that study. Put the remaining instructions in the briefing. A sub-reviewer relies on the lead reviewer’s briefing for all applicable conditions.
+Follow [Examinations](examinations.md) for the briefing, reports and recovery commands. Pass on relevant user instructions received after launch.
 
 ## Checking and ending
 

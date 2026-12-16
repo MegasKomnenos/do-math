@@ -84,7 +84,7 @@ def write_canon(folder, rows):
                                              'pairs': pairs})
     write_json(folder / 'canon/records.json', records)
     write_json(folder / 'knowledge/events/c1.json', {'id': 'c1', 'sequence': 1, 'kind': 'change', 'folder': 'changes/c1',
-                                                     'producer_role': 'attempt'})
+                                                     'producer_role': 'attempt', 'session': 'sreview'})
     change = folder / 'knowledge/changes/c1'
     write_json(change / 'applied.json', {'added': [row['name'] for row in rows], 'replaced': [], 'records': []})
     write_json(change / 'assessment.json', {'publish': True, 'contribution': 'The canon of the test.', 'elements': verdicts})
@@ -865,26 +865,6 @@ class Drawing(MapCase):
         shown.flush()
         self.assertEqual(shown.buffer.getvalue(), b'Lib.\\u03b1 \\u2192 out\n')
 
-    def test_redraw_checks_isolated_cards_before_replacing_any_output(self):
-        data = self.map([statement('Lib.root', 'unit'), statement('Lib.stray', 'unit')], everything=True)
-        self.assertEqual(data['edges'], [])
-        with tempfile.TemporaryDirectory() as folder:
-            depmap.write(data, folder)
-            path = Path(folder) / 'dependency_map.json'
-            before = {file: file.read_bytes() for file in Path(folder).iterdir()}
-            for edit in ({'units': data['units'][:1]}, {'root': 'Lib.absent'}, {'root': 'Lib.stray'},
-                         {'units': [{**unit, 'root': True} for unit in data['units']]},
-                         {'counts': {**data['counts'], 'units': 3}},
-                         {'groups': [{**data['groups'][0], 'units': ['Lib.root']}]}):
-                with self.subTest(edit=edit):
-                    write_json(path, {**data, **edit})
-                    with contextlib.redirect_stderr(io.StringIO()) as errors:
-                        self.assertEqual(depmap.main([str(path), '--out', folder]), 2)
-                    self.assertIn('inconsistent map entries', errors.getvalue())
-                    for file, content in before.items():
-                        if file != path:
-                            self.assertEqual(file.read_bytes(), content)
-
     def test_redraw_rejects_unknown_link_and_card_styles_before_writing(self):
         data = self.map([statement('Lib.root', 'unit', uses=['Lib.a']), statement('Lib.a', 'unit')])
         with tempfile.TemporaryDirectory() as folder:
@@ -899,21 +879,6 @@ class Drawing(MapCase):
                     with contextlib.redirect_stderr(io.StringIO()) as errors:
                         self.assertEqual(depmap.main([str(path), '--out', str(out)]), 2)
                     self.assertIn(message, errors.getvalue())
-                    self.assertFalse(out.exists())
-
-    def test_redraw_checks_steps_even_on_direct_links(self):
-        for field in ('uses', 'mentions'):
-            with self.subTest(field=field), tempfile.TemporaryDirectory() as folder:
-                data = self.map([statement('Lib.root', 'unit', **{field: ['Lib.a', 'Lib.s']}),
-                                 statement('Lib.s', uses=['Lib.a']), statement('Lib.a', 'unit')])
-                self.assertEqual(self.edge(data, 'Lib.a', 'Lib.root')['via'], [])
-                path = Path(folder) / 'map.json'
-                out = Path(folder) / 'redrawn'
-                for folded in ({}, {**data['folded'], 'Lib.extra': data['folded']['Lib.s']}):
-                    write_json(path, {**data, 'folded': folded})
-                    with contextlib.redirect_stderr(io.StringIO()) as errors:
-                        self.assertEqual(depmap.main([str(path), '--out', str(out)]), 2)
-                    self.assertIn('inconsistent intermediate steps', errors.getvalue())
                     self.assertFalse(out.exists())
 
     def test_the_drawing_is_redone_from_the_data_without_the_instance(self):

@@ -1259,12 +1259,7 @@ class InterruptedPublicationTests(PublicationCase):
         # The modules, the index and the written part are in place, and the summary of the records is still the one
         # from before the change. The runner that follows takes the index from the stage it still has and gathers
         # the summary again from the summary in place and the records that this publication wrote.
-        def index_only(path, value):
-            if Path(path).name == 'records.json':
-                raise RuntimeError('simulated end of the runner')
-            write_json(path, value)
-
-        self.interrupt('runner.write_json', 'commit', event_written=True, side_effect=index_only)
+        self.interrupt('runner.replace_file', 'commit', event_written=True)
 
     def test_ended_while_the_stage_was_being_removed(self):
         # The removal had taken the staged index and one module when the runner ended. The canon was installed
@@ -1325,12 +1320,7 @@ class InterruptedPublicationTests(PublicationCase):
         before = replay(self.instance)
         self.assertEqual((before['sequence'], 'Small.oddSum_succ' in before['elements'],
                           before['elements']['Small.root']['standing']), (0, False, 'no_proof'))
-        def index_only(path, value):
-            if Path(path).name == 'records.json':
-                raise ended
-            write_json(path, value)
-
-        with patch('runner.write_json', side_effect=index_only), self.assertRaisesRegex(RuntimeError, 'simulated'):
+        with patch('runner.replace_file', side_effect=ended), self.assertRaisesRegex(RuntimeError, 'simulated'):
             self.drain(runtime.Runner(self.instance, self.skill))
         after = replay(self.instance)
         step = after['elements']['Small.oddSum_succ']
@@ -3152,25 +3142,8 @@ class TransportCheckTests(PublicationCase):
             self.publish(again, engine=self.engine)
             self.assertTrue(replay(self.instance)['elements']['Small.low']['statement_formal'])
             self.assert_refused(self.peer_errors(replace={'Small.base': settled_text('base', ['low'])}), formal)
-        with self.subTest('a named statement that is settled only through the proof being replaced'):
-            # `open3` has no proof under its own name and becomes settled through `open3Alt` alone, another proof
-            # of the same statement. A proof of `open3Alt` that names `open3` then names a settled statement, and
-            # under it the statement would rest on itself: neither proof would settle it.
-            another = 'The first three odd numbers sum to nine, by another argument.'
-            self.publish(self.candidate(
-                modules={'Small/OpenAlt.lean': module_text(theorem('open3Alt', SETTLED['open3'][0], doc=another),
-                                                           imports=('Small.Settled',))},
-                records={'Small/open3Alt.md': record_text(another, weight='unit', proof='Add one, three and five.',
-                                                          proves='Small.open3')}), engine=self.engine)
-            self.assertEqual(carried_by(replay(self.instance), 'Small.open3Alt'), {'settled'})
-            for proof in ('exact h1', 'sorry'):  # complete in Lean, and written in the record of `open3Alt`
-                circular = theorem('open3Alt', SETTLED['open3'][0], ['open3'], proof, doc=another)
-                self.assert_refused(self.peer_errors(replace={'Small.open3Alt': circular}),
-                                    'Small.open3 is settled, and the new proof of Small.open3Alt names Small.open3, '
-                                    'which is settled only through the proof of Small.open3Alt that this candidate '
-                                    'replaces')
 
-    def test_a_replacement_cannot_detach_the_only_proof_of_a_settled_statement(self):
+    def test_a_replacement_must_keep_the_only_proof_linked_and_independent(self):
         self.settled_canon()
         description = 'The first three odd numbers sum to nine.'
         alternate = theorem('open3Alt', SETTLED['open3'][0], doc=description)
@@ -3178,6 +3151,17 @@ class TransportCheckTests(PublicationCase):
         self.publish(self.candidate(modules={'Small/OpenAlt.lean': module_text(alternate, imports=('Small.Settled',))},
                                     records={'Small/open3Alt.md': record}), engine=self.engine)
         self.assertEqual(carried_by(replay(self.instance), 'Small.open3Alt'), {'settled'})
+
+        # The only proof of open3 cannot rely on open3 itself.
+        for proof in ('exact h1', 'sorry'):
+            with self.subTest(proof=proof):
+                circular = theorem('open3Alt', SETTLED['open3'][0], ['open3'], proof, doc=description)
+                self.assert_refused(self.peer_errors(replace={'Small.open3Alt': circular}),
+                                    'Small.open3 is settled, and the new proof of Small.open3Alt names Small.open3, '
+                                    'which is settled only through the proof of Small.open3Alt that this candidate '
+                                    'replaces')
+
+        # Removing the link loses settlement even when the argument stays the same.
         replace = {'Small.open3Alt': alternate}
         self.assertEqual(self.peer_errors(replace=replace, records={'Small/open3Alt.md': record}), [])
         detached = record_text(description, proof='Add one, three and five.')
@@ -3209,6 +3193,9 @@ class TransportCheckTests(PublicationCase):
         detached = record_text(TWIN_ALT, proof='Add seven to the sum of the first three terms.')
         self.assert_refused(self.peer_errors(replace=replace, records={'Small/twinAlt.md': detached}),
                             'Small.aboveTwin would no longer be settled')
+        # The same change also proves the missing premise under its existing name.
+        self.assertEqual(self.peer_errors(replace={**replace, 'Small.open3': settled_text('open3')},
+                                          records={'Small/twinAlt.md': detached}), [])
 
     def test_a_statement_settled_through_another_proof_as_well_leaves_the_replacement_of_either_unconditioned(self):
         self.settled_canon()

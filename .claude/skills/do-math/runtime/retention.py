@@ -13,7 +13,7 @@ import shutil
 import time
 from cli_adapter import claude_answer, codex_error_message, codex_home, detect_usage_limit, stream_event
 from message_hook import HELD
-from runtime_support import copy_to_disk, turn_streams, write_json
+from runtime_support import copy_to_disk, replace_file, turn_streams, write_json
 
 
 def readable(value):
@@ -388,6 +388,7 @@ def capture(session, provider):
         if event.get('type') == 'assistant' and not event.get('is_api_error_message'):
             activity = True
     copied, companions = [], []
+    recovered_companion = False
     profile = Path.home()
     for identity in ids:
         if not identity or any(c not in '0123456789abcdefABCDEF-' for c in identity):
@@ -408,21 +409,23 @@ def capture(session, provider):
             # raises the error, which would end the runner (Runner.finish).
             own = root / re.sub(r'[^A-Za-z0-9]', '-', str(session.resolve())) / (identity + '.jsonl')
             paths = [own] if os.path.isfile(own) else root.glob('*/' + identity + '.jsonl')
+        destination = session / ('transcript-' + identity + '.jsonl')
+        companion = destination.with_suffix('')
         for path in paths:
-            destination = session / ('transcript-' + identity + '.jsonl')
-            # Through to the disk (copy_to_disk), this copy and the folder below: the runner saves, through to the
-            # disk, that the session is retained once this function has returned (Runner.finish), and nothing
-            # captures it again. After a loss of power the copies must not stand there without their content.
-            copy_to_disk(path, destination)
-            copied.append(destination.name)
-            # Claude keeps large tool outputs and subagent conversations in a folder named
-            # after the transcript; the transcript's tool result then holds only a preview.
-            companion = path.with_suffix('')
-            if provider == 'claude' and companion.is_dir():
-                shutil.copytree(companion, session / ('transcript-' + identity), dirs_exist_ok=True,
-                                copy_function=copy_to_disk)
-                companions.append('transcript-' + identity)
+            # Only a complete, flushed copy can stand in for a profile unavailable after a restart.
+            staging = destination.with_suffix('.jsonl.part')
+            copy_to_disk(path, staging)
+            replace_file(staging, destination)
+            if provider == 'claude' and path.with_suffix('').is_dir():
+                shutil.copytree(path.with_suffix(''), companion, dirs_exist_ok=True, copy_function=copy_to_disk)
+                companions.append(companion.name)
             break
+        else:
+            if provider == 'claude' and destination.is_file() and companion.is_dir():
+                companions.append(companion.name)
+                recovered_companion = True
+        if destination.is_file():
+            copied.append(destination.name)
     receipt = {'native_transcripts': copied, 'native_companions': companions,
                'cli_activity': activity, 'native_activity': False,
                'streams': [str(path.relative_to(session)).replace('\\', '/')
@@ -436,6 +439,9 @@ def capture(session, provider):
             'under ' + ', '.join(name + '/' for name in companions)
             + '. For sub-agent conversations, look in the `subagents/` folders there or, after archiving, '
             'at the same paths in `subagents.tar.xz`. The tool results stay in place.') if companions else None
+    if recovered_companion:
+        receipt['limitation'] = 'Some files beside the transcript may be incomplete after an interrupted copy.'
+        note += ' ' + receipt['limitation']
     readable_activity = False
 
     def observe_native(event, visible):

@@ -217,10 +217,13 @@ class SubmissionTests(SubmissionCase):
                                    'by': 'sproducer', 'role': 'attempt', 'task': task})
         # Nothing in the session's own folder was written (runner.finished_before_reconsideration reads the times).
         self.assertEqual(times(), stamped)
-        # A second submission of the task is refused while the runner has not collected the first.
-        code, answer = self.coordination('submit', producer, '--folder', established)
+        # Reject a second submission before copying it while the first request awaits collection.
+        import coordination
+        with patch('coordination.copy_submission', wraps=coordination.copy_submission) as copied:
+            code, answer = self.coordination('submit', producer, '--folder', established)
         self.assertEqual(code, 1)
         self.assertIn('The runner has yet to collect your earlier submission request', answer['error'])
+        copied.assert_not_called()
         engine.ingest_inputs()
         pid, = self.submissions(engine)
         self.assertEqual(engine.state['pipelines'][pid]['submission'],
@@ -246,21 +249,26 @@ class SubmissionTests(SubmissionCase):
         self.assertEqual(code, 0, answer)
         self.assertEqual(read_json(Path(answer['request']))['task'], task)
 
-    def test_a_late_submission_is_refused_after_the_parent_peer_starts(self):
+    def test_unreadable_queue_delays_the_parent_peer_until_the_submission_is_collected(self):
         engine = Runner(self.instance, self.skill)
         producer = self.session(engine, 'sproducer')
         part = self.work(producer / 'work/part')
         code, answer = self.coordination('submit', producer, '--folder', part)
         self.assertEqual(code, 0, answer)
         request = Path(answer['request'])
-        data = read_json(request)
-        engine.state['pipelines'][data['task']].update(stage='peer', peer='salready')
-        engine.save()
-        engine.ingest_inputs()
-        self.assertEqual(self.submissions(engine), [])
-        self.assertIn(request.name, engine.state['seen_requests'])
-        self.assertIn('peer for the whole task already started', engine.state['last_error']['error'])
-        self.assertTrue((Path(data['folder']) / 'report.md').is_file())
+        parent = read_json(request)['task']
+        engine.finish('sproducer', engine.state['sessions']['sproducer'])
+        with patch('os.listdir', side_effect=PermissionError('request queue unavailable')), \
+                self.assertRaisesRegex(PermissionError, 'request queue unavailable'):
+            engine.ingest_inputs()
+        self.assertNotIn(request.name, engine.state['seen_requests'])
+        recovered = Runner(self.instance, self.skill)
+        recovered.ingest_inputs()
+        child, = self.submissions(recovered)
+        self.dispatched_peer(recovered, child)
+        self.assertEqual(recovered.held(recovered.state['jobs'][parent + ':peer']), 'submission')
+        self.assertIsNone(recovered.state['pipelines'][parent]['peer'])
+        self.assertEqual(recovered.state['seen_requests'].count(request.name), 1)
 
     def test_each_refusal_of_the_sessions_command(self):
         engine = Runner(self.instance, self.skill)
@@ -391,19 +399,6 @@ class SubmissionTests(SubmissionCase):
         third = self.session(engine, 'sthird')
         code, answer = self.coordination('submit', third, '--folder', self.work(third / 'work/part'))
         self.assertEqual(code, 0, answer)
-
-    def test_a_refused_submission_of_a_task_costs_no_copy(self):
-        import coordination
-        engine = Runner(self.instance, self.skill)
-        producer = self.session(engine, 'sproducer')
-        part = self.work(producer / 'work/part')
-        code, answer = self.coordination('submit', producer, '--folder', part)
-        self.assertEqual(code, 0, answer)
-        with patch('coordination.copy_submission', wraps=coordination.copy_submission) as copied:
-            code, answer = self.coordination('submit', producer, '--folder', part)
-        self.assertEqual(code, 1)
-        self.assertIn('has yet to collect', answer['error'])
-        self.assertFalse(copied.called)
 
     def test_submit_during_collection_cannot_write_after_retention(self):
         import coordination

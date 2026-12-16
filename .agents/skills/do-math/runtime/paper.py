@@ -4055,9 +4055,11 @@ class Paper(Sessions):
         tex, spans = assemble(self.plan, self.parts, self.authors, self.codes)
         bibliography = capitals_kept(self.materials['bibliography'])
         inputs = ((self.out / 'paper.tex', tex), (self.out / 'references.bib', bibliography))
-        if (self.out / 'paper.pdf').is_file() and any(
-                not path.is_file() or read_file(path) != content for path, content in inputs):
-            remove_pdf(self.out)
+        if (self.out / 'paper.pdf').is_file():
+            inputs = [(path, content) for path, content in inputs
+                      if not path.is_file() or path.read_bytes() != content.encode('utf-8')]
+            if inputs:
+                remove_pdf(self.out)
         for path, content in inputs:
             write_text(path, content)
         elements = {e['name']: e for e in self.materials['elements']}
@@ -4264,10 +4266,8 @@ class Paper(Sessions):
         return report
 
     def settle_after_repair(self, report):
-        """Repeat the checks for an edit or an outstanding machine, typesetting or width problem."""
-        if report['changed'] or any(item['check'] in (MACHINE, TYPESETTING, WIDE) for item in self.open):
-            return self.settle()
-        return True
+        """An unchanged manuscript keeps its previous checks, including any wide lines."""
+        return not report['changed'] or self.settle()
 
     def repair_session(self, kind, section, items, report, tex, spans, narrow):
         """One repair session, for one section or, without `section`, for the whole; the parts it changed and its answers."""
@@ -4358,7 +4358,12 @@ class Paper(Sessions):
                 self.save()
             if changed and kind in ('machine', 'typeset', 'wide') and any(e['event'] == 'closing' for e in self.log):
                 # Another editor may fail before repair() can log the whole group.
-                self.event('coverage due', changed=sorted(changed))
+                due = set(changed)
+                if any(REF.findall(uncommented(text)) != REF.findall(uncommented(self.parts[name]))
+                       for name, text in changed.items()):
+                    due.update(self.new_displays(running_text(self.plan, self.parts, spans),
+                                                 running_text(self.plan, {**self.parts, **changed}, spans)))
+                self.event('coverage due', changed=sorted(due))
             self.keep(changed)
         return sorted(changed), response
 
@@ -5050,8 +5055,16 @@ class Paper(Sessions):
         changed.update(sid for sid in current if current[sid] != earlier[sid])
         return self.cover_sections(changed, tex, spans, entries=current)
 
+    @staticmethod
+    def new_displays(before, after):
+        """Sections with a new or revised proof display used outside its proof, ignoring line shifts."""
+        def displays(entries):
+            return {(tuple(entry['labels']), entry['text']) for entry in entries if 'labels' in entry}
+
+        return {sid for sid in after if displays(after[sid]) - displays(before[sid])}
+
     def cover_repaired(self):
-        """The running text of the sections that a repair has changed since a closing pass began, compared once more.
+        """Recheck sections edited for LaTeX and any new or revised displays used outside their proofs.
 
         A closing pass settles the manuscript after it has restated statements or taken passages out
         (close), and a run that is continued after such a pass was stopped settles it again
@@ -5732,9 +5745,9 @@ class Paper(Sessions):
 
         The session has, for each statement, the statement of its element in words and in Lean and the
         difference that the comparison found. It changes these statements and their proofs and nothing
-        else, which the script checks: each of them has another text, every other numbered statement
-        has the text it had, and the running text is as it was, so that what was compared with the
-        elements stands. Each restatement is entered in `closed` before the parts are replaced, with
+        else. The script checks that the listed statements change and that other statements and
+        running prose stay the same. A proof edit can put a new display in scope for coverage.
+        Each restatement is entered in `closed` before the parts are replaced, with
         the text before and the difference; `close` adds the text and the verdict after. The
         manuscript is then checked by machine and typeset, and the restated statements are compared
         with their elements once."""
@@ -5742,9 +5755,9 @@ class Paper(Sessions):
         labels = [row['label'] for row in rows]
         stated = lambda parts: {found['label']: found['text'] for found in found_statements(self.plan, parts)
                                 if found['label']}
-        running = lambda parts: [entry['text'] for entries in running_text(self.plan, parts, spans).values()
-                                 for entry in entries if entry['kind'] == 'running text']
-        old, text = stated(self.parts), running(self.parts)
+        prose = lambda sections: [entry['text'] for entries in sections.values()
+                                  for entry in entries if entry['kind'] == 'running text']
+        old, before = stated(self.parts), running_text(self.plan, self.parts, spans)
 
         def read(output):
             parts = written_parts(output, self.parts)
@@ -5756,11 +5769,15 @@ class Paper(Sessions):
                          for label in old if label not in now]
             problems += [f'The statement with \\label{{{label}}} changed. Restore it because statements.json does not list it.'
                          for label in old if label not in labels and label in now and now[label] != old[label]]
-            if running(new) != text:
+            after = running_text(self.plan, new, spans)
+            if prose(after) != prose(before):
                 problems.append('Restore the text outside numbered statements and proofs. Change only the listed '
                                 'statements and their proofs.')
             if problems:
                 raise Unusable(problems)
+            due = self.new_displays(before, after)
+            if due:
+                self.event('coverage due', changed=sorted(due))
             return {name: content for name, content in parts.items() if content != self.parts[name]}
 
         entries = [{**{key: row[key] for key in ('label', 'number', 'element', 'record_statement', 'lean_statement',

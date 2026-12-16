@@ -28,9 +28,7 @@ If a reviewer declined a replacement proof and the peer proposed no approach ent
 
 In the archived files, `<account>` may stand for the account name or the name of the home folder in a path. Use the supplied record paths exactly. Do not compile anything.
 
-## Check the account of each publication
-
-Apply the publication guide above to each row in `entries.json` and the accompanying archive files. Correct any mismatch in attribution, publication or review. In particular, check each verdict change against the proof in place at publication and distinguish a request to reopen a question from an actual change of status.
+{{publication_guide}}
 
 ## Check what the entry tells a visitor
 

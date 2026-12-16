@@ -118,13 +118,13 @@ Save the command outside the output directory. To begin, repeat it without `--dr
 
 ### Verify what the paper is based on
 
-The canon may change between preview and production. The command reads the verdicts before gathering individual records. If it reports that the runner is installing a publication or that the research changed while it was reading the materials, it stopped before accepting those materials. Wait for any publication to finish, check that the result still qualifies and retry the same command. An existing `materials.json` can belong to the earlier run you were trying to continue.
+The canon may change between preview and production. If the command reports a publication in progress or a change while gathering materials, it stopped before accepting those materials. Wait for publication to finish, check that the result still qualifies and retry. On a continuation, the existing `materials.json` belongs to the earlier run.
 
-Once the command has saved the materials, find the `materials` event in `log.json`. Check `state` for the outcome, `settled_by` for the declaration that proves or refutes the root and `main` for a different theorem leading the paper, if any. For a standalone paper, `revision` in `materials.json` counts publications, as does the research revision in `view`.
+In the `materials` event in `log.json`, check `state` for the outcome, `settled_by` for the declaration that proves or refutes the root and `main` for a different theorem leading the paper, if any.
 
-Compare the saved proof text and status with the records and verdicts at the paper’s revision. Use a view saved at that revision or trace the [published changes and findings](results.md#trace-a-change-and-any-later-correction).
+If a later `view` differs, check both `revision` and `allowed_axioms` in `materials.json`. The research revision counts publications. Changing the allowed axioms alone can change which proofs qualify as formal. To resolve a discrepancy, compare the saved proof and verdict with a view from the same revision under the same axioms or trace the [published changes and findings](results.md#trace-a-change-and-any-later-correction). Report the current result separately and say what you couldn’t verify about the earlier one.
 
-If the materials mix versions, preserve the output and start in a new folder with consistent materials. If you can’t establish which proof and verdict were in effect when the run began, say so. Report the current status separately.
+If the saved materials themselves mix versions, preserve the output and start in a new folder with consistent materials.
 
 ### Follow the writing and checks
 

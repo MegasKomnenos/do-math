@@ -446,6 +446,23 @@ class WholeReconciliationTests(ReconciliationCase):
         self.assertIsNone(record)
         self.assert_whole(engine, second, 'Small.oddSum_succ is declared in Small.Next', before, [cid])
 
+    def test_a_new_statement_must_still_match_the_one_reviewed(self):
+        waiting = self.candidate(modules={'Small/Step.lean': STEP},
+                                 records={'Small/oddSum_succ.md': STEP_RECORD})
+        before = self.canon_bytes()
+        extract = runtime.update_index
+
+        def changed_statement(*args, **kwargs):
+            # Model a different elaboration in the publication build alone.
+            index = extract(*args, **kwargs)
+            index['entries']['Small.oddSum_succ']['statement_hash'] += '-changed'
+            return index
+
+        with patch('runner.update_index', side_effect=changed_statement):
+            record, engine = self.publish(waiting, expect=False)
+        self.assertIsNone(record)
+        self.assert_whole(engine, waiting, 'Small.oddSum_succ no longer matches prepared.json', before, [])
+
     def test_a_runner_that_ends_after_the_reconciliation_was_queued_queues_it_once(self):
         first = self.candidate(replace={'Small.root': SKETCH}, records={'Small/root.md': ROOT_RECORD})
         second = self.candidate(replace={'Small.root': PAIRING}, records={'Small/root.md': ROOT_RECORD})

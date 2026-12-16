@@ -740,7 +740,7 @@ def carry_out(session, inp, record):
         if record['brief_text'] is not None and not (folder / BRIEF).exists():
             write_text(folder / BRIEF, record['brief_text'] + '\n')
         last = record['attempts'][-1] if record['attempts'] else None
-        resumed = last if last is not None and last['status'] in ('running', 'completed') else None
+        resumed = last if last is not None and last['status'] == 'running' else None
         start = resumed['choice'] if resumed is not None else 0
         if resumed is not None and not interrupted(session, record, resumed):
             # A new attempt on the same model takes its place.
@@ -751,14 +751,14 @@ def carry_out(session, inp, record):
             attempt = resumed if resumed is not None and index == start else new_attempt(session, record, index)
             status, reason = carry_attempt(session, inp, record, attempt)
             attempt.update(status=status, reason=reason)
-            save(record)
             if status == 'completed':
                 record.update(status='completed', report=REPORT, completed_at=time.time(),
                               examiner={'model': attempt['model'], 'effort': attempt['effort']})
-                save(record)
-                return record
-        record['status'] = 'failed'
-        save(record)
+            elif index + 1 == len(record['choices']):
+                record['status'] = 'failed'
+            save(record)
+            if status == 'completed':
+                break
         return record
 
 

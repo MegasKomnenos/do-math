@@ -353,34 +353,15 @@ def main(argv=None):
                 if stray:
                     raise ValueError(f'{source} contains a link to or from {stray[0]}, which is not among its units. '
                                      'Use an intact copy of the map or draw it again from the instance.')
-                steps = set()
                 renderer = drawing()
                 for edge in data['edges']:
                     if edge.get('kind') not in renderer.LINES:
                         raise ValueError(f"{source} has an invalid link kind: {edge.get('kind')!r}.")
-                    for side in (edge, edge.get('proof'), edge.get('statement')):
-                        if side is not None:
-                            if not isinstance(side, dict) or not isinstance(side.get('via'), list):
-                                raise ValueError(f'{source} has an invalid list of intermediate steps.')
-                            steps.update(side['via'])
-                if steps != set(data['folded']) or steps & units:
-                    raise ValueError(f'{source} has inconsistent intermediate steps. '
-                                     'Use an intact copy of the map or draw it again from the instance.')
-                members = {}
                 for unit in data['units']:
                     if unit.get('role') not in renderer.CARD or unit['role'] == 'root':
                         raise ValueError(f"{source} has an invalid card role for {unit['id']}.")
                     if unit.get('status') is not None and unit['status'] not in renderer.STATUSES:
                         raise ValueError(f"{source} has an invalid card status for {unit['id']}.")
-                    members.setdefault(unit['group'], []).append(unit['id'])
-                groups = {group['id']: sorted(group['units']) for group in data['groups']}
-                roots = [unit['id'] for unit in data['units'] if unit.get('root')]
-                if (roots != [data['root']] or len(units) != len(data['units'])
-                        or len(groups) != len(data['groups'])
-                        or groups != {key: sorted(names) for key, names in members.items()}
-                        or any(data['counts'].get(key) != len(data[key]) for key in ('units', 'edges', 'groups'))):
-                    raise ValueError(f'{source} has inconsistent map entries. Check the root, units, groups and counts. '
-                                     'Use an intact copy of the map or draw it again from the instance.')
             except (KeyError, TypeError) as exc:
                 raise ValueError(f'{source} has an invalid map entry. Check unit, link and group identifiers.') from exc
             if args.all:

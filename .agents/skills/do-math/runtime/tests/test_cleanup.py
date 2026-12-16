@@ -239,20 +239,6 @@ class CleanupTests(BrokerFixture):
         self.assertEqual((code, done['removed']), (0, NOTHING), done)
         self.assertEqual(self.held(), after)
 
-    def test_removing_prefix_alone_does_not_identify_an_interrupted_removal(self):
-        self.research()
-        (self.instance / 'control/STOP').touch()
-        notes = []
-        for parent in (self.paths.jobs, self.paths.builds):
-            folder = parent / 'removing-notes'
-            folder.mkdir()
-            notes.append(folder / 'record.txt')
-            notes[-1].write_bytes(b'keep')
-        code, done = self.command()
-        self.assertEqual(code, 0, done)
-        for note in notes:
-            self.assertEqual(note.read_bytes(), b'keep')
-
     def test_nothing_goes_while_a_condition_does_not_hold(self):
         self.research()
         before = self.held()
@@ -686,10 +672,17 @@ class CleanupTests(BrokerFixture):
         code, shown = self.command()
         self.assertEqual(code, 1, shown)
         (self.instance / 'control/STOP').touch()
+        # A removing- prefix without a job or build ID does not identify an interrupted removal.
+        notes = [parent / 'removing-notes/record.txt' for parent in (self.paths.jobs, self.paths.builds)]
+        for note in notes:
+            note.parent.mkdir()
+            note.write_bytes(b'keep')
         code, done = self.command()
         self.assertEqual((code, done['removed'], done['left']['count']), (0, NOTHING, 0), done)
         self.assertIn('Cleanup found no Lean modules in the canon', done['cache_skipped'])
         self.assertNotIn('repository', done)  # this fixture has no repository
+        for note in notes:
+            self.assertEqual(note.read_bytes(), b'keep')
 
 
 if __name__ == "__main__":

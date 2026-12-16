@@ -1,5 +1,6 @@
 """Create and operate a do-math research instance."""
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -28,11 +29,11 @@ from cli_adapter import provider_for_model
 from launch import open_messages, send_message, worker_command
 import message_hook
 from coordination import (ACTIVE_STATUSES, board, claims_lock, copy_submission, pipeline_work, question_availability,
-                          question_entry, repair_round, submission_folder, work_entry)
+                          question_entry, repair_round, submission_folder, unseen_requests, work_entry)
 from availability import (NO_NONDUPLICATIVE_WORK, availability_view, no_research_outcome, opening_since,
                           reported_availability)
 from knowledge import (ROOT_QUESTION, canonical_question, carry_events, instance_metadata, proof_version,
-                       question_aliases,
+                       merge_question, question_aliases,
                        record_summary, render, replay, replay_stamp, root_settlement,
                        root_solved, statement_now)
 from retention import capture, model_blocked, refusal, usage
@@ -40,7 +41,7 @@ from ending import CONTEXT_LIMIT, HANDED_OVER, authorize, turn_directory
 from runtime_support import (INSTANCE_SCHEMA, EmergencyMemory, InstanceLock, alive, append_lines, archive_raw,
                              archive_subagents, archive_work, available_memory,
                              copy_to_disk, file_stamp, first_commit, git, git_environment, out_of_memory,
-                             popen_options, process_identity, read_json, read_json_cached, remove_file, remove_tree,
+                             popen_options, process_identity, read_json, read_json_cached, remove_tree,
                              remove_unfinished_writes, rename_directory, replace_file, runner_alive, session_host,
                              terminate_process, write_json, write_json_compact, write_text)
 from settings import PRODUCERS, defaults, load_settings, validate
@@ -126,6 +127,20 @@ def operator_descriptions(folder):
                          'Use a separate path component for each part of the name. '
                          'For example, put the description of module Lib.A.B in modules/Lib/A/B.md.')
     return described
+
+
+@contextmanager
+def operator_request(instance, rid, copy):
+    """Keep the copy if the runner could already have seen its request."""
+    path = instance / 'control/requests' / (rid + '.json')
+    try:
+        yield path
+    except BaseException:
+        try:
+            path.stat()
+        except FileNotFoundError:
+            remove_tree(copy)
+        raise
 
 
 def intake_hold(state):
@@ -1578,9 +1593,10 @@ class Runner:
         goes to the surviving question's history, where the question's view shows it on request."""
         canon = Canon(self.instance)
         data = read_json(self.session_dir(publication['session']) / 'output/organization.json')
+        questions = {'question_aliases': self.model['question_aliases'].copy()}
         for merge in data.get('merge_questions', []):
-            source = canon.questions / (canonical_question(self.model, merge['from']) + '.md')
-            into = canonical_question(self.model, merge['into'])
+            previous, into = merge_question(questions, merge)
+            source = canon.questions / (previous + '.md')
             target = canon.questions / (into + '.md')
             if not source.is_file() or source == target:
                 continue
@@ -1856,18 +1872,32 @@ class Runner:
                                     lambda name: read_record(canon, name),
                                     self.settings['lean']['allowed_axioms'], organizer=organizer,
                                     sources=(canon.lean, stage / 'lean') if (stage / 'index.json').exists() else None)
-            if checked['errors']:
-                # A name that a module of the candidate declares and that another publication brought into another
-                # module after the candidate was prepared (canon.check_applied) is a conflict with that publication,
-                # and the modules of a candidate are not published apart from one another.
-                if not organizer and any(new['entries'][name]['module'] != entry['module']
-                                         for name, entry in index['entries'].items() if name in new['entries']):
-                    earlier = publication.get('withheld') or {}
-                    return self.reconcile(publication, {
-                        'replace': [], 'texts': [], 'resolutions': [], 'whole': True,
-                        'pipeline': earlier.get('pipeline') or uid('p'),
-                        'conflicts': [*earlier.get('conflicts', []), *({'reason': error} for error in checked['errors'])]})
-                return self.publication_failed(publication, '; '.join(checked['errors']))
+            errors = checked['errors']
+            conflict = False
+            if not organizer and errors:
+                # Another publication may have introduced the same name in a different module.
+                conflict = any(new['entries'][name]['module'] != entry['module']
+                               for name, entry in index['entries'].items() if name in new['entries'])
+            elif not organizer and (checked['added'] or checked['replaced']):
+                # Imports can change what Lean makes of the same candidate files.
+                prepared = (receipt if applying else read_json(candidate / PREPARED))['entries']
+                for name in checked['added'] + checked['replaced']:
+                    before = prepared.get(name)
+                    after = new['entries'][name]
+                    if before is None or any(before[key] != after[key]
+                                             for key in ('kind', 'statement_hash', 'lean_proof', 'uses')):
+                        conflict = True
+                        errors.append(f'{name} no longer matches prepared.json. Compare the declaration, '
+                                      'its statement and proof dependencies under the current imports.')
+            if conflict:
+                # The candidate's modules were built together. Reconcile them together.
+                earlier = publication.get('withheld') or {}
+                return self.reconcile(publication, {
+                    'replace': [], 'texts': [], 'resolutions': [], 'whole': True,
+                    'pipeline': earlier.get('pipeline') or uid('p'),
+                    'conflicts': [*earlier.get('conflicts', []), *({'reason': error} for error in errors)]})
+            if errors:
+                return self.publication_failed(publication, '; '.join(errors))
             # The index records the axioms Lean reported. Compilation alone cannot establish that
             # kernel checking was enabled for every declaration. See operator/results.md.
             applied = {key: checked[key] for key in ('added', 'replaced', 'records', 'retired')}
@@ -2479,11 +2509,12 @@ class Runner:
                                                            self.model['module_since']))
                 if index is not None:
                     pending_summary = self.instance / 'runner' / f"records-{index['revision']}.json"
-                    write_json_compact(pending_summary, summary)
+                    write_json(pending_summary, summary)
                 self.install_canon(publication, index)
-                write_json(summary_file, summary)
                 if index is not None:
-                    remove_file(pending_summary)
+                    replace_file(pending_summary, summary_file)
+                else:
+                    write_json(summary_file, summary)
             elif described:
                 # No Lean source and no element changes, so nothing is built and the index stays. The texts are
                 # read from the copy the command made, each is written with its history, and the summary is
@@ -2680,7 +2711,7 @@ class Runner:
             return
         commit = first_commit(self.instance)
         first = json.loads(git(self.instance, 'show', commit + ':canon/index.json'))
-        differences = statement_differences(first, Canon(self.instance).load_index(), root)
+        differences = statement_differences(first, Canon(self.instance).load_index(), self.model['root_declaration'])
         # Git compares the files, so that a conversion of line endings between the repository and the working
         # files is no difference. With renames detected, a module moved to another path would be listed under
         # its new path alone.
@@ -3114,10 +3145,7 @@ class Runner:
             self.last_board = signature
 
     def ingest_inputs(self):
-        # Asked of a set: the list holds every request the instance has had, and this runs at every pass.
-        seen = set(self.state['seen_requests'])
-        waiting = [path for path in (self.instance / 'control/requests').glob('*.json')
-                   if path.name not in seen and path.name not in self.unknown_requests]
+        waiting = unseen_requests(self.instance, self.state, self.unknown_requests)
         # Use file times to approximate submission order, breaking ties by name. The name of a
         # request is random, and requests wait together when they were made while no runner was alive. In
         # the order of the names, the correction of a description could be published before the text it
@@ -3179,11 +3207,6 @@ class Runner:
             if request['kind'] == 'submission':
                 try:
                     submission = {key: request[key] for key in ('by', 'role', 'task', 'reason')}
-                    if submission['task'] is not None:
-                        parent = self.state['pipelines'][submission['task']]
-                        if parent['peer'] or parent['previous_peers']:
-                            raise ValueError('The peer for the whole task already started. '
-                                             'Check what it received before submitting this work separately.')
                     # The copy that the command made, checked as the command checked the folder it was given.
                     submission_folder(request['folder'])
                     sid = self.submission_source(path.name, request['folder'], submission)
@@ -3836,15 +3859,15 @@ def main(argv=None):
             # request names it: the runner collects a request as soon as its file is there.
             rid = uid('request')
             copy = instance / 'control/requests' / (rid + '-descriptions')
-            staging = copy.with_name(copy.name + '.part')
-            for kind, key in canon_index.KINDS.items():
-                for name, text in described[key].items():
-                    target = canon_index.description_file(staging, kind, name)
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    write_text(target, text)
-            rename_directory(staging, copy)
-            path = instance / 'control/requests' / (rid + '.json')
-            write_json(path, {'kind': 'descriptions', 'reason': args.reason, 'folder': str(copy), 'revision': revision})
+            copy.mkdir()
+            with operator_request(instance, rid, copy) as path:
+                for kind, key in canon_index.KINDS.items():
+                    for name, text in described[key].items():
+                        target = canon_index.description_file(copy, kind, name)
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        write_text(target, text)
+                write_json(path, {'kind': 'descriptions', 'reason': args.reason, 'folder': str(copy),
+                                  'revision': revision})
             result.update(request=str(path), modules=len(described['modules']), folders=len(described['folders']),
                           revision=revision)
         elif args.command == 'submit':
@@ -3856,16 +3879,9 @@ def main(argv=None):
                 raise ValueError('submit needs a nonempty --reason')
             # The copy is complete before the request names it (copy_submission).
             rid, copy, (files,) = copy_submission(instance, {'': submission_folder(args.folder)})
-            path = instance / 'control/requests' / (rid + '.json')
-            try:
+            with operator_request(instance, rid, copy) as path:
                 write_json(path, {'kind': 'submission', 'folder': str(copy), 'reason': args.reason, 'by': 'operator',
                                   'role': None, 'task': None})
-            except BaseException:
-                try:
-                    path.stat()
-                except FileNotFoundError:
-                    remove_tree(copy)
-                raise
             result.update(request=str(path), files=files)
         elif args.command == 'intake' and args.withdraw is not None:
             # The user has decided that the parts of an intake that have not gone to a peer are not to enter: the runner
@@ -3902,16 +3918,9 @@ def main(argv=None):
             # that the folders given here are not read again. The copy is complete before the request names it.
             places = {str(number): folder for number, folder in enumerate(args.folder, 1)}
             rid, copy, counts = copy_submission(instance, places, 'intake')
-            parts = [copy / str(number) for number in range(1, len(args.folder) + 1)]
-            path = instance / 'control/requests' / (rid + '.json')
-            try:
-                write_json(path, {'kind': 'intake', 'folders': [str(part) for part in parts], 'reason': args.reason})
-            except BaseException:
-                try:
-                    path.stat()
-                except FileNotFoundError:
-                    remove_tree(copy)
-                raise
+            with operator_request(instance, rid, copy) as path:
+                write_json(path, {'kind': 'intake', 'folders': [str(copy / place) for place in places],
+                                  'reason': args.reason})
             result.update(request=str(path), parts=counts)
         elif args.command == 'restart-broker':
             from lean_broker import Paths, ensure_broker, stop_broker

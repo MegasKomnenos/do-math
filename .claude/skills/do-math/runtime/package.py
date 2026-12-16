@@ -2190,22 +2190,22 @@ def standalone_problems(package, work, names, freeze):
             text = path.read_text(encoding='utf-8', errors='replace')
             problems += [f'{relative}: the link {target} does not resolve inside the package'
                          for target in unresolved_links(text, path.parent, package)]
-    if names:
-        named = account_pattern(names)
-        held = 'the local account name or home folder name in a home-directory path'
-        for relative, path in files.items():
-            # The archive is read by its members. In its packed bytes a name can stand only by chance.
-            if relative.endswith('-knowledge.tar.xz'):
+    named = account_pattern(names) if names else None
+    held = 'the local account name or home folder name in a home-directory path'
+    for relative, path in files.items():
+        # The XZ archive is binary. Its members retain the research files' line endings.
+        if relative.endswith('-knowledge.tar.xz'):
+            if named:
                 for name, data in each_member(path):
                     place = account_place(data, named)
                     if place:
                         problems.append(f'{relative}: the member {name} holds {held}, {place}')
-            else:
-                place = account_place(path.read_bytes(), named)
-                if place:
-                    problems.append(f'{relative} holds {held}, {place}')
-    for relative, path in files.items():
+            continue
         data = path.read_bytes()
+        if named:
+            place = account_place(data, named)
+            if place:
+                problems.append(f'{relative} holds {held}, {place}')
         if b'\r' in data and is_text_file(data):
             problems.append(f'{relative} has line endings other than LF')
     places = [str(Path(work).resolve()), Path(work).resolve().as_posix()]

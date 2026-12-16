@@ -669,7 +669,7 @@ class CanonToolTests(ScenarioCase):
 
         with patch.object(Path, 'read_text', counted):
             one = self.tool('view', 'Small.monoB', '--approach', 'pairing')
-        self.assertEqual(opened.count('pairing.md'), 1)
+        self.assertEqual(opened, ['pairing.md'])
         self.assertEqual(one, '### Approach pairing\n\n' + (folder / 'pairing.md').read_text(encoding='utf-8') + '\n')
         self.assertNotIn('induction', one)
         both = self.tool('view', 'Small.monoB', '--part', 'approaches')

@@ -632,8 +632,13 @@ class MaterialsTests(PaperCase):
     def test_another_proof_is_the_one_given_when_the_proof_of_the_root_names_it(self):
         folder = self.candidate(replace={'Small.root': ROOT_PROOF.replace('{square}', 'sq_step_alt')},
                                 imports={'Small.root': ['Small.Alt']})
+        # The publication lands between reading the verdicts and collecting the records.
+        model, stamp = paper.paper_model(self.instance)
         self.publish(folder)
-        materials = self.materials()
+        with self.assertRaisesRegex(paper.Stop, 'research changed while the command was reading the paper materials'):
+            paper.paper_materials(self.instance, model, stamp, (), None)
+        model, stamp = paper.paper_model(self.instance)
+        materials = paper.paper_materials(self.instance, model, stamp, (), None)
         by_name = {e['name']: e for e in materials['elements']}
         self.assertFalse({'Small.sq_step', 'Small.expand'} & set(by_name))
         other = by_name['Small.sq_step_alt']
@@ -1979,8 +1984,13 @@ class RunTests(PaperCase):
         plan['sections'][1]['title'] = 'Preliminaries % wide'
         script = good()
         script['plan'] = [{'output/plan.json': json.dumps(plan), 'output/study.md': STUDY}]
+        # Keeping the abstract after a reading must not restart typesetting for the same wide heading.
+        script['likeness'] = [{'output/likeness.json': json.dumps(departed('The abstract says more than theirs.'))},
+                              {'output/likeness.json': json.dumps(LIKE)}]
+        script['repair:likeness'] = [{'output/response.json': answered('The abstract needs the hypothesis.', 'kept')}]
         self.assertEqual(self.run_paper(script), 2)
-        self.assertEqual(self.calls('repair'), [])
+        self.assertEqual([call['section'] for call in self.calls('repair')], ['likeness'])
+        self.assertEqual(sum(event['check'] == paper.TYPESETTING for event in self.events('check')), 1)
         end = self.events('end')[0]
         self.assertEqual((end['status'], [(item['check'], item['after_repairs']) for item in end['open']]),
                          ('open_findings', [(paper.WIDE, 0)]))
@@ -2002,7 +2012,7 @@ class RunTests(PaperCase):
         script['write:proof'] = [{'output/proof.tex': PROOF + '\\undefinedmacro\n'}]
         script['repair:typeset'] = [{'output/proof.tex': PROOF + f'\\undefinedmacro % attempt {n}\n'} for n in range(9)]
         self.assertEqual(self.run_paper(script), 2)
-        self.assertEqual(len(self.calls('repair')), paper.REPAIR_ROUNDS)
+        self.assertEqual(len(self.calls('repair')), 3)  # One session per round, up to three rounds.
         self.assertEqual(self.calls('read') + self.calls('compare'), [])
         end = self.events('end')[0]
         self.assertEqual((end['status'], end['open'][0]['check']), ('open_findings', 'typesetting'))
@@ -2050,7 +2060,7 @@ class RunTests(PaperCase):
         repair = self.calls('repair')[0]
         findings = read_json(self.out / 'sessions' / repair['folder'] / 'findings.json')
         self.assertEqual((findings['findings'], findings['understanding']), (FOUND['findings'], FOUND['understanding']))
-        self.assertEqual(len(self.events('reading')), paper.READING_ROUNDS)
+        self.assertEqual(len(self.events('reading')), 3)  # Findings from the third reading go to narrow repair.
         self.assertEqual(self.events('repair')[0]['response'][0]['action'], 'revised')
         # The second reader read what the first repair left, and the last reader what the last repair left.
         readers = [(self.out / 'sessions' / call['folder'] / 'paper.tex').read_text(encoding='utf-8')
@@ -4166,7 +4176,9 @@ class DraftTests(PaperCase):
         self.assertIn('"citations"', calls[0]['prompt'])
         self.assertIn('"citations" is an array', calls[1]['prompt'])
         self.assertIn('"statements" contains one object per numbered statement assigned here, in order.',
-                      calls[5]['prompt'])
+                      calls[4]['prompt'])
+        self.assertIn('Use these labels in order: none (use [])', calls[5]['prompt'])
+        self.assertEqual(read_json(self.folder(calls[5]) / 'previous-output/sketch.json'), SKETCHES['intro'])
         # A sketching session has what the writer of its section will have, and writes no part.
         sketching = calls[3]
         self.assertEqual(sketching['given'], sorted(['brief.md', 'paper-method.md', 'plan.json', 'prompt.txt', 'session.json',
@@ -5335,29 +5347,18 @@ class ResolveTests(PaperCase):
             state = read_json(self.out / 'state.json')
             self.assertEqual(state['compared']['lem:square']['verdict'], 'differs')
             self.assertEqual(state['open'], expected)
+            # The first continuation stops again when neither reader of the introduction submits a report.
+            launched = len(self.calls())
+            script['cover:intro'] = [{}]
+            with self.assertRaisesRegex(paper.Stop, r'No usable output for cover \(intro\)'):
+                self.run_paper(script, resume=True)
+            self.assertEqual(self.kinds(launched), [('cover', 'intro')] * 2)
+            # Both continuations reuse the verdict and keep the difference open.
             launched = len(self.calls())
             self.assertEqual(self.run_paper(restructuring(), resume=True), 2)
         self.assertEqual(self.kinds(launched), [('cover', 'intro'), ('cover', 'proof'), *PLACED])
         end = self.events('end')[-1]
         self.assertEqual((end['status'], end['open']), ('open_findings', expected))
-
-    def test_a_difference_that_the_comparison_before_the_running_text_finds_is_open_when_the_run_is_stopped_after_it(self):
-        late = 'The manuscript states the identity without its range.'
-        script = restructuring()
-        # The lemma that the resolving session reworded is found to differ, and the session that then compares the
-        # running text of the first section leaves nothing.
-        script['compare:proof'] = [{'output/comparison.json': json.dumps([{**SAME[2], 'verdict': 'differs', 'difference': late}])}]
-        script['cover:intro'] = [{}]
-        with patch('paper.READING_ROUNDS', 1):
-            with self.assertRaises(paper.Stop):
-                self.run_paper(script)
-            launched = len(self.calls())
-            self.assertEqual(self.run_paper(restructuring(), resume=True), 2)
-        # The lemma has its verdict and is not compared again; what the comparison found is open at the end of the run.
-        self.assertEqual(self.kinds(launched), [('cover', 'intro'), ('cover', 'proof'), *PLACED])
-        end = self.events('end')[-1]
-        self.assertEqual((end['status'], end['open']), ('open_findings', [{'check': paper.COMPARISON, 'after_repairs': 0, 'problems': [
-            {'label': 'lem:square', 'difference': late, 'open_because': paper.DIFFERS_LATE}]}]))
 
     def test_a_resolving_session_that_changes_the_notation_has_every_numbered_statement_compared_again(self):
         late = 'With the sum counted from zero, the manuscript states the identity for $k + 1$.'
@@ -5859,6 +5860,27 @@ class CoverageTests(PaperCase):
                          [('restated', 'lem:square', difference, 'same')])
         self.assertIn('k^2 + 2k', end['closed'][0]['before'])
         self.assertIn('k^2 + (2k + 1)', end['closed'][0]['after'])
+
+    def test_a_restatement_changes_a_display_used_by_another_proof(self):
+        script = good()
+        display = r'\begin{equation}\label{eq:tools-gain}S_{n+1}-S_n=2n+1.\end{equation}'
+        tools = TOOLS.replace('The sum $S_{n+1}$ exceeds $S_n$ by $2n + 1$.', display)
+        plan = {**PLAN, 'displays': [{'label': 'eq:tools-gain', 'section': 'tools', 'element': 'Small.oddSum_succ',
+                                     'formula': 'S_{n+1}-S_n=2n+1', 'used_in': ['proof']}]}
+        script['plan'] = [{'output/plan.json': json.dumps(plan), 'output/study.md': STUDY}]
+        script['write:proof'] = [{'output/proof.tex': PROOF.replace(r'Lemma~\ref{lem:increasing}', r'\eqref{eq:tools-gain}')}]
+        script['write:tools'] = [{'output/tools.tex': tools.replace('S_n <', r'S_n \le').replace('=2n+1', r'\ge 0')}]
+        differs = {**SAME[1], 'verdict': 'differs', 'difference': 'The inequality must be strict.'}
+        script['compare:tools'] = [{'output/comparison.json': json.dumps([differs, SAME[2]])}] * 2
+        script['repair:comparison'] = [{'output/response.json': answered('I read the bound as weak.', 'kept')}]
+        self.assertEqual(self.run_paper(script), 2)
+        launched = len(self.calls())
+        script['restate'] = [{'output/tools.tex': tools}]
+        script['compare:tools'].append({'output/comparison.json': json.dumps([SAME[1]])})
+        self.assertEqual(self.close(script), 0)
+        self.assertEqual(self.kinds(launched), [('restate', None), ('compare', 'tools'), ('cover', 'tools'), *PLACED])
+        entries = read_json(self.folder(self.calls('cover')[-1]) / 'text.json')
+        self.assertIn(display, [entry['text'] for entry in entries])
 
     def test_a_restatement_whose_comparison_was_not_made_is_not_said_to_differ(self):
         self.differing()

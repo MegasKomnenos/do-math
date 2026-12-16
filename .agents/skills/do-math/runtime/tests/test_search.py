@@ -640,7 +640,9 @@ class CorpusTests(SearchCase):
         outcomes[first]['answer'].append({'name': last_name, 'why': 'Copied from the request.', 'question': 1})
         request = {'instance': str(self.instance), 'text': 'The statements of the big folders.', 'files': ['/q.md'],
                    'folders': ['Small.Big', 'Small.Huge'], 'history': False, 'model': 'claude/sonnet', 'effort': 'low'}
-        (printed,), _, read, hits = search.render(request, corpus, outcomes, search.compact(model), Path('/answers'))
+        kept = search.compact(model, corpus['modules'])
+        self.assertEqual(kept['elements']['Small.sumTwo'], {'module': 'Small.Sums.Low'})
+        (printed,), _, read, hits = search.render(request, corpus, outcomes, kept, Path('/answers'))
         unread = corpus['parts'][missed]['modules']['Small.Huge.One']
         self.assertEqual((read['elements'], read['modules'], read['parts'], read['parts_not_read']),
                          (42 - unread, 4, 2 + huge, 1))
@@ -3167,7 +3169,7 @@ Hits in approaches tried''', self.whole(text))
         request, corpus = read_json(folder / 'request.json'), read_json(folder / 'parts.json')
         outcomes = [read_json(path) for path in sorted(folder.glob('parts/*/outcome.json'))]
         model, _ = search.current_research(self.instance, request['published'])
-        kept = search.compact(model)
+        kept = corpus.pop('model')
         self.assertEqual(set(kept), {'elements'})
         self.assertEqual(set(kept['elements']), set(model['elements']))
         self.assertTrue(all(set(element) == {'head', 'module'} for element in kept['elements'].values()))
@@ -3311,7 +3313,8 @@ class ReuseTests(SearchCase):
                 replace={'Small.sumTwo': theorem('sumTwo', ': oddSum 2 = 4', proof='-- one and three\n  sorry')},
                 records={'Small/sumTwo.md': record_text('The first two odd numbers sum to four.', weight='unit',
                                                         proof='The first two odd numbers are $1$ and $3$, and $1 + 3 = 4$.')}))
-            return inline(selected)
+            with patch.object(search, 'replay', side_effect=AssertionError('replayed the canon on resume')):
+                return inline(selected)
 
         with patch.object(search, 'start', side_effect=publish_before_restart):
             code, text = self.command(*arguments)
@@ -3797,6 +3800,18 @@ class PiecesTests(unittest.TestCase):
             {'session': f's{number}', 'where': long, 'why': long} for number in range(25)]}))
         self.assertEqual([row['session'] for row in rows], [f's{number}' for number in range(25)])
         self.assertTrue(all(row['where'] == row['why'] == canon_index.one_line(long) for row in rows))
+
+    def test_a_blind_reader_must_give_one_choice_list_per_purpose_without_duplicate_fields(self):
+        parse = search.opened_of(1)
+        rows = [{'purpose': 1, 'open': []}, {'purpose': 1, 'open': ['Small.Sums.Four']}]
+        correction = answer(answers=[rows[0]])
+        for reply in (answer(answers=rows), answer(answers=rows[::-1]),
+                      '{"answers":[{"purpose":1,"open":[],"open":["Small.Sums.Four"]}]}',
+                      '{"answers":[{"purpose":1,"open":["Small.Sums.Four"],"open":[]}]}',
+                      '{"answers":[],"answers":[{"purpose":1,"open":["Small.Sums.Four"]}]}'):
+            with self.subTest(reply=reply):
+                self.assertIsNone(parse(reply))
+                self.assertEqual(parse(reply + '\n' + correction), {'1': []})
 
     def test_a_joint_reading_depends_on_the_instance_text_model_and_effort(self):
         asked = {'instance': 'first', 'model': 'claude/sonnet', 'effort': 'low'}
@@ -4395,34 +4410,6 @@ END LEVEL
         self.assertEqual((code, len(self.calls())), (0, 5), text)
         self.assertEqual(read_json(output / 'descriptions' / 'tests.json')['results'],
                          [{**row, 'opened': ['Small.Sums.Four'], 'passed': True}])
-
-    def test_conflicting_choices_for_one_purpose_do_not_certify_a_description(self):
-        session, output = self.peer()
-        rows = [{'purpose': 1, 'open': []}, {'purpose': 1, 'open': ['Small.Sums.Four']}]
-        self.script([{'answer': answer(answers=rows)}])
-        code, text = self.command('descent-test', session, main=canon_tool_main)
-        self.assertEqual(code, 0, text)
-        self.assertEqual(len(self.calls()), search.LIGHT_TRIES)
-        result, = read_json(output / 'descriptions' / 'tests.json')['results']
-        self.assertEqual(result['unavailable'], 'the reader returned an answer in the wrong format')
-        self.assertNotIn('passed', result)
-        self.assertIsNone(search.opened_of(1)(answer(answers=rows[::-1])))
-
-    def test_duplicate_fields_cannot_choose_a_target_for_the_reader(self):
-        session, output = self.peer()
-        parse = search.opened_of(1)
-        for reply in ('{"answers":[{"purpose":1,"open":[],"open":["Small.Sums.Four"]}]}',
-                      '{"answers":[{"purpose":1,"open":["Small.Sums.Four"],"open":[]}]}',
-                      '{"answers":[],"answers":[{"purpose":1,"open":["Small.Sums.Four"]}]}'):
-            self.assertIsNone(parse(reply))
-            self.assertEqual(parse(reply + '\n' + self.opens([])), {'1': []})
-        self.script([{'answer': reply}])
-        code, text = self.command('descent-test', session, main=canon_tool_main)
-        self.assertEqual(code, 0, text)
-        self.assertEqual(len(self.calls()), search.LIGHT_TRIES)
-        result, = read_json(output / 'descriptions/tests.json')['results']
-        self.assertNotIn('passed', result)
-        self.assertEqual(result['unavailable'], 'the reader returned an answer in the wrong format')
 
     def candidate_peer(self, sid='swriter'):
         """A peer whose change adds the module Small.Sums.Four with its record and its line: (its session
