@@ -1,6 +1,6 @@
 # Attempt to solve the root
 
-Your goal is to prove or refute the root. Study what’s already known, then choose the work that could contribute most to a solution. Reconsider that choice as your understanding grows.
+Your goal is to prove or refute the root. Study what’s already known, then choose the work that could contribute most to a solution. You are free to reconsider that choice as your understanding grows.
 
 If you’re [taking over an attempt](../reference/taking-over.md), read the handover first. If your predecessors were still choosing a direction, pick up where they left off. Otherwise, find out which difficulty they set out to resolve, why it matters for the root and how far they got. You can change the method as you learn more.
 
