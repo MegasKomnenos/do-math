@@ -124,9 +124,12 @@ def validate(raw):
     if not isinstance(search['model'], str) or not search['model'].startswith('claude/'):
         # The reader that the settings name is a call of the Claude CLI without tools (light.command).
         raise ValueError(f"search.model must be a Claude model. Use claude/<model> in place of {search['model']!r}.")
-    # Refuses an effort the Claude CLI does not take. The executable is asked for only where a light session
-    # is run, so settings without a Claude CLI stay valid for an instance that searches nothing.
-    build_command('claude', search['model'], search['effort'], Path.cwd())
+    # Official sub-reviews can need both clients even if every role uses one provider.
+    for provider, path in value['cli'].items():
+        if not isinstance(path, str) or not path.strip():
+            raise ValueError(f'cli.{provider} must be a nonempty executable path or name')
+    # Check the search effort without starting the client.
+    build_command(value['cli']['claude'], search['model'], search['effort'], Path.cwd())
     if type(search['parallel']) is not int or search['parallel'] < 1:
         raise ValueError('search.parallel must be a positive integer')
     if not isinstance(value['roles'], dict):
@@ -148,8 +151,6 @@ def validate(raw):
                 raise ValueError(f'In {key}, model entries need exactly two fields, "model" and "effort". '
                                  f'Check the entry {choice!r}.')
             provider = provider_for_model(choice['model'])
-            if not isinstance(value['cli'][provider], str):
-                raise ValueError(f'cli.{provider} must be an executable path or name')
             build_command(value['cli'][provider], choice['model'], choice['effort'], Path.cwd())
     # The examiners of an adversarial examination; an empty list leaves the session's own model alone.
     if not isinstance(value['adversarial_models'], list):
@@ -159,8 +160,6 @@ def validate(raw):
             raise ValueError(f'In adversarial_models, each entry needs exactly two fields, "model" and "effort". '
                              f'Check the entry {choice!r}.')
         provider = provider_for_model(choice['model'])
-        if not isinstance(value['cli'][provider], str):
-            raise ValueError(f'cli.{provider} must be an executable path or name')
         build_command(value['cli'][provider], choice['model'], choice['effort'], Path.cwd())
     lean = value['lean']
     if not isinstance(lean['cache_epoch'], str) or not lean['cache_epoch'].strip():

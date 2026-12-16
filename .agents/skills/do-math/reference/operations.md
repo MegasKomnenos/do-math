@@ -189,7 +189,9 @@ If a comprehensive review calls for repairs, use the review session ID in the jo
 
 To change settings after initialization, edit `settings.json` in the instance itself. Changes to the preparation files won’t reach the runner. See [Starting a run](../operator/start.md) for defaults, tool access and user decisions.
 
-Replace the file with complete, valid JSON. Check `state.settings_error` and the broker’s own `lean.config_error` after the change. Verify the effective settings in a later session’s `input.json`. Existing sessions keep the settings they received at launch.
+Before changing the search model, reader limit or CLI paths, check that the user’s authorization covers the change for researchers already at work. Their launch packs stay unchanged, but each new search or test of index descriptions reads the instance settings again. It can use the edited values even if the runner rejected an unrelated setting.
+
+Replace the file with complete, valid JSON. Check `state.settings_error` and the broker’s own `lean.config_error` after the change. Verify the settings the runner gives a later session in that session’s `input.json`.
 
 Changing the acceptance policy leaves earlier verdicts in place. Changing the allowed axioms can affect which proofs count as formal. If the runner is down, `status` can show a new result alongside an earlier `finished` or `root_check`. Verify the current proof. If the change reopens the problem, check what processing the user wants.
 

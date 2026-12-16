@@ -80,6 +80,23 @@ class SamplingOfARunningCompile(BrokerFixture):
                     self.broker.sample(job)
                     self.assertEqual(job.get("unmeasured"), unmeasured)
 
+    def test_a_late_first_sample_cannot_establish_the_import_baseline(self):
+        self.start_broker()
+        pid = lean_broker.os.getpid()
+        for delay, expected in ((0, 32.0), (lean_broker.UNREAD_SECONDS, None)):
+            with self.subTest(delay=delay):
+                closure = f"first-{delay}"
+                job = self.broker.calibration_job(closure, ["Mathlib.Data.Nat.Basic"])
+                job.update(status="running", pid=pid, lean=lean_broker.process_identity(pid),
+                           started_at=1000 - delay, measured={"peak_mb": 0.0, "current_mb": 0.0})
+                with patch.object(lean_broker.time, "time", return_value=1000), \
+                        patch.object(lean_broker, "process_tree", return_value=[pid]), \
+                        patch.object(lean_broker, "private_memory_mb", return_value=32.0):
+                    self.broker.sample(job)
+                self.assertEqual(job["measured"]["peak_mb"], 32.0)
+                self.broker.finish(job, {"exit_code": 0, "finished_at": 1001})
+                self.assertEqual(self.broker.calibration.baseline(closure), expected)
+
     def test_nothing_is_kept_for_a_job_that_has_ended(self):
         job_id, job = self.running_job()
         self.broker.sample(job)

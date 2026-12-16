@@ -44,12 +44,16 @@ with history.open('a', encoding='utf-8') as stream:
 identity = '01234567-89ab-cdef-0123-456789abcdef'
 if config.get('change_identity_at') == number:
     identity = 'fedcba98-7654-3210-fedc-ba9876543210'
+work = f'Retained mathematical work from turn {number}.'
 if config.get('claude_stream'):
     print(json.dumps({'type': 'system', 'subtype': 'init', 'session_id': identity}), flush=True)
-elif not config.get('omit_identity'):
-    print(json.dumps({'type': 'thread.started', 'thread_id': identity}), flush=True)
-print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message',
-                  'text': f'Retained mathematical work from turn {number}.'}}), flush=True)
+    print(json.dumps({'type': 'assistant', 'session_id': identity, 'parent_tool_use_id': None,
+                      'message': {'model': 'claude-opus', 'role': 'assistant',
+                                  'content': [{'type': 'text', 'text': work}]}}), flush=True)
+else:
+    if not config.get('omit_identity'):
+        print(json.dumps({'type': 'thread.started', 'thread_id': identity}), flush=True)
+    print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': work}}), flush=True)
 # In a turn that idle_at names the session writes nothing under output/, as in a turn that is cut off before
 # the session has taken its work up again; in every other turn it writes its report anew.
 idle = number in config.get('idle_at', [])
@@ -106,6 +110,8 @@ if number in config.get('context_at', []):
         time.sleep(.02)
     record.unlink(missing_ok=True)
     if config.get('context_basis'):
+        if config['context_basis'] == 'handed_over' and inp['role'] in ('peer', 'review'):
+            (session / 'work/report.md').write_text('What remains for my successor.', encoding='utf-8')
         asked = json.loads((session / 'end-request.json').read_text(encoding='utf-8'))
         (session / 'output/end-decision.json').write_text(json.dumps({
             'request_id': asked['id'], 'decision': 'end', 'basis': config['context_basis'],
@@ -138,7 +144,12 @@ if config.get('hold_at') == number:
     (session / 'work/holding').write_text('', encoding='utf-8')
     time.sleep(120)
 if config.get('refuse_at') == number:
-    print(json.dumps({'type': 'error', 'message': "You've hit your usage limit. Try again later."}), flush=True)
+    if config.get('claude_stream'):
+        print(json.dumps({'type': 'assistant', 'session_id': identity, 'is_api_error_message': True,
+                          'api_error': 'usage_limit_reached', 'parent_tool_use_id': None,
+                          'message': {'model': '<synthetic>', 'content': []}}), flush=True)
+    else:
+        print(json.dumps({'type': 'error', 'message': "You've hit your usage limit. Try again later."}), flush=True)
     raise SystemExit(config.get('refuse_exit', 1))
 if config.get('fail_at') == number:
     raise SystemExit(2)
@@ -199,7 +210,9 @@ class EndingTests(InstanceCase):
     def prepare(self, maximum=3, role='attempt', config=None, task=None):
         engine = Runner(self.instance, self.skill)
         engine.settings['max_end_resumptions'] = maximum
-        engine.settings['roles'] = {}  # the scripted CLI speaks the Codex stream for every role
+        engine.settings['roles'] = {}
+        if (config or {}).get('claude_stream'):
+            engine.settings['roles'][role] = [{'model': 'claude/opus', 'effort': 'xhigh'}]
         # The CLIs of the examination that a scripted peer commissions are the stand-in tests/examiner_cli.py; the
         # sessions themselves are launched through `command` below, whichever CLI the settings name.
         (self.root / 'examiner').mkdir(exist_ok=True)
@@ -482,6 +495,22 @@ class EndingTests(InstanceCase):
         self.assertEqual(state['authorization']['basis'], 'resumption_limit')
         self.assertIn('not valid JSON', read_json(directory / 'turns/0001/decision-check.json')['error'])
 
+    def test_an_unpaired_surrogate_in_the_explanation_can_be_corrected_on_the_next_turn(self):
+        _, _, directory = self.prepare(maximum=2, config={'end_after': 1})
+
+        def turn(session, folder, command, state, provider):
+            result = run_turn(session, folder, command, state, provider)
+            if folder.name == '0001':
+                path = directory / 'output/end-decision.json'
+                path.write_text(json.dumps({**read_json(path), 'explanation': '\ud800'}), encoding='utf-8')
+            return result
+
+        with patch('ending.run_turn', side_effect=turn):
+            state = self.run_host(directory)
+        self.assertEqual((state['resumptions'], state['authorization']['source']), (2, 'worker'))
+        self.assertIn('UTF-8', read_json(directory / 'turns/0002/request.json')['previous_error'])
+        self.assertTrue((directory / 'turns/0001/submitted-end-decision.json').is_file())
+
     def test_availability_only_exit_skips_reconsideration(self):
         _, _, directory = self.prepare(config={'no_research': True})
         state = self.run_host(directory)
@@ -536,10 +565,17 @@ class EndingTests(InstanceCase):
 
     def prepare_claude(self, maximum=3, role='attempt', config=None):
         engine, sid, directory = self.prepare(maximum, role, {'claude_stream': True, **(config or {})})
-        launch = read_json(directory / 'launch.json')
-        launch['end_check']['provider'] = 'claude'
-        write_json(directory / 'launch.json', launch)
+        policy = read_json(directory / 'launch.json')['end_check']
+        for record in (policy, engine.state['sessions'][sid]):
+            self.assertEqual((record['provider'], record['model']), ('claude', 'claude/opus'))
         return engine, sid, directory
+
+    def test_a_claude_usage_limit_survives_collection(self):
+        engine, sid, directory = self.prepare_claude(config={'refuse_at': 1})
+        self.assertEqual(self.run_host(directory)['authorization']['basis'], 'interrupted')
+        session, _ = self.collected(engine, sid, directory)
+        self.assertEqual(session['refusal']['key'], 'provider:claude')
+        self.assertEqual(engine.state['blocks']['provider:claude']['reason'], 'usage_limit')
 
     def test_output_limit_resumes_same_conversation_with_the_reason(self):
         _, _, directory = self.prepare_claude(config={'output_limit_at': [0], 'end_after': 1})
@@ -899,7 +935,7 @@ class EndingTests(InstanceCase):
         launch = read_json(successor / 'launch.json')
         launch['command']['cwd'] = str(successor)
         write_json(successor / 'launch.json', launch)
-        write_json(successor / 'work/ending-test.json', {'fail_at': 1, 'idle_at': [1]})
+        write_json(successor / 'work/ending-test.json', {'claude_stream': True, 'fail_at': 1, 'idle_at': [1]})
 
         def left_the_outcome(session, folder, command, state, provider):
             result = run_turn(session, folder, command, state, provider)
@@ -983,6 +1019,18 @@ class EndingTests(InstanceCase):
                 self.assertEqual(job['task']['continues'], [str(directory)])
                 engine.state['pipelines'][job['pipeline']]['stage'] = 'done'
                 engine.save()
+
+    def test_a_different_conversation_cannot_supply_a_review_assessment(self):
+        engine, sid, folder = self.prepare(role='review', config={'assess_at': 1, 'change_identity_at': 1})
+        state = self.run_host(folder)
+        self.assertEqual(state['authorization']['basis'], 'resume_unavailable')
+        self.assertTrue((folder / 'output/assessment.json').is_file())
+        s, job = self.collected(engine, sid, folder)
+        self.assertEqual((s['status'], job['status']), ('failed', 'pending'))
+        self.assertIn('different conversation identity', job['task']['previous_error'])
+        self.assertEqual(job['task']['previous_partial_sessions'], [str(folder)])
+        self.assertEqual(engine.state['publish_queue'], [])
+        self.assertIsNone(engine.state['publication'])
 
     def test_missing_or_changed_identity_does_not_start_a_fresh_conversation(self):
         for config in ({'omit_identity': True}, {'change_identity_at': 1, 'end_after': 1}):
@@ -1336,7 +1384,7 @@ class EndingTests(InstanceCase):
         second = job['session']
         launch = read_json(successor / 'launch.json')
         launch['command']['cwd'] = str(successor)
-        launch['end_check']['provider'] = 'claude'
+        self.assertEqual(launch['end_check']['provider'], 'claude')
         write_json(successor / 'launch.json', launch)
         write_json(successor / 'work/ending-test.json',
                    {'claude_stream': True, 'context_at': [0], 'context_basis': 'handed_over'})
@@ -1384,7 +1432,7 @@ class EndingTests(InstanceCase):
         self.assertEqual((pipeline['peer'], pipeline['previous_peers']), (job['session'], [sid]))
         [row] = board(self.instance, engine.state)
         self.assertEqual((row['work']['session'], row['work']['objective']), (sid, 'Develop the induction.'))
-        self.assertIn(str(directory / 'work/report.md'),
+        self.assertIn(f'Start with the latest available report, `{directory / "work/report.md"}`.',
                       (engine.session_dir(job['session']) / 'pack.md').read_text(encoding='utf-8'))
 
     def test_an_ending_decided_in_answer_to_the_message_needs_no_further_turn(self):
@@ -1437,8 +1485,7 @@ class EndingTests(InstanceCase):
                 self.assertEqual(engine.state['blocks'], {})
                 # The session wrote no hand-over, so the pack of the session that continues the task says that
                 # it was cut off, as after an interruption, and names its report only where its folder holds
-                # one: the scripted CLI leaves output/report.md in every turn and never work/report.md, which
-                # a review writes only to hand its task over (context.assemble).
+                # one: without a handover the scripted reviewer writes no work/report.md.
                 self.assertTrue(self.relaunch(engine, lambda: engine.dispatch(job['id'])))
                 pack = (engine.session_dir(job['session']) / 'pack.md').read_text(encoding='utf-8')
                 self.assertIn('The last session was cut off.', pack)
@@ -1473,7 +1520,7 @@ class EndingTests(InstanceCase):
         self.assertEqual(job['task']['continues'], [str(directory)])
         self.assertTrue(self.relaunch(engine, lambda: engine.dispatch(job['id'])))
         pack = (engine.session_dir(job['session']) / 'pack.md').read_text(encoding='utf-8')
-        self.assertIn(str(directory / 'work/report.md'), pack)
+        self.assertIn(f'Start with the latest available report, `{directory / "work/report.md"}`.', pack)
         # The guide to taking a task over goes to every session that continues a task, whatever its role, so the
         # pack of this review holds it among its guides (context.assemble).
         self.assertIn('<!-- begin reference/taking-over.md -->', pack)
@@ -1496,7 +1543,7 @@ class EndingTests(InstanceCase):
         self.assertEqual(job['task']['continues'], [str(directory)])
         self.assertTrue(self.relaunch(engine, lambda: engine.dispatch(job['id'])))
         pack = (engine.session_dir(job['session']) / 'pack.md').read_text(encoding='utf-8')
-        self.assertIn(str(directory / 'work/report.md'), pack)
+        self.assertIn(f'Start with the latest available report, `{directory / "work/report.md"}`.', pack)
         self.assertIn('The last session handed the task over to you.', pack)
 
     def test_a_codex_session_is_sent_the_message_and_hands_its_task_over(self):

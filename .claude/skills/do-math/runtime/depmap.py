@@ -113,9 +113,9 @@ def derive(model, everything=False):
 
     def named(declaration, key):
         """The items a declaration names in its proof (`uses`) or mentions in its statement (`statement_uses`)."""
-        own, found = item(declaration), []
+        found = []
         for used in elements[declaration][key]:
-            if used in elements and item(used) != own and item(used) not in found:
+            if used in elements and item(used) != declaration and item(used) not in found:
                 found.append(item(used))
         return found
 
@@ -196,9 +196,9 @@ def derive(model, everything=False):
     edges, folded_names = [], set()
 
     def join(target, declaration, with_statement):
-        own = item(declaration)
-        proof = relation(named(declaration, 'uses'), own)
-        statement = relation(named(declaration, 'statement_uses'), own) if with_statement else {}
+        # An alternative proof can depend on the very statement its card points to.
+        proof = relation(named(declaration, 'uses'), target)
+        statement = relation(named(declaration, 'statement_uses'), target) if with_statement else {}
         for source in order(set(proof) | set(statement)):
             by_proof = source in proof and (theorem(source) or source not in statement)
             found = proof[source] if by_proof else statement[source]
@@ -233,6 +233,8 @@ def derive(model, everything=False):
                         proof_settled=element['settled'], proof_formal=element['formal'],
                         # Use the same status labels as the canon views.
                         status=status(element, role == 'statement'), words=status_parts(element, role == 'statement'))
+            if element['standing'] == 'not_confirmed' and element.get('verdict'):
+                unit['proof_judgment'] = element['verdict'].get('correct')
         if role == 'statement' and unit['status'] == 'contested':
             # The same short label covers conflicts with and without opposing settlements.
             unit['conflict'] = ('excluded' if element['contested'] else
@@ -349,11 +351,22 @@ def main(argv=None):
                 if stray:
                     raise ValueError(f'{source} contains a link to or from {stray[0]}, which is not among its units. '
                                      'Use an intact copy of the map or draw it again from the instance.')
+                steps = set()
+                for edge in data['edges']:
+                    for side in (edge, edge.get('proof'), edge.get('statement')):
+                        if side is not None:
+                            if not isinstance(side, dict) or not isinstance(side.get('via'), list):
+                                raise ValueError(f'{source} has an invalid list of intermediate steps.')
+                            steps.update(side['via'])
+                if steps != set(data['folded']) or steps & units:
+                    raise ValueError(f'{source} has inconsistent intermediate steps. '
+                                     'Use an intact copy of the map or draw it again from the instance.')
                 members = {}
                 for unit in data['units']:
                     members.setdefault(unit['group'], []).append(unit['id'])
                 groups = {group['id']: sorted(group['units']) for group in data['groups']}
-                if (data['root'] not in units or len(units) != len(data['units'])
+                roots = [unit['id'] for unit in data['units'] if unit.get('root')]
+                if (roots != [data['root']] or len(units) != len(data['units'])
                         or len(groups) != len(data['groups'])
                         or groups != {key: sorted(names) for key, names in members.items()}
                         or any(data['counts'].get(key) != len(data[key]) for key in ('units', 'edges', 'groups'))):

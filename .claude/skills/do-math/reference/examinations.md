@@ -45,7 +45,9 @@ Describe the claims without including your verdict, your suspicions or a list of
 
 **For an organizer’s proposal**, the examiner first studies the research independently and reports what a new researcher needs to understand. That account can reveal an omission even if every sentence in your proposal is accurate.
 
-On the next turn of the same conversation, the examiner sees your proposal and any briefing. Include a briefing if you have later user instructions to pass on or the proposal needs additional context. Leave the examiner free to judge what deserves attention.
+If you received user instructions after launch that apply during the independent study, the examiner needs them before doing any work. Save them in a separate file under `work/` and append `--conditions <path>` to `commands.examine`. Give the scope of each instruction. Keep your proposal and your own judgments out of that file.
+
+On the next turn of the same conversation, the examiner sees your proposal and any briefing. Use the briefing for instructions specific to examining the proposal and for any additional context. Leave the examiner free to judge what deserves attention.
 
 The examiner compares your account of the whole problem with the research and checks the rest of the proposal, including changes to the library, its descriptions and the questions.
 
@@ -140,9 +142,9 @@ If a completed examination has a missing, empty or unreadable report, check the 
 
 First make sure the original command has ended. Recovery can stop an examiner process left behind by an interrupted command.
 
-In `commands.examine`, replace `--brief <file>` with `--resume <number>`. If you omitted the briefing, append `--resume <number>`. Use the number of the folder under this session’s `work/examinations/`.
+Remove `--brief` and `--conditions` and their file paths from `commands.examine` if present. Append `--resume <number>` using the number of the folder under this session’s `work/examinations/`.
 
-When you resume, the command reuses the briefing and points to the same proposal folder. The files there may have changed. Check which version the examiner saw. If the revised work or a different briefing needs a fresh reading, start a new examination.
+The command reuses the original conditions and briefing and points to the same proposal folder. The files there may have changed. Check which version the examiner saw. Start a new examination if you need to pass on new instructions or a different briefing, or if the revised work needs a fresh reading.
 
 For a completed examination, `--resume` returns the existing result. After an interruption, the command tries to recover a report or continue the conversation. If the CLI never returned a conversation ID, the command starts again on that model. If every choice failed, it starts over with the first.
 

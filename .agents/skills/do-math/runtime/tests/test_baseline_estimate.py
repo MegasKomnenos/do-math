@@ -87,6 +87,12 @@ class LibrarySizes(unittest.TestCase):
         library = self.library()
         for name in ("Mathlib.NoKey", "Mathlib.NoFiles", "Mathlib.Broken", "Mathlib.Odd"):
             self.assertIsNone(library.closure_mb([name]), name)
+        for value in (None, 1, "", {}, "Init"):
+            with self.subTest(directImports=value):
+                path = self.root / "Mathlib" / "Odd.ilean"
+                path.write_text(json.dumps({"directImports": value}), encoding="utf-8")
+                self.assertIsNone(library.read("Mathlib.Odd"))
+                self.assertIsNone(library.closure_mb(["Mathlib.Odd"]))
 
     def test_the_forms_in_which_imports_have_been_written_are_read(self):
         compiled(self.root, "Mathlib.Old", ["Mathlib.A"], 1, form="string")

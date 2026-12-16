@@ -546,6 +546,23 @@ class CanonToolTests(ScenarioCase):
                       self.tool('view', 'Small.oddSum').splitlines())
         self.assertEqual(self.listed('--about', 'Small.oddSum'), ['root', 'sample'])
 
+    def test_view_distinguishes_theorems_in_types_from_those_in_bodies(self):
+        self.ways()
+        canon = Canon(self.instance)
+        index = canon.load_index()
+        entries = index['entries']
+        entries['Small.sample'] = {**entries['Small.oddSum'], 'name': 'Small.sample',
+                                   'statement_uses': ['Small.unitG'], 'uses': ['Small.leafH']}
+        entries['Small.root']['statement_uses'].append('Small.unitG')
+        write_json(canon.index, index)
+        definition = self.tool('view', 'Small.sample').splitlines()
+        self.assertIn('type mentions Small.unitG', definition)
+        self.assertIn('body uses     Small.leafH', definition)
+        self.assertFalse(any(line.startswith('rests on') for line in definition))
+        root = self.tool('view', 'Small.root').splitlines()
+        self.assertIn('type mentions Small.unitG', root)
+        self.assertIn('Small.unitG', next(line for line in root if line.startswith('rests on')))
+
     def test_lean_text_is_not_cut_from_a_file_that_is_ahead_of_the_index(self):
         # The runner puts the modules of a publication into the canon before its index (Runner.install_canon). A
         # command that comes between the two has the index from before the publication, and the place that index

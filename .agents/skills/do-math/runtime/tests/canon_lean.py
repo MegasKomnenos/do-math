@@ -61,8 +61,7 @@ def parse(module, text):
             last -= 1
         body = '\n'.join(lines[current['line'] - 1:last])
         head, separator, value = body.partition(':=')
-        statement = ' '.join(head.split())
-        statement = statement[statement.index(current['short']) + len(current['short']):].strip()
+        statement = ' '.join(head[current['name_end']:].split())
         current.update(span=[current['start'], 0, last, len(lines[last - 1])], statement=statement,
                        body=value if separator else '', text=body)
         declarations.append(current)
@@ -85,7 +84,8 @@ def parse(module, text):
             short = match[3]
             name = '.'.join(namespaces + [short])
             private = bool(match[1])
-            current = {'name': f'_private.{module}.0.{name}' if private else name, 'user': name, 'short': short,
+            current = {'name': f'_private.{module}.0.{name}' if private else name, 'user': name,
+                       'name_end': match.end(3),
                        'kind': 'inductive' if match[2] in ('structure', 'inductive') else match[2],
                        'private': private, 'module': module, 'start': doc or number, 'line': number,
                        'namespaces': list(namespaces)}

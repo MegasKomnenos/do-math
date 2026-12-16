@@ -220,7 +220,7 @@ KEY_FORM = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.+-]*')
 
 
 def collection_state():
-    """The manifest of the collection and the keys whose .tex is missing or differs from its SHA-256."""
+    """Return the manifest, the text of each matching copy and the keys that need fetching."""
     path = EXEMPLARS / 'manifest.json'
     if not path.is_file():
         raise Stop(f'the collection of papers has no manifest: {path} is missing')
@@ -243,10 +243,20 @@ def collection_state():
         raise Stop(f"{path} lists {counted(len(keys), 'paper')}. The collection needs at least "
                    f"{CHOSEN_PAPERS + LIKENESS_PAPERS} articles. The planner chooses {CHOSEN_PAPERS} as models "
                    f"and each comparison uses {LIKENESS_PAPERS} others.")
-    wrong = [entry['key'] for entry in manifest
-             if not (EXEMPLARS / (entry['key'] + '.tex')).is_file()
-             or hashlib.sha256((EXEMPLARS / (entry['key'] + '.tex')).read_bytes()).hexdigest() != entry['sha256']]
-    return manifest, wrong
+    papers, wrong = {}, []
+    for entry in manifest:
+        key = entry['key']
+        path = EXEMPLARS / (key + '.tex')
+        try:
+            data = path.read_bytes() if path.is_file() else None
+        except FileNotFoundError:
+            data = None
+        if data is None or hashlib.sha256(data).hexdigest() != entry['sha256']:
+            wrong.append(key)
+            papers[key] = ''
+        else:
+            papers[key] = data.decode('utf-8-sig').replace('\r\n', '\n').replace('\r', '\n')
+    return manifest, papers, wrong
 
 
 def load_collection():
@@ -254,7 +264,7 @@ def load_collection():
 
     A paper that is missing or differs from the manifest is fetched by the collection's own script,
     which is run once for all of them with the interpreter that runs this command."""
-    manifest, wrong = collection_state()
+    manifest, papers, wrong = collection_state()
     fetched = None
     if wrong:
         fetch = EXEMPLARS / 'fetch.py'
@@ -273,7 +283,7 @@ def load_collection():
                        'output': f'fetch.py did not finish within {FETCH_SECONDS} seconds'}
         except OSError as exc:
             raise Stop(f'{fetch} could not be started: {exc}')
-        manifest, wrong = collection_state()
+        manifest, papers, wrong = collection_state()
         if wrong:
             # Everything that fetch.py printed: it says of each paper why the paper stayed wrong, and this stop is
             # recorded in no log, so the message is the one place that has it.
@@ -282,7 +292,6 @@ def load_collection():
                        + f'after fetch.py ran (exit code {fetched["exit_code"]}): ' + ', '.join(wrong)
                        + f'. Retry these articles with "{sys.executable}" "{fetch}" ' + ' '.join('--only ' + k for k in wrong)
                        + ('\nDetails from the fetch attempt:\n' + printed if printed else ''))
-    papers = {entry['key']: read_file(EXEMPLARS / (entry['key'] + '.tex')) for entry in manifest}
     return manifest, papers, fetched
 
 
@@ -290,10 +299,7 @@ def unfetched_collection():
     """The manifest, the papers by key and the keys that are missing or differ, for a dry run: nothing is fetched.
 
     A run fetches such a paper over the network; here it is an empty text."""
-    manifest, wrong = collection_state()
-    papers = {entry['key']: '' if entry['key'] in wrong else read_file(EXEMPLARS / (entry['key'] + '.tex'))
-              for entry in manifest}
-    return manifest, papers, wrong
+    return collection_state()
 
 
 def render_exemplars(manifest):
@@ -1329,7 +1335,11 @@ class Layout:
                 places = ['the running text' if target == sid else
                           ('the proof of ' if self.elements[name]['kind'] == 'statement'
                            and self.proof_of(self.numbered[target]) == sid else '') + self.called(target) for target in here]
-                return 'The plan includes this element in ' + ' and '.join(places) + ' without a separate number.' + once
+                role = 'The plan includes this element in ' + ' and '.join(places) + ' without a separate number.' + once
+                element = self.elements[name]
+                if element['kind'] == 'statement' and element['source']:
+                    role += f" Cite `{element['source']}` at the point of use in place of a proof."
+                return role
         reason = ('The Lean proof of the main result uses this declaration directly. '
                   'The introduction writer receives this record to help outline the argument.'
                   if sid == self.ids[0] and name in self.drawn else
@@ -1685,7 +1695,11 @@ def named_part(plan, value):
     if text == 'abstract' or text in ids:
         return text
     if text.isdigit():
-        return ids[int(text) - 1] if 1 <= int(text) <= len(ids) else None
+        try:
+            number = int(text)
+        except ValueError:
+            return None
+        return ids[number - 1] if 1 <= number <= len(ids) else None
     titles = [collapsed(section['title']).lower() for section in plan['sections']]
     return ids[titles.index(text)] if text and titles.count(text) == 1 else None
 
@@ -1825,7 +1839,8 @@ def assemble(plan, parts, authors=(), codes=()):
     add('abstract')
     lines += ['\\end{abstract}', '\\maketitle', RUNNING_HEAD]
     for section in plan['sections']:
-        lines += ['', '\\section{' + section['title'].strip() + '}\\label{sec:' + section['id'] + '}']
+        heading = '\\section{' + section['title'].strip() + '}\\label{sec:' + section['id'] + '}'
+        lines += ['', *heading.split('\n')]
         add(section['id'])
     if cites:
         lines += ['', '\\bibliographystyle{amsplain}', '\\bibliography{references}']
@@ -1951,11 +1966,19 @@ def machine_findings(materials, plan, parts, instances=()):
         elif not re.search(r'\\begin\{proof\}\[[^\]]*\\ref\{' + re.escape(label) + r'\}', uncommented(parts[proof])):
             bad(proof, f"part {proof}: the plan puts the proof of {label} here. Start it with "
                 f"\\begin{{proof}}[Proof of ...~\\ref{{{label}}}]")
+    layout = None
     for item in plan['others']:
-        key = elements[item['element']]['source']
+        element = elements[item['element']]
+        key = element['source']
         if item['treatment'] == 'cited' and key not in cited_keys(uncommented(parts[item['section']])):
             bad(item['section'], f"part {item['section']}: cite the source of {item['element']} in the running text. "
                 f"The required citation with key '{key}' is missing.")
+        if item['treatment'] == 'absorbed' and element['kind'] == 'statement' and key:
+            layout = layout or Layout(materials, plan)
+            for sid in layout.homes(item['element']):
+                if key not in cited_keys(uncommented(parts[sid])):
+                    bad(sid, f"part {sid}: cite the source of {item['element']} at the point of use. "
+                        f"The required citation with key '{key}' is missing.")
     # A formula that several sections use is displayed by the section the plan names, under the plan's label.
     for entry in plan.get('displays') or []:
         if '\\label{' + entry['label'] + '}' not in uncommented(parts[entry['section']]):
@@ -1995,8 +2018,12 @@ def machine_findings(materials, plan, parts, instances=()):
         strange = sorted({c for c in text if ord(c) > 127})
         if strange:
             bad(name, f'{name}: the manuscript must be written in ASCII. Use LaTeX commands for these characters: ' + ' '.join(strange))
-    if REF.search(uncommented(parts['abstract'])) or CITE.search(uncommented(parts['abstract'])):
+    abstract = uncommented(parts['abstract'])
+    if REF.search(abstract) or CITE.search(abstract):
         bad('abstract', 'abstract: remove all references and citations so the abstract stands by itself, without \\ref and without \\cite')
+    if ENVIRONMENT.search(abstract) or PROOF_ENVIRONMENT.search(abstract):
+        bad('abstract', 'abstract: state the main result in prose. Keep numbered statements and proofs '
+            'in the sections assigned by the plan.')
     # The paper names no declaration or module of the canon and does not mention Lean, anywhere in a part, comments
     # and labels included. Only the words are looked for; another way of speaking of a formal proof is not.
     pattern = identifier_pattern(materials['identifiers'])
@@ -4005,6 +4032,11 @@ class Paper(Sessions):
                 write_text(self.out / 'parts' / (name + '.tex'), parts[name])
                 self.parts[name] = parts[name]
 
+    def comparison_version(self, row):
+        """Identify the statement, declaration and shared notation for a skipped comparison."""
+        return sha256_text(json.dumps([row['paper_statement_sha256'], row['element'], self.plan['notation']],
+                                      sort_keys=True))
+
     def assemble(self):
         """paper.tex, references.bib and the correspondence file from the parts as they stand."""
         tex, spans = assemble(self.plan, self.parts, self.authors, self.codes)
@@ -4039,10 +4071,12 @@ class Paper(Sessions):
                                         if judged and judged['sha256'] == digest else {'verdict': 'not compared'})})
         # A comparison that was not made (session) is recorded for a statement as long as its present text has no
         # verdict; the row then says why it has none.
-        pending = {row['label'] for row in rows if row['comparison']['verdict'] == 'not compared'}
+        pending = {row['label']: row for row in rows if row['comparison']['verdict'] == 'not compared'}
         with self.lock:
             kept = [entry for entry in self.undone
-                    if entry['kind'] != 'compare' or entry['about'] is None or entry['about'] in pending]
+                    if entry['kind'] != 'compare' or entry['about'] is None
+                    or (entry['about'] in pending
+                        and entry.get('version') == self.comparison_version(pending[entry['about']]))]
             if kept != self.undone:
                 self.undone = kept
                 if not self.dry:
@@ -4086,7 +4120,8 @@ class Paper(Sessions):
         repairs, typeset_parts = 0, (written_parts(store, self.parts) or None) if rounds else None
         while True:
             tex, spans, _ = self.assemble()
-            remove_pdf(self.out)  # a PDF beside the manuscript is always a PDF of it
+            if self.recipe:
+                remove_pdf(self.out)  # assemble already removes a PDF whose inputs changed
             found = machine_findings(self.materials, self.plan, self.parts,
                                      [(row['label'], row['key'], row['proof']) for row in self.instances()])
             kind, problems, where = 'machine', [item['problem'] for item in found], [item['part'] for item in found]
@@ -4107,9 +4142,13 @@ class Paper(Sessions):
                     where = [part_at(spans, int(line[1])) if (line := WIDE_LINE.match(problem)) else None
                              for problem in problems]
                     self.event('check', check=WIDE, problems=problems)
-            # What an earlier pass left open about the machine checks, the typesetting or wide lines is replaced by
-            # what this pass finds.
-            self.open = [item for item in self.open if item['check'] not in (MACHINE, TYPESETTING, WIDE)]
+            replaced = (MACHINE, TYPESETTING, WIDE) if self.recipe else (MACHINE, TYPESETTING)
+            self.open = [item for item in self.open if item['check'] not in replaced]
+            if not self.recipe:
+                prefix = 'Earlier measurement, not rechecked in this pass. '
+                for item in self.open:
+                    if item['check'] == WIDE:
+                        item['problems'] = [prefix + p.removeprefix(prefix) for p in item['problems']]
             if not problems:
                 shutil.rmtree(store, ignore_errors=True)
                 self.save()
@@ -4298,6 +4337,9 @@ class Paper(Sessions):
                 # Recorded before the parts are replaced, so that a run stopped just here still reads what was rewritten.
                 self.rewritten = True
                 self.save()
+            if changed and kind in ('machine', 'typeset', 'wide') and any(e['event'] == 'closing' for e in self.log):
+                # Another editor may fail before repair() can log the whole group.
+                self.event('coverage due', changed=sorted(changed))
             self.keep(changed)
         return sorted(changed), response
 
@@ -4380,10 +4422,18 @@ class Paper(Sessions):
                 if not self.narrow_finish():
                     return False
                 break
-            self.repair('reading', {'understanding': report['understanding'], 'findings': report['findings']},
-                        [named_part(self.plan, finding.get('section')) for finding in report['findings']])
+            repair = self.repair('reading', {'understanding': report['understanding'], 'findings': report['findings']},
+                                 [named_part(self.plan, finding.get('section')) for finding in report['findings']])
             if not self.settle():
                 return False
+            pending = []
+            for finding, answer in zip(report['findings'], repair['response']):
+                action = 'kept the text' if answer['action'] == 'kept' else 'reported a revision'
+                reason = (f"The editor {action}. {answer['note']} "
+                          "No later completed reading has assessed the result.")
+                pending.append({**finding, 'open_because': reason})
+            self.open.append({'check': READING, 'after_repairs': number, 'problems': pending})
+            self.save()
         return self.read_through()
 
     def read_through(self):
@@ -4525,7 +4575,31 @@ class Paper(Sessions):
                              'record_disagreement': v['record_disagreement'] if is_text(v.get('record_disagreement')) else '',
                              'sha256': digests[v['label']]} for v in verdicts}
 
-    def compare_rows(self, rows, tex, spans):
+    def record_differences(self, rows, verdicts):
+        """Keep differences open unless the verdict completes a restatement."""
+        judged = {v['label']: v for v in verdicts}
+        texts = {row['label']: row['paper_statement'] for row in rows}
+        restated = set()
+        for entry in self.closed:
+            if entry['kind'] != 'restated' or entry['verdict'] != 'not compared':
+                continue
+            label = entry['label']
+            if label in judged and texts[label] != entry['before']:
+                verdict = judged[label]
+                entry.update(after=texts[label], verdict=verdict['verdict'],
+                             difference_after=verdict.get('difference') or '')
+                restated.add(label)
+
+        item = next((item for item in self.open if item['check'] == COMPARISON), None)
+        problems = [p for p in (item['problems'] if item else []) if p['label'] not in judged]
+        problems.extend({'label': v['label'], 'difference': v['difference'], 'open_because': DIFFERS_LATE}
+                        for v in verdicts if v['verdict'] == 'differs' and v['label'] not in restated)
+        self.open = [other for other in self.open if other['check'] != COMPARISON]
+        if problems:
+            self.open.append({'check': COMPARISON, 'after_repairs': item['after_repairs'] if item else 0,
+                              'problems': problems})
+
+    def compare_rows(self, rows, tex, spans, *, record=None):
         """Compare once the numbered statements of these rows of the correspondence, whose present text has no verdict.
 
         The sections are compared side by side, each by a session that is told that it has only the
@@ -4540,6 +4614,9 @@ class Paper(Sessions):
                                      for section, stated in groups if stated])
         verdicts = [verdict for result in results if result for verdict in result]
         self.compared.update(self.kept_verdicts(verdicts, rows))
+        # A resumed run skips rows with current verdicts. Save their findings with the verdicts.
+        if record is not None:
+            record(rows, verdicts)
         self.save()
         self.event('comparison', round=1 + sum(event['event'] == 'comparison' for event in self.log),
                    statements=[row['label'] for row in rows],
@@ -4574,6 +4651,7 @@ class Paper(Sessions):
         lines = next(f'This section occupies {line_range(a, b)}.' for name, a, b in spans if name == section['id'])
         return self.session('compare', COMPARE_PROMPT.format(title=section['title'], spans=lines, listed=listed), files,
                             read, self.assessor, section['id'],
+                            check_versions={row['label']: self.comparison_version(row) for row in rows},
                             check={row['label']: f"the comparison of {row['number']} (\\label{{{row['label']}}}) with "
                                                  f"the element `{row['element']}` that it states" for row in rows})
 
@@ -4815,19 +4893,7 @@ class Paper(Sessions):
             tex, spans, rows = self.assemble()
             rows = [row for row in rows if row['comparison']['verdict'] == 'not compared']
             if rows:
-                verdicts = self.compare_rows(rows, tex, spans)
-                item = next((item for item in self.open if item['check'] == COMPARISON), None)
-                judged = {verdict['label'] for verdict in verdicts}
-                problems = [problem for problem in (item['problems'] if item else []) if problem['label'] not in judged] \
-                    + [{'label': verdict['label'], 'difference': verdict['difference'], 'open_because': DIFFERS_LATE}
-                       for verdict in verdicts if verdict['verdict'] == 'differs']
-                self.open = [other for other in self.open if other['check'] != COMPARISON]
-                if problems:
-                    self.open.append({'check': COMPARISON, 'after_repairs': item['after_repairs'] if item else 0,
-                                      'problems': problems})
-                # Saved here, before the sessions that compare the running text: a run that one of them stops is
-                # continued with these verdicts already kept (compare_rows), so nothing would find the difference again.
-                self.save()
+                self.compare_rows(rows, tex, spans, record=self.record_differences)
                 tex, spans, _ = self.assemble()  # the correspondence file with these verdicts
             found = self.cover_sections([section['id'] for section in self.plan['sections']], tex, spans)
             self.open = [item for item in self.open if item['check'] != COVERAGE]
@@ -4972,15 +5038,15 @@ class Paper(Sessions):
         such a repair changed a part is compared with the elements once more (cover_sections), the
         abstract with the first section. What is reported is entered in `closed` and stays in the
         paper: no repair follows, as none follows for a numbered statement that such a repair changed.
-        The log says which sections are due: those of the parts that a `repair` event names after
-        the first `closing` event, unless a later `coverage` event names the section. No event names
+        The log identifies parts due for comparison through a `coverage due` event before each
+        write and a `repair` event for the group, unless a later `coverage` event names the section. No event names
         a section without running text, so such a section stays due, and each later call finds again
         that it has nothing to compare. A run that had no closing pass launches nothing here."""
         begun = next((number for number, event in enumerate(self.log) if event['event'] == 'closing'), len(self.log))
         home = part_homes(self.plan)
         due = set()
         for event in self.log[begun:]:
-            if event['event'] == 'repair':
+            if event['event'] in ('coverage due', 'repair'):
                 due |= {home[name] for name in event['changed'] if name in home}
             elif event['event'] == 'coverage':
                 due -= set(event['sections'])
@@ -5376,14 +5442,17 @@ class Paper(Sessions):
             problems = []
             if not isinstance(judged, list) or [v.get('change') if isinstance(v, dict) else None for v in judged] \
                     != [change['change'] for change in changes] \
-                    or not all(isinstance(v.get('sound'), bool) and isinstance(v.get('reason'), str)
-                               and (v['sound'] or v['reason'].strip()) and isinstance(v.get('findings'), list)
-                               and all(number in numbers for number in v['findings']) for v in judged):
+                    or not all(type(v.get('change')) is int and isinstance(v.get('sound'), bool)
+                               and isinstance(v.get('reason'), str) and (v['sound'] or v['reason'].strip())
+                               and isinstance(v.get('findings'), list)
+                               and all(type(number) is int and number in numbers for number in v['findings'])
+                               for v in judged):
                 problems.append('output/verdicts.json: provide one object per change in "changes", in input order. '
                                 'Give its "change" number, "sound" as true or false, "findings" as an array of '
                                 'finding numbers from changes.json and "reason" as a string. Explain any unsound edit.')
             if not isinstance(answered, list) or [v.get('finding') if isinstance(v, dict) else None for v in answered] \
-                    != numbers or not all(isinstance(v.get('answered'), bool) and isinstance(v.get('reason', ''), str)
+                    != numbers or not all(type(v.get('finding')) is int and isinstance(v.get('answered'), bool)
+                                          and isinstance(v.get('reason', ''), str)
                                           and (v['answered'] or v.get('reason', '').strip()) for v in answered):
                 problems.append('output/verdicts.json: provide one object per finding in "findings", in input order. '
                                 'Give its "finding" number and "answered" as true or false. If false, explain '
@@ -5577,7 +5646,7 @@ class Paper(Sessions):
         tex, spans, rows = self.assemble()
         fresh = [row for row in rows if row['comparison']['verdict'] == 'not compared']
         if fresh:
-            self.compare_rows(fresh, tex, spans)
+            self.compare_rows(fresh, tex, spans, record=self.record_differences)
             _, _, rows = self.assemble()
         # A restatement is recorded before its text is in place (restate). One whose statement still has the text it had
         # before was not made: the pass that recorded it was stopped between the two. Its record goes, so that the
@@ -5614,10 +5683,14 @@ class Paper(Sessions):
         late = {row['label']: row for row in rows
                 if row['comparison']['verdict'] == 'not compared' and 'not_done' not in row['comparison']}
         if late:
-            self.closed += [{'kind': 'differs', 'label': verdict['label'], 'number': late[verdict['label']]['number'],
-                             'element': late[verdict['label']]['element'], 'difference': verdict['difference']}
-                            for verdict in self.compare_rows(list(late.values()), tex, spans)
-                            if verdict['verdict'] == 'differs']
+            def record_late(rows, verdicts):
+                for verdict in verdicts:
+                    if verdict['verdict'] == 'differs':
+                        row = late[verdict['label']]
+                        self.closed.append({'kind': 'differs', 'label': row['label'], 'number': row['number'],
+                                            'element': row['element'], 'difference': verdict['difference']})
+
+            self.compare_rows(list(late.values()), tex, spans, record=record_late)
         wide = next((item for item in self.open if item['check'] == WIDE), None)
         # The lines that are too wide now take the place of those that the list already holds: a pass that was stopped
         # after it had recorded them, in the check of the places, is made again on a manuscript that was settled anew.
@@ -5694,7 +5767,7 @@ class Paper(Sessions):
         tex, spans, after = self.assemble()
         again = [row for row in after if row['label'] in labels and row['comparison']['verdict'] == 'not compared']
         if again:
-            self.compare_rows(again, tex, spans)
+            self.compare_rows(again, tex, spans, record=self.record_differences)
         return True
 
     def remove(self, problems):

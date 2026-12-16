@@ -690,9 +690,11 @@ class RetentionTests(unittest.TestCase):
             # reason: the cap did not end that turn.
             answer = {'type': 'assistant', 'parent_tool_use_id': None,
                       'message': {'model': 'claude-model', 'content': [{'type': 'text', 'text': 'A step.'}]}}
-            stream.write_text('\n'.join(map(json.dumps, [{**limited[1], 'parent_tool_use_id': 'toolu_1'}, answer, *other])),
-                              encoding='utf-8')
-            self.assertIsNone(output_limit(folder, 'claude'))
+            child = {**limited[1], 'parent_tool_use_id': 'toolu_1'}
+            for rows in ([child, answer, *other], [answer, child, *other], [limited[1], answer, *other]):
+                with self.subTest(rows=rows):
+                    stream.write_text('\n'.join(map(json.dumps, rows)), encoding='utf-8')
+                    self.assertIsNone(output_limit(folder, 'claude'))
             stream.unlink()
             self.assertIsNone(output_limit(folder, 'claude'))
 
@@ -894,6 +896,26 @@ class RetentionTests(unittest.TestCase):
             self.assertIn(receipt['limitation'], body)
             self.assertIn('The sum is four.', body)
 
+
+    def test_a_native_prompt_alone_does_not_hide_the_answer_in_the_stream(self):
+        identity = '01234567-89ab-cdef-0123-456789abcdef'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            native = root / 'profile/sessions' / ('rollout-' + identity + '.jsonl')
+            native.parent.mkdir(parents=True)
+            native.write_text(json.dumps({'type': 'response_item', 'payload': {
+                'type': 'message', 'role': 'user', 'content': 'Add one and three.'}}), encoding='utf-8')
+            rows = [{'type': 'thread.started', 'thread_id': identity},
+                    {'type': 'item.completed', 'item': {'type': 'agent_message', 'text': 'The sum is four.'}}]
+            (root / 'cli.stdout.jsonl').write_text('\n'.join(map(json.dumps, rows)), encoding='utf-8')
+            with patch.dict(os.environ, {'CODEX_HOME': str(root / 'profile')}):
+                receipt = capture(root, 'codex')
+            body = (root / receipt['conversation']).read_text(encoding='utf-8')
+            self.assertEqual(receipt['conversation_items'], 2)
+            self.assertIn('Add one and three.', body)
+            self.assertIn(receipt['limitation'], body)
+            self.assertIn('cli.stdout.jsonl:2', body)
+            self.assertIn('The sum is four.', body)
 
     def test_capture_copies_claude_output_stored_beside_the_transcript(self):
         identity = '01234567-89ab-cdef-0123-456789abcdef'

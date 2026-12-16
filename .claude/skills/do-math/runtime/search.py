@@ -25,7 +25,8 @@ and the message of a search goes into the messages/ folder of the session that a
                                   where that name was taken (search_folder)
     <key>/parts.json              a search: the parts it reads, and what each holds of its scope, with the
                                   definitions at the head of a part of the index and, for each question, the
-                                  elements its reader is pointed at (build_parts, point)
+                                  elements its reader is pointed at (build_parts, point). It also keeps the
+                                  element headings and modules for answers at that revision (compact).
     <key>/parts/<n>/system.txt    the system prompt of the part's light sessions: the instructions and the text.
                                   It is removed once the part has been read, and kept for the next command
                                   while it has not (remove_read)
@@ -1018,14 +1019,19 @@ def json_objects(text):
     same. A session that corrects itself writes an object, a sentence and a second object; both are found,
     and the caller takes the last one that has the form asked for (hits_of, opened_of). An object that
     stands inside another is part of that one and is not found by itself."""
-    found, decoder, place = [], json.JSONDecoder(), text.find('{')
+    def unique_fields(pairs):
+        fields = dict(pairs)
+        return fields if len(fields) == len(pairs) else None
+
+    found, decoder, place = [], json.JSONDecoder(object_pairs_hook=unique_fields), text.find('{')
     while place >= 0:
         try:
             value, end = decoder.raw_decode(text, place)
         except ValueError:
             end = place + 1
         else:
-            found.append(value)
+            if isinstance(value, dict):
+                found.append(value)
         place = text.find('{', end)
     return found
 
@@ -1533,7 +1539,7 @@ def last_components(elements, modules):
     found = {}
     for name, element in elements.items():
         if element['module'] in modules:
-            found.setdefault(name.rsplit('.', 1)[-1], []).append(name)
+            found.setdefault(NAME_COMPONENT.findall(name)[-1], []).append(name)
     return {last: names[0] for last, names in found.items() if len(names) == 1}
 
 
@@ -1687,7 +1693,8 @@ def render(request, corpus, outcomes, model, folder):
                     # a component that one element of the scope and one outside it end in names neither.
                     if short is None:
                         short = last_components(elements, {*part['modules'], *part.get('outside', ())})
-                    name = hit['name'] = short.get(name.rsplit('.', 1)[-1], name)
+                    if LEAN_TOKEN.fullmatch(name):
+                        name = hit['name'] = short.get(NAME_COMPONENT.findall(name)[-1], name)
                 if name not in elements or (asked, kind, name) in seen:
                     continue
                 module = elements[name]['module']
@@ -1888,7 +1895,7 @@ def current_research(instance, published):
         behind = None
         if not busy:
             model = replay(instance, Canon(instance).load_index())
-            state, after, still = publication_under_way(instance)
+            state, after, still = publication_under_way(instance, finishing=True)
             if model['sequence'] >= published and not still and before == after:
                 return model, state
             if model['sequence'] < published:
@@ -1932,8 +1939,14 @@ def search_work(folder, request):
                 break  # cut by an earlier run of this search
             try:
                 corpus, texts = build_parts(instance, request, model, state)
-                if len(event_names(instance)) == model['sequence']:
+                # An organizer can move question accounts before writing the event.
+                _, stamp, busy = publication_under_way(instance, finishing=True)
+                if not busy and stamp[0] == model['sequence']:
                     break
+            except FileNotFoundError:
+                _, stamp, busy = publication_under_way(instance, finishing=True)
+                if not busy and stamp[0] == model['sequence']:
+                    raise
             except LeanMoved as moved:
                 # A publication that began after the research was read has put its modules or its index in place
                 # (lean_blocks): the research is read again, as it stands once that publication is in place.
@@ -1961,12 +1974,15 @@ def search_work(folder, request):
             write_json(folder / 'request.json', {**request, 'published': model['sequence']})
             # Written last: the file says that every part stands on the disk, so a process that was ended while
             # it wrote the parts leaves none of them to be taken for the whole.
-            write_json(folder / 'parts.json', corpus)
-        model = compact(model)  # what the answer needs
+            model = compact(model)
+            write_json(folder / 'parts.json', {**corpus, 'model': model})
+        else:
+            # A publication may have finished since the command selected this folder.
+            corpus = read_json(folder / 'parts.json')
+            model = corpus.pop('model')
         # The rest of the research, the state and the texts of the parts, which stand in their files now, are let go:
         # they are megabytes, and the reading below takes minutes.
         state = texts = text = whole = None
-    corpus = read_json(folder / 'parts.json')
     outcomes, ran = read_search_parts(folder, corpus, request)
     answers, text, read, hits = render(request, corpus, outcomes, model, folder / ANSWERS)
     # Each answer is written whole in one step (write_text), before result.json says that the search has ended

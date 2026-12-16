@@ -290,15 +290,17 @@ def copy_to_disk(source, target):
     return target
 
 
-def remove_unfinished_writes(folder):
-    """Remove, anywhere under a folder, the files that writes which did not finish left there.
+def remove_unfinished_writes(folder, *, exclude=()):
+    """Remove temporary files left by _write_chunks after an interruption.
 
-    _write_chunks removes the file it writes beside a destination, unless its process ends first: a process that
-    is ended, or a machine that goes down, inside a write leaves `<name>.<32 hexadecimal digits>.tmp`. The caller
-    is the one process that writes under the folder and has no write of its own under way."""
-    for path in Path(folder).rglob('*.tmp'):
-        mark = path.name[:-len('.tmp')].rpartition('.')[2]
-        if len(mark) == 32 and not mark.strip('0123456789abcdef'):
+    The caller is the sole writer and has no write under way. Exclude top-level
+    directories installed by other means. Their files can have arbitrary names."""
+    folder = Path(folder)
+    for path in folder.rglob('*.tmp'):
+        if path.relative_to(folder).parts[0] in exclude:
+            continue
+        name, _, mark = path.name[:-len('.tmp')].rpartition('.')
+        if name and len(mark) == 32 and not mark.strip('0123456789abcdef') and path.is_file():
             remove_file(path)
 
 

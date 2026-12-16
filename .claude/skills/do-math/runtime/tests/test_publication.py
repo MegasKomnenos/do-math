@@ -540,10 +540,22 @@ class PublicationTests(PublicationCase):
             self.publish(folder, engine=engine, expect=False)
         saved = read_json(self.instance / 'runner/state.json')
         self.assertIsNone(saved['publication'])
-        self.assertEqual(saved['sessions'][self.review_job(engine, folder)['session']]['status'], 'running')
+        sid = self.review_job(engine, folder)['session']
+        self.assertEqual(saved['sessions'][sid]['status'], 'running')
+        review = engine.session_dir(sid)
+        (review / 'GO').touch()
+        write_json(review / 'exit.json', {'exit_code': 0})
         recovered = runtime.Runner(self.instance, self.skill)
         recovered.publish()
         self.assertIsNone(recovered.state['publication'])
+        self.assertEqual(self.canon_bytes(), before)
+        self.assertEqual(self.events(), [])
+        recovered.collect()
+        self.drain(recovered)
+        replacement = self.replacement_peer(recovered, folder)
+        self.assertIn('the statement of Small.root changed in place', replacement['previous_error'])
+        self.assertEqual(replacement['previous_review'], str(review))
+        self.assertEqual(recovered.state['sessions'][sid]['status'], 'failed')
         self.assertEqual(self.canon_bytes(), before)
         self.assertEqual(self.events(), [])
 
@@ -1321,7 +1333,13 @@ class InterruptedPublicationTests(PublicationCase):
         after = replay(self.instance)
         step = after['elements']['Small.oddSum_succ']
         self.assertEqual((after['sequence'], step['lean_proof'], step['standing']), (1, 'complete', 'not_confirmed'))
-        # The new index is in place but the record summary still describes the previous revision.
+        # The old summary is still in place. Replay must already see the new written proof.
+        self.assertFalse(read_json(self.canon().root / 'records.json')['Small.root']['proof'])
+        root = after['elements']['Small.root']
+        self.assertTrue(root['written_proof'])
+        self.assertEqual(root['standing'], 'accepted')
+        self.assertEqual(root['approaches'], ['induction'])
+        # A view also reads the files themselves and must still wait for installation.
         code, message = self.command_line('view', self.instance, 'Small.root', '--full')
         self.assertEqual(code, 1)
         self.assertIn('Run view again', message)
@@ -1367,9 +1385,16 @@ class InterruptedPublicationTests(PublicationCase):
         kept = self.canon().evidence / 'Small/root/table.tmp'
         kept.parent.mkdir(parents=True)
         kept.write_bytes(b'n,sum\n1,1\n')
+        tables = [kept.with_name(prefix + 'c' * 32 + '.tmp') for prefix in ('table.', '')]
+        for table in tables:
+            table.write_bytes(kept.read_bytes())
         self.questions('qleft', [{'id': 'op-a', 'statement': 'What does op-a ask?', 'grounds': 'Unexplained.'}])
         self.assertEqual([path.exists() for path in left], [False, False])
         self.assertEqual(kept.read_bytes(), b'n,sum\n1,1\n')
+        for table in tables:
+            self.assertEqual(table.read_bytes(), kept.read_bytes())
+            self.assertEqual(git(self.instance, 'show', 'HEAD:' + table.relative_to(self.instance).as_posix()),
+                             'n,sum\n1,1')
         names = {path.name for path in left}
         self.assertEqual([name for name in git(self.instance, 'ls-files', '--', 'knowledge', 'canon').splitlines()
                           if name.rpartition('/')[2] in names], [])
@@ -2222,6 +2247,26 @@ theorem root_alt (n : Nat) : oddSum n = n * n := by
         self.assertIn('would lose settlement', job['last_error'])
         self.assertEqual(self.canon_bytes(), before)
 
+    def test_declined_replacement_follows_a_retired_proof_to_its_statement(self):
+        cid, engine = self.alternative_proof()
+        name = 'Small.root_alt'
+        declaration = view(self.instance, engine.model, name, part='source')
+        proof = 'Induct from zero using the difference of consecutive squares.'
+        candidate = self.candidate(replace={name: declaration}, records={
+            'Small/root_alt.md': record_text('The odd sums are squares.', proves='Small.root', proof=proof)})
+        sid, output = self.retirement(engine, cid)
+        self.prepare(output, role='organizer')
+        self.assertEqual(self.finish(engine, sid)['status'], 'done')
+        reason = 'The proposed induction adds nothing to the argument now under Small.root.'
+        assessment = self.verdicts(candidate, **{name: {'replaces': False, 'reason': reason}})
+        change, _ = self.publish(candidate, assessment, engine=engine)
+        model = replay(self.instance)
+        self.assertNotIn(name, model['elements'])
+        self.assertIn(f'declined-{change}', model['elements']['Small.root']['approaches'])
+        entry = view(self.instance, model, 'Small.root', approach=[f'declined-{change}'])
+        for text in (name, proof, reason):
+            self.assertIn(text, entry)
+
     def test_retirement_rechecks_the_alternatives_written_proof_at_publication(self):
         cid, engine = self.alternative_proof()
         canon = self.canon()
@@ -2402,6 +2447,19 @@ theorem twice (n : Nat) : oddSum n + oddSum n = 2 * (n * n) := by
         self.assertEqual([(p['element'], p['stage']) for p in engine.state['pipelines'].values()
                           if p['role'] == 'formalizer'], [('Small.root_alt', 'producing')])
 
+    def test_the_original_root_cannot_be_retired_under_another_name(self):
+        other = ORIGINAL.replace('theorem root ', 'theorem other ')
+        _, engine = self.publish(self.candidate(
+            modules={'Small/Other.lean': module_text(other)},
+            records={'Small/other.md': record_text('The same sum.')}))
+        record = record_text('The sum of odd numbers.', proof='By induction.', proves='Small.other')
+        self.publish(self.candidate(replace={'Small.root': SKETCH}, records={'Small/root.md': record}),
+                     engine=engine)
+        model = replay(self.instance)
+        self.assertEqual(model['root'], 'Small.other')
+        with self.assertRaisesRegex(Invalid, 'original root declaration'):
+            retirement_check(model, {'alternative': 'Small.root', 'into': 'Small.other'})
+
     def test_a_retirement_is_made_again_once_the_proof_it_would_displace_has_come_to_stand_higher(self):
         # When the organizer's output is checked the root has no proof under its own name, so the accepted
         # alternative, a written proof, can go into it. A change that waits in the queue ahead of that output
@@ -2562,6 +2620,17 @@ theorem twice (n : Nat) : oddSum n + oddSum n = 2 * (n * n) := by
         """Small.low in a module of its own, proved in Lean by `rfl`."""
         return self.publish(self.candidate(modules={'Small/Low.lean': module_text(self.low('rfl'))},
                                            records={'Small/low.md': record_text(self.LOW_DOC)}))
+
+    def test_copying_a_declaration_without_removing_the_original_is_not_a_move(self):
+        cid, engine = self.published_low()
+        _, output = self.moved_low(engine, cid, self.low('rfl'))
+        write_json(output / 'organization.json', {**PASS})
+        result = self.prepare(output, role='organizer', expect_ok=False)
+        self.assertFalse(result['ok'])
+        self.assertIn('Small.low appears in Small.First while Small.Low still declares it',
+                      '\n'.join(result['errors']))
+        write_json(output / 'organization.json', {**PASS, 'delete': ['Small.Low']})
+        self.prepare(output, role='organizer')
 
     def test_a_rearrangement_prepared_before_a_proof_was_replaced_does_not_put_the_older_proof_back(self):
         # Case O2 of the post-mortem of 13 December 2026. An organizer copied a module to rewrite it and prepared
@@ -3069,6 +3138,20 @@ class TransportCheckTests(PublicationCase):
         self.assert_refused(self.peer_errors(replace={'Small.lowAlt': alternate},
                                              records={'Small/lowAlt.md': record_text(description)}),
                             'would lose formal settlement of Small.low')
+
+    def test_detaching_an_alternative_preserves_settlement_above_that_name(self):
+        self.settled_canon()
+        above = theorem('aboveTwin', ': oddSum 4 + 1 = 17', ['twinAlt'])
+        self.publish(self.candidate(
+            modules={'Small/AboveTwin.lean': module_text(above, imports=('Small.Twin',))},
+            records={'Small/aboveTwin.md': record_text('One more than the sum.', proof='Add one to both sides.')}),
+            engine=self.engine)
+        self.assertTrue(replay(self.instance)['elements']['Small.aboveTwin']['statement_settled'])
+        replace = {'Small.twinAlt': theorem('twinAlt', SETTLED['twin'][0], ['open3'], doc=TWIN_ALT)}
+        self.assertEqual(self.peer_errors(replace=replace), [])
+        detached = record_text(TWIN_ALT, proof='Add seven to the sum of the first three terms.')
+        self.assert_refused(self.peer_errors(replace=replace, records={'Small/twinAlt.md': detached}),
+                            'Small.aboveTwin would no longer be settled')
 
     def test_a_statement_settled_through_another_proof_as_well_leaves_the_replacement_of_either_unconditioned(self):
         self.settled_canon()
@@ -3782,7 +3865,23 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
         self.assertTrue(cached['ok'], cached['errors'])
         self.assert_refused(self.review_errors(session, {**confirmed, 'formal_check': {'build': cached['build']}}),
                             'review must compile the changed module')
-        # commands.verify compiles the changed modules afresh and leaves its outcome with the session.
+        # Restoring the assigned proof cannot make a build of a temporary edit count for it.
+        source = folder / 'lean/Small/More.lean'
+        original = source.read_bytes()
+        altered = original.replace(b'  rfl', b'  exact rfl', 1)
+        self.assertNotEqual(altered, original)
+        source.write_bytes(altered)
+        with patch('builtins.print'):
+            self.assertEqual(verify(session, 64, 120), 0)
+        other = read_json(session / 'work/verify/outcome.json')
+        self.assertNotEqual(other['tree'], receipt['tree'])
+        source.write_bytes(original)
+        for judgment in (confirmed, restored):
+            assessment = {**judgment, 'formal_check': {'build': other['build']}}
+            self.assert_refused(self.review_errors(session, assessment),
+                                'The verification does not match the frozen candidate')
+        # A cache created during review must not change the tree recorded for the fresh build.
+        write(folder / 'evidence/Small/lead/__pycache__/table.cpython-312.pyc', 'Compiled during review.')
         with patch('builtins.print'):
             self.assertEqual(verify(session, 64, 120), 0)
         outcome = read_json(session / 'work/verify/outcome.json')
@@ -3974,6 +4073,25 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
         self.publish(formal, engine=self.engine)
         self.assertEqual(standings(), [('accepted', 'sorry'), ('accepted', 'complete')])
         self.assert_refused(self.organizer_errors(organization, change, receipt=passed), lower)
+
+    def test_retirement_preserves_relationships_in_other_records(self):
+        self.settled_canon()
+        transfer = {'alternative': 'Small.twinAlt', 'into': 'Small.twin'}
+        retirement_check(replay(self.instance), transfer)
+        body = '\n\n'.join([theorem('again', SETTLED['twin'][0]),
+                            theorem('againstTwin', ': ¬ (oddSum 4 = 16)')])
+        self.publish(self.candidate(
+            modules={'Small/Links.lean': module_text(body)},
+            records={'Small/again.md': record_text('The same statement.', proves='Small.twinAlt'),
+                     'Small/againstTwin.md': record_text('Its negation.', refutes='Small.twinAlt')}),
+            engine=self.engine)
+        model = replay(self.instance)
+        for name, key in (('Small.again', 'proves'), ('Small.againstTwin', 'refutes')):
+            with self.subTest(key=key):
+                self.assertEqual(model['elements'][name][key], 'Small.twinAlt')
+                with self.assertRaisesRegex(Invalid, f'{name} still names Small.twinAlt in "{key}"'):
+                    retirement_check(model, transfer)
+                model['elements'][name][key] = 'Small.twin'
 
     def test_a_retirement_leaves_the_statement_settled_and_formal(self):
         # Two accepted proofs stand equally and can differ in what they settle. Where the statement is settled, or

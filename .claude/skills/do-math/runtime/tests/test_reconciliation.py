@@ -14,6 +14,7 @@ import unittest
 from unittest.mock import patch
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
 import runner as runtime
+from check import check_session
 from knowledge import replay
 from coordination import board, question_availability, question_blocked, repair_round
 from runner import intake_chain
@@ -213,6 +214,28 @@ class PartialPublicationTests(ReconciliationCase):
         self.assertIn('records/Small/root.md', report)
         self.assertIn('claims that rely on the deferred work', report)
 
+    def test_merged_questions_keep_each_proposals_base_for_reconciliation(self):
+        self.questions('qops', [{'id': q, 'statement': 'Why squares?', 'grounds': 'The same pattern.'}
+                                for q in ('op-a', 'op-b')])
+        _, engine = self.publish(self.candidate(understanding={'op-a.md': UNDERSTANDING, 'op-b.md': UNDERSTOOD}))
+        before = {f'questions/{q}.md': (self.canon().questions / f'{q}.md').read_bytes()
+                  for q in ('op-a', 'op-b')}
+        waiting = self.candidate(understanding={'op-a.md': UNDERSTOOD, 'op-b.md': UNDERSTANDING})
+        self.organize(merge_questions=[{'from': 'op-a', 'into': 'op-b', 'reason': 'Same question.'}],
+                      engine=engine)
+        cid, _ = self.publish(waiting, engine=engine, role='explore', question='op-a', expect=False)
+        self.assertIsNone(cid)
+        pipeline, output, _ = self.one_reconciliation(engine, waiting)
+        self.assertEqual(pipeline['submission']['held_question'], 'op-b')
+        rows = self.material(output)['texts']
+        self.assertCountEqual([row['candidate'] for row in rows], list(before))
+        self.assertEqual(len({row['base'] for row in rows}), 2)
+        for row in rows:
+            self.assertEqual((row['canon'], row['base_state']), ('questions/op-b.md', 'found'))
+            self.assertEqual((output / row['base']).read_bytes(), before[row['candidate']])
+            self.assertEqual((output / row['current']).read_bytes(), before['questions/op-b.md'])
+            self.assertEqual((output / row['proposed']).read_bytes(), (waiting / row['candidate']).read_bytes())
+
     def test_a_question_id_taken_during_review_defers_only_the_admitted_proposal(self):
         from check import change_check
         proposed = {'id': 'speer-scale', 'statement': 'Why this scale?', 'grounds': 'A shared loss.'}
@@ -314,10 +337,12 @@ class CombinedAndRepairTests(ReconciliationCase):
         job = self.queued(waiting, engine)
         review = engine.session_dir(job['session'])
         write(review / 'output/repairs/report.md', 'Repair the record of the step: name the parity.\n')
+        self.assertEqual(check_session(review), [])
         self.drain(engine)
         parent = self.parent(engine, waiting)
         pipeline, output, _ = self.one_reconciliation(engine, waiting)
         # One peer, given the repairs as a submission of the review, which the repair allowance counts.
+        self.assertEqual(repair_round(engine.state['pipelines'], pipeline['id']), 1)
         self.assertEqual({key: pipeline['submission'][key] for key in ('by', 'role', 'task', 'reconciliation')},
                          {'by': parent['review'], 'role': 'review', 'task': parent['id'],
                           'reconciliation': 'reconciliation'})
@@ -342,11 +367,15 @@ class CombinedAndRepairTests(ReconciliationCase):
         parent['submission'] = {'by': 'searlier', 'role': 'review', 'task': 'pearlier', 'reason': None}
         review = engine.session_dir(job['session'])
         write(review / 'output/repairs/report.md', 'Supply the missing base case.\n')
+        engine.save()
+        fault, = check_session(review)
+        self.assertIn('The candidate you review is itself a repair (round 1)', fault)
+        self.assertIn('repair_exception', fault)
         self.assertIsNone(engine.repair_submission(job['session'], job))
         path = review / 'output/assessment.json'
         exception = 'Without the base case the induction does not prove the theorem.'
         runtime.write_json(path, {**read_json(path), 'repair_exception': exception})
-        engine.save()
+        self.assertEqual(check_session(review), [])
         self.drain(engine)
         recovered = runtime.Runner(self.instance, self.skill)
         pipeline, _, _ = self.one_reconciliation(recovered, waiting)
@@ -444,6 +473,9 @@ class WholeReconciliationTests(ReconciliationCase):
         parent = self.parent(engine, second)['id']
         queued, = self.reconciliations(engine, parent)
         assignment = (queued['id'], queued['producer'])
+        # The child already owns the work. Damage to the old candidate after that save
+        # must not launch another peer or review in the original pipeline.
+        write(second / 'late.md', 'Written after the reconciliation was queued.')
         self.drain(engine)
         self.assert_whole(engine, second, 'the proof of Small.root was replaced by another publication', before, [cid])
         current, = self.reconciliations(engine, parent)

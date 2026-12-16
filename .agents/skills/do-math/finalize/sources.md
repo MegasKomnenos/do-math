@@ -165,7 +165,7 @@ Proposing a stronger form under `stronger` doesn’t by itself require an attrib
 
 ### Revised files
 
-Return the complete bibliography in `output/bibliography.bib`.
+Return the complete bibliography in `output/bibliography.bib`. Start each entry at the beginning of a line, as in `@article{Example2003,`. Keep existing keys. For a new key, start with an ASCII letter or digit and use only ASCII letters, digits and `_.+:-` throughout. Otherwise the program can read the bibliography entry but miss a bracketed citation to it in a record.
 
 For each record you change, return the complete file at `output/records/<path>.md`, using its path under `records/`. Keep the header between two `---` lines with one `key: value` pair per line. Follow it with sections under level-two headings.
 

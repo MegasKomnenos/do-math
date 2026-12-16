@@ -391,8 +391,12 @@ def detect_usage_limit(
                     reset = _claude_reset(info, now)
                     if reset is None or reset <= now:
                         reset = _claude_text_reset(text, _claude_seen(event, now), local_timezone)
+                    child = event.get("parent_tool_use_id")
+                    if child and any(_claude_model_limit(None, text, family)
+                                     for family in ("opus", "sonnet", "haiku", "fable")):
+                        continue
                     scope = "model" if _claude_model_limit(info, text, model) else "provider"
-                    if scope == "model" and event.get("parent_tool_use_id"):
+                    if scope == "model" and child:
                         # A sub-agent met the limit of its own model, which says nothing of the session's.
                         continue
                 known = reset is not None and reset > now

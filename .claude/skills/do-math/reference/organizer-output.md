@@ -148,6 +148,8 @@ Before making that choice, check what each proof contributes. One proof may sugg
 
 For each name, use `view <element> --part source` for the declaration and `view <element> --full` for the record sections and verdict. Read the record headers too. Check that both names are current and that the canon lists the alternative as another proof of the statement you intend to keep.
 
+Keep the root declaration named in `instance.json` even if its record lists it as another proof. The runner checks that declaration against the original statement at startup. You can still move another proof into the root declaration.
+
 Choose at most one alternative per destination. If the alternative’s Lean proof is unfinished, you can move it only if its record supplies the written argument to transfer.
 
 The proof you move must rank at least as high as the one it displaces. The following list starts with the lowest rank.
@@ -173,6 +175,8 @@ Set aside **all the proofs your proposal would displace**. Trace each surviving 
 * For every formally settled statement, a surviving proof must both settle the statement and be complete in Lean using only the allowed axioms. The proof you move or another surviving proof can supply that guarantee.
 
 Check the individual declarations as well. Run `list --used-by <element> --deep` for both names in each transfer and inspect the proofs that use them. Use `list --about <element>` to catch direct references in statements and types too.
+
+Check the headers in `canon/records/` for `proves` or `refutes` links to the name you plan to retire. A record can refer to that name even if the Lean code never mentions it. If a record that will remain in the canon still uses the name, keep the declaration in place. A peer can propose a revised link for official review before you reconsider the transfer.
 
 Every declaration that had a formal proof must keep that guarantee. A proof that invokes an unfinished declaration still inherits `sorryAx` even if another declaration formally settles the statement.
 
@@ -305,7 +309,7 @@ When you submit descriptions, compare `descriptions.revision` in `output/prepare
 * If the listing is older, run `index --due` again. Check every affected folder against the modules added since the earlier listing. Preparation doesn’t list those modules for you.
 * If the listing is newer, find out what changed and repeat the tests and preparation those changes require.
 
-Whenever `commands.prepare` returns `open_reports`, read every entry. These reports concern existing descriptions you’re submitting. Check the description, the element, the reader’s purpose and the origin given in `from`. If the text or test missed an applicable purpose, correct it, repeat the test and prepare again.
+Whenever `commands.prepare` returns `open_reports`, read every entry. Each report names a place in the current index that you’re describing. A report about a folder still matters if your change turns it into a module, and vice versa. Check the description, the element, the reader’s purpose and the origin given in `from`. If the text or test missed an applicable purpose, correct it, repeat the test and prepare again.
 
 The field `answered_at_this_revision` predicts whether publishing your proposal would clear the report. Even if you’ve helped readers find the result by making a correction elsewhere, the report may stay on the list. Check which description the report names and what revision it requires.
 

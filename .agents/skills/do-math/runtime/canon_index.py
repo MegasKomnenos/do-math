@@ -202,8 +202,8 @@ KEPT = {'excluded': 'candidate excluded by review {review}',
         'publication_failed': 'failed publication of candidate selected by review {review}'}
 
 
-def kept_reports(instance):
-    """The reports of the candidates that were not published, and of their reviews.
+def kept_reports(instance, changes):
+    """Reports from unpublished candidates and their reviews, checked against the replayed changes.
 
     A candidate that review excludes is not published, and neither is one that review accepted and that
     could not be published on the canon as it then was, whose work goes to a new peer. Their reports
@@ -238,7 +238,7 @@ def kept_reports(instance):
             continue
         if entry['origin'] == 'publication_failed':
             # Read only where such a line stands: one small file for each published change.
-            published = published_reviews(instance) if published is None else published
+            published = published_reviews(instance, changes) if published is None else published
             if entry['review'] in published:
                 continue
         key = tuple(entry[key] for key in ('review', 'origin', 'by', 'description', 'element', 'purpose'))
@@ -248,17 +248,20 @@ def kept_reports(instance):
     return found
 
 
-def published_reviews(instance):
-    """The review sessions of the published changes: `review_session` in provenance.json of the folder of
-    each (Runner.publish). A folder without that file, or with one that cannot be read, names none."""
+def published_reviews(instance, changes):
+    """Identify the reviews already represented in the published changes (Runner.publish)."""
     found = set()
-    for path in (Path(instance) / 'knowledge' / 'changes').glob('*/provenance.json'):
+    for change in changes:
+        path = Path(instance) / 'knowledge' / 'changes' / change / 'provenance.json'
         try:
-            review = read_json(path).get('review_session')
-        except (OSError, ValueError, AttributeError):
-            continue
-        if isinstance(review, str):
-            found.add(review)
+            record = read_json(path)
+        except (OSError, ValueError) as exc:
+            raise CanonError(f'Cannot check saved index reports against {path}. '
+                             f'Restore access to the publication record and retry. {exc}') from exc
+        review = record.get('review_session') if isinstance(record, dict) else None
+        if not isinstance(review, str) or not review.strip():
+            raise CanonError(f'Cannot check saved index reports. Check review_session in {path} and retry.')
+        found.add(review)
     return found
 
 

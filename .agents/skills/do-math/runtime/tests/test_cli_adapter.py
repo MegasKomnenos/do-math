@@ -244,6 +244,9 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(detect([refused]), UsageLimit(FABLE_RESET, "provider", "model"))
         # Words that name another model and a window of the account make a limit of the account.
         self.assertEqual(detect([refused], model="claude/claude-opus-5-5").scope, "provider")
+        # A sub-agent can use Fable while the parent runs on Opus.
+        self.assertIsNone(detect([{**refused, "parent_tool_use_id": "toolu_1"}],
+                                 model="claude/claude-opus-5-5"))
         account = json.loads(json.dumps(FABLE_LIMIT[2]))
         account["api_error_params"]["rate_limit_info"]["rateLimitType"] = "seven_day"
         account["api_error_params"]["plan_limit_line"] = "You've hit your limit \u00b7 resets Dec 18, 10am (Asia/Seoul)"

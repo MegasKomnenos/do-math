@@ -77,6 +77,8 @@ ATTRIBUTION = ('declaration', 'sentence', 'place', 'quote')
 # (partly_opened). The entry of the work gives it under "opened": `parts` or `abstract`.
 PARTLY_OPENED = {'parts': 'parts of it', 'abstract': 'the abstract only'}
 KEPT_AT_END = ('report.md', 'decisions.md', 'log.json')
+# Products used for the repository listing and report, both before placement and on a retry.
+REPORT_INPUTS = ('source', 'lib/0-selected', 'freeze.json', 'facts.json', 'findings.json', 'draft', 'paper')
 # Why a record is written again although its declaration did not change (records_again).
 DISAGREES = 'its statement in words says something that its Lean statement does not'
 # Why a record is written again after the check of the sources (bring_records).
@@ -127,8 +129,8 @@ def load_config(path):
             and all(is_text(value) for value in a.values()) for a in authors):
         raise Refusal('Use a list of objects for "authors". Each author needs a "name". Optional fields are '
                       '"address", "email", "orcid" and "github". Use a nonempty string for each field you supply.')
-    if not is_text(config['licence']):
-        raise Refusal('Set "licence" to a nonempty SPDX identifier.')
+    if not is_text(config['licence']) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.+-]*', config['licence']):
+        raise Refusal('Set "licence" to an SPDX identifier such as CC-BY-4.0. Do not supply a file path.')
     review = config['human_review']
     # The README names the reviewers in one sentence (package.readme_text), so each of them is a name in words.
     if (not isinstance(review, dict) or set(review) - {'status', 'reviewers', 'notes'} or not is_text(review.get('status'))
@@ -206,6 +208,19 @@ def partly_opened(rows, uses):
     return found
 
 
+def unique_rows(path, field):
+    """Index one submission without choosing between competing answers for the same item."""
+    result = {}
+    for number, row in enumerate(Sessions.load(path, list), 1):
+        key = row.get(field) if isinstance(row, dict) else None
+        if not (type(key) is int if field == 'event' else is_text(key)):
+            raise Unusable([f'{path.name}, row {number}: copy the assigned {field} exactly.'])
+        if key in result:
+            raise Unusable([f'{path.name}: give only one row for {field} {key}.'])
+        result[key] = row
+    return result
+
+
 class Run:
     """One run of the command: its work folder, its state, its sessions and its compile service."""
 
@@ -228,6 +243,11 @@ class Run:
     def save(self):
         with self.lock:
             write_json(self.work / 'state.json', self.state)
+
+    def record_decisions(self):
+        """Save the prefix that must survive a restart along with the step that completed it."""
+        text = (self.work / 'decisions.md').read_text(encoding='utf-8')
+        self.state['decision_prefix'] = {'length': len(text), 'hash': canon.sha256_text(text)}
 
     def recorded(self, relative):
         """The hash that the step which wrote a product recorded for it, or None when no step has finished it."""
@@ -291,6 +311,8 @@ class Run:
         except Exception:
             raise Halt(sid, 'the program failed in this step:\n' + traceback.format_exc())
         with self.lock:
+            if decides:
+                self.record_decisions()
             self.state.update(found or {})
             self.state['steps'][sid] = record
             self.save()
@@ -646,6 +668,15 @@ class Run:
                 require_current_instance(source)
                 if package.product_hash(source) != self.recorded('source'):
                     raise Refusal(f'The saved research in {source} has changed. Restore the copy recorded in state.json.')
+                prefix = self.state.get('decision_prefix')
+                if prefix is None:
+                    raise Refusal('This run has no saved hash for the completed decisions. '
+                                  'Keep the work folder intact and check which installation started the run.')
+                path = self.work / 'decisions.md'
+                text = path.read_text(encoding='utf-8') if path.is_file() else ''
+                if canon.sha256_text(text[:prefix['length']]) != prefix['hash']:
+                    raise Refusal(f'The completed decisions in {path} are missing or have changed. '
+                                  'Restore the file from this run before continuing.')
                 settings = run_settings(read_json(self.work / 'settings.json'), self.config['parallel'])
                 if settings != run_settings(read_json(source / 'settings.json'), self.config['parallel']):
                     raise Refusal(f'The settings in {self.work} differ from the saved research settings. '
@@ -770,6 +801,7 @@ class Run:
                             version=version, measured=measured)
         self.decide('Stage 0: start', f'This run uses commit `{commit}`, the head of the research repository '
                     f'when packaging began. Fixed definition modules: ' + (', '.join(definitions) or 'none') + '.')
+        self.record_decisions()
         # state.json last: a start that ends before this line leaves a folder without it, which the next start removes
         # (above) and begins anew. Written before the log and the decisions, it would let that start continue a run
         # whose log has no `start` event and whose decisions do not name the commit and the definition modules.
@@ -821,9 +853,6 @@ class Run:
             problems = []
             if not isinstance(claims, list):
                 raise Unusable(['"claims" in reading.json is an array'])
-            if not claims:
-                raise Unusable(['Report the factual claims you checked, including those that hold. '
-                                'If you could not check a claim, identify it and explain why in "correction".'])
             for number, claim in enumerate(claims, 1):
                 if not isinstance(claim, dict) or claim.get('option') not in ids or not is_text(claim.get('claim')):
                     problems.append(f'Claim {number}: give a valid option ID in "option" and a nonempty statement in "claim".')
@@ -836,6 +865,9 @@ class Run:
                                     'Boolean values for "changes_comparison" and "printed".')
             if not problems:
                 missing = ids - {claim['option'] for claim in claims}
+                if not claims:
+                    problems.append('Report the factual claims you checked, including those that hold. '
+                                    'If you could not check a claim, identify it and explain why in "correction".')
                 if missing:
                     problems.append('No factual claim was assessed for these options: ' + ', '.join(sorted(missing)))
             if problems:
@@ -1370,6 +1402,18 @@ class Run:
             problems, arranged = self.library_ok('arrange-' + output.parent.name, files=texts, extract=True, records=records)
             if not problems:
                 now = arranged['entries']
+                for old in renames:
+                    if old not in index['entries'] or old in removed:
+                        problems.append(f'In renames.json, {old} must name a merged declaration that you did not remove.')
+                owners = {}
+                for old in index['entries']:
+                    if old in removed:
+                        continue
+                    new = renames.get(old, old)
+                    if new in owners:
+                        problems.append(f'{owners[new]} and {old} would both supply the record for {new}. '
+                                        'If you merged them, list the eliminated name in removed.json.')
+                    owners[new] = old
                 lost = [name for name in index['entries'] if renames.get(name, name) not in now and name not in removed]
                 if lost:
                     problems.append('These merged declarations appear neither in the returned library under '
@@ -1461,6 +1505,9 @@ class Run:
             text = package.read_text(path)
             try:
                 meta = parse_record(text, path.name)['meta']
+                if item['why'] == UNSOURCED and meta.get('source'):
+                    problems.append(f"{item['declaration']}: leave out the source header. The source reader "
+                                    "removed it. Explain the Lean proof in the record.")
             except CanonError as error:
                 problems.append(str(error))
                 return None
@@ -1497,8 +1544,7 @@ class Run:
                      **tree('records/', records), 'records-format.md': format_guide}
 
             def read(output):
-                verdicts = {v.get('declaration'): v for v in Sessions.load(output / 'verdicts.json', list)
-                            if isinstance(v, dict)}
+                verdicts = unique_rows(output / 'verdicts.json', 'declaration')
                 problems, texts = [], {}
                 for item in group:
                     row = verdicts.get(item['declaration'], {})
@@ -1659,24 +1705,43 @@ class Run:
                 by_name = {a.get('declaration'): a for a in answered if isinstance(a, dict)}
                 problems += [f"requests.json does not say whether a source was found for {r['declaration']}"
                              for r in requests if type(by_name.get(r['declaration'], {}).get('found')) is not bool]
-                for name, answer in by_name.items():
+                def reported_read(key):
+                    if not is_text(key) or key not in keys:
+                        return False
+                    row = rows.get(key, {})
+                    return row.get('status') == 'verified' and row.get('opened') in ('full', 'parts', 'abstract')
+
+                for answer in answered:
+                    name = answer.get('declaration') if isinstance(answer, dict) else None
+                    if not is_text(name) or type(answer.get('found')) is not bool:
+                        problems.append('Give a declaration and a Boolean "found" in each row of requests.json.')
+                        continue
+                    if answer['found']:
+                        key = answer.get('key')
+                        if not reported_read(key) or name not in texts or source_of(texts[name]) != key:
+                            problems.append(f'For an exact match to {name}, give the same bibliography key in '
+                                            'requests.json, sources.json and the record’s "source" header. '
+                                            'Report what you read in "opened". If you could not verify the match, '
+                                            'set "found" to false.')
                     stronger = answer.get('stronger')
                     if stronger is not None and (answer.get('found') or not (
                             isinstance(stronger, dict) and is_text(stronger.get('states')) and is_text(stronger.get('where'))
-                            and stronger.get('key') in keys
-                            and (stronger['key'] in settled or rows.get(stronger['key'], {}).get('status') == 'verified'))):
+                            and reported_read(stronger.get('key')))):
                         problems.append(f'requests.json: to propose a stronger result for {name}, set "found" to false. '
                                         'In "stronger", give the verified bibliography "key", the result in "states" '
-                                        'and its location in "where".')
+                                        'and its location in "where". In sources.json, report what you read '
+                                        'to verify the result in "opened".')
                     instance = answer.get('instance')
                     if instance is not None and (answer.get('found') or not (
                             isinstance(instance, dict)
                             and all(is_text(instance.get(field)) for field in ('states', 'where', 'specialisation'))
-                            and instance.get('key') in keys
-                            and (instance['key'] in settled or rows.get(instance['key'], {}).get('status') == 'verified'))):
+                            and reported_read(instance.get('key'))
+                            and package.citations(texts.get(name, ''), {instance['key']}))):
                         problems.append(f'requests.json: to propose a specialization for {name}, set "found" to false. '
                                         'In "instance", give the verified bibliography "key", the theorem in '
-                                        '"states", its location in "where" and the derivation in "specialisation".')
+                                        '"states", its location in "where" and the derivation in "specialisation". '
+                                        'Cite the theorem in brackets in the record’s Literature section. '
+                                        'Report what you read in the "opened" field of sources.json.')
                 if problems:
                     raise Unusable(problems)
                 return list(rows.values()), package.read_text(output / 'bibliography.bib'), changed, answered
@@ -2090,7 +2155,7 @@ class Run:
             given = {'rows.json': as_json(rows), **tree('lean/', folded / 'lean'), **tree('records/', folded / 'records')}
 
             def read(output):
-                found = {v.get('id'): v for v in Sessions.load(output / 'verdicts.json', list) if isinstance(v, dict)}
+                found = unique_rows(output / 'verdicts.json', 'id')
                 problems = []
                 for item in rows:
                     verdict = found.get(item['id'], {})
@@ -2133,9 +2198,16 @@ class Run:
         draft['instances'] = [entry for entry in draft['instances']
                               if entry['element'] in entries and entry['element'] not in given_form
                               and entry['key'] in verified]
-        draft['attributions'] = [{'key': row['key'], **{field: entry[field] for field in ATTRIBUTION}}
-                                 for row in sources for entry in row.get('attributions') or []
-                                 if entry.get('declaration') in entries]
+        # A later revision can remove a citation or a sentence without removing the declaration.
+        current = {(item['key'], record['declaration']): collapsed(record['text'])
+                   for item in package.cited(folded / 'records', index, verified)
+                   for record in item['records']}
+        draft['attributions'] = []
+        for row in sources:
+            for entry in row.get('attributions') or []:
+                text = current.get((row['key'], entry['declaration']))
+                if text and collapsed(entry['sentence']) in text:
+                    draft['attributions'].append({'key': row['key'], **{field: entry[field] for field in ATTRIBUTION}})
         target.mkdir(parents=True, exist_ok=True)
         for name in ('plan.json', 'study.md'):
             shutil.copyfile(self.work / 'draft' / name, target / name)
@@ -2331,7 +2403,7 @@ class Run:
 
         def write(number, group):
             def read(output):
-                found = {e.get('event'): e for e in Sessions.load(output / 'entries.json', list) if isinstance(e, dict)}
+                found = unique_rows(output / 'entries.json', 'event')
                 problems = [f"Event {row['event']}: provide a nonempty text field in entries.json." for row in group
                             if not is_text(found.get(row['event'], {}).get('text'))]
                 problems += [f"Event {row['event']}: copy the record path exactly from ledger.json."
@@ -2366,7 +2438,7 @@ class Run:
             given = {'entries.json': as_json(assigned), **given_members(group)}
 
             def read(output):
-                found = {v.get('event'): v for v in Sessions.load(output / 'verdicts.json', list) if isinstance(v, dict)}
+                found = unique_rows(output / 'verdicts.json', 'event')
                 problems = []
                 for entry in entries:
                     verdict = found.get(entry['event'], {})
@@ -2907,7 +2979,7 @@ class Run:
                         or package.sha256_file(manifest) != self.recorded('package/MANIFEST.sha256')
                         or manifest.read_bytes() != package.manifest_text(folder).encode('utf-8')):
                     raise Changed(f'{folder} is missing or differs from the package that passed the final check.')
-                for relative in ('source', 'lib/0-selected', 'freeze.json', 'facts.json', 'findings.json', 'draft', 'paper'):
+                for relative in REPORT_INPUTS:
                     path = self.path(relative)
                     if not path.exists() or package.product_hash(path) != self.recorded(relative):
                         raise Changed(f'The saved product {relative} is missing or has changed since its check.')
@@ -2977,7 +3049,7 @@ class Run:
                                       'package/dependency-map', 'package/paper'],
                       ['facts.json', 'findings.json', 'package/LICENSE', 'package/README.md', 'package/MANIFEST.sha256'],
                       self.documents)
-            self.step('6-check', ['freeze.json', 'package/lean', 'package/records', 'package/knowledge', 'package/history',
+            self.step('6-check', [*REPORT_INPUTS, 'package/lean', 'package/records', 'package/knowledge', 'package/history',
                                   'package/dependency-map', 'package/paper', 'package/LICENSE', 'package/README.md',
                                   'package/MANIFEST.sha256'], [], self.final_check)
             return self.end()

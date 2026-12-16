@@ -458,12 +458,12 @@ if os.name == "nt":
 else:
     def _private_bytes(pid):
         fields = {}
-        for line in Path(f"/proc/{pid}/status").read_text().splitlines():
-            key, _, value = line.partition(":")
+        for line in Path(f"/proc/{pid}/status").read_bytes().splitlines():
+            key, _, value = line.partition(b":")
             fields[key] = value
-        if "RssAnon" in fields:
-            return int(fields["RssAnon"].split()[0]) * 1024
-        return (int(fields["VmRSS"].split()[0]) - int(fields.get("RssFile", "0 kB").split()[0])) * 1024
+        if b"RssAnon" in fields:
+            return int(fields[b"RssAnon"].split()[0]) * 1024
+        return (int(fields[b"VmRSS"].split()[0]) - int(fields.get(b"RssFile", b"0 kB").split()[0])) * 1024
 
 
 def terminate_tree(pid):
@@ -615,6 +615,8 @@ class Library:
             try:
                 listed, _ = json.JSONDecoder().raw_decode(raw[at + len(marker):].decode("utf-8", "replace").lstrip())
             except ValueError:
+                return None
+            if not isinstance(listed, list):
                 return None
             imports = [entry[0] if isinstance(entry, list) and entry else
                        entry.get("module") if isinstance(entry, dict) else entry for entry in listed]
@@ -990,6 +992,7 @@ class Broker:
                               and j["source"] == source and j["kind"] == "compile" and not j.get("build")
                               and j["source_sha256"] == source_hash
                               and j["environment_key"] == self.state["environment_key"]
+                              and (j["status"] == "queued" or j.get("version") == self.state["version"])
                               and not (self.paths.job(jid) / "CANCEL").exists()), None)
             if duplicate:
                 write_json(job_dir / "result.json", {"id": job_id, "status": "duplicate", "duplicate_of": duplicate})
@@ -1154,7 +1157,7 @@ class Broker:
                 row = modules[needed]
                 if row["status"] == "cached" and not row["in_lib"]:
                     try:
-                        self.restore_module(row["key"], Path(row["olean"]))
+                        self.restore_module(row["key"], Path(row["olean"]), row)
                     except OSError as exc:
                         self.log(event="restore_failed", build=build["id"], module=needed, error=str(exc))
                         unplaced = f"could not restore the cached files for {needed} to the build's lib folder: {exc}"
@@ -1352,10 +1355,17 @@ class Broker:
         has given its PID since. One started since is counted from the next listing."""
         measured = job["measured"]
         tree = self.trees.get(job["id"])
-        if job["kind"] == "calibration" and tree is not None and time.monotonic() - tree[1] >= UNREAD_SECONDS:
-            # The broker made no poll meanwhile, as while it asks lake for Lean's environment (capture_environment).
-            # The compile can have reached its peak in that time, so finish() records no baseline, as in adopt().
-            job["unmeasured"] = True
+        if job["kind"] == "calibration":
+            # The peak can pass before the first poll too. Once the host reports a PID,
+            # started_at comes from its process receipt and uses the wall clock.
+            if tree is not None:
+                unread = time.monotonic() - tree[1]
+            elif job.get("pid") and job.get("started_at") is not None:
+                unread = time.time() - job["started_at"]
+            else:
+                unread = 0
+            if unread >= UNREAD_SECONDS:
+                job["unmeasured"] = True
         if not job.get("pid") or not alive(job.get("lean")):
             return
         if tree is None or tree[0] != job["pid"] or time.monotonic() - tree[1] >= TREE_SECONDS:
@@ -1519,7 +1529,7 @@ class Broker:
         """A complete cache entry's emitted suffixes and output identities, or None (cached_entry)."""
         return cached_entry(self.paths.cache, key)
 
-    def restore_module(self, key, olean):
+    def restore_module(self, key, olean, expected):
         """Put a cached module's emitted files into a build's lib, where a compile of that build reads them.
 
         Each file is placed as a hard link to the cache's file where one can be made (link_or_copy),
@@ -1535,6 +1545,8 @@ class Broker:
         entry = self.cached_module(key)
         if entry is None:
             raise FileNotFoundError(f"the cache holds no complete entry under the key {key}")
+        if any(expected[kind] != identity for kind, identity in entry[1].items()):
+            raise OSError(f"cached output changed after the build selected the entry {key}")
         olean.parent.mkdir(parents=True, exist_ok=True)
         for suffix in entry[0]:
             link_or_copy(self.paths.cache / (key + suffix), olean.with_name(olean.stem + suffix))
@@ -1770,6 +1782,7 @@ class Broker:
             env["LEAN_PATH"] = os.pathsep.join(
                 p for p in (job["lib"], env.get("LEAN_PATH") or os.environ.get("LEAN_PATH")) if p)
         job["measured"] = {"peak_mb": 0.0, "current_mb": 0.0, "seconds": None}
+        job["version"] = self.state["version"]
         job["status"] = "running"
         job["started_at"] = time.time()
         if job.get("build") in self.state["builds"]:
@@ -1939,7 +1952,7 @@ def queue_place(job):
     return job["kind"] != "calibration", job["submitted_at"]
 
 
-def next_start(waiting, log):
+def next_start(waiting, log, recovering=()):
     """The first job that fits, of those in `waiting`, which holds for each broker what Broker.waiting gave: a list of
     one pair (its broker, the job), or of none.
 
@@ -1957,6 +1970,7 @@ def next_start(waiting, log):
         return []
     # Reckoned once for all the jobs of the queue, which can hold every module of a large build.
     running = [(job, broker.reserve(job)) for broker in waiting for job in broker.running()]
+    running.extend(recovering)
     for index, (broker, job) in enumerate(queue):
         if broker.fits(job, running, free_mb):
             for _, passed in queue[:index]:
@@ -2042,6 +2056,7 @@ class SharedBroker:
         self.settings = self.config = self.config_error = self.stamp = None
         self.served = {}  # instance folder -> {"broker", "lock", "starting": its thread, "error", "idle_since"}
         self.retry = {}  # instance folder -> when to take it up again, after it could not be served
+        self.recovering = {}  # instance -> running jobs and reservations during the retry delay
 
     def log(self, **fields):
         print(json.dumps({"at": time.time(), **fields}, ensure_ascii=True), flush=True)  # launch_shared: broker.log
@@ -2155,6 +2170,10 @@ class SharedBroker:
         else:
             remove_request(self.paths.entry(instance))
         starting = one["starting"].is_alive()  # only where this process ends, which then frees the lock
+        if again and not starting and broker.config is not None:
+            running = [(job, broker.reserve(job)) for job in broker.running()]
+            if running:
+                self.recovering[instance] = running
         try:
             if not starting and one["error"] is None:
                 broker.save(now=True)
@@ -2181,6 +2200,32 @@ class SharedBroker:
             self.let_go(instance, f"error while serving this instance: {exc}", again=True)
             return None
 
+    def pending_reservations(self, waiting):
+        """Count surviving compiles until their instance rejoins the scheduling queue."""
+        active = {broker.paths.instance for broker in waiting}
+        for instance, rows in list(self.recovering.items()):
+            pending = []
+            if instance not in active:
+                paths = Paths(instance)
+                for job, reservation in rows:
+                    folder = paths.job(job["id"])
+                    try:
+                        if (folder / "exit.json").exists():
+                            continue
+                        if not alive(job.get("host")):
+                            receipt = folder / "process.json"
+                            lean = read_json(receipt)["process"] if receipt.exists() else job.get("lean")
+                            if not alive(lean):
+                                continue
+                    except (OSError, ValueError, KeyError, TypeError):
+                        pass  # Keep the reservation while the outcome is unknown.
+                    pending.append((job, reservation))
+            if pending:
+                self.recovering[instance] = pending
+                yield from pending
+            else:
+                del self.recovering[instance]
+
     def tick(self):
         self.reload_settings()
         self.take_up()
@@ -2206,7 +2251,7 @@ class SharedBroker:
         # A host can keep compiling while its instance is still asking Lake for the environment.
         if all(one["broker"] in waiting or not one["broker"].may_have_running_jobs
                for one in self.served.values()):
-            for broker, job in next_start(waiting, self.log):
+            for broker, job in next_start(waiting, self.log, self.pending_reservations(waiting)):
                 self.guarded(broker.paths.instance, broker.launch, job)
         for instance in [one for one in asked if one in self.served]:
             one = self.served[instance]

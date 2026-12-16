@@ -169,6 +169,15 @@ class CommandTests(IntakeCase):
         self.assertEqual([(part['status'], part['pipelines']) for part in shown['intakes'][0]['parts']],
                          [('waiting', {}), ('waiting', {})])
 
+    @unittest.skipUnless(hasattr(os, 'mkfifo'), 'requires named pipes in the filesystem')
+    def test_a_submission_must_not_require_a_writer_to_open_a_pipe(self):
+        from coordination import submission_folder
+
+        folder = self.part('with-pipe')
+        os.mkfifo(folder / 'pending')
+        with self.assertRaisesRegex(ValueError, 'pending is not a regular file'):
+            submission_folder(folder)
+
     def test_each_refusal_of_the_command_leaves_nothing_behind(self):
         # Each folder is checked by the function that checks the folder of `submit` (coordination.submission_folder),
         # whose refusals test_submission goes through one by one. Here the folder refused stands first in one case
@@ -206,6 +215,17 @@ class CommandTests(IntakeCase):
         self.assertEqual(code, 1)
         self.assertIn('There is not enough space on the disk', answer['error'])
         self.assertEqual(self.requests(), [])
+
+    def test_a_submission_cannot_contain_the_destination_of_its_own_copy(self):
+        parent = self.instance.parent
+        (parent / 'report.md').write_text('A development.', encoding='utf-8')
+        for command in ('submit', 'intake'):
+            with self.subTest(command=command), patch('coordination.shutil.copytree') as copy:
+                code, answer = self.operator(command, self.instance, '--folder', parent, '--reason', REASON)
+                copy.assert_not_called()
+                self.assertEqual(code, 1, answer)
+                self.assertIn('contains the destination', answer['error'])
+                self.assertEqual(self.requests(), [])
 
     def test_failed_rename_or_request_write_leaves_only_the_original(self):
         good = self.part('good')

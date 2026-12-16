@@ -31,7 +31,7 @@ from pathlib import Path, PurePosixPath
 import re
 import shutil
 
-from runtime_support import first_commit, git, read_json, remove_file, remove_tree, replace_file, runner_alive, write_text
+from runtime_support import first_commit, git, read_json, remove_file, remove_tree, replace_file, write_text
 
 EXTRACT_MODULE = 'DoMathExtract'
 ROW_MARK = '@@canon '
@@ -937,12 +937,9 @@ def copy_canon(instance, target, revision):
     went away under it, and what is built on it then fails for a reason that is in no file of the session.
     The runner saves that a publication has reached the stage `commit` before it writes into the canon, and
     that it is installed once the index is in place (Runner.publish). So the saved state is read after the
-    copy, and the index after the state. A publication that changes or removes a module and stands between
-    those two saves, under a runner that is alive, can have been written under the copy. An index with
-    another revision was put in place after the caller read it. The state is read first, so that an
-    installation which ends between the two reads shows in the index. A runner that ended inside an
-    installation writes nothing more: the canon stays as it left it until the next runner starts, and a copy
-    is then kept, as every other command goes on reading that canon."""
+    copy, and the index after the state. Between those saves the files can contain a mixture of revisions.
+    If the runner stopped during installation, the mixture can persist until recovery. Read the state first
+    so an installation that finishes between the two reads shows up in the index revision."""
     instance = Path(instance)
     canon = Canon(instance)
     failed = None
@@ -952,8 +949,7 @@ def copy_canon(instance, target, revision):
         failed = exc
     publication = read_json(instance / 'runner/state.json').get('publication') or {}
     installing = (publication.get('stage') == 'commit' and not publication.get('installed')
-                  and bool(publication.get('changed') or publication.get('removed'))
-                  and runner_alive(instance))
+                  and bool(publication.get('changed') or publication.get('removed')))
     if installing or canon.load_index()['revision'] != revision:
         shutil.rmtree(target, ignore_errors=True)
         raise CanonError('The canon changed or a publication was in progress during this command. '
@@ -1680,6 +1676,15 @@ def check_applied(old, new, change, records_by_path, existing_record, allowed_ax
     remade = set()
     for name in sorted(set(new['entries']) & set(old['entries'])):
         before, after = old['entries'][name], new['entries'][name]
+        original = before['module']
+        if (organizer and original != after['module'] and original in old['modules']
+                and new['modules'].get(original) == old['modules'][original]):
+            # An incremental extraction can see the copy without importing the original module.
+            clashing.add(name)
+            errors.append(f"{name} appears in {after['module']} while {original} still declares it. "
+                          f"Remove the declaration from {original} in the rearrangement, or leave it "
+                          "in its original module and remove the copy.")
+            continue
         if not organizer and before['module'] != after['module']:
             # A peer's change moves no declaration, so the name is declared a second time, in a module the change
             # adds: another publication brought the name in after this candidate was prepared. Lean compiles such
@@ -1722,9 +1727,11 @@ def check_applied(old, new, change, records_by_path, existing_record, allowed_ax
                           'completion status for its proof. An added import can change what '
                           'a tactic finds. Check which import affected this proof. If a replacement needs that '
                           'import, consider a separate proof in a new module with "proves" in its record')
-        if name in replaced and after['kind'] != 'theorem' and before['source_sha'] != after['source_sha']:
-            errors.append(f'{name} is a definition; a definition is not replaced in place. Changing it could alter the meaning of '
-                          'every declaration that uses it. Give the new definition a new name.')
+        if name in replaced and before['kind'] not in STATEMENT_KINDS:
+            errors.append(f'{name} is a definition; a definition is not replaced in place. '
+                          'Remove it from "replace". To revise the explanation, supply just the record. '
+                          'Changing the definition could alter the meaning of every declaration that uses it. '
+                          'Give a new definition a new name.')
         if organizer and name not in moved.values():
             # A rearrangement moves declarations and turns references to a retired declaration into
             # references to the statement's own. Anything else it did to an element would be a change

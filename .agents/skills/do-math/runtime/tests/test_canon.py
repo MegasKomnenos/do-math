@@ -1072,15 +1072,21 @@ class TreeTests(TempCase):
                                     ({**writing, 'stage': 'build'}, True),   # one that has not reached its commit
                                     ({**writing, 'changed': []}, True),      # one that changes no module
                                     ({**writing, 'installed': True}, True),  # one whose index is in place
-                                    (writing, False)):                       # one whose runner has ended
+                                    ({**writing, 'installed': True}, False)):  # the runner stopped after installation
             with self.subTest(publication=publication, runner=runner):
                 copy_canon(self.instance_at(3, publication, runner), self.root / 'copy', 3)
                 self.assertEqual((self.root / 'copy/Small/Defs.lean').read_text(encoding='utf-8'), 'defs')
 
     def test_copy_canon_keeps_no_copy_that_an_installation_can_have_been_written_under(self):
-        # A publication that changes or removes a module stands between the save of its commit and the save of
-        # its installation, under a runner that is alive; or the index was put in place after the caller read
-        # it at revision 3.
+        # The runner stopped after replacing just one module. The index still has the old revision.
+        writing = {'stage': 'commit', 'changed': ['Small.Defs', 'Small.Root'], 'removed': []}
+        instance = self.instance_at(3, writing, runner=False)
+        write(instance / 'canon/lean/Small/Defs.lean', 'new definitions')
+        write(instance / 'canon/lean/Small/Root.lean', 'old root')
+        with self.assertRaisesRegex(CanonError, 'run the command again'):
+            copy_canon(instance, self.root / 'copy', 3)
+        self.assertFalse((self.root / 'copy').exists())
+        # A live installation or a change in the index revision also invalidates the copy.
         for publication, held in (({'stage': 'commit', 'changed': ['Small.Defs'], 'removed': []}, 3),
                                   ({'stage': 'commit', 'changed': [], 'removed': ['Small.Gone']}, 3),
                                   (None, 4)):
@@ -1788,6 +1794,7 @@ class CheckAppliedTests(unittest.TestCase):
 
     def test_a_definition_replaced_in_place(self):
         self.change['replace'].append({'declaration': 'Small.oddSum', 'file': 'replace/oddSum.lean', 'imports': []})
+        self.refused('Small.oddSum is a definition; a definition is not replaced in place')
         self.new['entries']['Small.oddSum']['source_sha'] = 'edited'
         result = self.check()
         self.assertEqual(len(result['errors']), 1, result['errors'])
@@ -3027,6 +3034,33 @@ class CandidateToolTests(InstanceCase):
         code, summary = self.tool('prepare', session)
         self.assertEqual(code, 1, summary)
         self.assertRegex(summary['errors'][0], r'^organization\.json is not JSON \(')
+
+    def test_candidate_commands_recheck_publication_after_the_build(self):
+        wait = canon_tool.wait_build
+
+        def publish_during_wait(instance, build, timeout):
+            outcome = wait(instance, build, timeout)
+            self.assertTrue(outcome['ok'], outcome)
+            self.note(f'The sum completes a square. Build {build}.')
+            return outcome
+
+        peer = self.session('peer')
+        output = peer / 'output'
+        self.fill(output, **self.induction())
+        self.with_line(output, 'Small.Step')
+        with patch('canon_tool.wait_build', side_effect=publish_during_wait):
+            code, answer = self.tool('prepare', peer, '--timeout', 120)
+        self.assertEqual(code, 1)
+        self.assertIn('Run prepare again', answer['error'])
+        self.assertFalse((output / 'prepared.json').exists())
+        self.assertEqual(self.tool('prepare', peer, '--timeout', 120)[0], 0)
+        review = self.session('review', {'kind': 'candidate', 'candidate': str(output)})
+        with patch('canon_tool.wait_build', side_effect=publish_during_wait):
+            code, answer = self.tool('verify', review, '--timeout', 120)
+        self.assertEqual(code, 1)
+        self.assertIn('Run verify again', answer['error'])
+        self.assertFalse((review / 'work/verify/outcome.json').exists())
+        self.assertEqual(self.tool('verify', review, '--timeout', 120)[0], 0)
 
     def test_verify_compiles_the_changed_modules_afresh(self):
         folder = self.candidate(**self.induction())  # the peer's own preparation compiled the modules once

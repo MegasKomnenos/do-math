@@ -73,8 +73,12 @@ class PipelineTests(InstanceCase):
                                   ['attempt', 'explore'])
             write_json(self.instance / 'settings.json', {**config, 'launch_interval': 600})
             while time.monotonic() < deadline:
-                if runner.tick(): break
+                if runner.tick():
+                    break
                 time.sleep(.1)
+            else:
+                self.fail(f'Runner did not reach exit before the deadline. '
+                          f'archive_due={runner.archive_due}, state={runner.state}')
         self.assertTrue(runner.state['finished'], runner.state)
         model = replay(self.instance)
         self.assertEqual(model['root_state'], 'formal_proved')
@@ -142,6 +146,8 @@ class PipelineTests(InstanceCase):
         reviewer = read_json(published / 'provenance.json')['review_session']
         verified = read_json(published / 'verify.json')
         self.assertIs(verified['ok'], True)
+        assigned = read_json(runner.session_dir(reviewer) / 'input.json')['task']
+        self.assertEqual(verified['tree'], read_json(Path(assigned['candidate']) / 'prepared.json')['tree'])
         self.assertEqual(verified['entries']['Small.root']['lean_proof'], 'complete')
         self.assertEqual(verified['build'], read_json(published / 'assessment.json')['formal_check']['build'])
         build = job_record(Paths(self.instance), verified['build'])

@@ -477,9 +477,9 @@ class InstanceCase(unittest.TestCase):
         """Publish a prepared candidate as the runner does after a review: queue it and carry it through.
 
         The review's output passes the transport check first, which the runner makes before it queues a
-        publication. An assessment that confirms a proof complete in Lean rests on the review's own compile of
-        the candidate; where the assessment given names none, the compile is made here by the command a review
-        runs. A verdict that does not confirm such a proof, such as `undetermined`, needs no compile."""
+        publication. If a verdict or a finding confirms a complete Lean proof in the candidate and the
+        assessment names no build, run the reviewer's verification command. A finding about an earlier
+        published version does not require a build of this candidate."""
         engine = engine or Runner(self.instance, self.skill)
         state = engine.state
         producer, peer, review, pid = uid('s'), uid('s'), uid('s'), uid('p')
@@ -495,9 +495,11 @@ class InstanceCase(unittest.TestCase):
                                             'pipeline': pid, 'task': task})
         assessment = assessment or self.verdicts(folder)
         entries = read_json(folder / 'prepared.json')['entries']
+        confirmed = {row['element'] for row in assessment.get('elements', []) if row.get('correct') == 'confirmed'}
+        confirmed.update(name for item in assessment.get('findings', []) for name in item.get('validates', [])
+                         if item.get('proof_versions', {}).get(name) == 'candidate')
         if 'formal_check' not in assessment and any(
-                row.get('correct') == 'confirmed' and entries.get(row.get('element'), {}).get('lean_proof') == 'complete'
-                for row in assessment.get('elements', [])):
+                entries.get(name, {}).get('lean_proof') == 'complete' for name in confirmed):
             with patch.object(subprocess, 'Popen', POPEN), patch('builtins.print') as shown:
                 self.assertEqual(verify(session, self.expect_mb, self.patience), 0, shown.call_args)
             build = read_json(session / 'work/verify/outcome.json')['build']
@@ -518,9 +520,13 @@ class InstanceCase(unittest.TestCase):
         state['publish_queue'].append({'session': review, 'job': key, 'kind': 'change'})
         engine.save()
         self.drain(engine)
+        record = state['pipelines'][pid]['record']
         if expect:
             self.assertEqual(state['pipelines'][pid]['stage'], 'done', state['jobs'][key].get('last_error'))
-        return state['pipelines'][pid]['record'], engine
+            self.assertIsNotNone(record, f'Pipeline {pid} ended without publishing the candidate')
+            self.assertIn(record, engine.model['changes'])
+            self.assertEqual(read_json(self.instance / 'knowledge/events' / (record + '.json'))['pipeline'], pid)
+        return record, engine
 
     def drain(self, engine):
         """Carry queued publications to their end; a build goes through the instance's broker."""

@@ -278,6 +278,12 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
     else:
         # The body of a definition is what the definition says, so its view carries the Lean text.
         lines += ['', '```lean', lean_text(canon, index), '```', '']
+    type_theorems = [n for n in element['statement_uses']
+                     if n in model['elements'] and is_statement(model['elements'][n])]
+    if type_theorems:
+        lines.append('type mentions ' + ', '.join(type_theorems))
+    if not is_statement(element) and statements:
+        lines.append('body uses     ' + ', '.join(statements))
     lines.append(f"objects       {', '.join(objects) or '(none)'}")
     # The first forty, and the number of the rest with the command that lists them. A definition that much of
     # the library speaks of is named by hundreds of proofs, and their names would be most of what the view prints.
@@ -623,8 +629,9 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
     meta = read_json(Path(instance) / 'instance.json')
     candidate, folder = Path(candidate), Path(folder)
     tree = tree_hash(candidate, skip=BESIDE_CANDIDATE)
-    if descriptions:
-        before = read_revision(instance, 'prepare')
+    command = 'prepare' if descriptions else 'verify' if fresh else None
+    if command:
+        before = read_revision(instance, command)
     index = canon.load_index()
     result = {'ok': False, 'tree': tree, 'revision': index['revision'], 'build': None, 'errors': [],
               'changed_modules': [], 'added': [], 'replaced': [], 'records': [], 'retired': [], 'entries': {},
@@ -683,9 +690,10 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
             # change leaves it, because the list is read from that canon once the change is published: a
             # module that the change gives a module beneath it is then a folder as well, and a name whose
             # module the change deletes is then a folder alone.
-            existing = {'modules': set(index['modules']), 'folders': set(canon_index.folders_of(index['modules']))}
+            # A report names a place in the index even if a rearrangement changes its kind.
+            existing = set(index['modules']) | set(canon_index.folders_of(index['modules']))
             carrying = {'modules': set(change['module_lines']), 'folders': set(change['folder_descriptions'])}
-            carried = (carrying['modules'] & existing['modules']) | (carrying['folders'] & existing['folders'])
+            carried = existing & (carrying['modules'] | carrying['folders'])
             if carried:
                 summary = canon_index.read_summary(instance)
                 left = modules_after(candidate, index['modules'], organization.get('delete', []))
@@ -697,7 +705,7 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
                         name in carrying[key] or (summary[key].get(name) or {}).get('revision', -1) >= needs
                         for key in canon_index.KINDS.values() if name in after[key])
 
-                listed = canon_index.open_reports(model, summary, canon_index.kept_reports(instance))
+                listed = canon_index.open_reports(model, summary, canon_index.kept_reports(instance, model['changes']))
                 result['open_reports'] = [
                     {'description': report['description'], 'element': report['element'], 'purpose': report['purpose'],
                      'from': report['from'], 'answered_at_this_revision': answered(report)}
@@ -800,6 +808,8 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
                          if name in index['entries']},
                   written_bases=written_before,
                   text_bases=texts_before)
+    if command:
+        read_revision(instance, command, before, model)
     return result
 
 
@@ -855,7 +865,10 @@ def verify(session, expect_mb, timeout):
     session, inp, instance = context(session)
     if inp['role'] != 'review' or inp['task'].get('kind') != 'candidate':
         raise CanonError('verify is for the review of a candidate. Run it from the assigned reviewer’s session.')
-    result = build_candidate(instance, inp['session'], inp['task']['candidate'], session / 'work/verify',
+    candidate = inp['task']['candidate']
+    if 'candidate_hashes' in inp['task']:
+        remove_derived(candidate, inp['task']['candidate_hashes'])
+    result = build_candidate(instance, inp['session'], candidate, session / 'work/verify',
                              expect_mb, timeout, 'peer', fresh=True)
     if result is not None:
         # A candidate without a Lean part makes no build, so nothing has created the folder yet.
@@ -897,7 +910,7 @@ def main(argv=None):
     for name, description in commands.items():
         building = name in ('prepare', 'verify')
         note = ('Repeating this command can reuse a previous build even after the Lean environment changes. '
-                'Check the build ID and compare its environment_key with broker status.') if building else None
+                'Check the build ID and compare its environment_key and version with broker status.') if building else None
         p = sub.add_parser(name, help=description, description=description[0].upper() + description[1:] + '.', epilog=note)
         reading = not building and name not in ('checkout', 'descent-test')
         p.add_argument('session', type=Path, help='your session folder' + (' or the instance folder for an operator'
@@ -998,7 +1011,7 @@ def main(argv=None):
             if args.due and args.name:
                 raise CanonError('index takes the name of a folder or a module, or --due, and not both')
             summary = canon_index.read_summary(instance)
-            text = (canon_index.due_text(model, summary, canon_index.kept_reports(instance)) if args.due
+            text = (canon_index.due_text(model, summary, canon_index.kept_reports(instance, model['changes'])) if args.due
                     else canon_index.index_text(model, summary, args.name, head))
         elif args.command == 'question':
             text = question_view(instance, model, args.question, args.history)

@@ -290,7 +290,9 @@ Read the command’s response before relying on the receipt on disk.
 
 If the candidate files and the Lean index revision haven’t changed, repeating the command can reuse this session’s running build, successful build or compiler rejection. Changing the estimate alone won’t force another compile.
 
-If the Lean environment changed, run `result` with the build ID and follow any `duplicate_of` reference. Compare the build’s `environment_key` with the key in a status report returned by the broker. The build record omits the Lean version, so check it separately against the evidence you saved. Report any uncertainty about which environment the result covers.
+If the Lean environment changed, run `result` with the build ID and follow any `duplicate_of` reference to the original build. Compare its `environment_key` and `version` with the corresponding fields in a current broker `status` report with `state_request_answered: true`.
+
+Each version comes from a broker startup check. Treat missing, null or empty values as unknown. Check any evidence you saved at build time too. Even matching keys and versions can miss a library update at the same path. Report any differences and any uncertainty about which environment the result covers.
 
 ### Inspect the declarations
 
@@ -302,7 +304,12 @@ An organizer can transfer a proof by rewriting a module. The destination can app
 
 When you confirm a complete Lean proof in a candidate, give the build ID from your latest successful verification as required by [Review output](review-output.md). Neither a scratch build nor a predecessor’s verification can supply that receipt.
 
-In a comprehensive review of published work, there’s no candidate to verify. To confirm a complete Lean proof that no reviewer has verified, check out the canon, build the published module as a target with `--fresh-targets` and identify the build in your finding.
+A comprehensive review has no candidate to verify. In either a comprehensive review or a candidate review, you may be the first reviewer to confirm a complete Lean proof already in the canon. If no reviewer has verified that published version, take these steps before confirming it.
+
+1. Check out the canon and make sure the copy contains the proof version you’ll name in your finding.
+2. Under the module root, create a scratch file that imports the published module and runs `#print axioms` on the exact declaration, as shown [below](#which-axioms-does-this-proof-use). Omit the `module` header.
+3. Give the broker both the published module and the scratch file as targets of one build with `--fresh-targets`. Check that the build succeeded and compare every axiom Lean reports for that declaration with the list currently in force. The axioms in `view` come from the last index extraction and may predate this build.
+4. Identify the build in the reason for your finding and explain any discrepancy. If you can’t verify the version, the build or the axiom dependencies, leave the formal check open and say what remains uncertain.
 
 ## Decide what the proof establishes
 

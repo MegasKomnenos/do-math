@@ -89,6 +89,17 @@ class BothCompilers:
     def element(self, name):
         return replay(self.instance)['elements'][name]
 
+    def test_a_short_theorem_name_does_not_enter_the_statement(self):
+        body = '\n\n'.join(theorem(name, ': True', proof='trivial') for name in ('t', 'again'))
+        folder = self.candidate(
+            modules={'Small/ShortNames.lean': module_text(body)},
+            records={'Small/t.md': record_text('Truth.'),
+                     'Small/again.md': record_text('Another proof of truth.', proves='Small.t')})
+        receipt = read_json(folder / 'prepared.json')
+        self.assertTrue(receipt['ok'], receipt['errors'])
+        self.assertEqual(receipt['entries']['Small.t']['statement_hash'],
+                         receipt['entries']['Small.again']['statement_hash'])
+
     def test_an_axiom_the_author_declares_is_refused_and_what_rests_on_it_is_not_formal(self):
         body = 'private axiom shortcut : oddSum 1 = 1\n\n' + theorem('onShortcut', ': oddSum 1 = 1', uses=['shortcut'], proof='exact h1')
         folder = self.candidate(modules={'Small/Short.lean': module_text(body)},

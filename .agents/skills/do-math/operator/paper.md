@@ -116,9 +116,9 @@ Save the command outside the output directory. To begin, repeat it without `--dr
 
 ### Verify what the paper is based on
 
-The canon may change between preview and production. Find the `materials` event in `log.json`. Check `state` for the outcome, `settled_by` for the declaration that proves or refutes the root and `main` for a different theorem leading the paper, if any.
+The canon may change between preview and production. The command reads the verdicts before gathering individual records. If it reports that the runner is installing a publication or that the research changed while it was reading the materials, it stopped before accepting those materials. Wait for any publication to finish, check that the result still qualifies and retry the same command. An existing `materials.json` can belong to the earlier run you were trying to continue.
 
-For a standalone paper, `revision` in `materials.json` counts publications, as does the research revision in `view`. The command reads the verdicts before gathering individual records. If a publication intervenes, a saved record may describe a new argument while the verdict still refers to the earlier one.
+Once the command has saved the materials, find the `materials` event in `log.json`. Check `state` for the outcome, `settled_by` for the declaration that proves or refutes the root and `main` for a different theorem leading the paper, if any. For a standalone paper, `revision` in `materials.json` counts publications, as does the research revision in `view`.
 
 Compare the saved proof text and status with the records and verdicts at the paper’s revision. Use a view saved at that revision or trace the [published changes and findings](results.md#trace-a-change-and-any-later-correction).
 

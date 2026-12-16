@@ -260,6 +260,10 @@ def end_decision(path, request):
         return None, 'Set decision to "end" and set basis to ' + ' or '.join(bases) + '.'
     if not isinstance(data['explanation'], str) or not data['explanation'].strip():
         return None, 'Give a nonempty explanation of why you’re ending the session.'
+    try:
+        data['explanation'].encode('utf-8')
+    except UnicodeEncodeError:
+        return None, 'Rewrite the explanation as valid Unicode text that can be saved in UTF-8.'
     return data, None
 
 
@@ -572,6 +576,7 @@ def supervise(session, launch):
                 if returned is not None and returned != state['conversation_id']:
                     raise ValueError('Resumption returned a different conversation identity')
             except ValueError as exc:
+                state['resumption_identity_error'] = str(exc)
                 authorize(session, state, 'runner', 'resume_unavailable', str(exc))
                 return result
         # Only the output-token cap is resumable: the conversation and files survive it.

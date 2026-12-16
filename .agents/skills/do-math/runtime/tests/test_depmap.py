@@ -231,6 +231,19 @@ class Derivation(MapCase):
                 unit = self.unit(data, 'Lib.root')
                 self.assertEqual((unit['status'], unit['conflict']), ('contested', expected))
 
+    def test_the_original_verdict_survives_settlement_by_another_proof(self):
+        with tempfile.TemporaryDirectory() as folder:
+            instance = write_canon(folder, [statement('Lib.root', 'unit', standing='not_confirmed'),
+                                            statement('Lib.again', proves='Lib.root')])
+            path = instance / 'knowledge/changes/c1/assessment.json'
+            assessment = read_json(path)
+            for judgment in ('not_confirmed', 'undetermined'):
+                assessment['elements'][0]['correct'] = judgment
+                write_json(path, assessment)
+                root = self.unit(depmap.from_instance(instance), 'Lib.root')
+                self.assertEqual((root['status'], root['standing'], root['proof_judgment']),
+                                 ('proved', 'not_confirmed', judgment))
+
     def test_a_card_carries_the_statement_in_words_that_its_record_gives(self):
         # The refutation is a step by its record and has a card all the same, so its card carries the statement
         # of its record as the card of a unit does. A unit whose record has no statement in words carries none.
@@ -290,6 +303,20 @@ class Derivation(MapCase):
         self.assertEqual(self.edge(data, 'Lib.a', 'Lib.root')['kind'], 'direct')
         self.assertIsNone(self.edge(data, 'Lib.aAgain', 'Lib.root'))
         self.assertEqual(self.edge(data, 'Lib.aAgain', 'Lib.a')['kind'], 'alternative')
+
+    def test_an_alternative_can_depend_on_its_own_statement(self):
+        for used, via in (('Lib.root', []), ('Lib.step', ['Lib.step'])):
+            with self.subTest(used=used):
+                data = self.map([statement('Lib.root', 'unit', proof=None),
+                                 statement('Lib.step', uses=['Lib.root']),
+                                 statement('Lib.again', proves='Lib.root', uses=[used], module='Lib.Later')])
+                self.assertFalse(self.unit(data, 'Lib.root')['settled'])
+                self.assertEqual(self.edge(data, 'Lib.root', 'Lib.again')['proof'],
+                                 {'direct': not via, 'via': via})
+                self.assertEqual(self.edge(data, 'Lib.again', 'Lib.root')['kind'], 'alternative')
+                self.assertEqual(sorted(data['folded']), via)
+                svg = ElementTree.fromstring(draw.render(data)[0])
+                self.assertEqual(len(svg.findall(f".//{SVG}g[@class='edge']")), 2)
 
     def test_another_proof_of_a_folded_statement_is_folded_with_it(self):
         data = self.map([statement('Lib.root', 'unit', uses=['Lib.s']), statement('Lib.s', uses=['Lib.a']),
@@ -845,7 +872,8 @@ class Drawing(MapCase):
             depmap.write(data, folder)
             path = Path(folder) / 'dependency_map.json'
             before = {file: file.read_bytes() for file in Path(folder).iterdir()}
-            for edit in ({'units': data['units'][:1]}, {'root': 'Lib.absent'},
+            for edit in ({'units': data['units'][:1]}, {'root': 'Lib.absent'}, {'root': 'Lib.stray'},
+                         {'units': [{**unit, 'root': True} for unit in data['units']]},
                          {'counts': {**data['counts'], 'units': 3}},
                          {'groups': [{**data['groups'][0], 'units': ['Lib.root']}]}):
                 with self.subTest(edit=edit):
@@ -856,6 +884,21 @@ class Drawing(MapCase):
                     for file, content in before.items():
                         if file != path:
                             self.assertEqual(file.read_bytes(), content)
+
+    def test_redraw_checks_steps_even_on_direct_links(self):
+        for field in ('uses', 'mentions'):
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as folder:
+                data = self.map([statement('Lib.root', 'unit', **{field: ['Lib.a', 'Lib.s']}),
+                                 statement('Lib.s', uses=['Lib.a']), statement('Lib.a', 'unit')])
+                self.assertEqual(self.edge(data, 'Lib.a', 'Lib.root')['via'], [])
+                path = Path(folder) / 'map.json'
+                out = Path(folder) / 'redrawn'
+                for folded in ({}, {**data['folded'], 'Lib.extra': data['folded']['Lib.s']}):
+                    write_json(path, {**data, 'folded': folded})
+                    with contextlib.redirect_stderr(io.StringIO()) as errors:
+                        self.assertEqual(depmap.main([str(path), '--out', str(out)]), 2)
+                    self.assertIn('inconsistent intermediate steps', errors.getvalue())
+                    self.assertFalse(out.exists())
 
     def test_the_drawing_is_redone_from_the_data_without_the_instance(self):
         temp = tempfile.TemporaryDirectory()
@@ -1131,6 +1174,20 @@ class Page(MapCase):
                         conflict = self.map([statement('Lib.root', 'unit', standing=positive),
                                              statement('Lib.opposite', 'unit', standing=negative, refutes='Lib.root')])
                         depmap.write(conflict, folder)
+                        page.goto((Path(folder) / 'dependency_map.html').resolve().as_uri() + '#node=Lib.root')
+                        self.assertIn(expected, page.inner_text('#content'))
+                for judgment, expected in (('not_confirmed', 'found a gap or an error in this proof'),
+                                           ('undetermined', 'left the correctness of this proof undecided'),
+                                           (None, 'Read the record and any review')):
+                    with self.subTest(judgment=judgment), tempfile.TemporaryDirectory() as folder:
+                        judged = self.map([statement('Lib.root', 'unit', standing='not_confirmed'),
+                                           statement('Lib.again', proves='Lib.root')])
+                        root_card = self.unit(judged, 'Lib.root')
+                        if judgment is None:
+                            root_card.pop('proof_judgment')
+                        else:
+                            root_card['proof_judgment'] = judgment
+                        depmap.write(judged, folder)
                         page.goto((Path(folder) / 'dependency_map.html').resolve().as_uri() + '#node=Lib.root')
                         self.assertIn(expected, page.inner_text('#content'))
                 # A settled statement and an independently formal alternative need separate evidence.

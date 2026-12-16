@@ -95,7 +95,7 @@ An exploration can finish while its question stays open. Submitting part of the 
 
 An explorer can temporarily reserve a question while deciding whether to take it. This reservation is called a **lease**. While a live session holds the lease or waits in line for it, the runner leaves the question out of the count for fresh launches. An explorer can release an unused lease. Taking the question ends the lease and records the choice in `declaration.json`.
 
-A failed launch can leave a holder on the board. When deciding whether to retry, the runner counts holders and explorers still choosing, but excludes pending explorations that would start from scratch. A question held only by those pending jobs can therefore be available for the retry. Tasks waiting for a successor still count.
+When an exploration fails before leaving any research material, the runner releases its question as it queues a fresh start. A task waiting for a successor keeps its question. If dispatch stops after the runner saves an assignment but before it registers a session, the board can show a queued assignment. The runner checks availability again at the next fresh exploration launch and replaces any provisional assignments then.
 
 #### Check what the last explorer left open
 
@@ -126,7 +126,7 @@ The runner tries models with no such refusal first, in the configured order. If 
 
 For an advisory examination, check the [examiner’s model choices](start.md#choose-capacity-and-models). An official review still requires both independent reports.
 
-If a Codex launch fails while reading the model list, check `launch_error`. If a resumption fails, look for `resume_unavailable` in the explanation under `end_check.authorization`. The diagnostic can identify an outdated list, a missing or duplicate model entry or a context window too small for the handover warning.
+If a Codex launch fails while reading the model list, check `launch_error`. If a resumption fails, check `end_check.authorization.basis`. When it says `resume_unavailable`, read `end_check.authorization.explanation` for the cause. The diagnostic can identify an outdated list, a missing or duplicate model entry or a context window too small for the handover warning.
 
 Check the executable and the account supplying the list before changing any model choice. The `unblock` command can’t correct the list.
 
@@ -215,7 +215,7 @@ A provider refusal can arrive after the session has written a valid `output/end-
 | `resumption_limit` | The host ended the session at the configured limit. Retained producer work goes to a peer. Output from a peer, reviewer or organizer still has to pass the transport check. If it fails, another session is needed. |
 | `kill-session` | User-directed cancellation can override an ending already written. Retained producer work goes to a peer. If the host recorded cancellation as an interruption, a peer, reviewer or organizer needs a replacement. Verify collection and any retry. |
 
-If a peer, reviewer or organizer ended with `resume_unavailable`, check whether the existing output passed the transport check. It can proceed without a replacement.
+If a peer, reviewer or organizer ended with `resume_unavailable`, look for `resumption_identity_error` in `end_check`. If the resumed client reported a different, invalid or conflicting conversation ID, the runner assigns a replacement to check the partial work. Otherwise, the existing output can proceed if it passes the transport check.
 
 ### When an interrupted producer can go directly to a peer
 
@@ -357,7 +357,9 @@ On failure, report the error and restore the working environment and cache ident
 
 A successful compatibility build covers the canon. A paused session may still have a candidate it prepared or verified in the earlier environment. Repeating the candidate command can return that saved result.
 
-For a candidate with Lean changes, find the `build` ID in `work/prepare/state.json` or `work/verify/state.json`. Run `python "$skill/runtime/lean_broker.py" result $instance $buildId` and follow any `duplicate_of` reference to the underlying build. Compare its `environment_key` with `lean.environment_key` from a status query the broker answered. Check the Lean version separately.
+For a candidate with Lean changes, find the `build` ID in `work/prepare/state.json` or `work/verify/state.json`. Run `python "$skill/runtime/lean_broker.py" result $instance $buildId` and follow any `duplicate_of` reference to the original build.
+
+Once the runner’s `status` report shows `lean.state_request_answered: true`, compare the original build’s `environment_key` and `version` with `lean.environment_key` and `lean.version`, respectively. Each broker checks the Lean version at startup. If either version is missing, null or empty, use any independent evidence you saved to establish which version ran.
 
 If the keys or versions differ or a record is missing, don’t count this as a fresh check. Even matching keys can miss a change to a library in place. Say which checks actually ran in the new environment and where the evidence falls short.
 

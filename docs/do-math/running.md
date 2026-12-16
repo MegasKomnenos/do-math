@@ -510,6 +510,8 @@ Paper and package sessions fall outside these totals. So do searches and descrip
 
 For routine changes, such as adjusting the number of concurrent sessions, edit the instance’s `settings.json`. Running sessions keep the instructions they received at launch. A live runner adopts valid changes. If it rejects an edit, it keeps its last valid settings. Check `state.settings_error` and `lean.config_error` in `status`.
 
+Even a researcher already at work can use a new search model, reader limit or CLI path on the next search or test of index descriptions. Both commands reread the file and can use those changes even if the runner rejected an unrelated setting.
+
 The `status` command and the canon views read the file as it stands. An invalid edit can make these commands fail or leave them using a different list of allowed axioms from the runner. If `status` fails, look for `settings_error` in `runner/state.json`. Correct the settings and repeat `status` to check both the runner and the broker before relying on results.
 
 Changing the allowed axioms can change which proofs qualify as formal. Changing the acceptance criteria leaves earlier verdicts in place.
@@ -544,7 +546,9 @@ After changing Lean or a library, give `lean.cache_epoch` a fresh value before r
 
 A session can still reuse a build it saved before maintenance. A peer or organizer checks a proposed change with `prepare`, and a reviewer checks the peer’s candidate with `verify`. Repeating either check on the same candidate can return the saved build without asking the broker to compile again.
 
-To find out which environment a build used, [look up the saved build ID](../../.claude/skills/do-math/operator/recovery.md#changing-lean) and follow any `duplicate_of` reference to the original build. Once `lean.state_request_answered` is true in `status`, compare the build’s `environment_key` with `lean.environment_key`. Check the Lean version separately. Even matching keys can miss a library update at the same path. Say what you could verify in the new environment and where evidence is missing.
+To find out which environment a build used, [look up the saved build ID](../../.claude/skills/do-math/operator/recovery.md#changing-lean) and follow any `duplicate_of` reference to the original build. Once `lean.state_request_answered` is true in `status`, compare the build’s `environment_key` and `version` with `lean.environment_key` and `lean.version`, respectively.
+
+Each broker checks the Lean version at startup. A missing, null or empty version leaves the comparison incomplete. Even matching keys and versions can miss a library update at the same path. Say what you could verify in the new environment and where evidence is missing.
 
 ## Pause or end a run
 
@@ -877,9 +881,11 @@ By default, the paper has no author line and up to four sessions can run at once
 
 Decide on the [title page, main theorem and resources](../../.claude/skills/do-math/operator/paper.md#choose-the-main-result-and-format). The [paper procedure](../../.claude/skills/do-math/operator/paper.md) also covers drafts and retries. To proceed with the defaults, run `python $paper $instance --out $out`.
 
-The canon can change between preview and production. Find the `materials` event in the output folder’s `log.json`. Check `state` to see whether the researchers proved or refuted the root and `settled_by` to identify the proof. If you chose a different theorem to lead the paper, check `main` too.
+The canon can change between preview and production. If the command stops because the runner is installing a publication or because the research changed while it was reading the materials, wait for any publication to finish. Check that the result still qualifies and retry the same command.
 
-If the command gathered materials during a publication, it may have paired an earlier verdict with a later written proof. Compare the saved proof and verdict with the records at the research revision given in `materials.json`. If they don’t match that revision, preserve the output and start again in a new folder with consistent materials. If you can’t reconstruct the evidence, say what remains uncertain.
+Once the command has saved the materials, find the `materials` event in the output folder’s `log.json`. Check `state` to see whether the researchers proved or refuted the root and `settled_by` to identify the proof. If you chose a different theorem to lead the paper, check `main` too.
+
+Compare the saved proof and verdict with the records at the research revision given in `materials.json`. If they don’t match that revision, preserve the output and start again in a new folder with consistent materials. If you can’t reconstruct the evidence, say what remains uncertain.
 
 #### Check the outcome
 

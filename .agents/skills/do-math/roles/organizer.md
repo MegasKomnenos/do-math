@@ -158,7 +158,7 @@ The operator can find these paragraphs in the published log. If a researcher nee
 
 Once the proposal is substantially complete, follow [Organizer output](../reference/organizer-output.md) to put the files in `output/`, test any module or folder descriptions and prepare any change. Even a decision to leave everything as it stands needs an advisory examination. If an earlier session completed one, check what the examiner saw and decide whether subsequent work warrants another.
 
-The examiner studies the research independently before seeing your proposal and any briefing. Include any relevant user conditions you received after launch in that briefing. If an examination is due, follow [Examinations](../reference/examinations.md) to commission or recover it with `commands.examine`. Leave the proposal unchanged until the report arrives.
+The examiner studies the research independently before seeing your proposal and any briefing. Use `--conditions` for user instructions received after launch that apply during that study. Include instructions specific to the proposal in the briefing. If an examination is due, follow [Examinations](../reference/examinations.md) to commission or recover it with `commands.examine`. Leave the proposal unchanged until the report arrives.
 
 Read the examiner’s independent account and report in full. A difference in emphasis can reveal an argument you missed. Check each finding at its source, decide what to correct and verify the corrections. Compare any revised account with the previous version to see whether you’ve lost any qualifications or useful material. Decide whether the revisions warrant another examination.
 

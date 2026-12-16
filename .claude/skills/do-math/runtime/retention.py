@@ -444,16 +444,21 @@ def capture(session, provider):
                                                         append=i > 0, label=source.relative_to(session).as_posix(),
                                                         note=note)
                                             for i, source in enumerate(sources))
-        if copied and not receipt['conversation_items']:
+        if copied and (not receipt['conversation_items'] or (activity and not native_activity)):
             fallback = [stream for stream in streams if stream.is_file()]
             if fallback:
-                receipt['limitation'] = ('The native transcript yielded no readable items. This account uses the '
-                                         'CLI stream. Messages and tool results may be missing.')
-                warning = receipt['limitation'] + ('\n\n' + note if note else '')
-                receipt['conversation_items'] = sum(
-                    conversation(stream, session / 'conversation.md', False, append=i > 0,
-                                 label=stream.relative_to(session).as_posix(), note=warning)
-                    for i, stream in enumerate(fallback))
+                if receipt['conversation_items']:
+                    receipt['limitation'] = ('The CLI recorded activity missing from the native transcript. '
+                                             'The following CLI entries may repeat earlier messages.')
+                else:
+                    receipt['limitation'] = ('The native transcript yielded no readable items. This account uses the '
+                                             'CLI stream. Messages and tool results may be missing.')
+                target = session / 'conversation.md'
+                with target.open('a', encoding='utf-8', newline='\n') as out:
+                    out.write(receipt['limitation'] + '\n\n')
+                receipt['conversation_items'] += sum(
+                    conversation(stream, target, False, append=True, label=stream.relative_to(session).as_posix())
+                    for stream in fallback)
         receipt['conversation'] = 'conversation.md'
     write_json(session / 'retention.json', receipt)
     return receipt
@@ -472,7 +477,7 @@ def output_limit(folder, provider):
     for event in events(Path(folder) / 'cli.stdout.jsonl'):
         if claude_answer(event):
             message = None
-        if event.get('api_error') != 'max_output_tokens':
+        if event.get('parent_tool_use_id') or event.get('api_error') != 'max_output_tokens':
             continue
         if event.get('type') == 'result':
             text = event.get('result')

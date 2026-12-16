@@ -471,9 +471,14 @@ class PaperCase(InstanceCase):
     def assert_independent_retry(self, call, problem):
         self.assertIn(command_sessions.READ_AGAIN, call['prompt'])
         self.assertFalse(any(name.startswith('previous-output/') for name in call['given']))
-        errors = [reason for event in self.events('check') if event['check'] == 'output of the ' + call['kind'] + ' session'
-                  for reason in event['problems']]
-        self.assertIn(problem, '\n'.join(errors))
+        attempts = [c for c in self.calls(call['kind']) if c['section'] == call['section']]
+        index = attempts.index(call)
+        self.assertGreater(index, 0)
+        folder = 'sessions/' + attempts[index - 1]['folder']
+        checks = [event for event in self.events('check') if event.get('folder') == folder
+                  and event['check'] == 'output of the ' + call['kind'] + ' session']
+        self.assertEqual(len(checks), 1, folder)
+        self.assertIn(problem, '\n'.join(checks[0]['problems']))
 
     def assert_placements_from_good(self):
         reported = json.loads(good()['place'][0]['output/placement.json'])
@@ -990,6 +995,17 @@ class ManuscriptTests(PaperCase):
         found = paper.machine_findings(self.found, plan, {**PARTS, 'proof': referring})
         self.assertEqual({finding['part'] for finding in found}, {'tools'})
 
+    def test_an_absorbed_result_from_the_literature_keeps_its_citation(self):
+        plan = copy.deepcopy(PLAN)
+        plan['others'][-1] = {'element': 'Small.expand', 'treatment': 'absorbed', 'into': ['Small.sq_step']}
+        self.assertEqual(paper.check_plan(self.found, plan, KEYS), [])
+        tools = TOOLS.replace(r' \cite[Book II, Proposition 4]{euclid}', '')
+        self.assertIn('part tools: cite the source of Small.expand at the point of use', self.problems(plan, tools=tools))
+        cited = tools.replace('Expand the right-hand side.', r'Apply \cite[Book II, Proposition 4]{euclid}.')
+        self.assertEqual(self.problems(plan, tools=cited), '')
+        brief = paper.render_brief(self.found, plan, plan['sections'][1])
+        self.assertIn('Cite `euclid` at the point of use in place of a proof.', brief)
+
     def test_a_statement_that_is_an_instance_of_a_cited_theorem_carries_the_citation_in_its_proof(self):
         check = lambda instances: ' | '.join(finding['problem'] for finding in paper.machine_findings(
             self.found, PLAN, PARTS, instances))
@@ -998,6 +1014,15 @@ class ManuscriptTests(PaperCase):
         self.assertIn('part tools: the proof of lem:square requires \\cite{other}, which is missing. '
                       'Check the specialisation in the brief and show how the cited theorem applies.',
                       check([('lem:square', 'other', 'tools')]))
+        # A known work cited only in another section does not satisfy this proof's requirement.
+        citation = r'\cite[Book II, Proposition 4]{euclid}'
+        parts = {**PARTS, 'tools': TOOLS.replace(citation, ''), 'proof': PROOF + citation + '\n'}
+        self.assertIn('euclid', self.found['bibliography_keys'])
+        findings = paper.machine_findings(self.found, PLAN, parts, [('lem:square', 'euclid', 'tools')])
+        self.assertIn({'part': 'tools',
+                       'problem': 'part tools: the proof of lem:square requires \\cite{euclid}, which is missing. '
+                                  'Check the specialisation in the brief and show how the cited theorem applies.'},
+                      findings)
 
     def test_the_manuscript_of_the_plan_passes_and_is_assembled_in_its_order(self):
         self.assertEqual(self.problems(), '')
@@ -1019,6 +1044,15 @@ class ManuscriptTests(PaperCase):
         self.assertEqual([(f['label'], f['kind'], f['number']) for f in found],
                          [('thm:main', 'theorem', '1.1'), ('lem:increasing', 'lemma', '2.1'), ('lem:square', 'lemma', '2.2')])
         self.assertEqual(found[0]['text'], 'For every natural number $n$, we have $S_n = n^2$.')
+
+    def test_multiline_headings_count_toward_the_part_spans(self):
+        plan = copy.deepcopy(PLAN)
+        plan['sections'][1]['title'] = 'Preliminary\nidentities'
+        tex, spans = paper.assemble(plan, PARTS)
+        lines = tex.split('\n')
+        for name, first, last in spans:
+            self.assertEqual(lines[first - 1:last], paper.part_lines(PARTS[name]))
+        self.assertEqual(paper.part_at(spans, lines.index('Expand the right-hand side.') + 2), 'tools')
 
     def test_lean_names_of_the_canon_are_found_anywhere_in_a_part(self):
         self.assertIn('tools: replace these Lean identifiers with mathematical names: Small.oddSum_succ (method, '
@@ -1051,6 +1085,12 @@ class ManuscriptTests(PaperCase):
         # Other words that contain the letters are ordinary words; only the two words with these capitals are looked for.
         ordinary = 'The lean case, the clean bound, Leaning on Lemma~\\ref{lem:square}, LEAN and mathlib are not names.\n'
         self.assertEqual(self.problems(proof=PROOF + ordinary), '')
+
+    def test_the_abstract_cannot_hide_a_statement_or_proof_from_both_comparisons(self):
+        for kind in (*paper.NUMBERED, 'proof'):
+            block = r'\begin{' + kind + r'}An extra claim.\end{' + kind + '}'
+            self.assertIn('abstract: state the main result in prose', self.problems(abstract=ABSTRACT + block))
+            self.assertEqual(self.problems(abstract=ABSTRACT + '% ' + block), '')
 
     def test_references_citations_statements_and_form_are_checked(self):
         self.assertIn('\\ref{lem:missing} points to a label', self.problems(proof=PROOF + 'See Lemma~\\ref{lem:missing}.\n'))
@@ -1322,6 +1362,25 @@ class CollectionTests(PaperCase):
         runs = self.exemplars / 'runs.txt'
         return runs.read_text(encoding='utf-8').splitlines() if runs.is_file() else []
 
+    def test_the_reader_receives_the_bytes_that_matched_the_manifest(self):
+        target = self.exemplars / 'beta.tex'
+        read_bytes = Path.read_bytes
+
+        def replace_after_read(path):
+            data = read_bytes(path)
+            if path == target:
+                target.write_bytes(b'A later edit.\n')
+            return data
+
+        for load in (paper.load_collection, paper.unfetched_collection):
+            with self.subTest(load=load.__name__):
+                target.write_bytes(exemplar('beta').encode('utf-8'))
+                with patch.object(Path, 'read_bytes', replace_after_read):
+                    _, papers, _ = load()
+                self.assertEqual(read_bytes(target), b'A later edit.\n')
+                self.assertEqual(papers['beta'], exemplar('beta'))
+        self.assertEqual(self.runs(), [])
+
     def test_a_missing_paper_is_fetched_once_and_the_command_stops_when_it_stays_missing(self):
         (self.exemplars / 'gamma.tex').unlink()
         # After its first line the stand-in prints a line for each of twenty papers, as fetch.py does for its papers.
@@ -1399,8 +1458,11 @@ class FetchTests(unittest.TestCase):
         source = b'\\documentclass{amsart}\n\\begin{document}\nA paper.\n\\end{document}\n'
         target = self.folder / 'whole.tex'
         target.write_bytes(b'An earlier copy.')
-        with patch.object(self.fetch.os, 'replace', side_effect=PermissionError('busy')):
+        with patch.object(self.fetch.os, 'replace', side_effect=PermissionError('busy')) as replace:
             code, said = self.fetched([('whole', hashlib.sha256(source).hexdigest())], lambda url: source)
+        replace.assert_called_once()
+        self.assertEqual(Path(replace.call_args.args[1]), target)
+        self.assertIn('whole: FAILED, could not save the reading copy: busy', said)
         self.assertEqual(code, 1)
         self.assertIn('Failed entries (1): whole', said)
         self.assertEqual(target.read_bytes(), b'An earlier copy.')
@@ -1835,6 +1897,14 @@ class RunTests(PaperCase):
         self.assertEqual((end['status'], [item['check'] for item in end['open']]), ('open_findings', [paper.WIDE]))
         self.assertIn('69pt wider than the text block', end['open'][0]['problems'][0])
         self.assertTrue((self.out / 'paper.pdf').is_file())
+        pdf = (self.out / 'paper.pdf').read_bytes()
+        with patch('paper.shutil.which', return_value=None):
+            self.assertEqual(self.run_paper(script, tex=None, open_findings='1'), 2)
+        pending = self.events('end')[-1]['open']
+        self.assertEqual([item['check'] for item in pending], [paper.WIDE])
+        self.assertIn('not rechecked', pending[0]['problems'][0])
+        self.assertIn(end['open'][0]['problems'][0], pending[0]['problems'][0])
+        self.assertEqual((self.out / 'paper.pdf').read_bytes(), pdf)
         # A person takes the line up with --open-findings. It is no finding of a comparison, so no narrow repair is
         # made: the manuscript is typeset again, the line goes to the session of its section as in the run, a session
         # reads the passage that this repair changed, for no finding, and the running text of the section that
@@ -2379,6 +2449,22 @@ class RunTests(PaperCase):
         self.assertTrue((self.out / 'paper.pdf').is_file())
         self.assertFalse((self.out / 'narrow').exists())
 
+    def test_a_boolean_cannot_link_an_unsound_change_to_finding_one(self):
+        script = good()
+        script['read'] = [{'output/reading.json': json.dumps({**CLEAN, 'findings': [EXPANSION]})}]
+        script['repair:narrow-reading-tools'] = [{'output/tools.tex': TOOLS_BOTH,
+                                                  'output/response.json': answers('revised')}]
+        script['changes'] = [{'output/verdicts.json': verdicts(
+            [(True, [1], 'Checked the first passage.'), (False, [True], 'The second passage lost a term.')],
+            [(1, True, '')])}, {'output/verdicts.json': verdicts(
+            [(True, [1], 'Checked the first passage.'), (True, [1], 'Checked the expansion.')],
+            [(1, True, '')])}]
+        with patch('paper.READING_ROUNDS', 1):
+            self.assertEqual(self.run_paper(script), 0)
+        self.assertEqual(len(self.calls('changes')), 2)
+        self.assertEqual(self.events('changes')[0]['undone'], [])
+        self.assertEqual(self.part('tools'), TOOLS_BOTH)
+
     def test_the_changes_made_for_one_finding_are_undone_together(self):
         script = good()
         script['read'] = [{'output/reading.json': json.dumps({**CLEAN, 'findings': [EXPANSION, BASE]})}]
@@ -2757,6 +2843,7 @@ class NamedPartTests(unittest.TestCase):
     def test_the_section_that_a_reader_names_is_understood_in_the_forms_a_reader_gives_it(self):
         for value, part in (('sec:tools', 'tools'), ('tools', 'tools'), (' Sec:Proof ', 'proof'), ('Section 2', 'tools'),
                             (3, 'proof'), ('1', 'intro'), ('Preliminaries', 'tools'), ('proof of the main theorem', 'proof'),
+                            ('Section ²', None), ('Section ０２', 'tools'),
                             ('abstract', 'abstract'), ('Abstract', 'abstract'), ('', None), (None, None), ('sec:nowhere', None),
                             (0, None), (4, None), (True, None), (['sec:tools'], None), ('the title', None)):
             self.assertEqual(paper.named_part(PLAN, value), part, value)
@@ -3788,11 +3875,20 @@ class SessionsTests(PaperCase):
             return False
 
         sessions = paper.Sessions(self.read_from, self.root / 'work', gate=Gate())
+        process_wait = subprocess.Popen.wait
+        waited = {}
+
+        def wait_for_process(process, *args, **kwargs):
+            waited.setdefault(process, set()).add(Gate.held)
+            return process_wait(process, *args, **kwargs)
+
         # Only the provider wait advances this clock. Both CLI processes still run.
         with patch('command_sessions.worker_command', side_effect=command), \
+                patch.object(subprocess.Popen, 'wait', wait_for_process), \
                 patch('command_sessions.refusal', side_effect=limit), \
                 patch('command_sessions.time', clock), patch.object(sessions.stopping, 'wait', side_effect=wait):
             sessions.launch('probe', 'Wait.', {}, sessions.writer)
+        self.assertEqual(list(waited.values()), [{1}, {1}])
         self.assertEqual(seen, [('process', 1, 1000.0), ('limit', 0, 1000.0),
                                 ('process', 1, 1001.0), ('limit', 0, 1001.0)])
         self.assertEqual(Gate.calls, ['acquire', 'release'] * 2)
@@ -4958,6 +5054,15 @@ class MainResultTests(PaperCase):
         self.assertNotIn('The main result of the paper is', said)
         self.assertFalse(self.out.exists())
         self.assertEqual(len(self.calls()), launched)
+        # Write from the first draft without repeating --main.
+        self.assertEqual(self.run_paper(around_the_step(), from_draft=folder), 0)
+        self.assertEqual(self.kinds(launched)[0], ('write', 'intro'))
+        intro = next(call for call in self.calls('cover') if call['section'] == 'intro')
+        self.assertIn('Check its account of the main result against `Small.sq_step`.', intro['prompt'])
+        result = read_json(self.out / 'correspondence.json')
+        self.assertEqual((result['main_result'], result['settled_by']), ('Small.sq_step', 'Small.root'))
+        self.assertEqual([(row['label'], row['element']) for row in result['statements']],
+                         [(row['label'], row['element']) for row in draft['statements']])
 
 
 # ----------------------------------------------------------------------------- what the readings leave open
@@ -5173,6 +5278,32 @@ class ResolveTests(PaperCase):
         end = self.events('end')[-1]
         self.assertEqual((end['status'], end['open'], end['kept']), ('complete', [], []))
         self.assertFalse((self.out / 'resolve').exists())
+
+    def test_a_late_difference_is_open_even_if_the_run_stops_at_the_comparison_event(self):
+        script = restructuring()
+        difference = 'The manuscript omits the range of the identity.'
+        script['compare:proof'] = [{'output/comparison.json': json.dumps([
+            {**SAME[2], 'verdict': 'differs', 'difference': difference}])}]
+        expected = [{'check': paper.COMPARISON, 'after_repairs': 0, 'problems': [
+            {'label': 'lem:square', 'difference': difference, 'open_because': paper.DIFFERS_LATE}]}]
+        event = paper.Paper.event
+
+        def interrupt(run, name, **fields):
+            event(run, name, **fields)
+            if name == 'comparison' and fields.get('statements') == ['lem:square']:
+                raise KeyboardInterrupt
+
+        with patch('paper.READING_ROUNDS', 1):
+            with patch.object(paper.Paper, 'event', interrupt), self.assertRaises(KeyboardInterrupt):
+                self.run_paper(script)
+            state = read_json(self.out / 'state.json')
+            self.assertEqual(state['compared']['lem:square']['verdict'], 'differs')
+            self.assertEqual(state['open'], expected)
+            launched = len(self.calls())
+            self.assertEqual(self.run_paper(restructuring(), resume=True), 2)
+        self.assertEqual(self.kinds(launched), [('cover', 'intro'), ('cover', 'proof'), *PLACED])
+        end = self.events('end')[-1]
+        self.assertEqual((end['status'], end['open']), ('open_findings', expected))
 
     def test_a_difference_that_the_comparison_before_the_running_text_finds_is_open_when_the_run_is_stopped_after_it(self):
         late = 'The manuscript states the identity without its range.'
@@ -5551,6 +5682,29 @@ class CoverageTests(PaperCase):
                                          {'kind': 'uncovered', **REPORTED, 'quote': added,
                                           'asserts': 'The sums are not negative.'}])
 
+    def test_a_closing_repair_is_due_for_coverage_before_the_group_event(self):
+        self.left_uncovered()
+        added = r'Hence $S_n \ge 0$ for every $n$.'
+        script = good()
+        script['remove'] = [{'output/tools.tex': TOOLS.replace(r' \cite[Book II, Proposition 4]{euclid}', '')}]
+        script['repair:machine'] = [{'output/tools.tex': TOOLS + '\n' + added + '\n'}]
+        script['cover:tools'] = [{'output/coverage.json': json.dumps([{**UNCOVERED, 'quote': added}])}]
+        event = paper.Paper.event
+
+        def interrupt(run, name, **fields):
+            if name == 'repair' and fields['of'] == 'machine':
+                raise KeyboardInterrupt
+            event(run, name, **fields)
+
+        with patch.object(paper.Paper, 'event', interrupt), self.assertRaises(KeyboardInterrupt):
+            self.close(script)
+        self.assertIn(added, self.part('tools'))
+        launched = len(self.calls())
+        self.assertEqual(self.run_paper(script, resume=True), 2)
+        self.assertIn(('cover', 'tools'), self.kinds(launched))
+        self.assertEqual([row['quote'] for row in self.events('end')[-1]['closed']
+                          if row['kind'] == 'uncovered'], [added])
+
     def test_a_section_without_running_text_that_a_repair_changed_in_the_closing_pass_leaves_no_coverage_event(self):
         self.left_uncovered()
         launched, compared = len(self.calls()), self.events('coverage')
@@ -5879,6 +6033,12 @@ class PlacementTests(PaperCase):
         self.assertNotIn('## Retrying this task', first['prompt'])
         # The session has the manuscript, the list, and the records of the elements.
         self.assertTrue({'paper.tex', 'placed.json', 'elements.md', 'elements/Small.oddSum_succ.md'} <= set(first['given']))
+        before = next(call for call in self.calls('cover') if call['section'] == 'tools')
+        self.assertIn(SHARP, (self.folder(before) / 'paper.tex').read_text(encoding='utf-8'))
+        final = (self.out / 'paper.tex').read_text(encoding='utf-8')
+        self.assertNotIn(SHARP, final)
+        for call in (first, second):
+            self.assertEqual((self.folder(call) / 'paper.tex').read_text(encoding='utf-8'), final)
         listed = read_json(self.folder(first) / 'placed.json')
         self.assertEqual([(entry['element'], entry['treatment'], entry['planned']) for entry in listed],
                          [('Small.oddSum', 'absorbed', ['sec:intro']),
@@ -6019,6 +6179,24 @@ class SafeguardTests(PaperCase):
         self.assertEqual(read_json(self.out / 'correspondence.json')['not_done'], correspondence['not_done'])
         self.assertEqual(self.events('end')[-1]['not_done'], end['not_done'])
 
+    def test_a_skipped_comparison_covers_only_the_statement_as_it_was_then(self):
+        script = good()
+        broken = TOOLS.replace('For every natural number $k$', r'For every natural number $\undefinedmacro k$')
+        self.assertNotEqual(broken, TOOLS)
+        script['write:tools'] = [{'output/tools.tex': broken}]
+        script['compare:tools'] = self.STOPPED
+        with patch('paper.shutil.which', return_value=None):
+            self.assertEqual(self.run_paper(script, tex=None, choice=self.CLAUDE), 3)
+        script['repair:typeset'] = [{'output/tools.tex': TOOLS}]
+        self.assertEqual(self.run_paper(script, only=True), 2)
+        rows = read_json(self.out / 'correspondence.json')['statements']
+        self.assertIn('not_done', rows[1]['comparison'])
+        self.assertEqual(rows[2]['comparison'], {'verdict': 'not compared'})
+        end = self.events('end')[-1]
+        self.assertEqual([e['about'] for e in end['not_done']], ['lem:increasing'])
+        self.assertEqual(end['open'], [{'check': paper.UNCOMPARED, 'after_repairs': 0,
+                                       'problems': [{'label': 'lem:square', 'number': 'Lemma 2.2'}]}])
+
     def test_a_check_that_is_made_later_takes_the_record_away(self):
         script = good()
         # The comparison of the section is stopped twice in its stage, and made before the running text is compared.
@@ -6089,6 +6267,22 @@ class SafeguardTests(PaperCase):
             'review of 1 passage changed for findings of the comparison of the running text with the elements. '
             'The edits remain in the paper without a verdict'])
         self.assertEqual(self.events('end')[-1]['status'], 'complete')
+
+    def test_a_skipped_follow_up_reading_leaves_the_previous_finding_for_resolution(self):
+        script = good()
+        script['read'] = [{'output/reading.json': json.dumps(FOUND)}] + self.STOPPED
+        note = 'The expansion is immediate by multiplication.'
+        script['repair:reading'] = [{'output/response.json': answered(note, 'kept')}]
+        script['resolve'] = keeps(1)
+        self.assertEqual(self.run_paper(script, choice=self.CLAUDE), 0)
+        self.assertEqual(len(self.calls('resolve')), 1)
+        end = self.events('end')[-1]
+        self.assertEqual([item['kind'] for item in end['not_done']], ['read'])
+        self.assertEqual(len(end['kept']), 1)
+        kept = end['kept'][0]
+        self.assertEqual(kept['finding']['problem'], FOUND['findings'][0]['problem'])
+        self.assertIn(note, kept['finding']['open_because'])
+        self.assertEqual(kept['reason'], 'kept 1')
 
     def test_a_reading_beside_real_papers_and_a_check_of_the_places_that_are_not_made_are_recorded_and_the_run_goes_on(self):
         script = good()

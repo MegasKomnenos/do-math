@@ -16,7 +16,7 @@ import time
 import uuid
 
 from canon import tree_hash
-from cli_adapter import provider_for_model
+from cli_adapter import claude_answer, provider_for_model
 from command_sessions import SELF_SCHEDULING, interrupt_on_termination
 from context import root_in_lean
 from launch import worker_command, worker_environment
@@ -432,6 +432,10 @@ def opening(session, inp, record, folder):
                  'research easier to find, understand and use. First study the research independently and '
                  'explain what a new researcher needs to understand. Leave the proposal and briefing unopened '
                  'until the next stage.')
+    if record.get('conditions'):
+        head += ('\n# User instructions received after launch\n\n'
+                 'Apply these instructions from the start of your independent study. They take precedence '
+                 'over earlier instructions on the same matter.\n\n' + record['conditions'] + '\n')
     batch = inp['task'].get('batch') or []
     said = (f" The log will group the work published under {', '.join(batch)} with the organizer’s decision. "
             'Use `log <change>` for each ID. Give earlier work the same consideration.'
@@ -467,12 +471,14 @@ def final_message(stream, provider):
     for event in events(stream):
         kind = event.get('type')
         if provider == 'claude':
-            if kind == 'result':
+            if claude_answer(event):
+                answer = None
+            elif kind == 'result':
                 text = event.get('result')
                 answer = (text if event.get('subtype') == 'success' and event.get('is_error') is not True
                           and isinstance(text, str) else None)
         elif kind == 'turn.started':
-            pending = None
+            answer = pending = None
         elif kind == 'item.completed' and isinstance(event.get('item'), dict) \
                 and event['item'].get('type') == 'agent_message' and isinstance(event['item'].get('text'), str):
             pending = event['item']['text']
@@ -656,19 +662,22 @@ def carry_attempt(session, inp, record, attempt):
     The first call of an attempt opens its conversation. Every later call resumes that conversation: with the
     message that opens the next phase, or, where the call of a phase ended without the final message because the
     command was ended, with a request to continue that phase."""
-    until = blocked_until(inp['instance'], attempt['model'])
-    if until is not None:
-        return 'unavailable', ('The runner has blocked the model or its provider until '
-                               + time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(until)))
     for phase in phases(record, inp['role']):
         if any(turn['phase'] == phase and turn['answered'] for turn in attempt['turns']):
             continue
+        until = blocked_until(inp['instance'], attempt['model'])
+        if until is not None:
+            return 'unavailable', ('The runner has blocked the model or its provider until '
+                                   + time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(until)))
         earlier = [turn for turn in attempt['turns'] if turn['phase'] == phase]
         if not attempt['turns']:
             prompt, resume = opening(session, inp, record, Path(session) / attempt['folder']), None
         elif earlier:
             task, ending = PHASES[phase]
             prompt = CONTINUATION.format(why=' because the command was interrupted', task=task, ending=ending)
+            if phase == 'examine' and inp['role'] == 'organizer':
+                # The first call for this phase may have stopped before it delivered the proposal.
+                prompt += '\n\n' + phase_message(inp, record, phase)
             resume = attempt['conversation']
         else:
             prompt, resume = phase_message(inp, record, phase), attempt['conversation']
@@ -713,7 +722,9 @@ def interrupted(session, record, attempt):
         # The CLI may have given its final message before the command was ended; it is read as at the end of
         # any call, and the conversation goes on from it.
         conclude(session, record, attempt, last)
-    return not attempt['turns'] or attempt['conversation'] is not None
+    # A saved final answer needs no further call, even without a conversation ID.
+    return (last is None or attempt['conversation'] is not None
+            or (last['phase'] == 'examine' and last['answered']))
 
 
 def carry_out(session, inp, record):
@@ -724,10 +735,21 @@ def carry_out(session, inp, record):
     folder = Path(record['folder'])
     with InstanceLock(folder / 'lock', refusal=f'Another command is running the examination in '
                                                f'{folder.as_posix()}. Wait for it to finish.'):
+        if (folder / RECORD).is_file():
+            current = load(folder)
+            if any(current[key] != record[key] for key in ('session', 'purpose', 'choices', 'brief_text')):
+                raise Refusal(f'{folder.as_posix()} contains another examination. Use a separate folder.')
+            record = current
+            if record['status'] == 'completed':
+                return record
+        elif record['purpose'] != 'subreview' or any(p.name != 'lock' for p in folder.iterdir()):
+            raise Refusal(f'Cannot initialize an examination in {folder.as_posix()}. Use a new folder.')
         record['status'] = 'running'
         save(record)
+        if record['brief_text'] is not None and not (folder / BRIEF).exists():
+            write_text(folder / BRIEF, record['brief_text'] + '\n')
         last = record['attempts'][-1] if record['attempts'] else None
-        resumed = last if last is not None and last['status'] == 'running' else None
+        resumed = last if last is not None and last['status'] in ('running', 'completed') else None
         start = resumed['choice'] if resumed is not None else 0
         if resumed is not None and not interrupted(session, record, resumed):
             # A new attempt on the same model takes its place.
@@ -781,9 +803,8 @@ def summary(session, record):
             result['understanding'] = (folder / UNDERSTANDING).as_posix()
     elif record['purpose'] == 'adversarial':
         result['error'] = ('No model returned a report. Check "tried" for the reasons. In commands.examine, '
-                           'replace --brief <file> with --resume '
-                           f'{folder.name} to retry from the first choice. If you omitted --brief, append '
-                           f'--resume {folder.name} instead.')
+                           'remove --brief and --conditions along with their file paths if present. '
+                           f'Append --resume {folder.name} to retry from the first choice.')
     else:
         result['error'] = ('The sub-reviewer returned no report. Check "tried" for the reason and repeat the '
                            'command with the same folder, briefing and model.')
@@ -799,10 +820,14 @@ def read_brief(path):
     return text.strip()
 
 
-def examine(session, brief=None, resume=None):
+def examine(session, brief=None, resume=None, conditions=None):
     """The command `examine`: a new adversarial examination of the session's output, or with `resume` the
     continuation of the examination of that number."""
     session, inp = session_input(session, 'adversarial')
+    if conditions is not None and (resume is not None or inp['role'] != 'organizer'):
+        raise Refusal('Use --conditions only for a new organizer examination. A resumed examination '
+                      'keeps its original conditions. Peers give all applicable instructions in --brief.')
+    later = read_brief(conditions)
     root = session / EXAMINATIONS
     if resume is not None:
         folder = root / str(resume)
@@ -836,7 +861,7 @@ def examine(session, brief=None, resume=None):
         except FileExistsError:  # an examination started at the same moment took the number
             number += 1
     record = {'folder': str(folder), 'purpose': 'adversarial', 'role': role, 'session': session.name,
-              'created_at': time.time(), 'brief_text': text,
+              'created_at': time.time(), 'brief_text': text, 'conditions': later,
               'material': {'folder': str(output), 'file': MATERIAL[role], 'tree': tree_hash(output)},
               'settings': {key: settings[key] for key in ('cli', 'mcp_servers', 'retry_seconds')},
               'choices': choices, 'attempts': [], 'status': 'running', 'report': None}
@@ -868,7 +893,7 @@ def subreview(session, model, folder, brief=None, effort=None):
     text = read_brief(brief)
     if text is None:
         raise Refusal('Supply the full briefing with --brief <file>.')
-    if folder.exists() and any(folder.iterdir()):
+    if folder.exists() and any(p.name != 'lock' for p in folder.iterdir()):
         raise Refusal(f'{folder.as_posix()} is not empty. Use a new folder for this sub-review.')
     own = own_choice(session)
     if effort is None and own is None:
@@ -880,8 +905,6 @@ def subreview(session, model, folder, brief=None, effort=None):
               'settings': {key: settings[key] for key in ('cli', 'mcp_servers', 'retry_seconds')},
               'choices': [{'model': model, 'effort': effort or own['effort'], 'source': 'explicit'}],
               'attempts': [], 'status': 'running', 'report': None}
-    write_text(folder / BRIEF, text + '\n')
-    save(record)
     return summary(session, carry_out(session, inp, record))
 
 
@@ -924,9 +947,10 @@ def main(argv=None):
     sub = parser.add_subparsers(dest='command', required=True)
     p = sub.add_parser('examine', help='request an advisory examination as a peer or organizer',
                        description='Finish the proposal and prepare any change to the canon first. To resume, '
-                                   'wait until the original command has ended and use --resume without --brief.')
+                                   'wait until the original command has ended and use --resume without --brief or --conditions.')
     p.add_argument('session', type=Path)
     p.add_argument('--brief', type=Path, help='mathematical context, required for a new peer examination and optional for an organizer')
+    p.add_argument('--conditions', type=Path, help='later user instructions for the organizer’s independent study, without proposal details')
     p.add_argument('--resume', type=int, metavar='NUMBER', help='reuse the numbered examination in this session with its original briefing')
     p = sub.add_parser('subreview', help='obtain one official report as lead reviewer',
                        description='Use the required model and your launch effort. The command tries no other model. '
@@ -939,7 +963,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.command == 'examine':
-            result = examine(args.session, args.brief, args.resume)
+            result = examine(args.session, args.brief, args.resume, args.conditions)
         else:
             result = subreview(args.session, args.model, args.folder, args.brief, args.effort)
     except (Refusal, RuntimeError, OSError, ValueError, KeyError) as exc:

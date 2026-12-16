@@ -102,13 +102,17 @@ def pipeline_sessions(pipeline):
 
 
 def pipeline_work(instance, pipeline, model=None):
-    """Return the description with the latest `at` timestamp among the producer and its peers, or None.
+    """Return the latest description in pipeline order, or None if nobody has posted.
 
-    When an attempt changes hands, Runner.dispatch copies any existing declaration to the new producer's
-    folder, so the board can show the successor's ID for unchanged text. A peer's post stays in that peer's
-    folder and keeps the posting peer's ID across handovers until a newer description takes its place."""
-    written = [entry for entry in (work_entry(instance, sid, model) for sid in pipeline_sessions(pipeline)) if entry]
-    return max(written, key=lambda entry: entry['at']) if written else None
+    Runner.dispatch copies an attempt's declaration to its successor. Each peer
+    posts in its own folder. The sessions work in sequence, even if the clock
+    moves back between posts.
+    """
+    for sid in reversed(pipeline_sessions(pipeline)):
+        entry = work_entry(instance, sid, model)
+        if entry:
+            return entry
+    return None
 
 
 def assigned_element(model, pipeline):
@@ -411,7 +415,7 @@ def question_wait(session, question, timeout=None):
                 if entry:
                     entry['holders'] = [h for h in entry['holders'] if h['session'] != sid]
                     entry['queue'] = [w for w in entry['queue'] if w['session'] != sid]
-                    save_question_leases(instance, table, state)
+                    table = save_question_leases(instance, table, state)
                 return {'leased': False, 'reason': reason, **question_view(question, table, rows)}
             entry = table.setdefault(question, {'holders': [], 'queue': []})
             joined = not any(x['session'] == sid for x in entry['holders'] + entry['queue'])
@@ -600,6 +604,9 @@ def submission_folder(folder):
         if path.is_symlink() or path.is_junction():
             raise ValueError(f'{path} is a filesystem link. Include a copy of the relevant material '
                              'in the submission instead.')
+        if not path.is_dir() and not path.is_file():
+            raise ValueError(f'{path} is not a regular file or directory. '
+                             'Submit only ordinary files and directories.')
     report = folder / 'report.md'
     # read_bytes retries if another process briefly holds the report open.
     if not report.is_file() or not read_bytes(report).decode('utf-8-sig', errors='replace').strip():
@@ -642,6 +649,11 @@ def copy_submission(instance, places, kind='submission'):
     rid = 'request' + uuid.uuid4().hex
     copy = Path(instance) / 'control/requests' / f'{rid}-{kind}'
     staging = copy.with_name(copy.name + '.part')
+    destination = staging.resolve()
+    for folder in places.values():
+        if destination.is_relative_to(Path(folder).resolve()):
+            raise ValueError(f'{folder} contains the destination for the submission copy. '
+                             'Prepare a separate folder outside the instance.')
     try:
         for place, folder in places.items():
             shutil.copytree(folder, staging / place, copy_function=copy_to_disk)
@@ -698,11 +710,12 @@ def submit(session, folder):
                          f'Follow the {role} guide to hand on your work.')
     if not session_live(read_json(instance / 'runner/state.json'), sid):
         raise ValueError(f'The runner does not show session {sid} as active. Only a running session can submit.')
-    folder = Path(folder).resolve()
+    supplied = Path(folder)
+    folder = supplied.resolve()
     if session not in folder.parents:
         raise ValueError(f'{folder} is not a folder inside your session folder {session}. '
                          'Assemble the part in its own folder under work/ and submit that folder.')
-    submission_folder(folder)
+    submission_folder(supplied)
     # Avoid copying a large folder if an earlier submission already blocks this one.
     held = submission_in_process(instance, read_json(instance / 'runner/state.json'), inp['pipeline'])
     if held is not None:

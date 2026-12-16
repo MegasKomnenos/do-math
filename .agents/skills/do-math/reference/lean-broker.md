@@ -121,7 +121,7 @@ Each entry under `instances` represents a request for service. The client reads 
 |---|---|
 | `served: true` | The receipt from a live broker for this instance names the shared folder. The member may still be starting. Check its own `state_request_answered` before relying on its queues. |
 | `served: false` | The instance may be switching brokers or waiting for a lock, for example during cleanup. Check the shared log if this persists. |
-| An `error` with `served`, `queued` and `running` all null | The client couldn’t verify the instance format, so it skipped the queue check. The instance’s status is unknown. Read the error, preserve the files and the request for service, and use the installation that created the instance. |
+| An `error` with `served`, `queued` and `running` all null | The instance’s status is unknown. Read `error` and check the request file named by `entry`. The client may have failed to read that request, verify the instance format or retrieve the broker’s state. Preserve the files and the request for service. Check the installation match and resolve the reported error before relying on a fresh query. |
 | An expected instance is missing | Check its settings, runner and recent activity. Listing the pool in settings alone doesn’t request service. The runner or a client must ask for it. The broker can release the instance after a minute with no live runner, no active sessions and no queued or running compiles. |
 
 If an instance has trouble joining or staying connected, read `broker.log` in the shared folder. For that instance’s settings, launcher and jobs, read `runner/lean/broker.log` in its own folder.
@@ -280,7 +280,9 @@ A session waiting for its next turn may already have checked a candidate. Changi
 
 To identify the structural revision, look at `revision` in `canon/index.json`. It starts at zero. When a publication rebuilds the Lean library, the runner records that publication’s sequence number there. Even a proof replacement with identical Lean text triggers a build. A publication that updates only a question account advances the sequence shown by `canon_tool.py index` but leaves the structural revision unchanged.
 
-Use `result` with the candidate’s build ID and follow any `duplicate_of` reference. Compare the build’s `environment_key` with the current key. The build record omits the Lean version. Compare any version evidence saved at the time of the check with the version the broker now reports. If the keys or versions differ or evidence is missing, identify what remains unverified in the new environment.
+Use `result` with the candidate’s build ID and follow any `duplicate_of` reference to the original build. When the broker registers a build, it records the Lean version it read at startup. That version can change even when the environment key stays the same.
+
+Compare the original build’s `environment_key` and `version` with the corresponding fields in a current broker `status` report with `state_request_answered: true`. Treat missing, null or empty values as unknown. Compare any version evidence saved at the time of the check with the version the broker now reports. If the evidence conflicts or is incomplete, identify what remains unverified in the new environment.
 
 ### Reclaim disk space
 

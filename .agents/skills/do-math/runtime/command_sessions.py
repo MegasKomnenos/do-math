@@ -313,7 +313,7 @@ class Sessions:
                       f"See the CLI logs in {folder.as_posix()}. The run log is {self.out.as_posix()}/log.json.", todo=REFUSED)
 
     def session(self, kind, prompt, files, read, choice, section=None, attempts=SESSION_ATTEMPTS, servers=None,
-                check=None):
+                check=None, check_versions=None):
         """Return the first submission accepted by `read`, up to the configured attempt limit.
 
         Pass each session's output folder to `read`. Production retries get the reported
@@ -379,17 +379,18 @@ class Sessions:
             raise Stop(f'A model safeguard stopped {count} at {task}. The CLI reported a refusal. '
                        'The run needs this result to continue. See ' + ', '.join(stopped)
                        + f' under {self.out.as_posix()}.', todo=STOPPED)
-        self.record_undone(kind, section, check, attempts)
+        self.record_undone(kind, section, check, attempts, check_versions)
         self.event('not done', kind=kind, section=section, checks=list(check.values()), attempts=attempts, sessions=stopped)
         return None
 
-    def record_undone(self, kind, section, check, attempts):
+    def record_undone(self, kind, section, check, attempts, versions=None):
         """Record skipped checks, or clear their entries when a later attempt succeeds."""
         with self.lock:
             left = [entry for entry in self.undone
                     if (entry['kind'], entry['section']) != (kind, section) or entry['about'] not in check]
             if attempts is not None:
-                left += [{'kind': kind, 'section': section, 'about': about, 'what': what, 'attempts': attempts}
+                left += [{'kind': kind, 'section': section, 'about': about, 'what': what, 'attempts': attempts,
+                          **({'version': versions[about]} if versions is not None else {})}
                          for about, what in check.items()]
             if left != self.undone:
                 self.undone = left

@@ -554,8 +554,8 @@ def declaration_changed(old, current):
 def record_todo(index, base, records_root):
     """The elements whose record is to be written, in the form of `todo.json`.
 
-    Those without a record; those absent from the base index or with a changed source or elaborated statement;
-    and those whose record names a declaration the base index had and the library no longer has:
+    Those without a record, those absent from the base index, those whose source, elaborated statement,
+    dependencies or proof completeness changed, and those whose record names a declaration that disappeared:
     between backticks, by its full name or by its name without the library's first component, or
     after `proves:` or `refutes:`, as the declaration it claims to prove or to refute. The check of
     the records refuses a claim about a declaration that is gone, so the record that makes it is due.
@@ -584,7 +584,8 @@ def record_todo(index, base, records_root):
         old = base['entries'].get(name)
         if not path.is_file():
             why = 'new'
-        elif declaration_changed(old, entry):
+        elif declaration_changed(old, entry) or any(
+                old.get(field) != entry.get(field) for field in ('uses', 'statement_uses', 'library', 'lean_proof')):
             why = 'changed'
         elif (set(BACKTICKED.findall(text := read_text(path)))
               | set(re.findall(r'^(?:proves|refutes):[ \t]*(\S+)[ \t]*$', text, re.M))) & names:
@@ -2206,14 +2207,13 @@ def standalone_problems(package, work, names, freeze):
             changed = sorted(key for key in set(now['files']) | set(freeze['files']) if key.startswith(name + '/')
                              and now['files'].get(key) != freeze['files'].get(key))
             problems.append(f'{name}/ differs from the frozen version: ' + ', '.join(changed))
-    listed = {}
+    listed = set()
     manifest = package / 'MANIFEST.sha256'
-    for line in read_text(manifest).splitlines() if manifest.is_file() else []:
-        digest, _, relative = line.partition('  ')
-        listed[relative] = digest
     if not manifest.is_file():
         problems.append('MANIFEST.sha256 is missing')
-    for relative, digest in listed.items():
+    for line in read_text(manifest).splitlines() if manifest.is_file() else []:
+        digest, _, relative = line.partition('  ')
+        listed.add(relative)
         if relative not in files:
             problems.append(f'MANIFEST.sha256 lists {relative}, which the package does not have')
         elif sha256_file(files[relative]) != digest:

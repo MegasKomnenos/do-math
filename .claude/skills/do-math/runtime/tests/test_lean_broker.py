@@ -111,6 +111,14 @@ class ProcessTreeTests(unittest.TestCase):
                 patch.object(Path, "read_bytes", lambda path: stats[path.parent.name]):
             self.assertEqual(lean_broker.process_tree(10), [10, 20, 30])
 
+    @unittest.skipIf(os.name == "nt", "the process files of Linux")
+    def test_a_non_utf8_name_does_not_hide_private_memory(self):
+        status = {"10": b"Name:\tlean\nRssAnon:\t1024 kB\n",
+                  "20": b"Name:\t\xff\nRssAnon:\t204800 kB\n",
+                  "30": b"Name:\t\xfe\nVmRSS:\t8192 kB\nRssFile:\t2048 kB\n"}
+        with patch.object(Path, "read_bytes", lambda path: status[path.parent.name]):
+            self.assertEqual(lean_broker.private_memory_mb([10, 20, 30]), 207)
+
     def test_a_process_that_ended_before_its_memory_was_read_counts_as_nothing(self):
         # A process of a compile's tree can end between the look that found it alive and the reading of its memory,
         # at the end of any compile. It then counts as nothing and the processes after it are still read; an error
@@ -856,6 +864,25 @@ class BrokerTests(BrokerFixture):
         self.until(lambda: self.broker.state["jobs"].get(third))
         self.until(lambda: self.finished(first) and self.finished(third))
         self.assertEqual(self.broker.state["jobs"][first]["exit_code"], 0)
+
+    def test_single_file_resubmitted_under_a_new_lean_does_not_follow_an_old_host(self):
+        self.start_broker()
+        path = self.session_file("s1", sleep=30)
+        original = self.submit(path)
+        self.until(lambda: self.broker.state["jobs"][original]["status"] == "running")
+        old = self.broker.state["environment_key"]
+        self.write_settings(version_command=[sys.executable, "-c", "print('another Lean')"])
+        self.start_broker()
+        self.assertEqual(self.broker.state["environment_key"], old)
+        self.assertEqual(self.broker.state["version"], "another Lean")
+        self.assertEqual(self.broker.state["jobs"][original]["status"], "running")
+        again = self.submit(path)
+        self.broker.ingest()
+        self.assertIn(again, self.broker.state["jobs"])
+        self.assertFalse(lean_broker.result_file(self.paths, again).exists())
+        lean_broker.cancel(self.paths, original)
+        lean_broker.cancel(self.paths, again)
+        self.until(lambda: self.finished(original) and self.finished(again))
 
     def test_orphaned_job_is_cancelled_and_its_process_tree_terminated(self):
         self.start_broker()
@@ -1625,6 +1652,9 @@ class BuildTests(BrokerFixture):
         module = self.built(root, [target])["modules"]["Target"]
         self.assertEqual((module["status"], module["exit_code"]), ("finished", 0))  # compiled, not taken from the cache
         self.assertNotEqual(module["key"], first["modules"]["Target"]["key"])
+        saved = lean_broker.job_record(self.paths, first["id"])
+        self.assertIn("4.0.0-fake", saved["version"])
+        self.assertEqual(saved["environment_key"], environment)
         calibrations = self.calibrations()
         self.assertEqual(len({j["closure"] for j in calibrations}), 2)  # the imports were measured again
 
@@ -1849,6 +1879,37 @@ class BuildTests(BrokerFixture):
         self.assertEqual(record["status"], "failed")
         self.assertEqual(self.restore_failures(), [(refused, "Basis"), (lost, "Side")])
 
+    def test_replaced_cache_output_cannot_be_restored_under_an_earlier_identity(self):
+        self.start_broker()
+        root = self.instance / "sessions/s1/work/lean"
+        source(root / "Side.lean", imports=())
+        middle = source(root / "Middle.lean", imports=())
+        target = source(root / "Target.lean", imports=("Middle", "Side"))
+        warm = self.built(root, [target])
+        side = warm["modules"]["Side"]
+        source(middle, imports=(), marker="NEW-MIDDLE")
+        build = self.build(root, [target])
+        self.broker.ingest()
+        selected = self.build_record(build)["modules"]["Side"]
+        self.assertEqual((selected["status"], selected["in_lib"]), ("cached", False))
+
+        # A second producer repairs the incomplete entry with different compiled bytes.
+        key = side["key"]
+        (self.paths.cache / (key + ".olean")).unlink()
+        replacement = self.root / "Side.olean"
+        replacement.write_bytes(b"replacement output")
+        files = [(suffix, replacement if suffix == ".olean" else path)
+                 for suffix, path in lean_broker.emitted_files(side["olean"])]
+        identities = lean_broker.output_identities(files)
+        self.assertNotEqual(identities["public"], selected["public"])
+        self.broker.cache_module(key, files, identities, self.paths.job(side["job"]))
+        self.assertEqual(self.broker.cached_module(key)[1], identities)
+
+        self.until(lambda: self.build_record(build)["status"] in lean_broker.FINISHED)
+        row = self.build_record(build)["modules"]["Target"]
+        self.assertEqual((row["status"], row["key"], row["job"]), ("failed", None, None))
+        self.assertIn("cached output changed", row["reason"])
+
     def test_a_cached_module_in_the_lib_is_not_put_there_again_while_the_build_runs(self):
         # Putting a file into the lib removes what stands at its place first, and Windows refuses to remove a
         # file that a process has open. A compile that is running reads its modules from those files. So a
@@ -1872,8 +1933,10 @@ class BuildTests(BrokerFixture):
         basis = self.build_record(build_id)["modules"]["Basis"]
         self.assertEqual((basis["status"], basis.get("in_lib")), ("cached", True))
         self.until(lambda: self.build_record(build_id)["modules"]["Middle"]["status"] == "running")
-        with open(basis["olean"], "rb"):
+        with open(basis["olean"], "rb"), \
+                patch.object(self.broker, "restore_module", wraps=self.broker.restore_module) as restore:
             self.until(lambda: self.build_record(build_id)["status"] in lean_broker.FINISHED)
+            restore.assert_not_called()
         record = self.build_record(build_id)
         self.assertEqual(record["status"], "finished", record)
         self.assertEqual(self.module_statuses(record), {"Basis": ("cached", 0), "Middle": ("finished", 0),

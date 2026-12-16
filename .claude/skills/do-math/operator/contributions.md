@@ -80,7 +80,9 @@ If an examination or sub-review is under way, tell the session that requested it
 * For a peer or organizer, `commands.examine` gives the examiner the user’s conditions as they stood when the peer or organizer launched. The peer or organizer must include any relevant later changes in the briefing. The organizer’s examiner studies the research independently first and receives the proposal and briefing only in the second stage.
 * For each of the two official sub-reviews, the reviewer must include the conditions in the briefing.
 
-For an examination in a separate CLI, look under `work/examinations/<number>/` in the session that requested it. For an external sub-review, use the folder the reviewer chose. Compare the condition with `brief.md` where supplied and with `turns/<turn>/prompt.txt` for each attempt. A resumed advisory examination reuses its original briefing.
+For an advisory examination, open `work/examinations/<number>/` in the session that requested it. For an external sub-review, open the folder the reviewer chose. In either folder, compare the condition with `brief.md` if supplied. A resumed advisory examination reuses its original briefing.
+
+Use `examination.json` to identify the recorded attempts and turns. From the same examination or sub-review folder, check each `<attempt>/turns/<turn>/prompt.txt` to see when the condition appeared. An interruption can leave gaps in the numbering.
 
 For a native sub-review, look for the briefing in the retained conversation. See [Recovery](recovery.md#recover-the-underlying-evidence) for archived files.
 

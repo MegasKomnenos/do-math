@@ -232,6 +232,7 @@ If the organizer retired a name, the error tells you where the proof moved. A pr
 The summary also points to related work.
 
 * `objects` lists canon definitions used in the statement or body. `library` names imported theorems.
+* `type mentions` names canon theorems that occur in the statement or type. Check `rests on` separately for the premises of a proof. For a definition, `body uses` names the canon theorems its body uses.
 * `used by` lists up to forty declarations that use this one in a proof or definition body. If there are more, the view gives you the command to list them all. `stated with` counts references in statements or types.
 * `questions` lists questions that mention the element by name in backticks. `under way` shows work on the board associated with the statement. Either line can be absent even if researchers are studying the same mathematics, since they may never name this element. Check `comprehensive_reviews` in `commands.updates` separately for investigations of published work.
 

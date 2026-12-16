@@ -99,7 +99,7 @@ If a candidate offers a complete Lean proof, run `commands.verify` yourself, eve
 
 Read `axioms` in the summary and under each theorem in the `entries` section of `work/verify/outcome.json`. Compare those axioms with the list in force.
 
-If another publication changes something your judgment relied on, verify again and check the returned build ID. Repeating the command can return the same build. If the Lean environment changed, follow the [Lean guide](lean.md) to compare the build’s `environment_key` with the current broker information. Report any mismatch and any limits on what you could check.
+If another publication changes something your judgment relied on, verify again and check the returned build ID. Repeating the command can return the same build. If the Lean environment changed, follow the [Lean guide](lean.md) to compare the build’s `environment_key` and `version` with the corresponding fields in the current broker’s `status` report. Report any mismatch and any limits on what you could check.
 
 Include the following field at the top level if you confirm **any** complete Lean proof in the candidate, whether in `elements` or through `validates` with proof version `"candidate"`. This includes a proof you hold for improvement or a replacement you decline.
 
@@ -107,7 +107,9 @@ Include the following field at the top level if you confirm **any** complete Lea
 "formal_check": {"build": "<build ID returned by commands.verify>"}
 ```
 
-Use the build ID from your latest successful verification. The file check requires a completed build from this review session with successful results for every module, freshly compiled targets and a matching record of success. Resolve any subsequent failure before relying on that build. A successor must run a new verification. At publication, the runner builds against the latest canon.
+Use the build ID from your latest successful verification. The file check requires a completed build from this review session with successful results for every module and freshly compiled targets. The verification record must show that the build succeeded and that its `tree` matches the one in the frozen candidate’s `prepared.json`.
+
+If you verified different files, run `commands.verify` again on the restored candidate and recheck the proofs and reported axioms before confirming them. Resolve any subsequent failure before relying on a build. A successor must run a new verification. At publication, the runner builds against the latest canon.
 
 Verification covers the entire frozen proposal, including replacements you plan to decline. An intervening publication can prevent a build even if a proof worked in its original setting. Check whether the command could apply the proposal, whether Lean ran and what it reported. If Lean rejected the source, locate the error. A failed build alone doesn’t disprove a proposition.
 

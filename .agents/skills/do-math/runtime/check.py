@@ -294,8 +294,10 @@ def stays_settled(model, receipt, declaration, replaced=()):
 
 
 def unsettled_after(model, receipt, records, replaced, rows=None):
-    """Of the settled statements with a proof among `replaced`, those that the new proofs of a candidate, taken
-    together, would leave unsettled.
+    """Return the settled statements that would lose settlement under the combined replacements.
+
+    Changing a `proves` link can also affect a statement whose proof still names the same declaration.
+    That name can now refer to a statement with different support.
 
     stays_settled asks of one replaced proof at a time, with every other proof as the canon has it. Three
     things pass it and leave a statement unsettled once the candidate is published. Two new proofs each name
@@ -358,8 +360,11 @@ def unsettled_after(model, receipt, records, replaced, rows=None):
 
     without, under = after([]), after(list(held))
     # A declaration may now be an alternative itself. Read settlement at the statement it represents.
+    affected = set(held.values())
+    if any(under[name]['statement_of'] != original for name, original in held.items()):
+        affected.update(name for name, element in elements.items() if element['statement_settled'])
     lost = []
-    for statement in sorted(set(held.values())):
+    for statement in sorted(affected):
         before = without[statement]
         after_change = under[under[statement]['statement_of']]
         if before['statement_settled'] and not after_change['statement_settled']:
@@ -516,7 +521,7 @@ def findings_check(values, model, proposed=()):
                  'finding reopens an unknown question: ' + str(qid))
 
 
-def audit_formal(instance, session, check):
+def audit_formal(instance, session, check, candidate_tree):
     """Review's own compile of the candidate: a finished build of this session whose targets were compiled afresh.
 
     The build is the one `commands.verify` made, which the last check below confirms, and the targets of that
@@ -542,9 +547,13 @@ def audit_formal(instance, session, check):
              'This review must compile the changed modules with commands.verify. The build named in '
              f'formal_check does not show a fresh compile of {module}. Check the build ID and module status.')
     outcome = Path(instance) / 'sessions' / session / 'work/verify/outcome.json'
-    need(outcome.is_file() and read_json(outcome).get('build') == record['id'] and read_json(outcome).get('ok') is True,
+    verified = read_json(outcome) if outcome.is_file() else {}
+    need(verified.get('build') == record['id'] and verified.get('ok') is True,
          'formal_check.build is not the build of the last successful commands.verify recorded in this session. '
          'Check "ok" and "build" in work/verify/outcome.json and resolve any failure before using the result')
+    need(candidate_tree and verified.get('tree') == candidate_tree,
+         'The verification does not match the frozen candidate. Run commands.verify on the assigned files '
+         'and recheck the proofs and reported axioms before confirming them.')
 
 
 def assessment_check(data, root, candidate, model, instance, sid):
@@ -632,7 +641,7 @@ def assessment_check(data, root, candidate, model, instance, sid):
         and receipt['entries'][name]['lean_proof'] == 'complete'
         for finding in data.get('findings', []) for name in finding.get('validates', []))
     if formal or confirmed_in_findings:
-        audit_formal(instance, sid, data.get('formal_check'))
+        audit_formal(instance, sid, data.get('formal_check'), receipt.get('tree'))
     if data['publish']:
         entry_reviews_check(data.get('entry_reviews'), change)
     questions = {q['id'] for q in change['questions']}
@@ -766,6 +775,15 @@ def retirement_check(model, *items):
         need(name not in displaced, f'Only one alternative can take the place of {name}. '
                                     'Keep the other proofs under their own names')
         displaced[name] = {'element': name, 'correct': 'not_confirmed', 'accepted': False}
+    retiring = {item['alternative'] for item in items}
+    for name, element in model['elements'].items():
+        if name in retiring:
+            continue
+        for key in ('proves', 'refutes'):
+            target = element.get(key)
+            need(target not in retiring,
+                 f'The record of {name} still names {target} in "{key}". Keep {target} in the canon '
+                 'until a peer has updated the link through official review')
     trial = trial_model(model, displaced)
     settle(trial)
     for name in displaced:
@@ -781,6 +799,9 @@ def retirement_standing(model, item):
     need(item['alternative'] != item['into']
          and model['elements'].get(item['alternative'], {}).get('statement_of') == item['into'],
          f"{item['alternative']} is not another proof of {item['into']}")
+    need(item['alternative'] != model['root_declaration'],
+         f"{item['alternative']} is the original root declaration in instance.json. "
+         "Keep it in the library even if its record identifies it as another proof.")
     moving, leaving = model['elements'][item['alternative']], model['elements'][item['into']]
     rank = lambda e: (('no_proof', 'not_confirmed', 'held', 'accepted').index(e['standing']),
                       e['lean_proof'] == 'complete')

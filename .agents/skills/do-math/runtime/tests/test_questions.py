@@ -1231,6 +1231,21 @@ class QuestionCoordinationTests(QuestionCase):
             self.assertFalse((folder / 'declaration.json').exists())
             self.assertEqual([h['session'] for h in question_lease_table(self.instance)[qid]['holders']], [sid])
 
+    def test_a_refused_wait_shows_the_lease_as_saved_after_the_next_waiter_moves_up(self):
+        self.ask('op-scale')
+        root, a, b = self.session('sroot'), self.session('sa'), self.session('sb')
+        self.assertTrue(question_lease(root, 'q0')['leased'])
+        self.assertTrue(question_lease(a, 'op-scale')['leased'])
+        self.assertEqual(question_wait(b, 'op-scale', timeout=0)['position'], 1)
+        question_release(root, 'q0')
+        refused = question_wait(a, 'op-scale', timeout=0)
+        self.assertFalse(refused['leased'])
+        self.assertIn('q0', refused['reason'])
+        self.assertEqual((refused['holders'], refused['queue']), (['sb'], []))
+        saved = read_json(self.instance / 'runner/question-leases.json')['op-scale']
+        self.assertEqual([h['session'] for h in saved['holders']], refused['holders'])
+        self.assertEqual(saved['queue'], [])
+
     def test_a_formally_settled_root_closes_q0_without_cutting_its_holder_short(self):
         self.ask('op-scale')
         root, a, b = self.session('sroot'), self.session('sa'), self.session('sb')
@@ -1820,6 +1835,8 @@ class QuestionDispatchTests(QuestionCase):
         (folder / 'cli.stdout.jsonl').write_text('', encoding='utf-8')
         runner.finish(sid, session)
         self.assertEqual((job['status'], session['status']), ('pending', 'failed'))
+        self.assertEqual(question_availability(self.instance)['occupied'], {})
+        self.assertEqual(read_json(folder / 'declaration.json')['question']['id'], 'q0')
         job['not_before'] = 0
         runner.state['blocks'].clear()
         self.assertTrue(runner.question_slot(launching=True))
@@ -1854,17 +1871,18 @@ class QuestionDispatchTests(QuestionCase):
         runner = self.runner()
         first, first_session, first_job, first_folder = self.ended_explorer(runner, 'q0')
         second, second_session, second_job, second_folder = self.ended_explorer(runner, None)
-        # Neither launch retained research material, so both jobs are pending again while their
-        # pipelines still name the failed sessions: one declaring q0, the other having chosen nothing.
+        # Neither launch retained research material. Both jobs will start from scratch.
         (first_folder / 'work/notes.md').unlink()
         for folder in (first_folder, second_folder):
             (folder / 'cli.stdout.jsonl').write_text('', encoding='utf-8')
         runner.finish(first, first_session)
         runner.finish(second, second_session)
         self.assertEqual((first_job['status'], second_job['status']), ('pending', 'pending'))
-        # The question the second explorer would have chosen was resolved meanwhile, so q0 is the
-        # only open question. Counting the other pending exploration as a chooser, or as q0's holder,
-        # would leave both waiting for each other.
+        # Simulate a stop between the assignment save and session registration.
+        # The first job to launch must replace the other job's provisional hold.
+        second_job['task']['question'] = 'q0'
+        runner.save()
+        # Resolving the narrower question leaves only q0 open.
         self.account('op-scale', resolution_id='res', engine=runner)
         self.assertEqual(runner.model['questions']['op-scale']['state'], 'resolved')
         for job in (first_job, second_job):

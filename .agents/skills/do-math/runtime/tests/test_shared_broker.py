@@ -139,7 +139,14 @@ class SharedBrokerTests(SharedFixture):
         job = self.ask(self.instance, "A.lean", imports=(), sleep=30)
         self.turn(lambda: job in self.running([first]))
         self.ask(self.other, "B.lean", imports=())
-        self.served.let_go(self.instance, "restart", again=True)
+        with patch.object(first, "take_up", side_effect=OSError("cannot read state")), \
+                patch.object(lean_broker.traceback, "print_exc"), \
+                patch.object(lean_broker, "available_memory", return_value=4096 * lean_broker.MIB), \
+                patch.object(second, "launch") as launch:
+            self.served.tick()
+            self.assertNotIn(self.instance, self.served.served)
+            self.assertTrue(second.waiting())
+            launch.assert_not_called()
         self.served.retry.clear()
         entered, resume = threading.Event(), threading.Event()
         read_version = lean_broker.Broker.read_version

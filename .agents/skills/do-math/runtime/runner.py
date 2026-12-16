@@ -31,14 +31,15 @@ from coordination import (ACTIVE_STATUSES, board, claims_lock, copy_submission, 
 from availability import (NO_NONDUPLICATIVE_WORK, availability_view, no_research_outcome, opening_since,
                           reported_availability)
 from knowledge import (ROOT_QUESTION, canonical_question, carry_events, instance_metadata, proof_version,
-                       record_summary, refuting_proofs, render, replay, replay_stamp, root_settlement,
+                       question_aliases,
+                       record_summary, render, replay, replay_stamp, root_settlement,
                        root_solved, statement_now)
 from retention import capture, model_blocked, refusal, usage
 from ending import CONTEXT_LIMIT, HANDED_OVER, authorize, turn_directory
 from runtime_support import (INSTANCE_SCHEMA, EmergencyMemory, InstanceLock, alive, append_lines, archive_raw,
                              archive_subagents, archive_work, available_memory,
                              copy_to_disk, file_stamp, first_commit, git, git_environment, out_of_memory,
-                             popen_options, process_identity, read_json, read_json_cached, remove_tree,
+                             popen_options, process_identity, read_json, read_json_cached, remove_file, remove_tree,
                              remove_unfinished_writes, rename_directory, replace_file, runner_alive, session_host,
                              terminate_process, write_json, write_json_compact, write_text)
 from settings import PRODUCERS, defaults, load_settings, validate
@@ -664,6 +665,13 @@ class Runner:
                         job['task'], job['pipeline'], self.model['sequence'], self.settings)
 
     def dispatch(self, key):
+        def require_reserve():
+            # A retry can save the state while leaving the reserve empty.
+            # Return to the recovery loop before starting any more work.
+            if self.reserve is not None and self.reserve.buffer is None:
+                raise MemoryError
+
+        require_reserve()
         job = self.state['jobs'][key]
         # A job whose last session handed its task over continues work that is under way (hand_over): its
         # description of its work or its question is on the board already. What holds back, assigns or counts a
@@ -694,11 +702,13 @@ class Runner:
             # it, under the coordination lock, so no explorer choosing at the same moment takes it.
             try:
                 with claims_lock(self.instance):
-                    # What was recorded for this job, or for any other exploration still waiting to
-                    # launch, is not occupancy: an earlier assignment, or the declaration of a failed
-                    # earlier session that its pipeline still names as producer until a relaunch
-                    # replaces it. Decide afresh without them (question_view).
-                    job['task'].pop('question', None)
+                    # A runner can stop after saving an assignment but before recording
+                    # the new session. Replace all such provisional assignments in the
+                    # same save as this launch. A successor keeps its task's question.
+                    for waiting in self.state['jobs'].values():
+                        if (waiting['role'] == 'explore' and waiting['status'] == 'pending'
+                                and not waiting['task'].get('continues')):
+                            waiting['task'].pop('question', None)
                     free = self.question_view(launching=True)['free']
                     # The research as this explorer is launched into it, kept with the job until the explorer
                     # ends: should it take none of these questions, they are the ones it can have left
@@ -758,9 +768,14 @@ class Runner:
             gate = self.state['attempt_dispatch_gate']
             if gate and gate['mode'] == 'reassess':
                 gate['probe_session'] = sid
+        elif job['role'] == 'attempt':
+            gate = self.state['attempt_dispatch_gate']
+            if gate and gate['probe_session'] and self.state['sessions'][gate['probe_session']]['job'] == key:
+                gate['probe_session'] = sid
         elif job['role'] == 'explore' and not continuing:
             self.state['explore_requested'] = False
         self.save()
+        require_reserve()
         try:
             command = worker_command(self.settings['cli'][provider], selected['model'], selected['effort'], session,
                                      self.settings['mcp_servers'])
@@ -783,6 +798,7 @@ class Runner:
             self.hosts[sid] = host
             s.update(host=process_identity(host.pid), status='running')
             self.save()
+            require_reserve()
             (session / 'GO').write_bytes(b'go\n')
         except (OSError, ValueError) as exc:
             if out_of_memory(exc):
@@ -818,6 +834,12 @@ class Runner:
             if self.state['blocks'].get(block_key, {}).get('until', 0) < until:
                 self.state['blocks'][block_key] = {'until': until, 'reason': reason, 'source': 'retry'}
         session.update(status='failed', reason=reason)
+        if job['role'] == 'explore' and not job['task'].get('continues'):
+            # The failed session and its declaration stay in the history. A fresh
+            # launch will choose again, so neither source of occupancy survives.
+            self.state['pipelines'][job['pipeline']]['producer'] = None
+            job['task'].pop('question', None)
+            job.pop('questions_met', None)
         if job['role'] not in PRODUCERS:
             # A replacement needs the partial work from this stage. A new candidate
             # gets a separate review job. Producers with retained work pass their
@@ -1002,6 +1024,12 @@ class Runner:
             # enqueue saves the state, these marks with it: the key is new, because the job of a pipeline's
             # producer is marked done once, here.
             self.enqueue('peer', task, pipeline['id'], pipeline['id'] + ':peer')
+            return
+        # A resumed CLI that announced a different or invalid identity could have
+        # changed the files without the original assignment and conversation.
+        identity_error = s.get('end_check', {}).get('resumption_identity_error')
+        if identity_error:
+            self.retry(job, s, identity_error, availability=refused)
             return
         # A cancellation recorded by the host, even after a clean CLI exit between turns,
         # leaves this stage unfinished; a replacement receives the partial material.
@@ -1475,7 +1503,6 @@ class Runner:
         """
         canon = Canon(self.instance)
         event = publication['event']
-        elements = self.model['elements']
         job = self.state['jobs'][publication['job']]
         pipeline = self.state['pipelines'][job['pipeline']]
         sessions = ', '.join(sid for sid in (pipeline['producer'], pipeline['peer']) if sid)
@@ -1484,7 +1511,7 @@ class Runner:
             if verdict.get('replaces') is not False:
                 continue
             name = verdict['element']
-            folder = name_path(elements[name]['statement_of'] if name in elements else name)
+            folder = name_path(statement_now(self.model, name))
             declined.setdefault(folder, []).append(verdict)
         change = None
         for folder, verdicts in declined.items():
@@ -1618,6 +1645,8 @@ class Runner:
         build in which a compile did not run to its end is made again from the candidate, BUILD_AGAIN times
         at the most, before its failure is charged to the candidate (canon.ended_early)."""
         event = publication['event']
+        if publication['stage'] == 'reconcile':
+            return self.reconcile(publication, publication['withheld'])
         organizer = event['kind'] == 'organization'
         candidate = self.publication_candidate(publication)
         canon = Canon(self.instance)
@@ -1917,14 +1946,16 @@ class Runner:
         that excluded its candidate ends (finish). What the candidate and the review reported of the index is kept
         for the organizers (keep_reports).
 
-        The reconciliation and every mark of this step reach the disk before the publication leaves the state: a
-        runner that ends in between finds the same conflicts on the same canon, comes back here, and gives the
-        candidate to reconciliation once (queue_reconciliation). Returns False, as a publication that does not go
-        on does (advance_build)."""
+        Save the decision with the reconciliation job. A restart can then finish closing
+        the parent without trying to publish its candidate again. Return False to stop
+        this publication (advance_build)."""
         job = self.state['jobs'][publication['job']]
         sid = publication['session']
-        self.keep_reports('publication_failed', sid, job)
-        self.queue_reconciliation(sid, job, withheld, None)
+        if publication['stage'] != 'reconcile':
+            self.keep_reports('publication_failed', sid, job)
+            publication.update(stage='reconcile', withheld=withheld)
+        if not any(sid + suffix in self.state['seen_requests'] for suffix in (':repairs', ':reconciliation')):
+            self.queue_reconciliation(sid, job, withheld, None)
         self.state['sessions'][sid].update(status='integrated', record=None, withheld=True)
         self.close(job, 'done')
         self.state['pipelines'][job['pipeline']]['stage'] = 'done'
@@ -2017,10 +2048,11 @@ class Runner:
         report names the files. `job` is the review's job, `review` its session, and `cid` the change in which the
         rest was published, or None.
 
-        For each written text held back, `proposed/` holds the candidate's version at its path in the candidate,
-        `base/` the text of the canon that the candidate was written against, and `current/` the text the canon
-        holds now, both at its path in the canon. For each proof held back, `proposed/` holds the candidate's
-        declaration at its path in the candidate, and `base/lean/` and `current/lean/` the declaration as the canon
+        For each deferred text, `proposed/` holds the proposal and `base/` holds the canon text it was
+        written against. Both use the candidate path so that proposals for questions later merged
+        retain separate bases. `current/` holds the present text at its path in the canon.
+        For each proof held back, `proposed/` holds the candidate's declaration at its path in the
+        candidate, and `base/lean/` and `current/lean/` hold the declaration as the canon
         held it when the candidate was prepared and as it holds it now, under the path of its name. The base is
         found in the instance's Git history (text_in_history, declaration_in_history), and conflicts.json names the
         commit of each. A base that the history does not give back is named as not found. conflicts.json holds all
@@ -2055,9 +2087,15 @@ class Runner:
                 row['base_state'] = 'empty'
             else:
                 found = text_in_history(self.instance, 'canon/' + place, base)
+                if not found and kind == 'questions':
+                    # The account may have gone straight into history when the questions merged.
+                    for alias in question_aliases(self.model, PurePosixPath(place).stem):
+                        found = text_in_history(self.instance, f'canon/questions/{alias}.md', base)
+                        if found:
+                            break
                 row['base_state'] = 'found' if found else 'not found'
                 if found:
-                    row.update(base_commit=found[0], base=kept('base', place, found[1]))
+                    row.update(base_commit=found[0], base=kept('base', text, found[1]))
             if (canon.root / place).is_file():
                 row['current'] = kept('current', place, (canon.root / place).read_bytes())
             texts.append(row)
@@ -2386,11 +2424,10 @@ class Runner:
                 # A replay reads the index and the summary of the records, and no record itself (knowledge.new_model).
                 # So the written part is in place first, and the summary is gathered from it while the index in
                 # place is still the one from before this change: from the summary in place and the records that
-                # this publication wrote, the only ones that can differ from it (knowledge.record_summary). The
-                # index and the summary then take their places one directly after the other. Were the summary
-                # gathered with the new index in place, a reader would have, for as long as the gathering takes,
-                # the elements of the change without what their records declare, and a written proof that review
-                # accepted would stand as no proof.
+                # this publication wrote, the only ones that can differ from it (knowledge.record_summary).
+                # When the structural revision changes, make the corresponding summary available
+                # before installing the index. A restart between the two replacements must still
+                # show the written proofs that belong to the new revision (knowledge.new_model).
                 # The summary of the descriptions is gathered at the same point and takes its place before the
                 # index. It says when each module came (`since`), and where it has not said so yet it takes that
                 # from the research as it stood before this publication, which self.model is for as long as the
@@ -2405,8 +2442,13 @@ class Runner:
                                          applied['records'])
                 self.write_descriptions(canon_index.gather(self.instance, after, event['sequence'], carried,
                                                            self.model['module_since']))
+                if index is not None:
+                    pending_summary = self.instance / 'runner' / f"records-{index['revision']}.json"
+                    write_json_compact(pending_summary, summary)
                 self.install_canon(publication, index)
-                write_json(canon.root / 'records.json', summary)
+                write_json(summary_file, summary)
+                if index is not None:
+                    remove_file(pending_summary)
             elif described:
                 # No Lean source and no element changes, so nothing is built and the index stays. The texts are
                 # read from the copy the command made, each is written with its history, and the summary is
@@ -2434,8 +2476,12 @@ class Runner:
             # published review's output that was run where it stands leaves it there, and so does the output of
             # a review that comes into knowledge/ whole. A package takes its knowledge archive from the commit
             # (package.knowledge_archive), and that file names the path of its source on this machine.
+            # Published folders arrive by rename. Evidence and Lean files arrive
+            # through .installing files. Neither uses _write_chunks at its destination.
+            remove_unfinished_writes(self.instance / 'knowledge',
+                                     exclude=('changes', 'reviews', 'organizations', 'questions', 'descriptions'))
+            remove_unfinished_writes(canon.root, exclude=('evidence', 'lean'))
             for tree in ('knowledge', 'canon'):
-                remove_unfinished_writes(self.instance / tree)
                 remove_derived(self.instance / tree)
             # Git writes the index under .git/index.lock and, while that file stands, refuses every command that
             # writes the index. A Git command that was ended inside its work, as when the machine goes down, leaves
@@ -2638,8 +2684,7 @@ class Runner:
         elements = self.model['elements']
         conflicts = {}
         for name in self.model['contested']:
-            positive = [p for p in elements[name]['proofs'] if elements[p]['settled']]
-            negative = refuting_proofs(self.model, name)
+            positive, negative = self.model['conflict_proofs'][name]
             ids = sorted(str((elements[p]['verdict'] or {}).get('change')) for p in set(positive) | set(negative))
             conflicts[name + ':' + ','.join(ids)] = {
                 'statement': {p: proof_version(self.model, p) for p in positive},
@@ -2779,6 +2824,15 @@ class Runner:
                    and not (baseline['work'].get(pid) or {}).get('by')
                    for pid, pipeline in self.state['pipelines'].items())
 
+    def reassessment_pending(self, sid):
+        """A reassessment can still be under way between two sessions of the same job."""
+        session = self.state['sessions'].get(sid)
+        if not session:
+            return False
+        job = self.state['jobs'][session['job']]
+        return (session['status'] in ACTIVE_STATUSES
+                or (job['status'] == 'pending' and bool(job['task'].get('continues'))))
+
     def attempt_dispatch_ready(self):
         gate = self.state['attempt_dispatch_gate']
         if gate is None:
@@ -2805,7 +2859,7 @@ class Runner:
                 self.state['attempt_dispatch_gate'] = None
                 self.save()
                 return True
-            if self.state['sessions'][sid]['status'] not in ACTIVE_STATUSES:
+            if not self.reassessment_pending(sid):
                 gate['probe_session'] = None
         if before != json.dumps(gate, sort_keys=True):
             self.save()
@@ -2860,14 +2914,10 @@ class Runner:
     def question_view(self, launching=False):
         """Free, occupied and choosing questions as the runner counts them.
 
-        While an exploration waits to launch or relaunch, its pipeline may still record a question:
-        the runner's earlier assignment in its job, or the declaration of a failed session that the
-        pipeline names as producer until the relaunch replaces it. No live explorer holds that
-        question, and the pipeline is not choosing yet. When a pending exploration is launched, every
-        pending exploration's pipeline is therefore left out, and such a question is free to whichever
-        of them launches first. Leaving out only the launching job's own pipeline would let two pending
-        explorations hold each other back for good: each would count the other as a chooser, or as the
-        holder of the question it would itself take, while that question stays free.
+        A pending exploration starting from scratch has no researcher choosing yet.
+        An interrupted dispatch may have saved a provisional assignment before the
+        session was registered. Ignore these rows when launching so that two waiting
+        explorations cannot each count the other against the last free question.
 
         An exploration whose task was handed over (hand_over) waits to launch as well, and its question is
         held: the session that takes the task on continues with it. Its pipeline stays among the rows."""
@@ -3150,7 +3200,7 @@ class Runner:
             elif request['kind'] == 'reconsider-attempts':
                 epoch = self.state['attempt_availability_epoch'] + 1
                 probe = (self.state['attempt_dispatch_gate'] or {}).get('probe_session')
-                if self.state['sessions'].get(probe, {}).get('status') not in ACTIVE_STATUSES:
+                if not self.reassessment_pending(probe):
                     probe = None
                 baseline = availability_view(self.model, board(self.instance, self.state, self.model), epoch)
                 self.state['attempt_availability_epoch'] = epoch
@@ -3336,16 +3386,19 @@ def start(instance):
     # research. The wait lasts as long as the launched process lives: the record ends it here, and a runner
     # that has exited ends it at once, below.
     while True:
+        # Read the receipts after polling so an exit always gets one final check.
+        code = child.poll()
         path = instance / 'runner/process.json'
         if path.exists():
             receipt = read_json(path)
             if receipt.get('token') == token and token in stdout.read_text(encoding='utf-8'):
-                if alive(receipt['process']) or read_json(instance / 'runner/state.json')['finished']:
+                if ((code is None and alive(receipt['process']))
+                        or (code == 0 and read_json(instance / 'runner/state.json')['finished'])):
                     # The runner's own start record names the process to end. On Windows a virtual
                     # environment's python.exe is a redirector, and the runner is its child process.
                     return {'pid': receipt['process']['pid'], 'stdout': str(stdout), 'stderr': str(stderr),
                             'instance': str(instance)}
-        if child.poll() is not None:
+        if code is not None:
             raise RuntimeError('runner exited before readiness. Check the startup log at ' + str(stderr))
         time.sleep(0.05)
 

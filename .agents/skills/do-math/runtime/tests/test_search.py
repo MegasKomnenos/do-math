@@ -1606,8 +1606,33 @@ Read:
         self.assertTrue(text.startswith('Search of the canon · revision 2 · '), text)
         self.assertIn('## Folder Small.Sums\nThe small cases, described anew at this publication.\n', self.calls()[-1]['system'])
 
+    def test_a_question_merge_started_during_the_cut_prevents_saving_the_old_revision(self):
+        self.questions('qops', [{'id': 'op-scale', 'statement': 'What sets the scale?',
+                                 'grounds': 'Several lines of work stop there.'}])
+        account = Canon(self.instance).questions / 'op-scale.md'
+        account.parent.mkdir(exist_ok=True)
+        account.write_text('The last term sets the scale.', encoding='utf-8')
+        state_path = self.instance / 'runner/state.json'
+        original = search.question_units
+
+        def moving(instance, model):
+            state = read_json(state_path)
+            state['publication'] = {'stage': 'commit', 'event': {'id': 'omerge', 'kind': 'organization',
+                                                                  'sequence': model['sequence'] + 1}}
+            write_json(state_path, state)
+            account.replace(self.root / 'merged.md')
+            return original(instance, model)
+
+        with patch.object(search, 'question_units', side_effect=moving), patch.object(search, 'runner_at_work',
+                                                                                       return_value=False):
+            code, text = self.command(self.searcher(), '--file', self.request())
+        self.assertEqual(code, 1, text)
+        self.assertIn('publication is incomplete', json.loads(text)['error'])
+        self.assertFalse((self.folders()[0] / 'parts.json').exists())
+        self.assertEqual(self.calls(), [])
+
     def test_a_candidate_that_is_still_being_built_keeps_no_search_waiting(self):
-        # A publication whose event is not written yet has changed nothing of the canon.
+        # The build stage precedes the commit stage, when question accounts can move.
         engine = Runner(self.instance, self.skill)
         engine.state['publication'] = {'event': {'id': 'cbuilding', 'kind': 'change', 'sequence': 2}, 'job': None,
                                        'session': None, 'stage': 'build'}
@@ -3247,6 +3272,34 @@ class ReuseTests(SearchCase):
         self.assertEqual(self.command(*arguments), (0, text))
         self.assertEqual((len(self.calls()), self.folders()), (1, [folder]))
 
+    def test_a_resumed_search_keeps_the_verdict_its_reader_saw(self):
+        arguments = (self.searcher(), '--file', self.request())
+        before = head(replay(self.instance)['elements']['Small.sumTwo'])
+        self.script([{'answer': answer(hits=[{'name': 'Small.sumTwo', 'why': 'Four.'}])}])
+        with patch.object(search, 'read_search_parts', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.command(*arguments)
+        folder, = self.folders()
+        self.assertTrue((folder / 'parts.json').is_file())
+
+        def publish_before_restart(selected):
+            self.assertEqual(selected, folder)
+            self.publish(self.candidate(
+                replace={'Small.sumTwo': theorem('sumTwo', ': oddSum 2 = 4', proof='-- one and three\n  sorry')},
+                records={'Small/sumTwo.md': record_text('The first two odd numbers sum to four.', weight='unit',
+                                                        proof='The first two odd numbers are $1$ and $3$, and $1 + 3 = 4$.')}))
+            return inline(selected)
+
+        with patch.object(search, 'start', side_effect=publish_before_restart):
+            code, text = self.command(*arguments)
+        self.assertEqual(code, 0, text)
+        after = head(replay(self.instance)['elements']['Small.sumTwo'])
+        self.assertNotEqual(before, after)
+        self.assertIn('revision 1 ·', self.whole(text))
+        self.assertIn('Since the revision searched, the runner has recorded 1 publication.', text)
+        self.assertIn(before, self.calls()[0]['system'])
+        self.assertIn('- ' + before + '\n', self.whole(text))
+        self.assertNotIn(after, self.whole(text))
+
     def test_a_search_whose_list_of_parts_was_removed_cuts_its_parts_anew_and_reads_each_of_them(self):
         arguments = (self.searcher(), '--file', self.request())
         code, text = self.command(*arguments)
@@ -3640,6 +3693,22 @@ class PiecesTests(unittest.TestCase):
         self.assertEqual(search.last_components(elements, {'Lib.Sums.Low': 3}), {'sumTwo': 'Lib.sumTwo'})
         self.assertEqual(search.last_components(elements, {'Lib.Sums.Low': 3, 'Lib.Sums.High': 1}),
                          {'sumTwo': 'Lib.sumTwo', 'sumNine': 'Lib.sumNine'})
+
+    def test_a_dot_inside_a_quoted_name_does_not_identify_another_declaration(self):
+        module = 'Lib.Sums'
+        elements = {name: {'module': module, 'head': name} for name in ('Lib.«odd.sum»', 'Lib.«even.sum»')}
+        self.assertEqual(search.last_components(elements, {module}),
+                         {'«odd.sum»': 'Lib.«odd.sum»', '«even.sum»': 'Lib.«even.sum»'})
+        corpus = {'revision': 1, 'library': 'Lib', 'modules': {module: 1}, 'unpublished': {},
+                  'own': None, 'own_submissions': [], 'parts': [{'kind': 'canon', 'modules': {module: 1}}]}
+        request = {'instance': tempfile.gettempdir(), 'text': 'Which sum?', 'files': ['/q.md'],
+                   'folders': [], 'history': False, 'model': 'claude/sonnet', 'effort': 'low'}
+        outcomes = [{'ok': True, 'answer': [
+            {'name': 'Lib.Sums.«even.sum»', 'why': 'Even.', 'question': 1},
+            {'name': 'Lib.Sums.«odd.sum»', 'why': 'Odd.', 'question': 1}]}]
+        del elements['Lib.«even.sum»']
+        hits = search.render(request, corpus, outcomes, {'elements': elements}, Path('/answers'))[3]
+        self.assertEqual([(hit['name'], hit['why']) for hit in hits['canon']], [('Lib.«odd.sum»', 'Odd.')])
 
     def test_search_folder_reuses_the_latest_search_at_work_unchanged_or_with_an_answer_no_command_printed(self):
         home = Path(tempfile.mkdtemp())
@@ -4291,6 +4360,22 @@ END LEVEL
         self.assertEqual(result['unavailable'], 'the reader returned an answer in the wrong format')
         self.assertNotIn('passed', result)
         self.assertIsNone(search.opened_of(1)(answer(answers=rows[::-1])))
+
+    def test_duplicate_fields_cannot_choose_a_target_for_the_reader(self):
+        session, output = self.peer()
+        parse = search.opened_of(1)
+        for reply in ('{"answers":[{"purpose":1,"open":[],"open":["Small.Sums.Four"]}]}',
+                      '{"answers":[{"purpose":1,"open":["Small.Sums.Four"],"open":[]}]}',
+                      '{"answers":[],"answers":[{"purpose":1,"open":["Small.Sums.Four"]}]}'):
+            self.assertIsNone(parse(reply))
+            self.assertEqual(parse(reply + '\n' + self.opens([])), {'1': []})
+        self.script([{'answer': reply}])
+        code, text = self.command('descent-test', session, main=canon_tool_main)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(len(self.calls()), search.LIGHT_TRIES)
+        result, = read_json(output / 'descriptions/tests.json')['results']
+        self.assertNotIn('passed', result)
+        self.assertEqual(result['unavailable'], 'the reader returned an answer in the wrong format')
 
     def candidate_peer(self, sid='swriter'):
         """A peer whose change adds the module Small.Sums.Four with its record and its line: (its session

@@ -463,6 +463,35 @@ class AvailabilityTests(ScenarioCase):
             self.assertEqual(self.runner.state['attempt_dispatch_gate']['probe_session'], probe)
             self.assertFalse(self.runner.dispatch(self.runner.producer('attempt')))
 
+    def test_reassessment_follows_the_job_across_handover_and_restart(self):
+        def reconsider():
+            with patch('builtins.print'):
+                self.assertEqual(main(['reconsider-attempts', str(self.instance)]), 0)
+            self.runner.ingest_inputs()
+
+        reconsider()
+        key = self.runner.producer('attempt')
+        with patch('runner.subprocess.Popen') as host:
+            host.return_value.pid = self.runner.identity['pid']
+            self.assertTrue(self.runner.dispatch(key))
+        first = self.runner.state['jobs'][key]['session']
+        authorize(self.runner.session_dir(first), {'maximum': 3, 'resumptions': 0, 'request': None},
+                  'worker', 'handed_over', 'Still assessing available work.')
+        self.runner.finish(first, self.runner.state['sessions'][first])
+        self.runner = Runner(self.instance, self.skill)
+        self.assertFalse(self.runner.attempt_dispatch_ready())
+        reconsider()
+        self.assertFalse(self.runner.attempt_dispatch_ready())
+        with patch('runner.subprocess.Popen') as host:
+            host.return_value.pid = self.runner.identity['pid']
+            self.assertTrue(self.runner.dispatch(key))
+        successor = self.runner.state['jobs'][key]['session']
+        self.assertEqual(self.runner.state['attempt_dispatch_gate']['probe_session'], successor)
+        self.assertFalse(self.runner.attempt_dispatch_ready())
+        describe(self.runner.session_dir(successor), 'Small.root')
+        self.assertTrue(self.runner.attempt_dispatch_ready())
+        self.assertIsNone(self.runner.state['attempt_dispatch_gate'])
+
     def test_tampered_snapshot_cannot_suppress_dispatch(self):
         sid, session, job = self.report()
         folder = self.runner.session_dir(sid)

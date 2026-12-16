@@ -82,7 +82,7 @@ class AdversarialTests(ExaminationCase):
         prompt = call['prompt']
         for text in ('the sum of the first n odd numbers is n * n', 'theorem root', (session / 'output').as_posix(),
                      '- change.json', 'The sum of odd numbers, Small.oddSum, and its step.',
-                     json.dumps(read_json(session / 'input.json')['commands']['canon']),
+                     json.dumps(read_json(session / 'input.json')['commands']['canon'], ensure_ascii=False),
                      (session / 'context/reference/canon.md').as_posix(), 'Your report is your final message',
                      'canon_tool.py view ' + session.as_posix() + ' <element> --full'):
             self.assertIn(text, prompt)
@@ -179,6 +179,30 @@ class AdversarialTests(ExaminationCase):
         self.assertEqual(code, 0, result)
         self.assertEqual([t['status'] for t in result['tried']], ['failed', 'completed'])
 
+    def test_saved_answers_survive_an_interruption_before_completion_is_recorded(self):
+        from unittest.mock import patch
+        import examine
+
+        session = self.session('peer', own=None)
+        save = examine.save
+
+        def stop_before_completion(record):
+            if record['status'] == 'completed':
+                raise InterruptedError('before saving completion')
+            save(record)
+
+        with patch('examine.save', side_effect=stop_before_completion):
+            self.assertEqual(self.examine(session)[0], 1)
+        folder = session / 'work/examinations/1'
+        record = read_json(folder / 'examination.json')
+        self.assertEqual((record['status'], record['attempts'][0]['status']), ('running', 'completed'))
+        original = (folder / 'report.md').read_bytes()
+        with patch('examine.blocked_until', return_value=time.time() + 600):
+            self.assertEqual(self.examine(session, '--resume', 1, brief=None)[0], 0)
+        self.assertEqual(len(self.calls()), 1)
+        self.assertEqual((folder / 'report.md').read_bytes(), original)
+        self.assertIsNone(mandate_fault(session, read_json(session / 'input.json')))
+
     def test_unrecorded_attempt_and_turn_directories_do_not_prevent_recovery(self):
         from unittest.mock import patch
         import examine
@@ -217,7 +241,8 @@ class AdversarialTests(ExaminationCase):
         for guide in ('organizer-output.md', 'q0-account.md'):
             self.assertIn((session / 'context/reference' / guide).as_posix(), first['prompt'])
         self.assertIn(f'--session {session.name}', first['prompt'])
-        self.assertIn(json.dumps(read_json(session / 'input.json')['commands']['lean']), first['prompt'])
+        self.assertIn(json.dumps(read_json(session / 'input.json')['commands']['lean'], ensure_ascii=False),
+                      first['prompt'])
         self.assertIn('c1, c2', first['prompt'])
         self.assertIn('form your own understanding', first['prompt'])
         # The output follows in the same conversation, with the organizer's briefing.
@@ -233,6 +258,36 @@ class AdversarialTests(ExaminationCase):
         lines = self.usage(session)
         self.assertEqual({line['invocation'] for line in lines}, {'sexam/work/examinations/1/1'})
         self.assertEqual(lines[-1]['tokens']['output_tokens'], 60)
+
+    def test_recovery_supplies_the_proposal_if_the_second_prompt_never_reached_the_cli(self):
+        from unittest.mock import patch
+        import examine
+
+        session = self.session('organizer')
+        call = examine.run_call
+
+        def stop_before_delivery(session, record, attempt, phase, prompt, resume):
+            if phase == 'investigate':
+                return call(session, record, attempt, phase, prompt, resume)
+            place = session / attempt['folder'] / 'turns/2'
+            place.mkdir()
+            (place / 'cli.stdout.jsonl').touch()
+            (place / 'cli.stderr.log').touch()
+            attempt['turns'].append({'phase': phase, 'folder': place.relative_to(session).as_posix(),
+                                     'process': None, 'started_at': time.time(), 'exit_code': None,
+                                     'answered': False, 'launch_error': None, 'refusal': None})
+            examine.save(record)
+            raise InterruptedError('before delivering the proposal')
+
+        with patch('examine.run_call', side_effect=stop_before_delivery):
+            self.assertEqual(self.examine(session, brief='See the work on squares.')[0], 1)
+        self.assertEqual(self.examine(session, '--resume', 1, brief=None)[0], 0)
+        first, last = self.calls()
+        self.assertNotIn('See the work on squares.', first['prompt'])
+        self.assertEqual((last['resumed'], last['conversation']), (True, first['conversation']))
+        self.assertIn((session / 'output').as_posix(), last['prompt'])
+        self.assertIn('See the work on squares.', last['prompt'])
+        self.assertIn('Now examine the proposal', last['prompt'])
 
     def test_a_different_conversation_cannot_complete_the_organizers_examination(self):
         session = self.session('organizer')
@@ -257,6 +312,19 @@ class AdversarialTests(ExaminationCase):
         other = self.session('organizer', 'sother', task={'batch': [],
                                                           'previous_partial_sessions': [str(self.root)]})
         self.assertEqual(check_session(other), [MANDATE_FAULT])
+
+    def test_the_independent_study_receives_later_conditions_without_the_proposal(self):
+        session = self.session('organizer')
+        path = session / 'work/conditions.md'
+        path.write_text('Do not run additional computations.', encoding='utf-8')
+        code, result = self.examine(session, '--conditions', path, brief='Compare the two proofs.')
+        self.assertEqual(code, 0, result)
+        first, second = self.calls()
+        self.assertIn('Do not run additional computations.', first['prompt'])
+        self.assertNotIn('Compare the two proofs.', first['prompt'])
+        self.assertNotIn((session / 'output').as_posix(), first['prompt'])
+        self.assertIn('Compare the two proofs.', second['prompt'])
+        self.assertEqual(first['conversation'], second['conversation'])
 
     def test_a_completed_record_needs_both_readable_texts_for_an_organizer(self):
         session = self.session('organizer')
@@ -322,6 +390,24 @@ class AdversarialTests(ExaminationCase):
                 child.kill()
             child.wait()
 
+
+    def test_an_unfinished_followup_leaves_no_final_report(self):
+        from examine import final_message
+
+        stream = self.root / 'cli.stdout.jsonl'
+        for provider, previous, started, finished in (
+                ('claude', [{'type': 'result', 'subtype': 'success', 'result': 'Checking.'}],
+                 [{'type': 'assistant', 'message': {'model': 'claude-opus-5-5', 'content': []}}],
+                 [{'type': 'result', 'subtype': 'success', 'result': 'Checked.'}]),
+                ('codex', [{'type': 'item.completed', 'item': {'type': 'agent_message', 'text': 'Checking.'}},
+                           {'type': 'turn.completed'}], [{'type': 'turn.started'}],
+                 [{'type': 'item.completed', 'item': {'type': 'agent_message', 'text': 'Checked.'}},
+                  {'type': 'turn.completed'}])):
+            with self.subTest(provider=provider):
+                for rows, expected in ((previous, 'Checking.'), (previous + started, None),
+                                       (previous + started + finished, 'Checked.')):
+                    stream.write_text('\n'.join(map(json.dumps, rows)), encoding='utf-8')
+                    self.assertEqual(final_message(stream, provider), expected)
 
     def test_an_ended_command_is_continued_from_the_examiners_conversation(self):
         session = self.session('peer')
@@ -418,6 +504,22 @@ class SubreviewTests(ExaminationCase):
                                       '--brief', self.brief('Something else.'))
         self.assertEqual(code, 1)
         self.assertIn('another briefing', result['error'])
+        self.assertEqual(len(self.calls()), 2)
+
+    def test_a_late_retry_cannot_overwrite_another_commands_completed_review(self):
+        import examine
+
+        session = self.session('review', task={'kind': 'comprehensive'})
+        folder = session / 'work/sol'
+        args = ('--model', SOL['model'], '--folder', folder, '--brief', self.brief())
+        self.script({'exit': 3, 'times': 1})
+        self.assertEqual(self.subreview(session, *args)[0], 1)
+        stale = examine.load(folder)
+        self.assertEqual(self.subreview(session, *args)[0], 0)
+        saved = (folder / 'examination.json').read_bytes()
+        result = examine.carry_out(session, read_json(session / 'input.json'), stale)
+        self.assertEqual(result['status'], 'completed')
+        self.assertEqual((folder / 'examination.json').read_bytes(), saved)
         self.assertEqual(len(self.calls()), 2)
 
     def test_only_the_roles_that_have_the_command_give_it(self):

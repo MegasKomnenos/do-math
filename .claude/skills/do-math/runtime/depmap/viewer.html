@@ -826,7 +826,13 @@ __SVG__
           ' At least one premise remains unsettled. Check the premises in the library for missing proofs, holds or conflicts.';
       }
       if (u.standing === 'not_confirmed') {
-        detail += ' Read the record and any review to see whether the proof has a gap, a check was incomplete or the argument still awaits review.';
+        if (u.proof_judgment === 'not_confirmed') {
+          detail += ' The reviewer found a gap or an error in this proof. Check the verdict for details.';
+        } else if (u.proof_judgment === 'undetermined') {
+          detail += ' The review left the correctness of this proof undecided. Check the record for what remains to verify.';
+        } else {
+          detail += ' Read the record and any review to see whether the proof has a gap, a check was incomplete or the argument still awaits review.';
+        }
       }
       if (u.standing === 'no_proof' && u.settled) detail += ' A separate proof settles the statement.';
       if (u.standing === 'accepted' && typeof u.proof_settled !== 'boolean') {

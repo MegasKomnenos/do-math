@@ -45,9 +45,19 @@ def instance_metadata(instance):
 def new_model(instance, index=None, axioms=None):
     canon = Canon(instance)
     meta = instance_metadata(instance)
-    if index is None:
-        index = canon.load_index()
-    summary = read_json(canon.root / 'records.json') if (canon.root / 'records.json').exists() else {}
+    supplied = index is not None
+    while True:
+        if not supplied:
+            stamp = file_stamp(canon.index) if canon.index.exists() else None
+            index = canon.load_index()
+        # Runner.publish creates this copy before installing the index with this
+        # revision and removes it only after records.json holds the same summary.
+        try:
+            summary = read_json(canon.instance / 'runner' / f"records-{index['revision']}.json")
+        except FileNotFoundError:
+            summary = read_json(canon.root / 'records.json') if (canon.root / 'records.json').exists() else {}
+        if supplied or stamp == (file_stamp(canon.index) if canon.index.exists() else None):
+            break
     elements = {}
     for name, entry in index['entries'].items():
         record = summary.get(name, {})
@@ -61,7 +71,8 @@ def new_model(instance, index=None, axioms=None):
             'description': record.get('description') or '', 'written_proof': bool(record.get('proof')),
             'proves': record.get('proves'), 'refutes': record.get('refutes'), 'source': record.get('source'),
             'approaches': record.get('approaches', []), 'verdict': None, 'concerns': [], 'findings': []}
-    return {'root': meta['root'], 'library': meta['library'], 'revision': index['revision'],
+    return {'root': meta['root'], 'root_declaration': meta['root'],
+            'library': meta['library'], 'revision': index['revision'],
             'allowed_axioms': allowed_axioms(instance) if axioms is None else axioms,
             'elements': elements, 'pairs': index['pairs'],
             # For the index of the canon (canon_index): every module, also one that declares no element; for each
@@ -508,8 +519,9 @@ def replay_stamp(instance):
     """A value that differs whenever something that a replay of the instance reads has changed.
 
     A replay reads instance.json, settings.json, the canon's index and the summary of the records (new_model),
-    and the event file and the folder of every publication (replay). Each of the first four is replaced as a
-    whole (runtime_support.write_json), so its stamp tells one version of it from the next (file_stamp); None
+    and the event file and the folder of every publication (replay). The temporary summary for an incoming
+    revision first becomes visible through the new index. Removing it leaves the same summary in records.json.
+    Each of the four files is replaced as a whole, so its stamp distinguishes its versions (file_stamp). None
     stands for a file that is not there. The folder of a publication is put in place whole before its event
     file is written, and nothing changes or removes either afterwards (Runner.publish). So the names of the
     event files stand for everything a replay reads under knowledge/, and no file of a folder is looked at.
@@ -658,7 +670,7 @@ def settle(model):
     # negation both carry settled proofs, no proof may rest on either of the two, so both are taken
     # out of what a proof can name and what is settled is computed again without them. Fewer proofs
     # are settled then, so no further pair appears and that second computation is the last.
-    excluded, contested = set(), set()
+    excluded, contested = set(), {}
     while True:
         settled = settled_without(excluded)
         refuted = {}
@@ -670,7 +682,13 @@ def settle(model):
                 refuted.setdefault(elements[element['refutes']]['statement_of'], []).append(name)
         found = {s for s in refuted if any(p in settled for p in elements[s]['proofs'])}
         sides = found | {elements[r]['statement_of'] for s in found for r in refuted[s]}
-        contested |= found
+        # Keep the proofs that triggered review. Excluding a disputed premise can
+        # remove one side of the conflict from the next settlement calculation.
+        for s in found - contested.keys():
+            positive = [p for p in elements[s]['proofs'] if p in settled]
+            negative = sorted({p for r in refuted[s] for p in elements[elements[r]['statement_of']]['proofs']
+                               if p in settled})
+            contested[s] = (positive, negative)
         if sides <= excluded:
             break
         excluded |= sides
@@ -705,6 +723,7 @@ def settle(model):
         element['open_premises'] = sorted({s for s in named(element)
                                            if not elements[s]['proved'] and not elements[s]['refuted_by']})
     model['contested'] = sorted(contested)
+    model['conflict_proofs'] = contested
     for cid, concern in model['concerns'].items():
         for name in concern['targets']:
             if name in elements:

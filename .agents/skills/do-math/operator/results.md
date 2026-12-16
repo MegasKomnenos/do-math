@@ -232,7 +232,9 @@ To change the primary reader for a search or description test, use `--model clau
 
 If you use `--out <folder>`, choose a dedicated directory for this instance, separate from the files you’re testing. The command saves its work and `ledger.jsonl` there. Searches that use the same folder share a separate limit on concurrent readers. These calls fall outside the instance’s usage totals and can add load beyond its `search.parallel` limit.
 
-Omit `--folder` to search across the library and include the current accounts of questions other than `q0`. To restrict the search to particular folders or modules, use `--folder <name>` once for each. This omits all question accounts. Even when you search a single module, readers still receive available unpublished work from across the instance.
+Omit `--folder` to search across the library and include the current accounts of questions other than `q0`. To narrow the results, use `--folder <name>` once for each folder or module. Each name selects the module of that name, if present, and all modules below it. The search omits all question accounts.
+
+Check what the user allows you to share before sending the request. The folder selection limits which elements and approaches appear as hits. Readers can still see neighboring modules, supporting definitions and other approach entries in the same parts of the library. They also receive available unpublished work from across the instance.
 
 Use `--file` once per question. Here, `$first` and `$second` are the paths to two question files for a search with the same scope.
 

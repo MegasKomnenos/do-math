@@ -21,6 +21,8 @@ As a reviewer or organizer, keep inherited drafts under `work/` too. The **sessi
 
 ### Working with another session’s files
 
+A search can lead you to an unpublished report or candidate. Read the passage it identifies. If that passage points to another task’s private notes, working files or conversation, open those originals only when your assignment calls for examining them. Otherwise, ask the researcher for the evidence or check the claim independently.
+
 Run the supplied tools in place. Before running another researcher’s code, copy the script and its inputs into your own `work/`. Running a script in a frozen candidate can create a file beside it and invalidate the review. If the runner has archived the earlier session’s `work/`, extract what you need from `work.tar.xz` into your own folder.
 
 Keep results and evidence in your own files as you work, even if you’ve already described them in a message. The runner may be able to retain only part of the conversation. Readers of a published result may have no access to the session folder. The canon therefore needs to give the argument and include the supporting files or a stable citation.
@@ -262,7 +264,7 @@ When a guide calls for parallel work, start as many of the assigned tasks togeth
 
 Peers and organizers use `commands.examine` for the required advisory examination. Reviewers need two independent sub-reviews. If you can’t select a required model and effort in a fresh native conversation, use `commands.subreview` for that combination. These commands preserve the exchanges and record usage. Starting a separate CLI yourself would bypass that accounting.
 
-Follow [Examinations](examinations.md) for the briefing, reports and recovery commands. Include relevant user instructions received after launch in the briefing. An organizer’s examiner sees the briefing only after studying the research independently. A sub-reviewer relies on the lead reviewer’s briefing for all applicable conditions.
+Follow [Examinations](examinations.md) for the briefing, reports and recovery commands. Pass on relevant user instructions received after launch. An organizer’s examiner sees the briefing only after studying the research independently, so use `--conditions` for instructions that apply during that study. Put the remaining instructions in the briefing. A sub-reviewer relies on the lead reviewer’s briefing for all applicable conditions.
 
 ## Checking and ending
 

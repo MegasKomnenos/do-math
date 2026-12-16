@@ -1308,6 +1308,24 @@ class ReportTests(IndexCase):
         self.assertEqual(self.summary()['folders']['Small.Sums']['revision'], 3)
         self.assertIn(f'{self.TITLE} (0)\n', self.due())
 
+    def test_prepare_shows_the_report_when_a_folder_becomes_a_module(self):
+        self.filed()
+        cid, _ = self.publish(self.reporting(), role='explore', question='q0')
+        session = self.organizer('scombine', {
+            'rewrite/lean/Small/Sums.lean': module_text(
+                theorem('sumZero', ': oddSum 0 = 0') + '\n\n' + theorem('sumTwo', ': oddSum 2 = 4')),
+            'descriptions/modules/Small/Sums.md': 'The sum at zero and two terms.\n'})
+        path = session / 'output/organization.json'
+        write_json(path, {**read_json(path), 'merge_questions': [], 'delete': ['Small.Sums.Zero', 'Small.Sums.Two']})
+        self.receipt(session / 'output', ('module', 'Small.Sums', MINE['purpose'], True))
+        code, printed = self.prepare_command(session)
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(printed['open_reports'], [
+            {**MINE, 'from': f'published change {cid} · revision 2 · from the peer',
+             'answered_at_this_revision': True}])
+        self.publish_organizer(session)
+        self.assertIn(f'{self.TITLE} (0)\n', self.due())
+
     def test_a_file_of_the_review_under_the_name_of_the_reports_is_not_read(self):
         self.filed()
         # The output of a review is published whole. A file of it under the name that the peer's reports
@@ -1483,7 +1501,8 @@ class ReportTests(IndexCase):
         engine.keep_reports('publication_failed', 'sexcluding', job)
         self.assertIsNone(engine.state['last_error'])
         self.assertTrue(kept.read_bytes().startswith(whole + cut + b'\n{"at": '))
-        self.assertEqual([(entry['origin'], entry['by'], entry['description']) for entry in canon_index.kept_reports(self.instance)],
+        kept_entries = canon_index.kept_reports(self.instance, knowledge.replay(self.instance)['changes'])
+        self.assertEqual([(entry['origin'], entry['by'], entry['description']) for entry in kept_entries],
                          [('excluded', 'peer', 'Small.Sums'), ('excluded', 'review', 'Small.Root'),
                           ('publication_failed', 'peer', 'Small.Sums'), ('publication_failed', 'review', 'Small.Root')])
         self.assertIn(f'{self.TITLE} (4)\n', self.due())
@@ -1571,7 +1590,19 @@ class ReportTests(IndexCase):
         self.assertEqual(read_json(self.instance / 'knowledge/changes' / cid / 'provenance.json')['review_session'], review)
         # The kept lines are still in the file, and each report is listed once, as one of the published change.
         self.assertEqual(len(kept.read_text(encoding='utf-8').splitlines()), 2)
-        self.assertEqual(canon_index.kept_reports(self.instance), [])
+        self.assertEqual(canon_index.kept_reports(self.instance, knowledge.replay(self.instance)['changes']), [])
+
+        def locked(path):
+            if Path(path).parent.name == cid and Path(path).name == 'provenance.json':
+                raise PermissionError('locked')
+            return read_json(path)
+
+        organizer = self.described()
+        with patch('canon_index.read_json', side_effect=locked):
+            for args in (('index', self.instance, '--due'), ('prepare', organizer)):
+                code, text = self.command_line(*args)
+                self.assertEqual(code, 1)
+                self.assertIn('provenance.json', json.loads(text)['error'])
         origin = f'published change {cid} · revision 2'
         due = self.due()
         self.assertIn(f'{self.TITLE} (2)\n\n' + self.listed(origin, 'peer', MINE, 2) + self.listed(origin, 'review', THEIRS, 2)

@@ -126,6 +126,8 @@ For each affected statement, run `view <element>` on the statement’s own decla
 
 An alternative you leave in place may depend indirectly on a proof you intend to remove. Trace its support through the full set of changes.
 
+If you change or remove `proves`, use `list --used-by <element> --deep` on the declaration whose record you’re changing. Even if another proof still settles the original statement, an argument that cites this declaration by name may lose its support. Check that those statements retain settlement and any formal settlement they had.
+
 Suppose independent arguments settle `A` and `B`. You propose to derive `A` from `B` and `B` from `A`. Either replacement on its own could rely on the old proof of the other statement. Installing both removes both starting points. Unless an independent route still settles the statements, the pair fails the combined check. Keep a supporting proof or add a separate route.
 
 When a peer runs `commands.check`, the command assumes the reviewer will accept every proposed proof and checks the replacements together. When a reviewer runs it, the command uses the actual verdicts and the replacements selected.
@@ -261,7 +263,7 @@ Revising an explanation or question account alone requires no build. Changing a 
 
 Unless you set a timeout, the command waits for the result. Allow for a long wait, as you would for a search. If the inputs haven’t changed, running the command again can reuse a running or completed build, even one the compiler rejected. If compilation never finished, you may need a new build.
 
-After a change to the Lean environment, check the build ID. Compare the build’s `environment_key` with the broker’s current `status` as described in the [Lean guide](lean.md). Repeating the command can return an earlier build. Report any mismatch or uncertainty about the environment in which the check ran.
+After a change to the Lean environment, check the build ID. Repeating the command can return an earlier build. Follow the [Lean guide](lean.md) to compare the build’s `environment_key` and `version` with the corresponding fields in the current broker’s `status` report. Report any mismatch or uncertainty about the environment in which the check ran.
 
 ### Compare the result with what you meant to submit
 

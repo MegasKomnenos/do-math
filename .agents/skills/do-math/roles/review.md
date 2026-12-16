@@ -60,9 +60,11 @@ Form your own judgment before consulting the peer’s advisory reports under `wo
 
 #### If the frozen copy has changed
 
-If `commands.check` reports `candidate changed after review assignment`, inspect the lists `added`, `changed` and `missing` under `candidate` in the output. Remove any files you introduced. Restore a changed or missing file from the peer’s `output/` only if the copy’s SHA-256 matches the value for that path in `task.candidate_hashes`. You’ll find those hashes in your `input.json`. The pack omits them.
+If `commands.check` reports `candidate changed after review assignment`, first move any `output/assessment.json` back under `work/`. Keep it there until you’ve checked the coverage of all three readings and obtained any missing reports. Otherwise the host could accept the assessment as soon as the files match.
 
-Run the check again because the lists can be truncated. If you can’t restore the exact files, leave the assessment unfinished. The runner can recover the candidate for another review or have a peer prepare it again.
+Inspect the lists `added`, `changed` and `missing` under `candidate` in the command output. Remove any files you introduced. Restore a changed or missing file from the peer’s `output/` only if the copy’s SHA-256 matches the value for that path in `task.candidate_hashes`. You’ll find those hashes in your `input.json`. The pack omits them.
+
+Run the check again because the lists can be truncated. The host checks the candidate before looking for your assessment, so you can expect a missing assessment error once the files match. If you can’t restore the exact files, leave the assessment unfinished. The runner can recover the candidate for another review or have a peer prepare it again.
 
 Once the files match, check which versions you and each sub-reviewer examined. The file check can’t tell you what anyone read before the repair. Recheck any part of your judgment that may have relied on different material. Count an independent report only if you can establish that it covers the full assigned candidate. Follow [Obtain both independent reports](#obtain-both-independent-reports) to replace any report that falls short before submitting your assessment.
 
@@ -159,7 +161,9 @@ For an addition or replacement, put the correction in the element’s `reason`. 
 
 If a candidate offers a complete Lean proof, run `commands.verify` in your own review session and inspect the reported axioms. This applies even if the peer or sub-reviewers compiled the same files, or you plan to decline a replacement. [Review output](../reference/review-output.md) explains the required build evidence.
 
-A comprehensive review has no candidate. Although your pack lists `commands.verify`, the command works only for candidate reviews. To confirm a complete Lean proof that no reviewer has verified, check out a copy of the canon. Use the broker to build the published module as a target with `--fresh-targets`. Identify the build in the reason for your finding.
+`commands.verify` checks the frozen proposal. The candidate may leave a published proof untouched or offer a different proof under the same name. In a comprehensive review there’s no candidate, so you can’t use `commands.verify` even though your pack lists it.
+
+In either kind of review, if no reviewer has verified the published version of a complete Lean proof, check out a copy of the canon before confirming it. Match the proof to the version you’ll name in your finding. Follow the [Lean guide](../reference/lean.md#evidence-for-the-lead-reviewer) to rebuild the published module with `--fresh-targets` and inspect the axioms of that declaration in the same broker build. Identify the build and explain what you checked in the reason for your finding.
 
 Compare every axiom Lean reports with the list the instance currently allows. Include axioms inherited through dependencies. The list in `settings.lean.allowed_axioms` reflects the settings at launch, both in your pack and in `input.json`. Follow “Which axioms does the instance allow now?” in the [Lean guide](../reference/lean.md) to check for changes or a rejected edit. If you’re unsure whether the instance allows an axiom the proof uses, identify it and leave the formal check open until you can confirm the applicable list.
 

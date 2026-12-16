@@ -720,6 +720,32 @@ class MemoryReserveTests(InstanceCase):
             engine.save()
         self.assertEqual(written.call_count, 1)
 
+    def test_saving_the_host_with_the_reserve_keeps_the_gate_closed(self):
+        engine = runtime.Runner(self.instance, self.skill)
+        engine.reserve = support.EmergencyMemory(1024)
+        key = engine.producer('attempt')
+        write = support.write_json_compact
+
+        def save(path, state):
+            if engine.reserve.buffer is not None and any(s['host'] for s in state['sessions'].values()):
+                raise MemoryError
+            write(path, state)
+
+        with patch('runner.write_json_compact', side_effect=save), patch('runtime_support.os.write'), \
+                patch('runner.subprocess.Popen') as host:
+            host.return_value.pid = engine.identity['pid']
+            with self.assertRaises(MemoryError):
+                engine.dispatch(key)
+        self.assertIsNone(engine.reserve.buffer)
+        saved = engine.read_state()
+        sid = saved['jobs'][key]['session']
+        self.assertEqual(saved['sessions'][sid]['host'], engine.identity)
+        self.assertFalse((engine.session_dir(sid) / 'GO').exists())
+        engine.reserve.restore()
+        engine.state = saved
+        engine.collect()
+        self.assertTrue((engine.session_dir(sid) / 'CANCEL').exists())
+
     def test_a_lack_of_memory_while_the_reports_of_a_review_are_kept_goes_up_to_the_runners_loop(self):
         # Runner.keep_reports leaves every other failure in last_error and lets the runner go on, because
         # nothing depends on the note. A lack of memory is no fault of the note. Left in last_error, it

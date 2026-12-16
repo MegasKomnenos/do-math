@@ -233,6 +233,22 @@ class KnowledgeTests(ScenarioCase):
         self.assertTrue(all(model['elements']['Small.' + n]['settled'] for n in ('root', 'chainA', 'chainB', 'heldQ')))
         self.assertEqual(model['root_state'], 'informal_proved')
 
+    def test_a_finding_confirming_the_proposed_lean_proof_carries_the_reviewers_build(self):
+        folder = self.candidate(replace={'Small.root': self.root_formal()})
+        assessment = self.verdicts(folder, **{'Small.root': {'correct': 'undetermined', 'accepted': False}})
+        assessment['findings'] = [finding('The induction step checks out.', status='cleared',
+                                          version='candidate', validates=['Small.root'], accepted=True)]
+        cid, _ = self.publish(folder, assessment)
+        published = self.instance / 'knowledge/changes' / cid
+        build = read_json(published / 'assessment.json')['formal_check']['build']
+        self.assertEqual(read_json(published / 'verify.json')['build'], build)
+        self.assertEqual(job_record(Paths(self.instance), build)['session'],
+                         read_json(published / 'provenance.json')['review_session'])
+        model = replay(self.instance)
+        root = model['elements']['Small.root']
+        self.assertEqual((root['verdict']['later_review'], root['standing'], model['root_state']),
+                         (cid, 'accepted', 'formal_proved'))
+
     def test_a_late_finding_cannot_change_a_rewritten_proof_with_identical_lean(self):
         self.direct()
         name = 'Small.root'
@@ -828,7 +844,8 @@ class CoordinationTests(ScenarioCase):
                           'elements': ['Small.root'], 'session': 'sa'})
         # The peer develops the work and describes it: its description is the pipeline's from then on, also
         # after the peer failed and another took its place.
-        describe(peer, 'Small.root', 'Small.oddSum', objective='Prove the root.', investigation='The peer telescopes.')
+        with patch('coordination.time.time', return_value=1):
+            describe(peer, 'Small.root', 'Small.oddSum', objective='Prove the root.', investigation='The peer telescopes.')
         self.assertEqual((board(self.instance)[0]['work']['session'], board(self.instance)[0]['elements']),
                          ('speer', ['Small.oddSum', 'Small.root']))
         runner.state['pipelines'][pipeline].update(peer='slater', previous_peers=['speer'])
@@ -3643,6 +3660,10 @@ class RunnerTests(ScenarioCase):
             runner.state['finished'] = True  # as the last pass of a runner saves it (Runner.tick)
             runner.save()
             self.assertEqual(start(self.instance)['pid'], gone['pid'])
+            # A failed first pass can leave the previous run's finished flag in place.
+            launch.return_value.poll.return_value = 1
+            with self.assertRaisesRegex(RuntimeError, 'exited before readiness'):
+                start(self.instance)
 
     def test_start_launches_the_runner_and_returns_once_its_start_record_names_this_launch(self):
         # start launches the detached runner through the run command. It returns that runner's PID and the two log
@@ -3698,6 +3719,27 @@ class RunnerTests(ScenarioCase):
 
 class ContestedReviewTests(RefutedRootCase):
     """The runner's assignment of comprehensive review for a contested statement."""
+
+    def test_review_receives_the_refutation_even_when_it_uses_the_disputed_statement(self):
+        self.direct()
+        folder = self.candidate(
+            modules={'Small/Against.lean': module_text(
+                theorem('notRoot', self.NEGATION, uses=['root']), imports=('Small.Root',))},
+            records={'Small/notRoot.md': record_text(
+                'A purported contradiction from the root.', refutes='Small.root',
+                proof='Apply the root at two and claim the sum is five.')})
+        negative, runner = self.publish(folder)
+        elements = runner.model['elements']
+        self.assertEqual(runner.model['root_state'], 'contested')
+        self.assertFalse(elements['Small.notRoot']['settled'])
+        runner.populate()
+        [job] = comprehensive_jobs(runner)
+        positive = elements['Small.root']['verdict']['change']
+        key = 'Small.root:' + ','.join(sorted([positive, negative]))
+        self.assertEqual(job['task']['conflicts'], [key])
+        self.assertEqual(job['task']['conflict_proofs'], {
+            key: {'statement': {'Small.root': elements['Small.root']['verdict']['sequence']},
+                  'negation': {'Small.notRoot': elements['Small.notRoot']['verdict']['sequence']}}})
 
     def test_published_comprehensive_review_is_not_reassigned_for_a_statement_it_left_contested(self):
         # A contested statement's opposing judgments are assigned once, as <statement>:<change IDs>.
@@ -4013,6 +4055,9 @@ class SettingsTests(unittest.TestCase):
                   {**defaults(), 'roles': dict.fromkeys(('attempt', 'explore', 'formalizer', 'peer', 'review', 'organizer'),
                                                         defaults()['models']), 'models': []}),
                  ('cli.codex must be', cli_path),
+                 ('cli.claude must be', {'roles': {}, 'cli': {'claude': None}}),
+                 ('cli.codex must be', {'roles': {}, 'adversarial_models': [], 'cli': {'codex': ' '},
+                                        'models': [{'model': 'claude/opus', 'effort': 'xhigh'}]}),
                  ('lean.cache_epoch must be nonempty text', lean(cache_epoch=' ')),
                  ('lean.version_command must be a nonempty command array', lean(version_command=[])),
                  ('lean.cwd must be', lean(cwd=5)),

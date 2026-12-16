@@ -265,6 +265,8 @@ class SubmissionTests(SubmissionCase):
         # To a folder outside the session's: a link to a folder that holds the link would make a copy that follows
         # links go on without end.
         link(self.work(self.root / 'target'), linked / 'elsewhere')
+        alias = producer / 'work/alias'
+        link(self.work(producer / 'work/draft'), alias)
         outside = self.work(self.root / 'outside')
         cases = [
             (peer, self.work(peer / 'work/part'),
@@ -277,6 +279,7 @@ class SubmissionTests(SubmissionCase):
             (producer, producer / 'work/empty', 'needs a nonempty report.md at the top level'),
             (producer, producer / 'work/none', 'needs a nonempty report.md at the top level'),
             (producer, linked, 'elsewhere is a filesystem link. Include a copy'),
+            (producer, alias, 'alias is a filesystem link. Include a copy'),
         ]
         for session, folder, expected in cases:
             with self.subTest(folder=str(folder)):
@@ -580,6 +583,31 @@ class SubmissionTests(SubmissionCase):
         # The task that submitted the work goes on: its pipeline is still producing.
         self.assertEqual(engine.state['pipelines'][task]['stage'], 'producing')
         self.assertEqual(engine.state['jobs'][task + ':producer']['status'], 'running')
+
+        # The next producer finishes the same task. Its peer needs the earlier submission too.
+        def end_producer(folder, basis):
+            authorize(folder, {'maximum': 3, 'resumptions': 1, 'request': None}, 'worker', basis,
+                      'The report records where the investigation stands.')
+            session = engine.state['sessions'][folder.name]
+            session.update(exit_code=0, retained=True, retention={'cli_activity': True, 'native_activity': False})
+            engine.finish(folder.name, session)
+
+        self.work(producer / 'output', 'The approach is published. The arithmetic remains unchecked.')
+        end_producer(producer, 'handed_over')
+        engine = Runner(self.instance, self.skill)
+        with patch('runner.subprocess.Popen') as host:
+            host.return_value.pid = engine.identity['pid']
+            engine.dispatch_pending()
+        successor = engine.session_dir(engine.state['jobs'][task + ':producer']['session'])
+        self.assertEqual(read_json(successor / 'input.json')['task']['continues'], [str(producer)])
+        self.work(successor / 'output', 'The induction step follows by adding the next odd number.')
+        end_producer(successor, 'task_completed')
+        whole = self.dispatched_peer(engine, task)
+        assigned = read_json(whole / 'input.json')['task']
+        self.assertEqual(assigned['source'], str(successor))
+        self.assertEqual(assigned['submitted'], [
+            {'pipeline': pid, 'source': str(source), 'by': producer.name, 'role': 'attempt',
+             'change': event['id']}])
 
 
 class RepairTests(SubmissionCase):

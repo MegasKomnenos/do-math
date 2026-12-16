@@ -824,6 +824,19 @@ class RecordTests(FinalizeCase):
                         self.assertIn('## Weight: units and steps\n', excerpt)
                         self.assertNotIn('## Approaches tried', excerpt)
 
+    def test_a_change_in_proof_dependencies_alone_requires_a_new_record(self):
+        base = canon.read_index(self.instance / 'canon' / 'index.json')
+        records = self.instance / 'canon' / 'records'
+        root = base['entries']['Small.root']
+        self.assertIn('Small.helper_zero', root['uses'])
+        now = json.loads(json.dumps(base))
+        uses = now['entries']['Small.root']['uses']
+        uses.remove('Small.helper_zero')
+        uses.append('Small.named_four')
+        todo = lambda index: {row['declaration']: row['why'] for row in package.record_todo(index, base, records)}
+        self.assertNotIn('Small.root', todo(base))
+        self.assertEqual(todo(now)['Small.root'], 'changed')
+
     def test_the_list_holds_new_and_changed_elements_and_records_that_name_what_is_gone(self):
         base = canon.read_index(self.instance / 'canon' / 'index.json')
         records = self.root / 'records'
@@ -1829,6 +1842,8 @@ class DocumentTests(FinalizeCase):
         listing = (folder / 'MANIFEST.sha256').read_bytes()
         (folder / 'MANIFEST.sha256').write_bytes(listing + b'0' * 64 + b'  history/gone.md\n')
         self.assertEqual(check(), ['MANIFEST.sha256 lists history/gone.md, which the package does not have'])
+        (folder / 'MANIFEST.sha256').write_bytes(b'0' * 64 + b'  README.md\n' + listing)
+        self.assertEqual(check(), ['The checksum for README.md differs from the one in MANIFEST.sha256'])
         (folder / 'MANIFEST.sha256').write_bytes(listing)
         # A file that is no text, as the typeset paper is, is not read for its line endings. It is read for the names
         # of an account, and this one holds a path of the home folder of the account `pat`.
@@ -2424,6 +2439,10 @@ class RefusalTests(FinalizeCase):
         self.refused('\uae40 (U+AE40)', config=self.config(authors=[{'name': '\uae40\ucca0\uc218'}]))
         self.refused('"parallel" is the number of sessions', config={'parallel': 0})
         self.refused('no licence text for MIT', config=self.config(licence='MIT'))
+        other = self.skill / 'finalize' / 'notes.txt'
+        other.write_text('Working notes.', encoding='utf-8')
+        for name in ('../notes', str(other.with_suffix(''))):
+            self.refused('Do not supply a file path', config=self.config(licence=name))
         with patch.dict(sys.modules, {'yaml': None}):
             self.refused('has no PyYAML', config=self.config())
         self.refused('was not found', config={'tex': ['no-such-tex-command']})
@@ -2498,6 +2517,24 @@ class RefusalTests(FinalizeCase):
         self.assertIn('differ from the saved research settings', self.said)
         self.assertEqual(self.calls(), before)
         self.assertEqual(read_json(path), settings)
+
+    def test_resume_preserves_the_decisions_of_completed_steps(self):
+        self.from_the_records()
+        path = self.work / 'decisions.md'
+        original = path.read_bytes()
+        before = self.calls()
+        for damaged in (None, b'!' + original[1:]):
+            if damaged is None:
+                path.unlink()
+            else:
+                path.write_bytes(damaged)
+            self.assertEqual(self.run_command(config=self.config()), 1)
+            self.assertIn('The completed decisions', self.said)
+            self.assertEqual(self.calls(), before)
+        path.write_bytes(original + b'Unfinished decision.\n')
+        with patch('finalize.Run.draft', side_effect=paper.Stop('halted for the test')):
+            self.assertEqual(self.run_command(config=self.config()), 2)
+        self.assertEqual(path.read_bytes(), original)
 
     def test_a_run_whose_paper_is_still_to_be_written_is_not_continued_without_a_tex_command(self):
         # Where the configuration names no TeX command, the command is the first engine on PATH. When a run is
@@ -3212,6 +3249,19 @@ class RunTests(FinalizeCase):
             self.assertEqual((modules / 'Step.lean').read_text(encoding='utf-8'), STEP)
             self.assertIn('have h1 := sq_step', (modules / 'Root.lean').read_text(encoding='utf-8'))
 
+    def test_a_rename_cannot_overwrite_the_record_of_a_declaration_that_kept_its_name(self):
+        plan = script()
+        plan['arrange'].insert(0, {**plan['arrange'][0],
+                                   'output/renames.json': json.dumps({'Small.helper_zero': 'Small.root'})})
+        with patch('finalize.Run.records', side_effect=paper.Stop('halted for the test')):
+            self.assertEqual(self.run_command(plan, config=self.config()), 2)
+        first, retry = self.calls('arrange')
+        self.assertIn('would both supply the record for Small.root', retry['prompt'])
+        records = self.work / 'lib/4-arranged/records/Small'
+        before = self.work / 'lib/1-taken/records/Small'
+        for name in ('root', 'helper_zero'):
+            self.assertEqual((records / (name + '.md')).read_bytes(), (before / (name + '.md')).read_bytes())
+
     def test_a_last_change_that_changes_what_the_main_theorem_states_is_discarded_when_the_fold_back_is_merged(self):
         self.from_the_records()
         plan = script()
@@ -3315,6 +3365,22 @@ class RunTests(FinalizeCase):
             self.assertEqual(self.run_command(script(), config=self.config()), 0, self.said)
         self.assertEqual((typeset.call_count, written()), (1, [False, False]))
         self.assertEqual((self.solved / 'paper' / 'paper.pdf').read_bytes(), b'%PDF-1.4 typeset later\n')
+
+    def test_restart_before_the_final_check_verifies_the_listing_and_report_inputs(self):
+        self.from_the_records()
+        with patch('finalize.Run.final_check', side_effect=paper.Stop('halted for the test')):
+            self.assertEqual(self.run_command(script(), config=self.config()), 2)
+        facts = self.work / 'facts.json'
+        original = facts.read_bytes()
+        write_json(facts, {**read_json(facts), 'title': 'Another result'})
+        self.assertEqual(self.run_command(config=self.config()), 2)
+        self.assertIn('The saved product facts.json is missing or differs', package.read_text(self.work / 'report.md'))
+        self.assertNotIn('6-check', read_json(self.work / 'state.json')['steps'])
+        self.assertFalse(self.solved.exists())
+        self.assertNotIn('(solved/odd/README.md)', package.read_text(self.repository / 'README.md'))
+        facts.write_bytes(original)
+        self.assertEqual(self.run_command(config=self.config()), 0, self.said)
+        self.assertIn('[Odd numbers sum to squares](solved/odd/README.md)', package.read_text(self.repository / 'README.md'))
 
     def test_placement_rechecks_the_package_on_either_side_of_the_rename(self):
         self.from_the_records()
@@ -3695,6 +3761,17 @@ class RunTests(FinalizeCase):
         self.assertEqual([item['draft_texts'] for item in items if item['from'] == 'records'], [[linked['text']]])
         self.assertTrue(all('draft_texts' not in item for item in items if item['from'] == 'draft'))
 
+    def test_an_exact_match_requires_the_same_source_in_the_record(self):
+        self.from_the_records()
+        plan = self.asking_to_cite()
+        search = plan['sources:6-search'][0]
+        search['output/requests.json'] = json.dumps([
+            {'declaration': 'Small.helper_zero', 'found': True, 'key': 'euler1748'}])
+        self.assertEqual(self.run_command(plan, config=self.config()), 2, self.said)
+        self.assertIn('For an exact match to Small.helper_zero', package.read_text(self.work / 'report.md'))
+        self.assertNotIn('2.6-sources', read_json(self.work / 'state.json')['steps'])
+        self.assertEqual(self.calls('foldback'), [])
+
     def test_a_source_that_states_more_than_the_library_becomes_a_gap_and_is_cited_once_the_library_has_its_form(self):
         self.from_the_records()
         plan = self.asking_to_cite()
@@ -3874,6 +3951,21 @@ class RunTests(FinalizeCase):
                       'and its location in "where".', report)
         self.assertEqual(self.calls('foldback'), [])
 
+    def test_a_registry_entry_alone_cannot_support_either_proposed_use(self):
+        self.from_the_records()
+        plan = self.asking_to_cite()
+        search = plan['sources:6-search'][0]
+        work, = json.loads(search['output/sources.json'])
+        search['output/sources.json'] = json.dumps([{**work, 'opened': 'none'}])
+        answer, = json.loads(search['output/requests.json'])
+        answer['instance'] = {**self.STRONGER, 'specialisation': 'Take m and n equal to zero.'}
+        search['output/requests.json'] = json.dumps([answer])
+        self.assertEqual(self.run_command(plan, config=self.config()), 2, self.said)
+        report = package.read_text(self.work / 'report.md')
+        self.assertIn('to propose a stronger result for Small.helper_zero', report)
+        self.assertIn('to propose a specialization for Small.helper_zero', report)
+        self.assertEqual(self.calls('foldback'), [])
+
     def not_closed(self, plan, note='It does not compile.'):
         """The scenario `plan` with a fold-back that does not close the gap of the source, and a comparison that cuts it."""
         report = json.loads(plan['foldback'][0]['output/report.json'])
@@ -3915,6 +4007,18 @@ class RunTests(FinalizeCase):
         self.assertEqual(read_json(self.work / 'lib' / '6-draft' / 'draft.json')['attributions'],
                          [{'key': 'gauss1801', **QUOTED}])
         self.assertEqual([row.get('attributions') for row in read_json(folded / 'sources.json')], [[QUOTED]])
+
+    def test_only_sentences_in_records_citing_the_work_reach_the_draft(self):
+        plan = script()
+        response = plan['sources'][0]
+        work, = json.loads(response['output/sources.json'])
+        work['attributions'].extend([
+            {**QUOTED, 'sentence': 'The author omits the empty case.'},
+            {**QUOTED, 'declaration': 'Small.helper_zero', 'sentence': 'The empty sum is zero.'}])
+        response['output/sources.json'] = json.dumps([work])
+        self.halted_after_the_freeze(plan)
+        draft = read_json(self.work / 'lib/6-draft/draft.json')
+        self.assertEqual(draft['attributions'], [{'key': 'gauss1801', **QUOTED}])
 
     def test_a_result_that_a_cited_theorem_contains_is_proved_in_the_paper_from_that_theorem(self):
         self.from_the_records()
@@ -3969,6 +4073,25 @@ class RunTests(FinalizeCase):
         self.assertIn('For the final records, the retained source checks do not show full access to gauss1801 (opened: parts of it). See `decisions.md`', report)
         self.assertIn('For proposed specializations, the retained source checks do not show full access to '
                       'euler1748 (opened: parts of it). See `decisions.md` for the results and check the final paper for actual uses.', report)
+
+    def test_a_source_search_that_revises_a_record_sends_only_the_new_sentence_to_the_paper(self):
+        self.from_the_records()
+        self.draft = {**DRAFT, 'citations': [{'element': 'Small.helper_zero', 'result': 'The empty sum',
+                                              'reason': 'Find a reference.'}]}
+        plan = script()
+        sentence = 'The difference of consecutive sums is the next odd number.'
+        revised = {**QUOTED, 'sentence': sentence, 'place': 'Section 2'}
+        work, = json.loads(plan['sources'][0]['output/sources.json'])
+        plan['sources:6-search'] = [{
+            '@copy': [['bibliography.bib', 'output/bibliography.bib']],
+            'output/requests.json': json.dumps([{'declaration': 'Small.helper_zero', 'found': False}]),
+            'output/records/Small/sq_step.md': RECORDS['Small/sq_step.md'].replace(QUOTED['sentence'], sentence),
+            'output/sources.json': json.dumps([{**work, 'attributions': [revised]}])}]
+        self.assertEqual(self.run_command(plan, config=self.config()), 0, self.said)
+        record = package.read_text(self.solved / 'records/Small/sq_step.md')
+        self.assertIn(sentence, record)
+        self.assertNotIn(QUOTED['sentence'], record)
+        self.assertEqual(self.produced[-1]['drafted']['attributions'], [{'key': 'gauss1801', **revised}])
 
     def test_a_record_that_loses_its_source_is_written_from_the_lean_and_compared_after_the_check_of_the_sources(self):
         # The research's record of the step names a work in its header and has no proof in words. The record that is
@@ -4032,6 +4155,33 @@ class RunTests(FinalizeCase):
         # The work was opened in parts, and no header names it any more, so the paper cites it for no result.
         self.assertNotIn('limits on source access', self.decisions())
         self.assertEqual(read_json(self.work / 'state.json')['partly_opened'], [])
+
+    def test_a_rewrite_after_source_review_cannot_restore_the_header(self):
+        self.from_the_records()
+        plan = script()
+        sentence = 'Only positive indices are covered [gauss1801, Section 1].'
+        revised = record_text('The step.', weight='unit') + '## Literature\n\n' + sentence + '\n'
+        self.draft = {**DRAFT, 'citations': [{'element': 'Small.helper_zero', 'result': 'The empty sum',
+                                              'reason': 'Find a reference.'}]}
+        plan['sources:6-search'] = [{
+            '@copy': [['bibliography.bib', 'output/bibliography.bib']],
+            'output/requests.json': json.dumps([{'declaration': 'Small.helper_zero', 'found': False}]),
+            'output/records/Small/sq_step.md': revised,
+            'output/sources.json': json.dumps([{'key': 'gauss1801', 'status': 'verified', 'identifier': 'isbn:1',
+                                                'opened': 'parts', 'attributions': [{**QUOTED, 'sentence': sentence}]}])}]
+        path = 'output/records/Small/sq_step.md'
+        restored = revised.replace('---\n', '---\nsource: gauss1801\n', 1)
+        plan['records-write:6-search-unsourced-01'] = [
+            {path: restored, 'output/findings.json': '[]'}, {path: revised, 'output/findings.json': '[]'}]
+        plan['records-compare:6-search-unsourced-01'] = [{
+            path: restored, 'output/verdicts.json': json.dumps([
+                {'declaration': 'Small.sq_step', 'verdict': 'corrected', 'difference': 'Restored the source.'}])}]
+        self.assertEqual(self.run_command(plan, config=self.config()), 2)
+        message = 'Small.sq_step: leave out the source header'
+        writers = [c for c in self.calls('records-write') if c['section'] == '6-search-unsourced-01']
+        self.assertIn(message, writers[1]['prompt'])
+        self.assertIn(message, package.read_text(self.work / 'report.md'))
+        self.assertNotIn('2.6-sources', read_json(self.work / 'state.json')['steps'])
 
     def test_source_access_disclosure_follows_the_retained_check(self):
         self.from_the_records()
@@ -4218,6 +4368,27 @@ class RunTests(FinalizeCase):
         self.assert_independent_retry(retry, f"{name}: explain in 'difference' what you corrected")
         self.assertIn(f"{name}: leave 'difference' empty for 'agrees'", package.read_text(self.work / 'report.md'))
         self.assertNotIn('2.6-records', read_json(self.work / 'state.json')['steps'])
+
+    def test_duplicate_rows_do_not_override_a_correction(self):
+        plan = script()
+        cases = [('history-write', 'entries', 'event', {'text': 'A different account.'}),
+                 ('history-read', 'verdicts', 'event', {'verdict': 'corrected', 'text': 'A correction.'}),
+                 ('records-compare:5-01', 'verdicts', 'declaration',
+                  {'verdict': 'corrected', 'difference': 'I could not check this step.'}),
+                 ('draft-compare', 'verdicts', 'id', {'verdict': 'cut'})]
+        for key, file, field, earlier in cases:
+            path = f'output/{file}.json'
+            rows = json.loads(plan[key][0][path])
+            plan[key].insert(0, {path: json.dumps([{**rows[0], **earlier}, *rows])})
+        self.assertEqual(self.run_command(plan, config=self.config()), 0, self.said)
+        for key, file, field, _ in cases:
+            kind, _, section = key.partition(':')
+            first, retry = [call for call in self.calls(kind) if not section or call['section'] == section]
+            message = f'{file}.json: give only one row for {field}'
+            if kind == 'history-write':
+                self.assertIn(message, retry['prompt'])
+            else:
+                self.assert_independent_retry(retry, message)
 
     def test_a_record_whose_statement_says_more_than_lean_is_written_again_before_the_freeze(self):
         self.from_the_records()
