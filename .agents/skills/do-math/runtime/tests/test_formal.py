@@ -530,6 +530,41 @@ def lean_settings():
     return config
 
 
+@unittest.skipUnless(LEAN, 'Set DO_MATH_TEST_LEAN to test packaging with Lake.')
+class LocalLakeTests(unittest.TestCase):
+    def test_the_delivered_project_builds_without_the_original_local_packages(self):
+        import package
+        import tempfile
+        lake = LEAN.with_name('lake.exe' if os.name == 'nt' else 'lake')
+        env = {'PATH': str(lake.parent) + os.pathsep + os.environ['PATH']}
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        source, shipped = root / 'original', root / 'delivered' / 'lean'
+        project = source / 'env'
+
+        def run(folder, *args):
+            code, out, err = package.lake_run([str(lake)], folder, *args, env=env)
+            self.assertEqual(code, 0, out + err)
+
+        for name, dep in [('env', 'helper'), ('helper', 'base'), ('base', None)]:
+            config = f'name = "{name}"\n[[lean_lib]]\nname = "{name.title()}"\n'
+            if dep:
+                config += f'[[require]] # path in the original project\nname = "{dep}"\npath = "../{dep}"\n'
+            package.write_text(source / name / 'lakefile.toml', config)
+            package.write_text(source / name / 'lean-toolchain', 'leanprover/lean4:v4.36.0\n')
+        package.write_text(source / 'base/Base.lean', 'module\n@[expose] public def witness : Nat := 37\n')
+        package.write_text(source / 'helper/Helper.lean', 'module\npublic import Base\n')
+        run(project, 'update')
+        run(project, 'build', 'Helper')
+        build = package.build_files('Small', 'odd', project, None, False)
+        for name, text in build.items():
+            package.write_text(shipped / name, text)
+        source.rename(root / 'unavailable')
+        package.write_text(shipped / 'Small/Root.lean', 'module\npublic import Helper\nexample : witness = 37 := by rfl\n')
+        run(shipped, 'build', 'Small')
+
+
 @unittest.skipUnless(LEAN, 'Lean 4.36.0 was not found under .skill-workspace/do-math-toolchains; name it in DO_MATH_TEST_LEAN')
 class LeanItselfTests(BothCompilers, ScenarioCase):
     """The same instance and the same paths as above, compiled by Lean 4.36.0."""

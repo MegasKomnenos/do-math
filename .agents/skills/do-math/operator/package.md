@@ -85,6 +85,10 @@ Check that PyYAML is available to the Python interpreter running the command. Ve
 * If the library needs only Lean, the package can derive the toolchain from the version output.
 * For external dependencies, check that `lean.cwd` points to the Lake project with `lean-toolchain`, `lakefile.toml` and `lake-manifest.json`. Without the manifest, the command assumes there are no project dependencies. Git dependencies must be available at their pinned revisions for the build.
 
+For each `path` dependency in the manifest, including inherited ones, check what the user agrees to distribute. The command copies the local package’s `lakefile.toml`, Lean sources at and below its declared library roots, and top-level licence and notice files into `lean/local-packages/<name>/`. Check even modules the proof never imports. Confirm permission to redistribute these files. Each Lean file must begin with `module` after any opening comments and fit within 10,000 lines.
+
+Make sure the paths in the project agree with the manifest. The command rewrites local dependency paths for the published layout. If a dependency requires a custom `lakefile.lean`, additional build inputs or files the user wants to keep private, use a suitable pinned Git dependency before packaging.
+
 Check every local module that the root module imported in the first commit, directly or indirectly. Each file must still match the original. Its theorems must use only the allowed axioms, and even private proofs must be complete. A separate proof elsewhere in the library can’t fill a gap in one of these fixed modules.
 
 ### Start the command

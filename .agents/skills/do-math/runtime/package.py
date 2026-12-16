@@ -424,6 +424,17 @@ def open_under(index, names, allowed):
 
 # ----------------------------------------------------------------------------- the checks of a library
 
+def module_problems(relative, text):
+    problems = []
+    lines = text.split('\n')
+    if not header_scan(lines)[1]:
+        problems.append(f'{relative} does not begin with `module`')
+    count = len(lines) - (1 if lines and lines[-1] == '' else 0)
+    if count > MAX_LINES:
+        problems.append(f'{relative} has {count} lines. The limit is {MAX_LINES} lines per Lean file.')
+    return problems
+
+
 def lean_form_problems(lean_root, lean_only=True):
     """Every `.lean` file begins with `module` after its comments and has at most 10,000 physical lines.
 
@@ -435,12 +446,7 @@ def lean_form_problems(lean_root, lean_only=True):
             if lean_only:
                 problems.append(f'{relative} is not a Lean file. Include only .lean files in the module root.')
             continue
-        lines = read_text(path).split('\n')
-        if not header_scan(lines)[1]:
-            problems.append(f'{relative} does not begin with `module`')
-        count = len(lines) - (1 if lines and lines[-1] == '' else 0)
-        if count > MAX_LINES:
-            problems.append(f'{relative} has {count} lines. The limit is {MAX_LINES} lines per Lean file.')
+        problems.extend(module_problems(relative, read_text(path)))
     return problems
 
 
@@ -954,6 +960,70 @@ def release_of(toolchain):
     return 'Lean ' + (version[1:] if version[:1] == 'v' and version[1:2].isdigit() else version)
 
 
+def local_libraries(project, requires, packages):
+    """Make path dependencies travel with the Lake project, including inherited ones.
+
+    Take Lean library sources, their TOML configuration and licence notices. Never
+    copy the surrounding checkout, its build products or unrelated working files.
+    """
+    local = {p['name']: p for p in packages if p.get('type') == 'path'}
+    locations = {name: (project / p['dir']).resolve() for name, p in local.items()}
+    files = {}
+
+    def relocate(dependencies, origin, prefix):
+        for dep in dependencies:
+            if 'path' in dep:
+                name = dep['name']
+                if name not in locations or (origin / dep['path']).resolve() != locations[name]:
+                    raise CanonError(f'The local dependency {name} disagrees with lake-manifest.json. '
+                                     'Refresh the project manifest and check the dependency before packaging.')
+                dep['path'] = prefix + name
+
+    # A hyphen prevents overlap with a module of the research library.
+    relocate(requires, project, 'local-packages/')
+    for name, package in local.items():
+        folder = locations[name]
+        if (not re.fullmatch(r'[\w.-]+', name) or name in ('.', '..')
+                or package.get('configFile', 'lakefile.toml') != 'lakefile.toml'):
+            raise CanonError(f'Cannot bundle local Lake package {name}. Use a TOML library or a pinned Git dependency.')
+        target = package['dir'] = 'local-packages/' + name
+        config = read_text(folder / 'lakefile.toml')
+        settings = tomllib.loads(config)
+        nested = settings.get('require', [])
+        if any('path' in dep for dep in nested):
+            relocate(nested, folder, '../')
+            config = ''.join(f'{toml(key)} = {toml(value)}\n' for key, value in settings.items())
+            if tomllib.loads(config) != settings:
+                raise CanonError(f'Cannot preserve the Lake configuration of {name}.')
+        files[target + '/lakefile.toml'] = config
+
+        def include(path):
+            if not path.resolve().is_relative_to(folder):
+                raise CanonError(f'A source of {name} lies outside its package. Check {path.name}.')
+            files[target + '/' + path.relative_to(folder).as_posix()] = read_text(path)
+
+        start = len(files)
+        for lib in settings.get('lean_lib', []):
+            source = Path(settings.get('srcDir', '.')) / lib.get('srcDir', '.')
+            if source.anchor or '..' in source.parts:
+                raise CanonError(f'Use a source directory inside the local Lake package {name}.')
+            for root in lib.get('roots', [lib['name']]):
+                module = folder / source / module_file(root)
+                if not module.resolve().is_relative_to(folder):
+                    raise CanonError(f'The library root {root} lies outside the local Lake package {name}.')
+                if module.is_file():
+                    include(module)
+                for path in module.with_suffix('').rglob('*.lean'):
+                    if path.is_file():
+                        include(path)
+        if len(files) == start:
+            raise CanonError(f'No Lean library sources found for {name}. Check its lean_lib roots or pin it in Git.')
+        for path in folder.iterdir():
+            if path.is_file() and path.stem.upper() in ('LICENSE', 'LICENCE', 'COPYING', 'NOTICE'):
+                include(path)
+    return files
+
+
 def build_files(library, name, project, version, top_module):
     """`lean-toolchain`, `lakefile.toml` and `lake-manifest.json` of the published layout.
 
@@ -962,7 +1032,7 @@ def build_files(library, name, project, version, top_module):
     states, since that version says which form the entries of the packages have. Without such a project
     the toolchain is the version Lean reports and nothing is required."""
     package = re.sub(r'[^a-z0-9_]', '_', name.lower())
-    requires, packages, form = [], [], '1.3.0'
+    requires, packages, form, bundled = [], [], '1.3.0', {}
     if project is not None:
         toolchain = read_text(project / 'lean-toolchain').strip()
         lakefile = project / 'lakefile.toml'
@@ -971,6 +1041,7 @@ def build_files(library, name, project, version, top_module):
         requires = tomllib.loads(read_text(lakefile)).get('require', [])
         environment = read_json(project / 'lake-manifest.json')
         packages, form = environment['packages'], environment['version']
+        bundled = local_libraries(project, requires, packages)
     else:
         toolchain = toolchain_of(version)
     blocks = [f'name = "{package}"\ndefaultTargets = ["{library}", "Challenge", "Solution"]\n']
@@ -986,7 +1057,7 @@ def build_files(library, name, project, version, top_module):
     generated = '\n'.join(blocks)
     if tomllib.loads(generated).get('require', []) != requires:
         raise CanonError('The generated lakefile.toml does not preserve the project dependencies.')
-    return {'lean-toolchain': toolchain + '\n', 'lakefile.toml': generated,
+    return {**bundled, 'lean-toolchain': toolchain + '\n', 'lakefile.toml': generated,
             'lake-manifest.json': json.dumps(manifest, indent=1) + '\n'}
 
 

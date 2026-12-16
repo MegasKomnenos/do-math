@@ -412,6 +412,14 @@ class FinalizeCase(InstanceCase):
         write_json(project / 'lake-manifest.json', {'version': '1.3.0', 'packagesDir': '.lake/packages', 'packages': [entry]})
         return project, entry
 
+    def lake_with_helper(self, release, source):
+        project, entry = self.lake_project(release, '\n[[require]]\nname = "helper"\npath = "../helper"\n')
+        helper = {'type': 'path', 'name': 'helper', 'dir': '../helper', 'inherited': False}
+        write_json(project / 'lake-manifest.json', {'version': '1.3.0', 'packages': [entry, helper]})
+        package.write_text(self.root / 'helper/lakefile.toml', 'name = "helper"\n[[lean_lib]]\nname = "Helper"\n')
+        package.write_text(self.root / 'helper/Helper.lean', source)
+        return project, entry, helper
+
     def from_the_records(self):
         """Begin this test at a run that has passed every step before the draft, with the plain script.
 
@@ -1218,7 +1226,7 @@ class RegistryTests(FinalizeCase):
         self.assertEqual((earlier['version'], earlier['packages']), ('1.1.0', [entry]))
 
     def test_package_preserves_lake_dependencies_with_comments_and_options(self):
-        project, _ = self.lake_project('v4.36.0')
+        project, mathlib = self.lake_project('v4.36.0')
         source = '''name = "env"
 [[require]] # match the Lean toolchain
 name = "mathlib"
@@ -1232,10 +1240,29 @@ path = "../local"
 name = "Env"
 '''
         (project / 'lakefile.toml').write_text(source, encoding='utf-8')
+        local = self.root / 'local'
+        local.mkdir()
+        (local / 'lakefile.toml').write_text('name = "local"\n[[lean_lib]]\nname = "Local"\n', encoding='utf-8')
+        (local / 'Local.lean').write_text('module\npublic def answer := 42\n', encoding='utf-8')
+        (local / 'LICENSE').write_text('Licence text', encoding='utf-8')
+        (local / 'Notes.lean').write_text('Private experiment', encoding='utf-8')
+        entry = {'name': 'local', 'type': 'path', 'dir': '../local', 'inherited': False}
+        write_json(project / 'lake-manifest.json', {'version': '1.3.0', 'packages': [mathlib, entry]})
         generated = package.build_files('Small', 'odd', project, None, True)
         lakefile = tomllib.loads(generated['lakefile.toml'])
-        self.assertEqual(lakefile['require'], tomllib.loads(source)['require'])
+        expected = tomllib.loads(source)['require']
+        expected[1]['path'] = 'local-packages/local'
+        self.assertEqual(lakefile['require'], expected)
+        manifest = json.loads(generated['lake-manifest.json'])
+        self.assertEqual(manifest['packages'], [mathlib, {**entry, 'dir': 'local-packages/local'}])
+        self.assertEqual({p for p in generated if p.startswith('local-packages/')},
+                         {'local-packages/local/Local.lean', 'local-packages/local/lakefile.toml',
+                          'local-packages/local/LICENSE'})
         self.assertNotIn('Env', [lib['name'] for lib in lakefile['lean_lib']])
+        entry['dir'] = '../other'
+        write_json(project / 'lake-manifest.json', {'version': '1.3.0', 'packages': [mathlib, entry]})
+        with self.assertRaisesRegex(canon.CanonError, 'local disagrees with lake-manifest'):
+            package.build_files('Small', 'odd', project, None, True)
 
     def test_the_lake_program_is_the_one_of_the_lean_command(self):
         self.assertEqual(package.lake_command({'lean': {'command': ['C:/t/bin/lake.exe', 'env', 'lean']}}), ['C:/t/bin/lake.exe'])
@@ -2498,6 +2525,11 @@ class RefusalTests(FinalizeCase):
         self.assertFalse((self.work / 'state.json').exists())
         self.assertEqual(self.calls(), [])
 
+    def test_a_local_dependency_that_cannot_be_distributed_fails_before_any_session(self):
+        project, _, _ = self.lake_with_helper('v4.36.0', 'def bound := 1\n')
+        self.configure(lean={'cwd': str(project)})
+        self.refused('local-packages/helper/Helper.lean does not begin with `module`', config=self.config())
+
     def test_what_cannot_be_packaged_is_refused_before_any_work(self):
         self.refused('Invalid package name', config=self.config(), name='Odd_Squares')
         self.refused('unknown configuration key: author', config=self.config(author='A'))
@@ -3733,7 +3765,7 @@ class RunTests(FinalizeCase):
         # Lake is run in the Lean environment of the settings: the stand-in fails without the variable `lean.env` gives.
         # The instance allows one axiom beyond the three of the registry, and Lean reports it for the root. And its
         # Lean environment is a Lake project (`lean.cwd`), as that of a research that imports a library is.
-        project, entry = self.lake_project('v4.99.0')
+        project, entry, helper = self.lake_with_helper('v4.99.0', 'module\npublic def bound := 1\n')
         self.configure(lean={'cwd': str(project), 'env': {'DO_MATH_TEST_LAKE': 'given'},
                              'allowed_axioms': ['propext', 'Classical.choice', 'Quot.sound', 'Lean.ofReduceBool']})
         lean = self.halted_after_the_freeze(plan, lake={'needs_variable': 'DO_MATH_TEST_LAKE',
@@ -3744,10 +3776,12 @@ class RunTests(FinalizeCase):
         self.assertEqual((lean / 'lean-toolchain').read_text(encoding='utf-8'), 'leanprover/lean4:v4.99.0\n')
         self.assertIn('[[require]]\nname = "mathlib"\nrev = "v4.99.0"\n', (lean / 'lakefile.toml').read_text(encoding='utf-8'))
         manifest = read_json(lean / 'lake-manifest.json')
-        self.assertEqual((manifest['packages'], manifest['packagesDir']), ([entry], '.lake/packages'))
+        self.assertEqual(manifest['packages'], [entry, {**helper, 'dir': 'local-packages/helper'}])
+        self.assertEqual(manifest['packagesDir'], '.lake/packages')
+        self.assertTrue((lean / 'local-packages/helper/Helper.lean').is_file())
         self.assertEqual(read_json(self.scenario / 'built.json'),
                          {'packagesDir': (project / '.lake' / 'packages').as_posix()})
-        self.assertEqual(read_json(self.work / 'freeze.json')['requires'], 'mathlib v4.99.0')
+        self.assertEqual(read_json(self.work / 'freeze.json')['requires'], 'mathlib v4.99.0, helper (bundled)')
         self.assertEqual(read_json(lean / 'comparator.json')['theorem_names'], ['Small.root'])
         self.assertNotIn('twice_zero', (lean / 'Challenge.lean').read_text(encoding='utf-8'))
         self.assertIn('The statement of the main theorem `Small.twice_zero` names declarations outside the definition '

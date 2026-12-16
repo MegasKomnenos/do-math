@@ -755,7 +755,12 @@ class Run:
         try:
             # The freeze takes the build files of the package from the Lean environment. What keeps it from that is
             # so already, and a run that met it at the freeze could not be continued past it.
-            package.build_files(meta['library'], self.name, package.lake_project(self.settings), version, False)
+            build = package.build_files(meta['library'], self.name, package.lake_project(self.settings), version, False)
+            problems = [error for path, text in build.items() if path.endswith('.lean')
+                        for error in package.module_problems(path, text)]
+            if problems:
+                raise ValueError('Local sources must meet the publication limits. Use a pinned Git dependency '
+                                 'if these files cannot be bundled. ' + ' '.join(problems))
         except (OSError, ValueError, KeyError) as error:
             raise Refusal(f'Cannot prepare the package’s build files from the Lean environment: {error}')
         package.export_commit(instance, first, ['canon/lean'], self.work / 'first', strip='canon/')
@@ -2388,7 +2393,8 @@ class Run:
         package.make_view(self.work / 'view' / 'frozen', folded / 'lean', self.package / 'records',
                           folded / 'bibliography.bib', index, self.work / 'source', self.settings,
                           self.proof_account(index))
-        requires = ', '.join(f"{p['name']} {p.get('inputRev') or p['rev'][:12]}" for p in
+        requires = ', '.join(f"{p['name']} (bundled)" if p.get('type') == 'path'
+                             else f"{p['name']} {p.get('inputRev') or p['rev'][:12]}" for p in
                              read_json(lean / 'lake-manifest.json')['packages'] if not p.get('inherited'))
         # The instance may allow an axiom beyond the three that the registry's comparator permits (comparator.json).
         # A compared theorem that depends on one passes the check above, and the registry will not take it.
