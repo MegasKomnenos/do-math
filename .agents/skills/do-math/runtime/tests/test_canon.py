@@ -177,7 +177,8 @@ class NameTests(TempCase):
     def test_round_trip_of_a_quoted_component_that_has_no_dot(self):
         # Lean prints such a component between guillemets, and the name read back from a record path is
         # used as a declaration name: in the pairs an extraction is asked for, and as a key of the index.
-        for name in ('Small.«a:b»', 'Small.«50%»', 'Small.«a b»', 'Small.«name »', 'Small.«a/b».c'):
+        for name in ('Small.«a:b»', 'Small.«50%»', 'Small.«a b»', 'Small.«name »', 'Small.«a/b».c',
+                     'Small.«ℓ²».bound', 'Small.«Σ»', 'Small.ℓ₂', 'Small.«수학».x'):
             with self.subTest(name=name):
                 self.assertEqual(path_name(name_path(name)), name)
 

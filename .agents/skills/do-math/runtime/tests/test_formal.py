@@ -100,6 +100,22 @@ class BothCompilers:
         self.assertEqual(receipt['entries']['Small.t']['statement_hash'],
                          receipt['entries']['Small.again']['statement_hash'])
 
+    def test_quoted_names_survive_statement_comparison_and_approach_search(self):
+        from search import approach_units
+        name = 'Small.«ℓ²».bound'
+        body = '\n\n'.join(theorem(n, ': True', proof='trivial') for n in ('«ℓ²».bound', '«ℓ²».other'))
+        folder = self.candidate(
+            modules={'Small/Bounds.lean': module_text(body)},
+            records={'Small/ℓ²/bound.md': record_text('A bound.'),
+                     'Small/ℓ²/other.md': record_text('Another proof.', proves=name)},
+            approaches={'Small/ℓ²/bound/cases.md':
+                        '---\ntitle: Cases\n---\n## Idea\nSplit into cases.\n## Where it stops\nOne case suffices.\n'})
+        _, engine = self.publish(folder)
+        self.assertEqual(engine.model['elements']['Small.«ℓ²».other']['statement_of'], name)
+        details = {}
+        approach_units(self.instance, engine.model, ['Small.Bounds'], details)
+        self.assertIn('cases', details[name])
+
     def test_an_axiom_the_author_declares_is_refused_and_what_rests_on_it_is_not_formal(self):
         body = 'private axiom shortcut : oddSum 1 = 1\n\n' + theorem('onShortcut', ': oddSum 1 = 1', uses=['shortcut'], proof='exact h1')
         folder = self.candidate(modules={'Small/Short.lean': module_text(body)},

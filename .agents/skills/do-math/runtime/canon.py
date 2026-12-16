@@ -561,7 +561,13 @@ def relative_file(root, name, key):
     return actual
 
 
-PLAIN_COMPONENT = re.compile(r"[^\W\d][\w'!?]*")
+# Lean.Name.escapePart uses isIdFirst/isIdRest (Lean 4.36, Init/Meta/Defs.lean).
+# Python's \w admits superscripts such as ², which require guillemets in Lean.
+LEAN_LETTERS = (r'A-Za-z_\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u017f'
+                r'\u0391-\u039f\u03a1\u03a2\u03a4-\u03a9\u03b1-\u03ba\u03bc-\u03fb'
+                r'\u1f00-\u1ffe\u2100-\u214f\U0001d49c-\U0001d59f')
+LEAN_SUBSCRIPTS = r'\u2080-\u2089\u2090-\u209c\u1d62-\u1d6a\u2c7c'
+PLAIN_COMPONENT = re.compile(f"[{LEAN_LETTERS}][{LEAN_LETTERS}{LEAN_SUBSCRIPTS}0-9'!?]*")
 
 
 def path_name(path):
