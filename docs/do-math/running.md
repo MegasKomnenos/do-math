@@ -689,9 +689,9 @@ In `view`, compare the `statement` line, which gives the status of the claim acr
 
 Use `--full` for the record and approaches filed under that name, `--part source` for the Lean text and `--part history` for earlier material. If you opened an alternative proof, use the original name on the `statement` line to find approaches filed there.
 
-Each name on the `rests on` line identifies a declaration the proof uses. The status beside the name describes the premise **across all its proofs**. A formal proof may have a different name. Follow the name on the line to check whether that particular declaration contains a complete proof.
+The `rests on` line names the first theorem in the research library reached along each chain of references from the proof body. The status beside each name describes the premise **across all its proofs**. A formal proof may have a different name. Follow the name on the line to check whether that particular declaration contains a complete proof.
 
-To trace dependencies, give `--uses` the name of the declaration you want to follow. Add `--deep` to follow the dependencies in turn.
+To see direct references from a proof or definition body, give `--uses` the name of the declaration you want to follow. If the view lists a premise under `via definitions`, follow the definitions in turn to find where it enters the argument. Add `--deep` to list indirect dependencies too, including those of the premises themselves.
 
 Try `python $canon list $instance --uses OddSum.sum_eq_square --deep` on the initial library. You may see the definition `OddSum.oddSum` in the list even though the theorem still ends in `sorry`. If a researcher later proves the statement under a separate name, use that name to trace the new proof.
 

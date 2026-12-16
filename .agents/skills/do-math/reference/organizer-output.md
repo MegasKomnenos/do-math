@@ -118,7 +118,9 @@ You can redirect a reference in a Lean proof in two cases.
 
 Trace each affected proof through the new reference. Check that it still uses the same premises and axioms and retains its completeness. As part of a rearrangement, you can’t replace a private proof that relied on `sorry` with a formal one.
 
-The program compares indexed declarations. For proofs redirected to newly public theorems, it also compares the axioms outside the allowed list. Check the private arguments and compare the full axiom lists yourself.
+The program compares the references in definition bodies as well as proofs. It accounts for transfers and follows new public theorems back to the declarations they use. Even if a definition’s text stays the same, a new import can change which lemma a tactic uses inside it.
+
+For proofs redirected to newly public theorems, the program also compares the axioms outside the allowed list. Check the private arguments and compare the full axiom lists yourself.
 
 If you need to change only a reference, you can use `replace` without rewriting the module. That way you avoid submitting copies of unrelated declarations that another researcher might be revising. For example, put the complete declaration in `replace/use.lean` and include the following entry in `change.json`.
 
@@ -163,7 +165,7 @@ Check settlement separately. Even an accepted proof can depend on an open premis
 
 Suppose independent proofs settle $A$ and $B$. An alternative proof of $A$ uses $B$, and an alternative proof of $B$ uses $A$. Either transfer alone could preserve settlement because the other original proof would remain. Transferring both could leave a circular argument with no independent proof to start from.
 
-Set aside **all the proofs your proposal would displace**. Trace each surviving proof back to its premises. Include the proofs you plan to move. Use `list --uses <element>` to find a declaration’s dependencies and `view <element>` to identify the statement it proves. Different names for one statement can hide a circular dependence.
+Set aside **all the proofs your proposal would displace**. Trace each surviving proof back to its premises, including the proofs you plan to move. In `view <element>`, follow `rests on` and check which statement each named proof establishes. Different names for one statement can hide a circular dependence.
 
 * Every settled statement must still have an accepted proof whose premises are settled independently of all the displaced proofs. A written proof can suffice. If the remaining routes would depend on one another, keep an independent proof in place.
 * For every formally settled statement, a surviving proof must both settle the statement and be complete in Lean using only the allowed axioms. The proof you move or another surviving proof can supply that guarantee.

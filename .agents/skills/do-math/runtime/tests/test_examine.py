@@ -81,7 +81,8 @@ class AdversarialTests(ExaminationCase):
         self.assertEqual(Path(call['cwd']).resolve(), (folder / '1').resolve())
         prompt = call['prompt']
         for text in ('the sum of the first n odd numbers is n * n', 'theorem root', (session / 'output').as_posix(),
-                     '- change.json', 'The sum of odd numbers, Small.oddSum, and its step.',
+                     '- change.json', 'The sum of odd numbers, Small.oddSum, and its step.', '`rests on`',
+                     '`list --uses <element>`', '`--deep`',
                      json.dumps(read_json(session / 'input.json')['commands']['canon'], ensure_ascii=False),
                      (session / 'context/reference/canon.md').as_posix(), 'Your report is your final message',
                      'canon_tool.py view ' + session.as_posix() + ' <element> --full'):

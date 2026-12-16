@@ -700,10 +700,13 @@ public theorem Small.root : Small.Scale.size = 2 := by sorry
         root = model['elements']['Small.root']
         self.assertIn('sorryAx', root['axioms'])
         self.assertIn('Small.squareFn', root['uses'])
+        self.assertNotIn('Small.premise', root['uses'])
         self.assertEqual(root['premises'], ['Small.premise'])
         self.assertEqual((model['root_state'], model['remaining'], model['formalizable']),
                          ('unresolved', ['Small.premise'], []))
-        self.assertIn('Small.premise', view(self.instance, model, 'Small.root'))
+        shown = view(self.instance, model, 'Small.root', full=True)
+        self.assertRegex(shown, r'(?m)^rests on +Small\.premise\b')
+        self.assertRegex(shown, r'(?m)^via definitions +Small\.premise\b')
         self.assertEqual(read_json(folder / 'prepared.json')['entries']['Small.root']['premises'], ['Small.premise'])
 
         proved = self.root_formal().split('induction n with', 1)[1]

@@ -135,7 +135,7 @@ For a proposed proof, check the dependencies in the preparation receipt. If you�
 
 Find the added or replaced declaration under `entries`. Compare `premises` with the theorems the written argument uses, including those it relies on through definitions. A name that appears only in `statement_uses` occurs in the type and doesn’t count as a proof dependency.
 
-For a published proof, read the current record and Lean source. Run `list --uses <element>` with that proof’s name and compare the listed theorems with the premises in the record. Use this procedure both in a comprehensive review and when checking an existing proof alongside a proposed replacement.
+For a published proof, compare the premises in the record with `rests on` in `view <element>` for that proof. Trace each application in the Lean source, including any that occur inside definitions. Do this both in a comprehensive review and when checking an existing proof alongside a proposed replacement.
 
 As a peer, follow the [proof replacement procedure](change-format.md) whenever you add, remove or edit text under `## Proof` in an existing record, even if the Lean source stays the same. The same applies to changes in `proves` or `refutes`.
 

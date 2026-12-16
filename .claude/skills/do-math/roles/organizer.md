@@ -30,7 +30,7 @@ As you work, use `commands.search` again before tackling each new piece of mathe
 
 For each proposed solution, identify the results it needs and work out how they fit together. Use `list --remaining` in `commands.canon` to find declarations on the frontier whose own proofs need work. An accepted deduction may be absent from the list even if one of its premises is open. The frontier itself can skip intermediate deductions.
 
-Run `view <element>` on the statement’s own declaration to identify its proofs. For each proof you’re tracing, run `list --uses <element>` with that proof’s name. Read the argument to see how it uses each premise. Another proof of the same statement may avoid the difficulty you’re investigating.
+Run `view <element>` on the statement’s own declaration to identify its proofs. Open each proof you’re tracing under its own name. Read the argument to see how it uses each premise on the `rests on` line. Another proof of the same statement may avoid the difficulty you’re investigating.
 
 Look beyond the frontier. An exploration may have stalled for lack of a result that’s now available in different terms. Follow promising connections through the definitions, approach entries and accounts of related questions. Check where each argument stopped. Did someone establish that a step can’t work, try it without success or leave it untried?
 

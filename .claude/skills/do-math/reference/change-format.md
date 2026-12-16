@@ -247,7 +247,7 @@ The command checks the files and descriptions and matches records to declaration
 
 For a Lean change, the command applies the proposal to a copy of the library and builds it through the broker. It checks that existing statements stay fixed and that formal proofs stay formal, including in modules that import the changed ones. It also checks any claim that a declaration states the same proposition as another or its negation.
 
-In a peer’s candidate, even an untouched proof can fail these checks if a new import changes its dependencies or whether it’s complete. Check the definitions the proof uses too. For example, `simp` inside a definition can start using a different lemma. If that happens, check which import introduced the lemma. A separate proof in a new module can keep that import out of the existing module.
+If preparation reports a change to [dependencies a peer must preserve](lean.md#can-you-replace-an-existing-proof), trace the new imports into the affected file. Even `simp` inside a definition can select a different lemma and change the premises of proofs that use the definition. For an organizer’s proposal, check the [permitted changes to references](organizer-output.md#moving-declarations-and-redirecting-references).
 
 Revising an explanation or question account alone requires no build. Changing a written proof triggers a build through `replace` even if the Lean text is identical. You still need to check that the prose is faithful and the Lean body names every premise the argument uses.
 

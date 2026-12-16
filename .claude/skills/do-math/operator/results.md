@@ -88,7 +88,9 @@ If the command reports an intervening publication, repeat it after installation 
 
 ### Follow the declarations a proof actually uses
 
-Each name on the `rests on` line identifies a declaration this proof uses. The status beside the name takes **all** proofs of the premise into account. An alternative proof may have settled the premise formally while the named declaration still ends in `sorry`. Using that name makes the proof you’re examining depend on `sorryAx`. Follow the names into the Lean source and check the reported `axioms`.
+The `rests on` line names the first canon theorem along each chain of references from the proof body. For a premise listed under `via definitions`, [trace the references](#look-up-a-result-or-follow-its-dependencies) through the definition bodies.
+
+The status beside each name takes **all** proofs of the premise into account. An alternative proof may have settled the premise formally while the named declaration still ends in `sorry`. Using that name makes the proof you’re examining depend on `sorryAx`. Follow the names into the Lean source and check the reported `axioms`.
 
 For formal settlement, the **same proof** must settle the statement and be complete in Lean using only the allowed axioms. If an accepted written proof settles the statement and the only complete Lean proof is on hold, the statement is still only informally settled.
 
@@ -215,7 +217,7 @@ Use `python $canon <command> $instance <arguments>`. Read long outputs in consec
 | `questions` | Use `--resolved` for resolved questions. Use `--proposals` to see which questions reviewers returned or declined and why. |
 | `log` | Give a change ID to read that change. Without an ID, the command shows the latest 20 changes by default. Use `--full --last <n>` for details and organizer summaries. |
 
-To find the declarations a proof or definition body uses, run `python $canon list $instance --uses <name>`. Use `--used-by <name>` to find declarations whose proofs or bodies refer to that name, including those omitted from a long `view`. Add `--deep` to follow either relation transitively. To find direct references, including mentions in statements and types, use `--about <name>`.
+To find the declarations a proof or definition body uses directly, run `python $canon list $instance --uses <name>`. Use `--used-by <name>` to find declarations whose proofs or bodies refer to that name, including those omitted from a long `view`. Add `--deep` to follow either relation transitively. To find direct references, including mentions in statements and types, use `--about <name>`.
 
 These commands follow the names in the Lean declarations. To find uses of a statement across all its proofs, check the alternatives under `proofs` in the original declaration’s view and run `list --used-by` for each name.
 

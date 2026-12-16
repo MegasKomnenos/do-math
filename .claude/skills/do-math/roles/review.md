@@ -135,7 +135,7 @@ For a computation, check the inputs, arithmetic, range, code and actual output. 
 To judge a written argument, assume the named premises exactly as stated, even if some are open. Check whether the conclusion follows. Compare the premises the argument uses with those named in the Lean proof body.
 
 * For a proposed proof, find the declaration under `entries` in the frozen candidate’s `prepared.json`. Compare `premises` with the argument. The runner follows `uses` through definitions as well. A reference confined to the type appears in `statement_uses` and doesn’t count as a proof dependency.
-* For a published proof, read the current record and the output of `view <element> --part source` and `list --uses <element>`. If the proof has changed, use its history to identify which argument the assignment concerns.
+* For a published proof, compare `rests on` in `view <element> --full` with the written argument. Inspect the proof with `view <element> --part source` and follow any premises reached through definitions. If the proof has changed, use its history to identify which argument the assignment concerns.
 
 If a premise is missing, the runner may count a conclusion as settled even while part of its support is open. Name the omitted premise, identify the affected element and its status, and assess what follows from the premises actually recorded.
 
@@ -295,7 +295,7 @@ If you exclude the candidate, leave `concerns` and `findings` empty or omit them
 
 You and both sub-reviewers must each trace the arguments in both directions. Work backward to the premises the arguments rely on and forward to the proofs that use them. A defect in one proof can affect many conclusions. Its consequences depend on which steps each application needs and what other proofs are available.
 
-Use `list --uses <element>` to trace a proof back to its premises and `list --used-by <element>` to find proofs and definitions that use that declaration. Add `--deep` for indirect dependencies. Use `list --about <element>` to catch direct mentions in statements and types too.
+Use `list --uses <element>` to find the declarations a proof or definition uses directly and `list --used-by <element>` to follow references in the other direction. Add `--deep` for indirect dependencies. Use `list --about <element>` to catch direct mentions in statements and types too.
 
 Each listing follows the name you give it. Check the statement’s list of proofs and trace each relevant declaration.
 

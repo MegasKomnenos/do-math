@@ -201,7 +201,7 @@ Use `list --uses <element>` to see what a proof depends on. To find arguments th
 
 | Command | What it selects |
 |---|---|
-| `list --uses <element>` | Canon declarations used in this proof or in the body of this definition. |
+| `list --uses <element>` | Direct references to canon declarations in this proof or definition body. |
 | `list --used-by <element>` | Proofs and definition bodies that use this particular declaration. |
 | `list --used-by-statement <theorem>` | Users of any proof of this statement. You can start from any of its declarations. |
 | `list --about <element>` | Direct uses of this declaration plus references in statements and types. |
@@ -270,7 +270,9 @@ A different proof could settle the identity without using the recurrence. In tha
 
 ### Check the proof you want to use
 
-**Which premises does it use?** The `rests on` line names the canon theorems this proof uses. In `Tri.tri_succ (open)`, the status in parentheses takes all the proofs of the recurrence into account. To compare them, look under `proofs` in the view of the recurrence. A listing marked `another proof of` describes just that route.
+**Which premises does it use?** The `rests on` line names the first canon theorem reached along each chain of references from the proof body. For example, a definition can pair a function with a proof of a bound. A lemma used to prove that bound can appear under `rests on` even when `list --uses` shows only the definition. For a premise marked `via definitions`, run `list --uses` on the definitions in turn. Adding `--deep` lists indirect dependencies too, even beyond the first theorem.
+
+In `Tri.tri_succ (open)`, the status in parentheses takes all the proofs of the recurrence into account. To compare them, look under `proofs` in the view of the recurrence. A listing marked `another proof of` describes just that route.
 
 **What did the reviewer establish?** Read the `verdict` line and the reason, if available. A reviewer can confirm a proof while pointing out an error in its explanation or a way to simplify it. A definition or an unproved statement may have a review comment without a proof judgment. A complete Lean proof supplied at initialization or a theorem added by the organizer can count as accepted without official review.
 
@@ -441,7 +443,7 @@ end Tri
 Choose the proof body according to what you’ve established.
 
 * For a statement with no proof, use `by sorry`.
-* For a written proof, use plain `have h := name arguments` lines to name exactly the premises you use from the canon. End the proof body with `sorry`. Supply the arguments needed to specialize each theorem. If you wrap the references in a tactic, they can disappear from the compiled term, leaving the runner unable to see the dependency.
+* For a written proof, use plain `have h := name arguments` lines to name exactly the premises you use from the canon. Supply arguments when you need a particular case. Use `have h := name` when you need the whole theorem. End the proof body with `sorry`. If you wrap the references in a tactic, they can disappear from the compiled term, leaving the runner unable to see the dependency.
 * For a complete proof, finish the Lean body without `sorry`. To count as formal, the declaration must also depend only on allowed axioms throughout. If several declarations prove the same statement, choose the one whose proof supplies the formal guarantee you need.
 
 State an open premise as a theorem. The canon rejects axiom declarations, definitions with `sorry` and theorem statements outside `Prop`. The [Lean guide](lean.md) covers restrictions on code in modules, compilation through the broker and checks on the resulting proof.

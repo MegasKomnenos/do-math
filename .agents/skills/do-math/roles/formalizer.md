@@ -69,7 +69,7 @@ Once you’ve checked the module, copy it to the same module path under `output/
 
 **For a replacement**, leave the declaration’s name and statement unchanged and edit the proof in your copy. You can prove a local step within the proof itself. Put new declarations in new modules. If you want to import a lemma by name, make it public. A private helper is available only within its own module.
 
-You can add imports to the existing module. A new import can change how Lean reads a statement or which lemma a tactic finds. The runner rejects any change to an existing statement. For each proof outside the list of proposed replacements, it also checks that the proof uses the same declarations from the canon and keeps its status in Lean (`complete` or `sorry`).
+You can add imports to the existing module. Check [what must stay unchanged](../reference/lean.md#can-you-replace-an-existing-proof) before doing so. A new import can change how Lean reads a statement or which lemma a tactic finds inside a definition.
 
 Building the edited module alone checks only that module and its dependencies. To check the effect on modules that import it, include them as build targets too. If a necessary import would change another declaration, consider a separate proof.
 

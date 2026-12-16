@@ -22,7 +22,7 @@ Canon search omits Lean’s own modules and any libraries configured for the ins
 
 To find the library sources, look under `settings.lean` in your pack or `input.json`. If you’re working from a briefing, use the locations it gives or look under `lean` in the instance’s `settings.json`. You can find the instance path in the broker command in your briefing.
 
-* For a Lake project, start in the project folder named by `cwd`. Look under `.lake/packages/`, for example in `.lake/packages/mathlib/Mathlib/`.
+* For a Lake project, open `lake-manifest.json` in the project folder named by `cwd`. Find the dependency in `packages`. For a Git dependency, look under `packagesDir` in the folder named for the package, for example `.lake/packages/mathlib/Mathlib/` for Mathlib sources. For a `path` dependency, follow its `dir` instead. Resolve relative paths from the project folder.
 * If `command` names an executable in a toolchain’s `bin/` folder, look under `src/lean/` in that toolchain. A launcher or a bare command name may give you no path to the toolchain.
 
 Limit searches to known source directories. A machine-wide scan can keep running long after your shell stops waiting and may delay other sessions.
@@ -106,6 +106,8 @@ First check whether the theorem is in a protected module. Every canon module the
 Run `index --proofs` to see the protected modules. The list comes from the instance’s first Git commit. Imports added later don’t extend it.
 
 For a theorem in a protected file, give the new proof a separate name in a new module. Elsewhere, you can try a replacement in your copy by changing the proof while preserving the name and statement.
+
+An import you add for one proof can affect other declarations. When a peer proposes a change, the runner checks that existing statements stay fixed and that each definition body still uses the same canon declarations. For every proof outside the proposed replacements, it checks that the proof uses the same canon declarations and keeps its Lean status (`complete` or `sorry`). These checks also cover modules that import the changed files.
 
 Check how the change affects declarations that use this theorem. A replacement must preserve settlement and formal settlement. Every declaration that was formal must stay formal. If a replacement would lose any of those guarantees, offer the proof under a separate name.
 

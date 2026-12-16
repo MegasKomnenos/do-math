@@ -119,9 +119,9 @@ with `log <change>`. For a theorem, compare the record and verdict in `view <ele
 the Lean declaration in `view <element> --part source`. Recheck the proof version and verdict if \
 you read the evidence separately.
 
-Use `list --uses <element>` to trace premises and `list --used-by <element>` to find proofs and \
-definitions that use that declaration. Add `--deep` to follow either chain. Use `list --about <element>` \
-to include direct mentions in statements and types.
+Read `rests on` for the proof’s premises, including those reached through definitions. Use \
+`list --uses <element>` for direct dependencies and `list --used-by <element>` for direct users. \
+Add `--deep` to follow either chain. Use `list --about <element>` to include direct mentions in statements and types.
 
 ### Search for related work
 

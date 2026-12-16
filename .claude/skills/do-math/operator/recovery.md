@@ -169,7 +169,7 @@ If a proof is in dispute, compare its written record too. The argument can chang
 
 #### A build or publication check failed
 
-If compilation failed, find the first module that failed. A change to an import can affect how Lean interprets a statement in a file nobody edited.
+If compilation failed, find the first module that failed. If a build succeeded but a check found a changed statement or reference, trace the imports of the affected module. A new import can change how Lean interprets a statement, definition or proof in a file nobody edited.
 
 For a candidate, look for a replacement peer **on the same pipeline**. Inspect `task.previous_error` on the new job. The runner cancels the old review job and points the replacement peer to the completed review in `task.previous_review`.
 
