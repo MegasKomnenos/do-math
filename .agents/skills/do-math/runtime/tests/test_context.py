@@ -889,13 +889,8 @@ class ContextTests(InstanceCase):
         open_messages(folder)
         queued = send_message(folder, 'operator', 'A correction.')
         ready = Barrier(2, timeout=10)
-        replace = os.replace
-
-        def move(source, target):
-            ready.wait()
-            replace(source, target)
-
-        with patch('message_hook.os.replace', side_effect=move), ThreadPoolExecutor(max_workers=2) as pool:
+        # Let both hooks observe the waiting file before either can claim the batch.
+        with patch('message_hook.check_instance', side_effect=lambda _: ready.wait()), ThreadPoolExecutor(max_workers=2) as pool:
             results = list(pool.map(deliver, [folder, folder]))
         self.assertCountEqual(results, [None, HANDED % ('operator', 'A correction.')])
         self.assertTrue((folder / 'messages/delivered' / queued.name).is_file())

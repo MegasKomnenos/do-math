@@ -58,14 +58,23 @@ def deliver(session):
     because another waited with it. A message that is longer than WHOLE by itself is handed over alone. A
     file that does not hold a message is passed over.
 
-    Two calls of a Codex session that end together start this program twice at once. A message that one of
-    them has moved is gone for the other, which stops there, so each message is handed over once."""
+    A session can have concurrent hooks. Serialize pickup across processes, including
+    the directory listing, so a later hook never returns a message already moved."""
     waiting = os.path.join(session, WAITING)
-    texts = []
-    names = sorted(name for name in os.listdir(waiting) if name.endswith('.json'))
-    if not names:
+    if not any(name.endswith('.json') for name in os.listdir(waiting)):
         return None
     check_instance(session)
+    from runtime_support import InstanceLock
+    try:
+        with InstanceLock(os.path.join(waiting, 'pickup.lock'), 'message delivery', wait=2):
+            return collect_messages(waiting)
+    except RuntimeError:
+        return None  # another hook is still delivering this batch
+
+
+def collect_messages(waiting):
+    texts = []
+    names = sorted(name for name in os.listdir(waiting) if name.endswith('.json'))
     for name in names:
         path = os.path.join(waiting, name)
         try:
