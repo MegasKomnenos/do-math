@@ -135,13 +135,13 @@ class BrokerFixture(unittest.TestCase):
         with patch.object(lean_broker, "ensure_broker", return_value={}):
             return lean_broker.submit(self.paths, path, expect_mb, session)["job"]
 
-    def build(self, root, targets, session="s1"):
+    def build(self, root, targets, session="s1", *, fresh_targets=False):
         with patch.object(lean_broker, "ensure_broker", return_value={}):
-            return lean_broker.build(self.paths, root, targets, 60, session)["build"]
+            return lean_broker.build(self.paths, root, targets, 60, session, fresh_targets=fresh_targets)["build"]
 
-    def built(self, root, targets):
-        """A build carried to its end; its record."""
-        build_id = self.build(root, targets)
+    def built(self, root, targets, session="s1", *, fresh_targets=False):
+        """Run the build to completion and return the broker's in-memory record."""
+        build_id = self.build(root, targets, session, fresh_targets=fresh_targets)
         self.until(lambda: self.build_record(build_id)["status"] in lean_broker.FINISHED)
         return self.build_record(build_id)
 

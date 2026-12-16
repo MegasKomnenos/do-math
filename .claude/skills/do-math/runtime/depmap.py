@@ -113,10 +113,12 @@ def derive(model, everything=False):
 
     def named(declaration, key):
         """The items a declaration names in its proof (`uses`) or mentions in its statement (`statement_uses`)."""
-        found = []
+        found = {}
         for used in elements[declaration][key]:
-            if used in elements and item(used) != declaration and item(used) not in found:
-                found.append(item(used))
+            if used in elements:
+                name = item(used)
+                if name != declaration:
+                    found[name] = None
         return found
 
     brought = {}
@@ -127,7 +129,7 @@ def derive(model, everything=False):
             found = {}
             for declaration in declarations(name):
                 for key in ('uses', 'statement_uses'):
-                    found.update(dict.fromkeys(named(declaration, key)))
+                    found.update(named(declaration, key))
             brought[name] = list(found)
         return brought[name]
 
@@ -157,12 +159,12 @@ def derive(model, everything=False):
                 pending += brings(name)
         return list(seen)
 
-    items = order(name for name in elements if item(name) == name)
-    scope = set(items) if everything else set(reach([root] + settled_refuting, lambda name: True))
-    shown = [name for name in items if is_unit(name) and name in scope]
+    scope = ({name for name in elements if item(name) == name} if everything
+             else set(reach([root] + settled_refuting, lambda name: True)))
+    shown = order(name for name in scope if is_unit(name))
 
     users = {}
-    for name in items:
+    for name in scope:
         if not is_unit(name):
             for used in brings(name):
                 users.setdefault(used, []).append(name)
@@ -201,14 +203,14 @@ def derive(model, everything=False):
         statement = relation(named(declaration, 'statement_uses'), target) if with_statement else {}
         for source in order(set(proof) | set(statement)):
             by_proof = source in proof and (theorem(source) or source not in statement)
-            found = proof[source] if by_proof else statement[source]
             sides = {}
             for key, side in (('proof', proof.get(source)), ('statement', statement.get(source))):
                 sides[key] = {'direct': side['direct'], 'via': order(side['via'])} if side else None
                 folded_names.update(side['via'] if side else ())
+            found = sides['proof' if by_proof else 'statement']
             edges.append({'source': source, 'target': target,
                           'kind': 'mention' if not by_proof else 'direct' if found['direct'] else 'contracted',
-                          'via': [] if found['direct'] else order(found['via']), **sides})
+                          'via': [] if found['direct'] else found['via'], **sides})
 
     units = []
 
@@ -352,7 +354,10 @@ def main(argv=None):
                     raise ValueError(f'{source} contains a link to or from {stray[0]}, which is not among its units. '
                                      'Use an intact copy of the map or draw it again from the instance.')
                 steps = set()
+                renderer = drawing()
                 for edge in data['edges']:
+                    if edge.get('kind') not in renderer.LINES:
+                        raise ValueError(f"{source} has an invalid link kind: {edge.get('kind')!r}.")
                     for side in (edge, edge.get('proof'), edge.get('statement')):
                         if side is not None:
                             if not isinstance(side, dict) or not isinstance(side.get('via'), list):
@@ -363,6 +368,10 @@ def main(argv=None):
                                      'Use an intact copy of the map or draw it again from the instance.')
                 members = {}
                 for unit in data['units']:
+                    if unit.get('role') not in renderer.CARD or unit['role'] == 'root':
+                        raise ValueError(f"{source} has an invalid card role for {unit['id']}.")
+                    if unit.get('status') is not None and unit['status'] not in renderer.STATUSES:
+                        raise ValueError(f"{source} has an invalid card status for {unit['id']}.")
                     members.setdefault(unit['group'], []).append(unit['id'])
                 groups = {group['id']: sorted(group['units']) for group in data['groups']}
                 roots = [unit['id'] for unit in data['units'] if unit.get('root')]

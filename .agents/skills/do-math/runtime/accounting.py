@@ -32,6 +32,8 @@ in several model buckets but only once in the overall count for a given gap.
 The `unreadable_lines` count includes only external records that reached the
 validator as JSON objects. Missing calls and malformed lines can leave no trace.
 """
+from collections import defaultdict
+from itertools import chain
 from pathlib import Path
 
 from cli_adapter import provider_for_model
@@ -221,14 +223,13 @@ def usage(instance, state):
     """Build the usage section of status, including totals, gaps, search figures and breakdowns."""
     external, unreadable = external_sources(instance)
     search, searched = search_ledger(instance)
-    sources = [*session_sources(state), *external, *searched]
-    total, gaps = bucket(), {'running': set(), 'unreported': set(), 'partial': set(), 'unpriced': set()}
-    breakdowns = {dimension: {} for dimension in DIMENSIONS}
-    for source in sources:
+    total, gaps = bucket(), {'running': set(), 'unreported': set(), 'partial': set()}
+    breakdowns = {dimension: defaultdict(bucket) for dimension in DIMENSIONS}
+    for source in chain(session_sources(state), external, searched):
         source['role'], source['work'] = attribution(state, source['session'])
         add(total, source)
-        for dimension in DIMENSIONS:
-            add(breakdowns[dimension].setdefault(source[dimension], bucket()), source)
+        for dimension, groups in breakdowns.items():
+            add(groups[source[dimension]], source)
         if source['gap']:
             gaps[source['gap']].add(source['source'])
     gaps['unpriced'] = total['unpriced']

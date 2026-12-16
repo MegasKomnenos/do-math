@@ -160,14 +160,15 @@ class FormalStatusTests(BothCompilers, InstanceCase):
         self.publish(folder, self.verdicts(folder, **{'Small.sumZero': {'correct': 'undetermined', 'accepted': False}}))
         entry = Canon(self.instance).load_index()['entries']['Small.sumZero']
         self.assertEqual((entry['axioms'], entry['lean_proof']), ([], 'complete'))
-        self.assertTrue(self.element('Small.sumZero')['formal'])
+        elements = replay(self.instance)['elements']
+        self.assertTrue(elements['Small.sumZero']['formal'])
         shown = view(self.instance, replay(self.instance), 'Small.sumZero')
         self.assertIn('proof form    complete in Lean; formally verified using only '
                       'the allowed axioms throughout', shown)
         self.assertIn('review did not decide whether the proof is correct', shown)
-        self.assertFalse(self.element('Small.sumZero')['settled'])
+        self.assertFalse(elements['Small.sumZero']['settled'])
         # The root has no proof: Lean reports `sorryAx` for it.
-        root = self.element('Small.root')
+        root = elements['Small.root']
         self.assertEqual((root['axioms'], root['lean_proof'], root['formal']), (['sorryAx'], 'sorry', False))
 
     def test_a_complete_proof_that_names_an_open_statement_is_a_proof_and_is_not_formal(self):
@@ -488,15 +489,16 @@ class LeanItselfTests(BothCompilers, ScenarioCase):
     def test_lean_reports_sorry_and_native_decide_and_what_rests_on_them(self):
         self.kinds()
         self.assertIn('Lean (version 4.36.0', subprocess.run([str(LEAN), '--version'], capture_output=True, text=True).stdout)
-        plain, choice = self.element('Small.plain'), self.element('Small.byChoice')
+        elements = replay(self.instance)['elements']
+        plain, choice = elements['Small.plain'], elements['Small.byChoice']
         self.assertEqual((plain['axioms'], plain['formal']), ([], True))
         self.assertTrue(choice['axioms'] and set(choice['axioms']) <= set(ALLOWED), choice['axioms'])
         self.assertTrue(choice['formal'])
-        open_lemma, above = self.element('Small.sumZero'), self.element('Small.fromZero')
+        open_lemma, above = elements['Small.sumZero'], elements['Small.fromZero']
         self.assertEqual((open_lemma['lean_proof'], open_lemma['axioms'], open_lemma['formal']), ('sorry', ['sorryAx'], False))
         # The proof above is complete; Lean reports the `sorry` beneath it, in another module.
         self.assertEqual((above['lean_proof'], above['axioms'], above['formal']), ('complete', ['sorryAx'], False))
-        computed, further = self.element('Small.computed'), self.element('Small.fromComputed')
+        computed, further = elements['Small.computed'], elements['Small.fromComputed']
         self.assertEqual((computed['lean_proof'], computed['formal'], len(computed['axioms'])), ('complete', False, 1))
         self.assertIn('Small.computed._native.native_decide', computed['axioms'][0])
         self.assertEqual((further['lean_proof'], further['formal'], further['axioms']), ('complete', False, computed['axioms']))
@@ -527,11 +529,12 @@ class LeanItselfTests(BothCompilers, ScenarioCase):
         self.assertEqual(source.read_bytes(), before)
         index = Canon(self.instance).load_index()
         self.assertEqual(index['modules']['Small.Above']['sha256'], hashlib.sha256(before).hexdigest())
-        lemma, above = self.element('Small.sumZero'), self.element('Small.fromZero')
+        elements = replay(self.instance)['elements']
+        lemma, above = elements['Small.sumZero'], elements['Small.fromZero']
         self.assertEqual((lemma['lean_proof'], lemma['axioms'], lemma['formal']), ('complete', [], True))
         self.assertEqual((above['axioms'], above['formal'], above['settled']), ([], True, True))
         # What rests on the computation is as it was.
-        self.assertFalse(self.element('Small.fromComputed')['formal'])
+        self.assertFalse(elements['Small.fromComputed']['formal'])
 
     def test_the_root_as_proved_is_the_root_as_posed(self):
         self.formal()

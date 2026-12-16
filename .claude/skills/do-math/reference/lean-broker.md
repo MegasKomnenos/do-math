@@ -212,7 +212,9 @@ You can use the job records to estimate how much space the broker needs. The fig
 
 A file can load a large library through a local module. The baseline omits those indirect imports, so several jobs can pass this check and still leave the machine short of memory as they start.
 
-Windows can have free physical RAM and little commit left. In Task Manager, subtract the current **Committed** value from its limit. If the limit is delaying compiles, see [Recovery](../operator/recovery.md) for the page file recommendation. The user decides whether to enlarge the page file and by how much. Increasing the commit limit leaves a budget derived from physical memory unchanged.
+Windows can have free physical memory and little commit left. In Task Manager, open the Memory view. Under **Committed**, subtract the first number (current commit) from the second (the limit). Compare the difference with the total from step 3.
+
+If the commit limit is delaying compiles, explain that enlarging the page file can raise the limit. It leaves a budget derived from physical memory unchanged. The user decides whether to enlarge the page file and by how much. Do not change it yourself or promise a particular speedup.
 
 ### Interpret measurements
 
@@ -259,30 +261,23 @@ To restore service, run `shared start` followed by `shared status` as in the con
 
 ### Replace broker code with Lean unchanged
 
-Use this procedure only for an update compatible with every affected instance. Coordinate any interruption of a shared service across all members. Follow [Recovery](../operator/recovery.md) to install the updated code before ending any process. Restart the runner first if necessary.
+First follow [the installation steps in Recovery](../operator/recovery.md#replace-broker-code-with-lean-unchanged) to check compatibility, coordinate the update and install the code. For a dedicated broker, finish the replacement there.
 
-* **Dedicated broker.** Confirm that the runner is alive. Wait until the broker answers a status request with empty `queued` and `running` lists and no active builds. Follow Recovery to replace just that broker and verify the new receipt and Lean version.
-* **Shared broker.** Check `shared status` and the individual instance reports. Wait until every member has empty `queued` and `running` lists and no active builds. If an active instance is missing, a member isn’t receiving service or a broker hasn’t answered, investigate first. From the updated installation, follow the shared stop and restart procedure above. Never stop the shared process to service just one instance.
+#### Check the pool before replacing its broker
 
-Work can arrive after the status report shows the broker is idle. The replacement can pick it up. Follow the original ID and allow for gaps in measurements if a compile spanned the restart.
+For a shared broker, never stop the pool to service just one instance. Check `shared status` and the individual instance reports. If an active instance is missing, a member isn’t receiving service or a broker hasn’t answered, investigate first. Wait until every member has empty `queued` and `running` lists and no active builds.
+
+From the updated installation, [stop and restart the shared service](#stop-or-restart-a-shared-service). Work can arrive after the last check. The replacement can pick it up. Return to Recovery to trace any compile that spanned the restart and diagnose any failure to reconnect.
 
 ### Change Lean or an imported library
 
-Identify every instance using the installation or project, including instances outside the pool. Follow [Recovery](../operator/recovery.md) for the full procedure.
+Identify every instance using the installation or project, including those outside the pool. Follow [the maintenance procedure](../operator/recovery.md#prepare-for-cleanup-or-a-change-of-lean) for each one. Stop dispatch and verify that work has cleared before changing the environment. Empty queues alone can miss a request the broker hasn’t registered.
 
-1. Stop dispatch. Before changing the environment, wait for `cleanup --dry-run` to show empty `conditions` for every affected instance. The preview checks saved jobs and builds. Check for uncollected requests as well. If the broker didn’t answer or a request still shows `submitted`, trace outstanding requests before relying on empty lists.
-2. Give each affected instance a new `lean.cache_epoch` and run `restart-broker` for each one. This renews service only for that instance, so a shared process can keep its PID. Confirm that the broker answered the status request and reported the new `environment_key` and expected `version`. The key reflects `command`, `cwd`, `env` and `cache_epoch`. Library files can change in place without changing that key.
-3. Before restoring the previous dispatch mode, build the canon as described in Recovery. This checks compatibility but leaves the structural index in `canon/index.json` untouched. Lean can interpret unchanged source differently, so the recorded statements and dependencies may still describe the earlier environment.
+Give each instance a fresh `lean.cache_epoch` and run `restart-broker` for each one. A shared process can keep its PID. Follow [the Lean change procedure](../operator/recovery.md#changing-lean) to verify the environment and build the canon before restoring dispatch.
 
 #### What the compatibility build leaves open
 
-A session waiting for its next turn may already have checked a candidate. Changing `lean.cache_epoch` prevents reuse of modules cached under the old key. Even so, repeating `prepare` or `verify` in that session can return the earlier build if the candidate files and structural revision are unchanged.
-
-To identify the structural revision, look at `revision` in `canon/index.json`. It starts at zero. When a publication rebuilds the Lean library, the runner records that publication’s sequence number there. Even a proof replacement with identical Lean text triggers a build. A publication that updates only a question account advances the sequence shown by `canon_tool.py index` but leaves the structural revision unchanged.
-
-Use `result` with the candidate’s build ID and follow any `duplicate_of` reference to the original build. When the broker registers a build, it records the Lean version it read at startup. That version can change even when the environment key stays the same.
-
-Compare the original build’s `environment_key` and `version` with the corresponding fields in a current broker `status` report with `state_request_answered: true`. Treat missing, null or empty values as unknown. Compare any version evidence saved at the time of the check with the version the broker now reports. If the evidence conflicts or is incomplete, identify what remains unverified in the new environment.
+The build leaves the structural index unchanged. Lean can interpret the same source differently, and a paused session can still reuse a candidate check from before the change. [Trace that build and compare its environment](../operator/recovery.md#what-a-compatibility-build-leaves-unchecked) before reporting what the new installation has verified.
 
 ### Reclaim disk space
 

@@ -18,7 +18,7 @@ Before developing new mathematics to fill a gap, search both the [canon](canon.m
 
 ### Start with what earlier sessions found
 
-Use the [canon search and listings](canon.md) to find related mathematics. Phrase your question in the canon’s terms wherever you can. Include the Lean statement and the full names of relevant definitions when you know them. If you’re still learning the terminology, describe the objects and their relationships. Check the definitions you find and use them to refine later questions.
+Use the [canon search and listings](canon.md) to find related mathematics. Check the definitions you find and use their terminology to refine later [search requests](canon.md#writing-a-request).
 
 If you know the author or title of a work, look it up in `canon/bibliography.bib` under the instance folder. If it’s listed, search the files in `canon/records/` for its bibliography key to see how other researchers used it. The index supplied to readers by `commands.search` omits the literature sections of the records.
 

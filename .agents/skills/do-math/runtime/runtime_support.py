@@ -296,12 +296,17 @@ def remove_unfinished_writes(folder, *, exclude=()):
     The caller is the sole writer and has no write under way. Exclude top-level
     directories installed by other means. Their files can have arbitrary names."""
     folder = Path(folder)
-    for path in folder.rglob('*.tmp'):
-        if path.relative_to(folder).parts[0] in exclude:
-            continue
-        name, _, mark = path.name[:-len('.tmp')].rpartition('.')
-        if name and len(mark) == 32 and not mark.strip('0123456789abcdef') and path.is_file():
-            remove_file(path)
+    for top, dirs, files in folder.walk():
+        if top == folder:
+            dirs[:] = [name for name in dirs if name not in exclude]
+        for filename in files:
+            if not os.path.normcase(filename).endswith('.tmp'):
+                continue
+            name, _, mark = filename[:-len('.tmp')].rpartition('.')
+            if name and len(mark) == 32 and not mark.strip('0123456789abcdef'):
+                path = top / filename
+                if path.is_file():
+                    remove_file(path)
 
 
 
@@ -713,20 +718,20 @@ def _tree_entries(session, folder):
     entries = {folder: None}
     for top, dirs, files in os.walk(session / folder, onerror=scan_error):
         dirs.sort()
-        for name in dirs + sorted(files):
-            path = os.path.join(top, name)
-            if os.path.islink(path) or os.path.isjunction(path):
-                raise ValueError(f"{folder}/ was not archived because it contains a link at {path}")
-            arcname = Path(path).relative_to(session).as_posix()
-            if name in files:
-                # A file that is no regular file, as a named pipe that a script of the session left, has no content
-                # to archive, and opening a pipe that nobody writes to waits without an end.
+        for is_file, names in ((False, dirs), (True, sorted(files))):
+            for name in names:
+                path = os.path.join(top, name)
+                if os.path.islink(path) or os.path.isjunction(path):
+                    raise ValueError(f"{folder}/ was not archived because it contains a link at {path}")
+                arcname = Path(path).relative_to(session).as_posix()
+                if not is_file:
+                    entries[arcname] = None
+                    continue
+                # Opening a named pipe can block indefinitely if no writer is present.
                 if not stat.S_ISREG(os.lstat(path).st_mode):
                     raise ValueError(f"The archiver skipped {folder}/ because {path} is not a regular file.")
                 with open(path, "rb") as stream:
                     entries[arcname] = _digest(stream)
-            else:
-                entries[arcname] = None
     return entries
 
 

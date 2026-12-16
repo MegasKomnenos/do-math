@@ -232,8 +232,7 @@ class EndingTests(InstanceCase):
             engine.state['pipelines'][pipeline].update(role='attempt', stage='peer', producer='source')
             key = engine.enqueue('peer', {'source': str(self.instance / 'sessions/source'), 'source_role': 'attempt',
                                           'element': None, 'work': None, 'question': None}, pipeline)
-        with patch('runner.subprocess.Popen') as host, patch('runner.worker_command') as build:
-            host.return_value.pid = engine.identity['pid']
+        with self.mock_launch(engine), patch('runner.worker_command') as build:
             build.return_value = self.command(None, None, None, self.instance)
             self.assertTrue(engine.dispatch(key))
         sid = engine.state['jobs'][key]['session']
@@ -1334,8 +1333,7 @@ class EndingTests(InstanceCase):
 
     def relaunch(self, engine, launch):
         """Have the runner launch what waits, with the stand-ins of `prepare` for the host and the command."""
-        with patch('runner.subprocess.Popen') as host, patch('runner.worker_command') as build:
-            host.return_value.pid = engine.identity['pid']
+        with self.mock_launch(engine), patch('runner.worker_command') as build:
             build.return_value = self.command(None, None, None, self.instance)
             return launch()
 
@@ -1355,16 +1353,16 @@ class EndingTests(InstanceCase):
         self.assertEqual((directory / 'work/compaction-off').read_text(encoding='utf-8'), '1')
         s, job = self.collected(engine, sid, directory)
         pipeline = engine.state['pipelines'][job['pipeline']]
-        # Nothing failed and nothing goes to a peer: the same job waits for its next session, with the folder
-        # of this one, and the section stays held meanwhile.
+        # The same job waits for a successor. Its description stays on the board so other
+        # researchers can judge whether their plans would duplicate this work.
         self.assertEqual((s['status'], job['status'], job['retries'], job['not_before'], pipeline['stage']),
                          ('ended', 'pending', 0, 0, 'producing'))
         self.assertEqual(job['task']['continues'], [str(directory)])
         self.assertEqual(engine.state['blocks'], {})
         self.assertFalse(any(j['role'] == 'peer' for j in engine.state['jobs'].values()))
-        self.assertEqual(board(self.instance, engine.state)[0]['elements'], ['Small.root'])
-        # The next session is launched although the task itself holds the one remaining element whole, which
-        # keeps a new attempt from launching, and it is not counted as an attempt launch.
+        before = board(self.instance, engine.state)[0]
+        self.assertEqual(before['elements'], ['Small.root'])
+        # Continuing the same task does not count as launching a fresh attempt.
         launches = engine.state['attempt_launches']
         self.relaunch(engine, engine.dispatch_pending)
         self.assertEqual((job['status'], engine.state['attempt_launches']), ('running', launches))
@@ -1372,6 +1370,7 @@ class EndingTests(InstanceCase):
         successor = engine.session_dir(job['session'])
         row = board(self.instance, engine.state)[0]
         self.assertEqual((row['session'], row['elements']), (job['session'], ['Small.root']))
+        self.assertEqual(row['work'], {**before['work'], 'session': job['session']})
         self.assertEqual(read_json(successor / 'input.json')['task']['continues'], [str(directory)])
         # The pack tells the new session where the report of the session before it is, a session that handed the
         # task over and was not cut off.

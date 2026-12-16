@@ -139,9 +139,15 @@ The request identifies the copy you submitted. Once the runner assigns it to a p
 
 1. Check [whether the runner collected the request](../reference/operations.md#follow-a-request-to-its-effect). Look for the request filename in `state.seen_requests`, then match it to `request` in `sessions/<id>/submission.json`. For your submission, `by` is `operator` and `role` is null. The folder contains the peer’s copy under `output/`. No session ran there.
 2. In `state.pipelines`, find the entry whose `producer` is that folder’s `<id>` and whose `role` is `submission`. An interrupted save can leave a folder with no pipeline, so check all copies matching the request. If the runner collected the request but no pipeline matches, it refused the submission. Check `state.last_error` and fix the cause before resubmitting.
-3. Find the peer’s job in `state.jobs`. The initial job’s key is the pipeline’s `id` followed by `:peer`. If publication fails, the runner can assign a replacement peer a different job on the same pipeline. Follow the pipeline through the latest peer work and review. If the reviewer excluded the candidate, read `contribution` in the review session’s `output/assessment.json`. Check for repair requests even after exclusion.
-4. If the pipeline has a `record`, inspect `knowledge/changes/<record>/`, especially `provenance.json`, `assessment.json` and `applied.json`.
-5. Whether or not anything was published, look in `state.pipelines` for every child whose `submission.task` equals this pipeline’s `id`. Follow each child through review and publication in turn. A peer may still be reconciling conflicts or making repairs. [Results](results.md#trace-a-change-and-any-later-correction) explains how to verify what entered the canon and what it establishes.
+
+#### Follow a pipeline through review and publication
+
+Start with the pipeline ID in `state.pipelines`.
+
+1. Find the peer’s job in `state.jobs`. The initial job’s key is the pipeline’s `id` followed by `:peer`. If publication fails, the runner can assign a replacement peer a different job on the same pipeline. Follow the latest peer work and review. If the reviewer excluded the candidate, read `contribution` in the review session’s `output/assessment.json`. Check for repair requests even after exclusion.
+2. If the pipeline has a `record`, inspect `knowledge/changes/<record>/`, especially `provenance.json`, `assessment.json` and `applied.json`. [Results](results.md#trace-a-change-and-any-later-correction) explains how to verify what entered the canon and what it establishes.
+
+For an intake part, repeat these checks for each other ID in its `pipelines` field. That field already includes repairs and reconciliation. For other submissions, whether or not anything was published, find every child in `state.pipelines` whose `submission.task` equals the current pipeline’s `id`. Follow each child in turn until you’ve accounted for all the follow-up work.
 
 ## Bring in a development in order
 
@@ -163,11 +169,13 @@ python $runner intake $instance --folder $part1 --folder $part2 --reason "Bring 
 
 The command checks and copies each folder. It returns `request` and the file count for each part under `parts`. The runner checks the copies again when it collects the request. For a new instance, follow [Starting a run](start.md#launch-and-hand-over) to launch the runner under the agreed controls.
 
-Look for the filename, including `.json`, in `state.seen_requests`. Match it to `intake.intakes[].request` in `status`. Before collection, `intake` can be null. If the filename appears in `state.seen_requests` but no intake matches it, the runner refused the request. Investigate before sending it again to avoid submitting the development twice.
-
 ### Check the hold and the results
 
-For a controlled launch, confirm that the runner accepted this intake and that `intake.held` is true while the stop is in force. The runner can already assign the first part, but the peer can’t start until you lift the stop.
+Use `status` to distinguish collection from acceptance. The hold can cover several intakes, so check the one you submitted.
+
+1. Look for the request filename, including `.json`, in `state.seen_requests`. Until it appears, check `runner_alive` and allow time for collection. If the runner has exited, [check why and restart it when authorized](recovery.md#restart-the-runner), keeping any stop in force. Check again before resubmitting to avoid a duplicate.
+2. Once the filename appears, match it to `request` in `intake.intakes`. If `intake` is null or no entry matches, the runner refused the request. Check `state.last_error`, fix the cause and repeat these checks on the corrected request.
+3. Check the order and contents of the parts. For a controlled first launch, keep dispatch stopped until you’ve verified that this intake is open (`ended_at` is null) and `intake.held` is true. The runner can already assign the first part, but its peer can’t start until you lift the stop.
 
 For a [first launch](start.md#launch-and-hand-over), use `resume` if processing is enough or `drain` if you need to verify publication before fresh research begins.
 
@@ -179,7 +187,7 @@ Read `parts` in order. A `waiting` part has no pipeline. An `in_progress` part a
 
 In `submission.json`, the `request` field identifies the part by the intake request filename followed by `:` and the part number, counting from one.
 
-A part becomes `done` when all its pipelines have finished, even if none published anything. Look up each ID in `state.pipelines` and [check the published changes and any reasons for rejection](#track-the-submission-through-review).
+A part becomes `done` when all its pipelines have finished, even if none published anything. Use the IDs in `pipelines` to [check each review, publication and reason for rejection](#follow-a-pipeline-through-review-and-publication).
 
 The runner can assign the next part immediately, even if the declarations it needs are missing. Tell the user promptly about missing prerequisites and [alert the peer](#message-a-current-session) working on any affected part.
 

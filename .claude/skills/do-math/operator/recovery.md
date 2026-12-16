@@ -140,7 +140,7 @@ An existing `services/claude-rotate` watcher can make this request for eligible 
 
 ### When publication is waiting or fails
 
-Find the request in `state.publish_queue` or the active publication in `state.publication`. The runner publishes one change at a time. It applies the proposed changes to a copy, runs any required builds and checks, then commits the result. Publication continues during a stop.
+Find the request in `state.publish_queue` or the active publication in `state.publication`. The runner publishes one change at a time. It stages Lean changes on a copy of the library, runs any required builds and checks, then commits the result. Publication continues during a stop.
 
 An edit to a question account alone requires no build. Replacing a written proof triggers a build even if the Lean source stays the same. If publication is waiting for Lean, check `lean` in `status` and consult [the broker guide](../reference/lean-broker.md). After a system interruption, the runner can retry a publication build up to twice. Look for `built_again` in `state.publication`.
 
@@ -284,22 +284,22 @@ After a Codex update, check the next launch, `codex-window.json`, message pickup
 
 #### Replace broker code with Lean unchanged
 
-Install the updated code before ending any process. Restart the runner first if needed.
+Check that the update is compatible with every affected instance. Coordinate any interruption of a shared service with all its members. Install the updated code before ending any process. Restart the runner first if needed.
 
 * **Private broker.** Confirm that `runner_alive` is true. Wait for the broker to answer a status request with `lean.state_request_answered` set to true. If it doesn’t answer, investigate startup or service trouble before relying on empty `lean.queued` and `lean.running` lists. Check `lean.builds` too. A build may still have modules to schedule, and recently completed builds can remain in the list.
 
   Once no builds or compilations are active, verify the broker’s process ID and creation time. End only that process. A separate host manages each compile, so a compile that began after your last check can survive the restart. While the run remains unfinished, the runner normally tries to replace a missing broker within seconds. Check for a new process record and the expected Lean version.
-* **Shared service.** Check that queues, builds and compiles are idle for all members. Follow the [shared broker procedure](../reference/lean-broker.md) for `shared stop` and `shared start`. Never stop the shared service to update just one instance.
+* **Shared service.** [Check every member before restarting the pool](../reference/lean-broker.md#check-the-pool-before-replacing-its-broker). Never stop the shared service to update just one instance.
+
+If a compile spanned the restart, follow its original ID and allow for gaps in the measurements.
 
 If replacement stalls, check the runner, `runner/lean/broker.log` and any shared service log. Check `lean.config_error` and `lean.version_error`. A missing version during startup may simply mean Lake hasn’t finished responding. A version error leaves the cache identity unreliable. Correct it and replace the broker again. A client can time out waiting for service even if submitted work survives.
 
 ### When compilation waits for memory on Windows
 
-Check the broker’s [reservations and resource budgets](../reference/lean-broker.md). If the broker is shared, check the load from the other instances too. A null `waiting_for` on a queued job doesn’t establish why it’s waiting. A reservation can be missing or out of date.
+Check the [broker’s reservations and resource budgets](../reference/lean-broker.md#compare-the-queue-with-both-budgets), including other instances in a shared pool. A null `waiting_for` on a queued job doesn’t establish why it’s waiting. A reservation can be missing or out of date.
 
-Windows can run short of committed memory even with free physical memory. In Task Manager, open the Memory view and find **Committed**. Subtract the first number (current commit) from the second (commit limit). Compare the remaining capacity with the job’s needs and the margin set by `min_free_memory_mb`.
-
-If the commit limit is the constraint, explain that increasing the page file can raise it. The user chooses whether to do so and by how much. Do not change it yourself or promise a particular speedup.
+Even with free physical memory, Windows may be close to its commit limit. [Compare the remaining capacity with the broker’s requirements](../reference/lean-broker.md#check-available-memory-on-the-machine) before discussing a page file change with the user. Leave that decision and any change to the user.
 
 ## Prepare for cleanup or a change of Lean
 
@@ -317,7 +317,7 @@ The preview describes one moment. Even when dispatch is stopped, the runner can 
 
 Wait for current turns, queued and active publications, builds and compilations to finish. A host can remain if `end-check.json` shows `waiting_dispatch` and the recorded CLI process has ended.
 
-The preview can miss a compilation the broker hasn’t registered yet. For a live broker, confirm `lean.state_request_answered`, check active builds and jobs, and trace recent submissions by ID.
+The preview can miss a compilation the broker hasn’t registered yet. Trace recent submissions by ID and investigate any request still marked `submitted`. If the broker is running, confirm `lean.state_request_answered: true` before relying on the lists of builds and jobs. Check that none are active.
 
 Keep dispatch stopped throughout maintenance. When the work and checks are complete, restore the controls the user requested. Use `resume` for normal operation, issue `drain` to continue winding down or leave the stop in place. If the runner has exited, use `start` when work should continue.
 
@@ -337,7 +337,7 @@ Check `removed`, `left`, `cache_skipped`, the broker result and actual free spac
 
 Before changing a shared library or toolchain, apply the maintenance checks to **every affected instance**, including those with separate brokers. Update each instance’s `lean` settings, including a fresh `cache_epoch`. Run `python $runner restart-broker $instance` for each one.
 
-Verify that the broker is serving the instance again and that `lean.environment_key` and `lean.version` in `status` match the new environment. A shared broker can keep its PID while reconnecting one member.
+Wait for `lean.state_request_answered: true` in the runner’s `status` report. Verify that `lean.environment_key` and `lean.version` match the new environment. A shared broker can keep its PID while reconnecting one member.
 
 In the `restart-broker` response, `held_sessions` lists the IDs of sessions paused between turns. These sessions can stay open during the restart. Use each ID to look in `sessions/<id>/` for saved candidate checks that may predate the change. [Check which environment each build used](#what-a-compatibility-build-leaves-unchecked) before relying on it.
 
@@ -355,12 +355,16 @@ On failure, report the error and restore the working environment and cache ident
 
 ### What a compatibility build leaves unchecked
 
-A successful compatibility build covers the canon. A paused session may still have a candidate it prepared or verified in the earlier environment. Repeating the candidate command can return that saved result.
+A successful compatibility build covers the canon. A fresh `cache_epoch` prevents reuse of modules cached under the old key. A peer or organizer repeating `prepare` or a reviewer repeating `verify` can still get a saved candidate build if the candidate files and structural revision haven’t changed.
 
-For a candidate with Lean changes, find the `build` ID in `work/prepare/state.json` or `work/verify/state.json`. Run `python "$skill/runtime/lean_broker.py" result $instance $buildId` and follow any `duplicate_of` reference to the original build.
+Check `revision` in `canon/index.json`. It starts at zero and takes the publication’s sequence number when the runner rebuilds the library. Even a proof replacement with identical Lean text triggers a build. Updating only a question account advances the publication count shown by `canon_tool.py index` but leaves the structural revision unchanged.
 
-Once the runner’s `status` report shows `lean.state_request_answered: true`, compare the original build’s `environment_key` and `version` with `lean.environment_key` and `lean.version`, respectively. Each broker checks the Lean version at startup. If either version is missing, null or empty, use any independent evidence you saved to establish which version ran.
+To check which environment a candidate build used, follow the evidence for that check.
 
-If the keys or versions differ or a record is missing, don’t count this as a fresh check. Even matching keys can miss a change to a library in place. Say which checks actually ran in the new environment and where the evidence falls short.
+1. For a paused session, find `build` in `work/prepare/state.json` or `work/verify/state.json`. For a published change, look in `knowledge/changes/<change-ID>/verify.json` if present. A candidate with no Lean work may have no build.
+2. Set `$buildId` to that ID. Run `python "$skill/runtime/lean_broker.py" result $instance $buildId` and follow any `duplicate_of` reference to the original build.
+3. Once the runner reports `lean.state_request_answered: true`, compare the original build’s `environment_key` and `version` with `lean.environment_key` and `lean.version` in `status`. The key reflects `command`, `cwd`, `env` and `cache_epoch`. When the broker registers a build, it records the version it read at startup. That version can change independently of the key.
+
+Treat missing, null or empty values as unknown. Check any independent evidence saved at the time. If the records disagree or evidence is missing, including after cleanup, don’t count the earlier build as a fresh check. Even matching keys and versions can miss changes to library files in place. Report which checks ran in the new environment and what remains unverified.
 
 A successful build doesn’t regenerate the structural index. Lean can elaborate unchanged source differently in a new environment. Later preparation, verification or publication may detect a changed statement when extracting an affected module. If the candidate itself can’t explain the difference, investigate the environment change and tell the user.

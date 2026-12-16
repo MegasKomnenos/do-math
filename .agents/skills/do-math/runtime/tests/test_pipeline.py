@@ -12,7 +12,7 @@ from knowledge import replay
 from lean_broker import Paths, job_record, terminate_tree
 from runner import Runner
 from runtime_support import alive, appended_objects, git, process_identity, read_json, write_json
-from support import InstanceCase, examiner_clis, light_command_file
+from support import InstanceCase, examiner_cli, light_command_file
 
 
 HERE = Path(__file__).resolve().parent
@@ -60,7 +60,7 @@ class PipelineTests(InstanceCase):
         # Codex CLI that the settings name is the stand-in tests/examiner_cli.py.
         examiners = self.root / 'examiner'
         examiners.mkdir()
-        config['cli']['codex'] = examiner_clis(self.root, examiners)['codex']
+        config['cli']['codex'] = examiner_cli(self.root, examiners, 'codex')
         write_json(self.instance / 'settings.json', config)
         runner = Runner(self.instance, self.skill)
         self.addCleanup(self.cleanup_runner, runner)

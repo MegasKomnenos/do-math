@@ -5,13 +5,14 @@ at the first problem. A pass covers only the file checks for your role.
 You still need to judge the mathematics and finish any outstanding work.
 A lead reviewer must obtain both independent reports."""
 import argparse
+from collections import deque
 import hashlib
 import json
 from pathlib import Path
 import re
 
 from availability import no_research_outcome, reported_availability
-from canon import (BESIDE_CANDIDATE, PREPARED, CanonError, candidate_records, load_change, name_path, relative_file,
+from canon import (BESIDE_CANDIDATE, PREPARED, CanonError, load_candidate, load_change, name_path, relative_file,
                    remove_derived, tree_hash)
 from canon_index import check_reports, folders_of
 from coordination import repair_round, submission_folder
@@ -108,10 +109,14 @@ def candidate_differences(candidate, assigned):
 
 
 def unique(rows):
-    ids = [identifier(row.get('id')) for row in rows]
-    repeated = sorted({value for value in ids if ids.count(value) > 1})
-    need(not repeated, 'duplicate id: ' + ', '.join(repeated))
-    return set(ids)
+    seen, repeated = set(), set()
+    for row in rows:
+        value = identifier(row.get('id'))
+        if value in seen:
+            repeated.add(value)
+        seen.add(value)
+    need(not repeated, 'duplicate id: ' + ', '.join(sorted(repeated)))
+    return seen
 
 
 def prepared_candidate(root):
@@ -163,19 +168,14 @@ def carried_by(model, declaration, replaced=()):
 
 
 def trial_model(model, verdicts):
-    """A copy of the model on which the standings can be computed again under other verdicts, by the computation
-    that made them (knowledge.settle).
+    """Override verdicts by element for settle(trial, settlement_only=True).
 
-    `verdicts` stand over those of the model, by element. The copy holds anew the table of the verdicts and
-    what the computation writes: the keys of the model, each element with its lists of concerns and findings,
-    and each question. What the computation only reads, the copy shares with the model: the runner asks for
-    such a computation inside a pass (Runner.finish, Runner.advance_build), and the model grows with the
-    research."""
+    The runner repeats these checks as the canon grows. Give each trial its own
+    verdict table and element dictionaries. Trials replace the pairs table when
+    adding links and leave existing lists and questions untouched.
+    """
     return {**model, 'verdicts': {**model['verdicts'], **verdicts},
-            'elements': {name: {**element, 'concerns': list(element['concerns']),
-                                'findings': list(element['findings'])}
-                         for name, element in model['elements'].items()},
-            'questions': {qid: dict(question) for qid, question in model['questions'].items()}}
+            'elements': {name: dict(element) for name, element in model['elements'].items()}}
 
 
 def settled_apart(model, declaration):
@@ -183,10 +183,10 @@ def settled_apart(model, declaration):
 
     A statement that is settled here is settled through proofs that do not rest on that declaration.
     The standings are computed again on a copy of the model in which the declaration is given a proof that
-    is not confirmed (trial_model). The runner asks this once for each replaced proof that alone settles its
-    statement."""
+    is not confirmed (trial_model). Only replacements that rely on an existing theorem need this
+    independence check."""
     trial = trial_model(model, {declaration: {'element': declaration, 'correct': 'not_confirmed', 'accepted': False}})
-    settle(trial)
+    settle(trial, settlement_only=True)
     return trial['elements']
 
 
@@ -196,13 +196,13 @@ def named_additions(receipt, declaration):
     The new proof names them itself, or the proof of an added theorem it rests on names them. What the canon
     already holds is not followed further: its standing says what rests on what (knowledge.settle)."""
     entries, added = receipt['entries'], set(receipt['added'])
-    found, pending = [], list(entries[declaration]['uses'])
+    found, pending = {}, deque(entries[declaration]['uses'])
     while pending:
-        name = pending.pop(0)
+        name = pending.popleft()
         if name in added and name not in found and entries[name]['kind'] == 'theorem':
-            found.append(name)
-            pending += entries[name]['uses']
-    return found
+            found[name] = None
+            pending.extend(entries[name]['uses'])
+    return list(found)
 
 
 def unaccepted(model, receipt, rows, declaration, replaced=()):
@@ -267,7 +267,7 @@ def stays_settled(model, receipt, declaration, replaced=()):
          'written proof in its record. Keep the existing proof or supply a complete Lean proof'
          + ('' if 'formal' in carried else
             ' or a written argument under "## Proof" with its premises named in Lean'))
-    apart = settled_apart(model, declaration)
+    apart = None
     for name in [declaration, *named_additions(receipt, declaration)]:
         proof = entries[name]
         names = f'the new proof of {declaration} names'
@@ -287,6 +287,8 @@ def stays_settled(model, receipt, declaration, replaced=()):
                  'or offer a separate proof under a new name with "proves" in its record')
             # A named statement that is settled through the replaced proof alone would wait for the new proof,
             # and the new proof for it: neither would be settled, and the statement would not be either.
+            if apart is None:
+                apart = settled_apart(model, declaration)
             need(apart[target['name']]['statement_settled'],
                  f'{statement} is settled{together}, and {names} {used}, which is settled only through the proof '
                  f'of {declaration} that this candidate replaces. This would make the argument circular. '
@@ -334,6 +336,8 @@ def unsettled_after(model, receipt, records, replaced, rows=None):
         trial = trial_model(model, {name: given[name] if rows is not None else
                                     {'element': name, 'correct': 'confirmed', 'accepted': True}
                                     for name in [*put, *receipt['added']]})
+        # Collect the links Lean confirmed during candidate preparation (canon.check_applied).
+        links = {}
         for name in put:
             entry = receipt['entries'][name]
             trial['elements'][name].update(lean_proof=entry['lean_proof'], written_proof=entry['written_proof'],
@@ -344,7 +348,7 @@ def unsettled_after(model, receipt, records, replaced, rows=None):
                 proves = record['meta'].get('proves')
                 trial['elements'][name]['proves'] = proves
                 if proves:
-                    trial['pairs'] = {**trial['pairs'], f'same|{name}|{proves}': True}
+                    links[f'same|{name}|{proves}'] = True
         for name in receipt['added']:
             proves = records[name_path(name)]['meta'].get('proves')
             # The keys of an element of the model that the receipt does not give (knowledge.new_model) are set as
@@ -353,9 +357,10 @@ def unsettled_after(model, receipt, records, replaced, rows=None):
                                        'description': '', 'proves': proves, 'refutes': None, 'source': None,
                                        'approaches': [], 'concerns': [], 'findings': [], **receipt['entries'][name]}
             if proves:
-                # Lean confirmed the claim when the candidate was prepared (canon.check_applied).
-                trial['pairs'] = {**trial['pairs'], f'same|{name}|{proves}': True}
-        settle(trial)
+                links[f'same|{name}|{proves}'] = True
+        if links:
+            trial['pairs'] = {**trial['pairs'], **links}
+        settle(trial, settlement_only=True)
         return trial['elements']
 
     without, under = after([]), after(list(held))
@@ -386,11 +391,11 @@ def change_check(root, model, owner):
     canon.apply_lean): a statement that stays as it is, a settlement that the replacement keeps, and a proof
     that no other publication replaced in between."""
     try:
-        change = load_change(root)
+        change, records, _ = load_candidate(root)
     except CanonError as exc:
         raise Invalid(str(exc)) from None
     for key in ('title', 'description'):
-        text(change.get(key), f'"{key}" in change.json')  # which load_change leaves to an organizer's other file
+        text(change.get(key), f'"{key}" in change.json')  # An organizer gives these in organization.json.
     receipt = prepared_candidate(root)
     known = set(model['elements']) | set(receipt['added'])
     for item in change['replace']:
@@ -398,7 +403,6 @@ def change_check(root, model, owner):
         if statement and model['elements'][statement]['statement_settled']:
             stays_settled(model, receipt, item['declaration'], [other['declaration'] for other in change['replace']])
     # The new proofs taken together, each proof the candidate brings counted as accepted (unsettled_after).
-    records = candidate_records(root, change)
     lost = unsettled_after(model, receipt, records, [item['declaration'] for item in change['replace']])
     need(not lost,
          f"{', '.join(lost)} would no longer be settled with the new proofs of this candidate in place, "
@@ -432,7 +436,7 @@ def change_check(root, model, owner):
         need(qid in model['questions'] or qid in model['question_aliases'],
              f'questions/{relative} does not match an existing question ID or alias. For a new question, '
              'give its ID, statement and grounds in change.json. Supply an account only for an existing question')
-        need(canonical_question(model, qid) != ROOT_QUESTION,
+        need(survivor != ROOT_QUESTION,
              f'questions/{relative}: the account of the problem as a whole is written by the organizer. Explain in the '
              'change description what the organizer should revise and why.')
     questions = array(change['questions'], 'questions')
@@ -453,10 +457,10 @@ def change_check(root, model, owner):
         target = resolution.get('question')
         need(target in model['questions'] or target in model['question_aliases'],
              f"resolution {resolution['id']}: \"question\" must name an existing question, and {target!r} names none")
-        need(canonical_question(model, target) != ROOT_QUESTION,
+        survivor = canonical_question(model, target)
+        need(survivor != ROOT_QUESTION,
              'Only formal settlement of the root or its negation resolves question q0. Remove the proposed resolution.')
-        need(any(canonical_question(model, relative[:-3]) == canonical_question(model, target)
-                 for relative in change['understanding']),
+        need(survivor in accounts,
              f'Include the account that answers {target} in questions/{target}.md. Check the current ID after a merge.')
     need(not change['retire'], 'only the organizer retires an alternative proof')
     return change, receipt
@@ -562,7 +566,7 @@ def assessment_check(data, root, candidate, model, instance, sid):
     text(data.get('contribution'), 'assessment.contribution')
     file(root, data.get('feedback'), 'assessment.feedback')
     try:
-        change = load_change(candidate)
+        change, records, _ = load_candidate(candidate)
     except CanonError as exc:
         raise Invalid(str(exc)) from None
     receipt = read_json(Path(candidate) / PREPARED)
@@ -627,7 +631,6 @@ def assessment_check(data, root, candidate, model, instance, sid):
     # the research changed after the peer's check, and the runner asks again when it applies the candidate
     # (Runner.advance_build).
     put = [row['element'] for row in rows if row['element'] in receipt['replaced'] and row.get('replaces') is not False]
-    records = candidate_records(candidate, change)
     lost = unsettled_after(model, receipt, records, put, rows)
     lost = sorted(set(lost) - set(unsettled_after(model, receipt, records, put))) if lost else []
     need(not lost,
@@ -785,7 +788,7 @@ def retirement_check(model, *items):
                  f'The record of {name} still names {target} in "{key}". Keep {target} in the canon '
                  'until a peer has updated the link through official review')
     trial = trial_model(model, displaced)
-    settle(trial)
+    settle(trial, settlement_only=True)
     for name in displaced:
         before, after = model['elements'][name], trial['elements'][name]
         for flag, guarantee in (('statement_settled', 'settlement'), ('statement_formal', 'formal settlement')):

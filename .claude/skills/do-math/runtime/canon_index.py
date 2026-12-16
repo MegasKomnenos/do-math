@@ -233,8 +233,10 @@ def kept_reports(instance, changes):
                          f'Retry after restoring access to the file. {exc}') from exc
     found, seen, published = [], set(), None
     for entry in entries:
-        if entry.get('origin') not in KEPT or type(entry.get('sequence')) is not int or not all(
-                isinstance(entry.get(key), str) for key in ('by', 'review', 'description', 'element', 'purpose')):
+        if (not isinstance(entry.get('origin'), str) or entry['origin'] not in KEPT
+                or type(entry.get('sequence')) is not int
+                or not all(isinstance(entry.get(key), str)
+                           for key in ('by', 'review', 'description', 'element', 'purpose'))):
             continue
         if entry['origin'] == 'publication_failed':
             # Read only where such a line stands: one small file for each published change.
@@ -392,14 +394,16 @@ def modules_of(model):
     return {module: sorted(found[module]) for module in sorted(found)}
 
 
+def ancestors(name):
+    """Folders above a module, excluding the library and the module itself."""
+    parts = name.split('.')
+    for length in range(2, len(parts)):
+        yield '.'.join(parts[:length])
+
+
 def folders_of(names):
-    """The folders of the canon, read off the names of its modules: every directory above a module, below the library."""
-    found = set()
-    for name in names:
-        parts = name.split('.')
-        for length in range(2, len(parts)):
-            found.add('.'.join(parts[:length]))
-    return sorted(found)
+    """All folders below the library, in name order."""
+    return sorted({folder for name in names for folder in ancestors(name)})
 
 
 def parent(name, library):
@@ -407,35 +411,33 @@ def parent(name, library):
     return '.'.join(name.split('.')[:-1]) or library
 
 
-def children(names, library, parent_name):
-    """What lies directly inside a folder, or directly under the library when `parent_name` is the library:
-    (folders, modules), each in name order. `names` are the names of the modules of the canon."""
-    names = list(names)
-    return (sorted(folder for folder in folders_of(names) if parent(folder, library) == parent_name),
-            sorted(module for module in names if parent(module, library) == parent_name))
+def children_by_parent(folders, modules, library):
+    """Group immediate children by parent. A name can occur in both lists."""
+    levels = {library: ([], [])}
+    for position, names in enumerate((folders, modules)):
+        for name in sorted(names):
+            level = levels.setdefault(parent(name, library), ([], []))
+            level[position].append(name)
+    return levels
 
 
 def counts(modules):
     """For every folder, the number of modules and of elements beneath it at any depth: {folder: (modules, elements)}."""
     found = {}
     for module, elements in modules.items():
-        parts = module.split('.')
-        for length in range(2, len(parts)):
-            entry = found.setdefault('.'.join(parts[:length]), [0, 0])
+        for folder in ancestors(module):
+            entry = found.setdefault(folder, [0, 0])
             entry[0] += 1
             entry[1] += len(elements)
     return {folder: tuple(entry) for folder, entry in found.items()}
 
 
-def level_items(names, library, summary, parent_name, overlay=None):
-    """The items of one level with their descriptions, as a blind reader is given them: [{'name', 'kind', 'text'}].
+def level_items(children, summary, overlay=None):
+    """Give the blind reader one level, with candidate texts taking precedence over published ones.
 
-    The level is what lies directly inside `parent_name`. `names` are the module names to count as present,
-    so a caller adds the modules a candidate brings. `overlay` holds the texts of a candidate in the form of
-    candidate_descriptions, and they are laid over those of the summary. `text` is None for an item that
-    has no description. Folders come first, then modules, each in name order."""
+    List folders before modules, each in name order. An undescribed item has text None."""
     overlay = overlay or {'modules': {}, 'folders': {}}
-    inside, direct = children(names, library, parent_name)
+    inside, direct = children
     items = []
     for kind, listed in (('folder', inside), ('module', direct)):
         key = KINDS[kind]
@@ -597,10 +599,17 @@ def module_item(name, modules, summary):
     return f'- {name} · ' + module_said(name, modules, summary)
 
 
-def level_lines(modules, library, summary, parent_name):
-    """The folders and the modules directly inside a folder, or directly under the library, and their number."""
-    inside, direct = children(modules, library, parent_name)
+def listing_tree(model):
+    """Collect the information shared by all listings at this revision."""
+    modules = modules_of(model)
     counted = counts(modules)
+    return modules, counted, children_by_parent(counted, modules, model['library'])
+
+
+def level_lines(tree, library, summary, parent_name):
+    """The folders and the modules directly inside a folder, or directly under the library, and their number."""
+    modules, counted, levels = tree
+    inside, direct = levels[parent_name]
     lines = [f'Folders ({len(inside)})', '']
     for name in inside:
         lines += folder_item(name, counted, summary)
@@ -614,36 +623,38 @@ def level_lines(modules, library, summary, parent_name):
     return lines + [f"{plural(len(inside), 'folder')} and {plural(len(direct), 'module')} at this level."]
 
 
-def folder_level(model, summary):
+def folder_level(model, summary, tree=None):
     """The top of the index: every folder directly under the library with its description and its counts, and
     the modules that lie directly under the library.
 
     The command `index` prints this text, knowledge/folders.md holds it (knowledge.render), and the starting
     context of a session carries it (context.assemble). The number of folders in its first line is that of
     the folders at this level, the ones the text lists."""
-    modules = modules_of(model)
+    if tree is None:
+        tree = listing_tree(model)
+    modules, _, levels = tree
     library = model['library']
-    top = children(modules, library, library)[0]
+    top = levels[library][0]
     head = (f"Index of the canon · revision {model['sequence']} · library {library}: {plural(len(top), 'folder')}, "
             f"{plural(len(modules), 'module')}, {plural(sum(len(names) for names in modules.values()), 'element')}.")
-    return '\n'.join([head, ''] + level_lines(modules, library, summary, library))
+    return '\n'.join([head, ''] + level_lines(tree, library, summary, library))
 
 
-def folder_listing(model, summary, name, modules=None):
-    """One folder: its description, the folders directly inside it and the modules directly inside it. `modules` is
-    modules_of(model), which a caller that lists every folder makes once and passes on (due_text)."""
-    modules = modules_of(model) if modules is None else modules
-    count = counts(modules)[name]
+def folder_listing(model, summary, name, tree=None):
+    """List one folder. The due list shares a single tree across all folders."""
+    if tree is None:
+        tree = listing_tree(model)
+    _, counted, _ = tree
+    count = counted[name]
     entry = summary['folders'].get(name)
     return '\n'.join([f"{name} · folder · {plural(count[0], 'module')} · {plural(count[1], 'element')}", '',
                       entry['text'] if entry else '(no description yet)', '']
-                     + level_lines(modules, model['library'], summary, name))
+                     + level_lines(tree, model['library'], summary, name))
 
 
-def module_listing(model, summary, name, head):
+def module_listing(model, summary, name, head, names):
     """One module: its line and one line for each of its elements. `head` gives the line of an element
     (canon_tool.head), the form every listing of elements uses."""
-    names = modules_of(model)[name]
     entry = summary['modules'].get(name)
     return '\n'.join([f"{name} · module · {plural(len(names), 'element')}", entry['text'] if entry else NO_LINE, '']
                      + [head(model['elements'][element]) for element in names]
@@ -656,14 +667,15 @@ def index_text(model, summary, name, head):
     is the top of the index and prints the folder level."""
     if name is None:
         return folder_level(model, summary)
-    modules = modules_of(model)
+    tree = listing_tree(model)
+    modules, counted, _ = tree
     parts = []
     if name in modules:
-        parts.append(module_listing(model, summary, name, head))
-    if name in counts(modules):
-        parts.append(folder_listing(model, summary, name))
+        parts.append(module_listing(model, summary, name, head, modules[name]))
+    if name in counted:
+        parts.append(folder_listing(model, summary, name, tree))
     if name == model['library']:
-        parts.append(folder_level(model, summary))
+        parts.append(folder_level(model, summary, tree))
     if not parts:
         raise CanonError(f'no folder or module of the canon has the name {name}')
     return '\n\n'.join(parts)
@@ -700,8 +712,8 @@ def due_text(model, summary, kept=()):
     read the list. A report also leaves when the module or folder it names is no longer in the canon, and
     a report kept of a failed publication when the candidate of the same review was published after all
     (kept_reports)."""
-    modules = modules_of(model)
-    counted = counts(modules)
+    tree = listing_tree(model)
+    modules, counted, _ = tree
     since = {module: summary['since'].get(module, model['module_since'].get(module, 0)) for module in modules}
 
     def folder_line(name):
@@ -710,17 +722,19 @@ def due_text(model, summary, kept=()):
     def section(title, rows):
         return [f'{title} ({len(rows)})', ''] + [line for row in rows for line in row] + ([''] if rows else [])
 
+    received = {}
+    for module, revision in since.items():
+        for name in ancestors(module):
+            entry = summary['folders'].get(name)
+            if entry and revision > entry['revision'] and revision != entry['published']:
+                received.setdefault(name, []).append(module)
     behind = []
-    for name in sorted(counted):
-        entry = summary['folders'].get(name)
-        newer = [module for module in modules
-                 if entry and module.startswith(name + '.') and since[module] > entry['revision']
-                 and since[module] != entry['published']]
-        if newer:
-            behind.append([f"- {name} · described at revision {entry['revision']} · "
-                           f"{plural(len(newer), 'module')} since"]
-                          + [f"  - {module} · revision {since[module]} · {module_said(module, modules, summary)}"
-                             for module in newer])
+    for name, newer in sorted(received.items()):
+        entry = summary['folders'][name]
+        behind.append([f"- {name} · described at revision {entry['revision']} · "
+                       f"{plural(len(newer), 'module')} since"]
+                      + [f"  - {module} · revision {since[module]} · {module_said(module, modules, summary)}"
+                         for module in newer])
     existing = {'modules': modules, 'folders': counted}
     untested = [[f"- {kind} {name} · revision {summary[key][name]['revision']}"]
                 for kind, key in KINDS.items() for name in sorted(summary[key])
@@ -752,7 +766,7 @@ def due_text(model, summary, kept=()):
     lines += section('Folders whose description ends in a Boundary paragraph', boundaries)
     # What a session reads that opens the folder. The length says nothing of whether the folder is one part of
     # the mathematics, which the organizer judges (reference/organizer-output.md).
-    lengths = sorted(((len(folder_listing(model, summary, name, modules)), name) for name in counted), reverse=True)
+    lengths = sorted(((len(folder_listing(model, summary, name, tree)), name) for name in counted), reverse=True)
     lines += section(f'Folders whose listing is longer than {LONG_LISTING:,} characters',
                      [[f'{folder_line(name)} · {length:,} characters'] for length, name in lengths
                       if length > LONG_LISTING])

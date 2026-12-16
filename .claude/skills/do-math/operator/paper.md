@@ -26,11 +26,13 @@ If you already have a run folder, [check how the last pass ended](#choose-the-ne
 
 The command selects a declaration whose formal proof settles the root or its negation. By default, this **settling declaration** supplies the paper’s main theorem.
 
-The default preview omits the declaration’s name. To see which proof the command would choose, use [`question q0`](results.md#find-the-evidence) to list the qualifying proofs. The command prefers the original root declaration if it qualifies. Otherwise, it takes the first name in the sorted list. The saved list is under `questions.q0.root_settlement.proofs` in `knowledge/state.json`.
+The default preview omits the declaration’s name. Use [`question q0`](results.md#find-the-evidence) for the proofs that qualify under the current allowed axioms. The saved list under `questions.q0.root_settlement.proofs` in `knowledge/state.json` can predate a settings change. The command prefers the original root declaration if it qualifies. Otherwise, it takes the first name in the sorted list.
 
 Use `--main <declaration>` to lead with another theorem. A stronger theorem, for example, may explain the result better than a direct proof of the root. The command allows a theorem the settling proof never uses, so check how the two statements are related. The manuscript must give the two declarations separate numbers even if they state the same proposition. If the paper derives one from the other, verify that step.
 
-The command keeps an explicit choice of main theorem when you resume or write from a draft. If the draft used the default, a change to the canon may lead to a different choice of settling proof. Recheck the argument before relying on the sketches.
+When you create a draft, naming the default settling declaration with `--main` has the same effect as omitting the option. Only a separate main theorem is recorded as `main` in `draft.json`. When writing from a draft, the command keeps that separate choice. If the field is absent, it uses the current settling declaration, which may have changed since the draft. Recheck the argument before relying on the sketches.
+
+When you resume a run in the same folder, the command keeps the separate main theorem if you chose one and [checks for a match with the saved materials](#check-for-changes-in-the-canon).
 
 The **materials** are the declarations and records the command gathers for the paper. It follows references in proofs and statements, starting from both results if they differ. When a record names a direct source for a theorem, the paper cites that source in place of a proof. The command then follows only the references in the theorem’s statement.
 

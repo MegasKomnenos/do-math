@@ -113,14 +113,17 @@ def finished_sessions(state):
 
 # ----------------------------------------------------------------------------- what stands there
 
-def tree_size(folder):
+def tree_size(folder, *, exclude=()):
     """Estimate the file count and bytes freed by removing a directory tree.
 
     Ignore files we cannot stat. Count each hard link as a file but omit its
     size while another link exists. A build can link to a cached module whose
     size the cache survey already counts."""
     files = size = 0
-    for top, _, names in os.walk(folder):
+    for top, dirs, names in os.walk(folder):
+        if exclude and top == os.fspath(folder):
+            dirs[:] = [name for name in dirs if name not in exclude]
+            names = [name for name in names if name not in exclude]
         for name in names:
             try:
                 found = os.lstat(os.path.join(top, name))
@@ -353,9 +356,8 @@ def survey_search(home, finished):
                 or lock_held(folder / WORKER_LOCK):
             kept += 1
             continue
-        files, size = tree_size(folder)
-        answers = tree_size(folder / ANSWERS)  # none in a search that gave no answer, or in a test
-        unread.append({'path': folder, 'files': files - answers[0], 'bytes': size - answers[1]})
+        files, size = tree_size(folder, exclude=(ANSWERS,))
+        unread.append({'path': folder, 'files': files, 'bytes': size})
     if (home / 'joint').is_dir():
         with os.scandir(home / 'joint') as listing:
             parts = sorted({item.name.removesuffix('.lock') for item in listing})

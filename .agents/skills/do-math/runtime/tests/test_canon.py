@@ -1528,7 +1528,14 @@ class UpdateIndexTests(TempCase):
                          (['Small.count', 'Small.lemma1'], ['sorryAx'], ['Nat.add_comm'], 'sorry'))
         # The auxiliary stays known until its own module is extracted again or removed.
         self.assertIn('Small._aid.step', index['hidden'])
-        self.assertNotIn('Small._aid.step', drop_modules(index, ['Small.C'])['hidden'])
+        self.assertIsNone(index['aux']['Small._aid.step'])
+        dropped = drop_modules(index, ['Small.C'])
+        write(self.lean / 'Small/C.lean', 'module\n')
+        refreshed = update_index(with_aid, [], {}, self.lean, 4, modules=['Small.C'])
+        for result in (dropped, refreshed):
+            self.assertNotIn('Small._aid.step', result['hidden'])
+            self.assertNotIn('Small._aid.step', result['aux'])
+            self.assertIsNone(result['aux'][PRIVATE_HELPER])
 
     def test_extracting_one_module_again_replaces_its_entries_and_keeps_the_others(self):
         write(self.lean / 'Small/B.lean', B_LATER)

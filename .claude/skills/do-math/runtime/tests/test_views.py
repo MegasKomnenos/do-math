@@ -659,7 +659,17 @@ class CanonToolTests(ScenarioCase):
         (folder / 'pairing.md').write_text('---\ntitle: Pairing the terms\nsessions: s-late\n---\n## Idea\n\nPair the first '
                                            'term with the last.\n\n## Where it stops\n\nThe middle term has no partner.\n',
                                            encoding='utf-8', newline='\n')
-        one = self.tool('view', 'Small.monoB', '--approach', 'pairing')
+        opened = []
+        original = Path.read_text
+
+        def counted(path, *args, **kwargs):
+            if path.parent == folder:
+                opened.append(path.name)
+            return original(path, *args, **kwargs)
+
+        with patch.object(Path, 'read_text', counted):
+            one = self.tool('view', 'Small.monoB', '--approach', 'pairing')
+        self.assertEqual(opened.count('pairing.md'), 1)
         self.assertEqual(one, '### Approach pairing\n\n' + (folder / 'pairing.md').read_text(encoding='utf-8') + '\n')
         self.assertNotIn('induction', one)
         both = self.tool('view', 'Small.monoB', '--part', 'approaches')

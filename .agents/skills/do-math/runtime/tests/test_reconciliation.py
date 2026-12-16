@@ -60,12 +60,18 @@ class ReconciliationCase(PublicationCase):
     def material(self, output, folder='reconciliation'):
         return read_json(output / folder / 'conflicts.json')
 
-    def queued(self, folder, engine, **options):
-        """Queue the publication of a candidate and leave it there, so that a test can change what the review left
-        before the runner carries it through."""
-        with patch.object(InstanceCase, 'drain'):
-            self.publish(folder, engine=engine, expect=False, **options)
-        return self.review_job(engine, folder)
+    def entry_conflict(self, *, step=False, pairing=None):
+        """Prepare an edit to the published induction entry, then publish a competing edit first."""
+        path = 'Small/root/induction.md'
+        _, engine = self.publish(self.candidate(approaches={path: APPROACH}))
+        entries = {path: FURTHER}
+        if pairing is not None:
+            entries['Small/root/pairing.md'] = pairing
+        waiting = self.candidate(approaches=entries,
+                                 modules={'Small/Step.lean': STEP} if step else None,
+                                 records={'Small/oddSum_succ.md': STEP_RECORD} if step else None)
+        self.publish(self.candidate(approaches={path: PAIRING_APPROACH}), engine=engine)
+        return waiting, engine
 
 
 class PartialPublicationTests(ReconciliationCase):
@@ -295,10 +301,7 @@ class PartialPublicationTests(ReconciliationCase):
         self.assertFalse(any(p.get('submission') for p in engine.state['pipelines'].values()))
 
     def test_q0_is_free_when_the_change_description_is_published_even_with_a_deferred_entry(self):
-        path = 'Small/root/induction.md'
-        _, engine = self.publish(self.candidate(approaches={path: APPROACH}))
-        waiting = self.candidate(approaches={path: FURTHER, 'Small/root/pairing.md': PAIRING_APPROACH})
-        self.publish(self.candidate(approaches={path: PAIRING_APPROACH}), engine=engine)
+        waiting, engine = self.entry_conflict(pairing=PAIRING_APPROACH)
         cid, _ = self.publish(waiting, engine=engine, role='explore', question='q0')
         self.assertIsNotNone(cid)
         recovered = runtime.Runner(self.instance, self.skill)
@@ -310,10 +313,8 @@ class PartialPublicationTests(ReconciliationCase):
         self.assertFalse((self.canon().questions / 'q0.md').exists())
 
     def test_review_s_commentary_is_published_for_the_texts_published_alone(self):
-        _, engine = self.publish(self.candidate(approaches={'Small/root/induction.md': APPROACH}))
         pairing = APPROACH.replace('Induction on the number of terms', 'Pairing each odd number with a gnomon')
-        waiting = self.candidate(approaches={'Small/root/induction.md': FURTHER, 'Small/root/pairing.md': pairing})
-        self.publish(self.candidate(approaches={'Small/root/induction.md': PAIRING_APPROACH}), engine=engine)
+        waiting, engine = self.entry_conflict(pairing=pairing)
         assessment = {**self.verdicts(waiting), 'entry_reviews': {'approaches/Small/root/induction.md': 'Further.',
                                                                   'approaches/Small/root/pairing.md': None}}
         cid, engine = self.publish(waiting, assessment, engine=engine)
@@ -323,18 +324,15 @@ class PartialPublicationTests(ReconciliationCase):
 
 
 class CombinedAndRepairTests(ReconciliationCase):
-    def conflicting(self):
-        """A published entry, a candidate that carries it further with a new element, and a publication of another
-        continuation of the entry made while the candidate waits: (the candidate, the runner)."""
-        _, engine = self.publish(self.candidate(approaches={'Small/root/induction.md': APPROACH}))
-        waiting = self.candidate(modules={'Small/Step.lean': STEP}, records={'Small/oddSum_succ.md': STEP_RECORD},
-                                 approaches={'Small/root/induction.md': FURTHER})
-        self.publish(self.candidate(approaches={'Small/root/induction.md': PAIRING_APPROACH}), engine=engine)
-        return waiting, engine
+    def queued_conflict(self):
+        """Leave the reviewed candidate in the queue so the test can change the repair request."""
+        waiting, engine = self.entry_conflict(step=True)
+        with patch.object(InstanceCase, 'drain'):
+            self.publish(waiting, engine=engine, expect=False)
+        return waiting, engine, self.review_job(engine, waiting)
 
     def test_what_the_review_wants_repaired_goes_to_the_same_peer_as_the_reconciliation(self):
-        waiting, engine = self.conflicting()
-        job = self.queued(waiting, engine)
+        waiting, engine, job = self.queued_conflict()
         review = engine.session_dir(job['session'])
         write(review / 'output/repairs/report.md', 'Repair the record of the step: name the parity.\n')
         self.assertEqual(check_session(review), [])
@@ -361,8 +359,7 @@ class CombinedAndRepairTests(ReconciliationCase):
                          ['approaches/Small/root/induction.md'])
 
     def test_only_an_explicit_exception_can_combine_a_further_repair_with_reconciliation(self):
-        waiting, engine = self.conflicting()
-        job = self.queued(waiting, engine)
+        waiting, engine, job = self.queued_conflict()
         parent = engine.state['pipelines'][job['pipeline']]
         parent['submission'] = {'by': 'searlier', 'role': 'review', 'task': 'pearlier', 'reason': None}
         review = engine.session_dir(job['session'])
@@ -383,8 +380,7 @@ class CombinedAndRepairTests(ReconciliationCase):
         self.assertEqual(repair_round(recovered.state['pipelines'], pipeline['id']), 2)
 
     def test_a_reconciliation_of_a_repair_says_that_it_is_one(self):
-        waiting, engine = self.conflicting()
-        job = self.queued(waiting, engine)
+        waiting, engine, job = self.queued_conflict()
         parent = engine.state['pipelines'][job['pipeline']]
         parent['submission'] = {'by': 'searlier', 'role': 'review', 'task': 'pearlier', 'reason': None}
         engine.save()
@@ -417,10 +413,7 @@ class WholeReconciliationTests(ReconciliationCase):
         return material, output
 
     def test_q0_stays_occupied_when_no_part_of_the_exploration_was_published(self):
-        path = 'Small/root/induction.md'
-        _, engine = self.publish(self.candidate(approaches={path: APPROACH}))
-        waiting = self.candidate(approaches={path: FURTHER})
-        self.publish(self.candidate(approaches={path: PAIRING_APPROACH}), engine=engine)
+        waiting, engine = self.entry_conflict()
         cid, _ = self.publish(waiting, engine=engine, role='explore', question='q0', expect=False)
         self.assertIsNone(cid)
         recovered = runtime.Runner(self.instance, self.skill)
@@ -484,10 +477,8 @@ class WholeReconciliationTests(ReconciliationCase):
 
 class InterruptedPartialPublicationTests(ReconciliationCase):
     def test_a_runner_that_ends_after_the_reconciliation_of_a_published_part_was_queued_queues_it_once(self):
-        _, engine = self.publish(self.candidate(approaches={'Small/root/induction.md': APPROACH}))
-        waiting = self.candidate(modules={'Small/Step.lean': STEP}, records={'Small/oddSum_succ.md': STEP_RECORD},
-                                 approaches={'Small/root/induction.md': FURTHER})
-        self.publish(self.candidate(approaches={'Small/root/induction.md': PAIRING_APPROACH}), engine=engine)
+        waiting, engine = self.entry_conflict(step=True)
+
         def ended(runner, event):
             raise RuntimeError('simulated end of the runner')
 

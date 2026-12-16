@@ -64,8 +64,9 @@ def play(scenario, folder, task, names, **more):
     prompt = sys.stdin.read()
     script = json.loads((scenario / 'script.json').read_text(encoding='utf-8'))
     key = next((k for k in names if k in script), None)
+    generated = {'cli.stdout.jsonl', 'cli.stderr.log', 'worker-settings.json', 'worker-mcp.json'}
     given = sorted(p.relative_to(folder).as_posix() for p in folder.rglob('*')
-                   if p.is_file() and not p.name.startswith(('cli.', 'worker-')))
+                   if p.is_file() and not (p.parent == folder and p.name in generated))
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     try:
         from runtime_support import InstanceLock, write_text

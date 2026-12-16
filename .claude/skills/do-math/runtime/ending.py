@@ -309,7 +309,8 @@ def authorize(session, state, source, basis, explanation):
 
 
 def wait_to_resume(session, policy, state):
-    """STOP and scoped availability blocks hold the same host, not a new job."""
+    """Keep the host waiting during STOP or a block. Return False on cancellation,
+    otherwise the state file stamp and blocks to recheck after preparing the command."""
     session = Path(session)
     instance = Path(policy['instance'])
     runner_state = instance / 'runner/state.json'
@@ -330,7 +331,7 @@ def wait_to_resume(session, policy, state):
             state['status'] = status
             write_json(session / 'end-check.json', state)
         if not stopped and not unavailable:
-            return True
+            return stamp, blocks
         time.sleep(.25)
 
 
@@ -660,7 +661,7 @@ def supervise(session, launch):
         state['status'] = 'waiting_dispatch'
         write_json(session / 'end-check.json', state)
         write_json(session / 'end-request.json', request)
-        while wait_to_resume(session, policy, state):
+        while ready := wait_to_resume(session, policy, state):
             try:
                 selected = worker_command(policy['executable'], policy['model'], policy['effort'], session,
                                           policy['mcp_servers'], resume_id=state['conversation_id'])
@@ -675,7 +676,10 @@ def supervise(session, launch):
             instance = Path(policy['instance'])
             if (session / 'CANCEL').exists() or (instance / 'control/STOP').exists():
                 continue
-            blocks = read_json(instance / 'runner/state.json')['blocks']
+            stamp, blocks = ready
+            runner_state = instance / 'runner/state.json'
+            if file_stamp(runner_state) != stamp:
+                blocks = read_json(runner_state)['blocks']
             if not model_blocked(blocks, policy['provider'], policy['model'], time.time()):
                 break
         else:

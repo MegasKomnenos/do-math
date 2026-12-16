@@ -1,7 +1,7 @@
 """The publication path of the runner through real builds, and the transport checks of check.py.
 
-A publication applies a reviewed candidate to a copy of the canon, builds it through the broker,
-checks by machine what changed, and only then puts it in place (design record, section 10). The
+For Lean changes the runner applies a reviewed candidate to a copy of the canon and builds it through
+the broker. It checks changes before installing them (design record, section 10). The
 tests publish small real candidates and then read the canon, the event and the Git history. A
 candidate that cannot be published is followed to the peer that receives it: a replacement peer where
 Lean or the check of what it changed refuses it, and a peer that reconciles it where the canon changed
@@ -1278,16 +1278,18 @@ class InterruptedPublicationTests(PublicationCase):
         self.interrupt('runner.remove_tree', 'commit', installed=True, event_written=True, side_effect=partly)
 
     def test_a_change_without_lean_puts_no_file_of_its_stage_over_the_canon(self):
-        # A change that touches no module stages a copy of the canon's module root and changes nothing in it. The
-        # copy is not sent to the disk when it is made, so after a loss of power the runner that follows can find
-        # its files without their content, as they are left here. It puts none of them over the canon's modules.
+        # An approach entry needs no copy of the library. Even if an interruption left a stage
+        # with empty module files, recovery must leave the canon's modules intact.
         folder = self.candidate(approaches={'Small/root/induction.md': APPROACH})
         ended = RuntimeError('simulated end of the runner')
         with patch('runner.Runner.install_canon', side_effect=ended), self.assertRaisesRegex(RuntimeError, 'simulated'):
             self.publish(folder, role='explore', question='q0', expect=False)
         saved = read_json(self.instance / 'runner/state.json')['publication']
         self.assertEqual((saved['stage'], saved['changed'], saved['removed']), ('commit', [], []))
-        staged = sorted((self.instance / 'runner' / ('stage-' + saved['event']['id']) / 'lean').rglob('*.lean'))
+        lean = self.instance / 'runner' / ('stage-' + saved['event']['id']) / 'lean'
+        self.assertFalse(lean.exists())
+        shutil.copytree(self.canon().lean, lean, copy_function=shutil.copyfile)
+        staged = sorted(lean.rglob('*.lean'))
         self.assertIn('Root.lean', [path.name for path in staged])
         for path in staged:
             path.write_bytes(b'')
@@ -1799,6 +1801,57 @@ class ReviewedCandidateTests(PublicationCase):
         self.assertEqual(job['status'], 'done')
         self.assertEqual(len(self.events()), 1)
         self.assertEqual(self.root_declaration(), SKETCH)
+
+    def interrupt_and_edit_proof(self, target, stage):
+        engine, job = self.candidate_pipeline()
+        before = self.canon_bytes()
+        engine.prepare_publication('sreview', job, 'change')
+        with patch(target, side_effect=RuntimeError('publication paused')), self.assertRaisesRegex(
+                RuntimeError, 'publication paused'):
+            self.drain(engine)
+        self.assertEqual(read_json(engine.state_path)['publication']['stage'], stage)
+        proof = Path(job['task']['candidate']) / 'records/Small/root.md'
+        original = proof.read_bytes()
+        proof.write_bytes(original.replace(b'By induction', b'By strong induction'))
+        self.assertNotEqual(proof.read_bytes(), original)
+        return runtime.Runner(self.instance, self.skill), job, proof, original, before
+
+    def check_retry_after_proof_edit(self, target, stage):
+        recovered, job, proof, _, before = self.interrupt_and_edit_proof(target, stage)
+        recovered.publish()
+        review = recovered.state['jobs'][job['id']]
+        self.assertEqual((review['status'], review['last_error']), ('pending', runtime.CANDIDATE_CHANGED))
+        restored = Path(review['task']['candidate'])
+        self.assertNotEqual(restored, Path(job['task']['candidate']))
+        self.assertEqual(runtime.tree_hashes(restored), job['task']['candidate_hashes'])
+        self.assertIn(b'By strong induction', proof.read_bytes())
+        self.assertEqual(self.events(), [])
+        self.assertEqual(self.canon_bytes(), before)
+        self.assertEqual(self.leftovers(), [])
+        self.finish_replacement_review(recovered, review)
+        self.assertEqual((self.canon().records / 'Small/root.md').read_text(encoding='utf-8'), ROOT_RECORD)
+        self.assertEqual(len(self.events()), 1)
+
+    def test_restart_before_check_rechecks_the_written_proof(self):
+        self.check_retry_after_proof_edit('runner.check_applied', 'check')
+
+    def test_restart_before_publication_rechecks_the_written_proof(self):
+        self.check_retry_after_proof_edit('runner.rename_directory', 'commit')
+
+    def test_restart_after_publication_waits_for_the_assigned_proof(self):
+        recovered, _, proof, original, _ = self.interrupt_and_edit_proof('runner.apply_written', 'commit')
+        publication = recovered.state['publication']
+        before = self.canon_bytes()
+        with self.assertRaisesRegex(RuntimeError, 'changed after review'):
+            recovered.publish()
+        self.assertIs(recovered.state['publication'], publication)
+        self.assertEqual(self.canon_bytes(), before)
+        self.assertIn(b'By strong induction', proof.read_bytes())
+        proof.write_bytes(original)
+        self.drain(recovered)
+        self.assertEqual((self.canon().records / 'Small/root.md').read_text(encoding='utf-8'), ROOT_RECORD)
+        self.assertEqual(len(self.events()), 1)
+        self.assertEqual(self.leftovers(), [])
 
     def test_a_failed_restoration_before_publication_leaves_the_review_to_be_collected_again(self):
         # The candidate changed after its review ended, and the copy that would restore it from the peer's
@@ -2431,8 +2484,7 @@ theorem twice (n : Nat) : oddSum n + oddSum n = 2 * (n * n) := by
         engine.populate()
         job = next(j for j in engine.state['jobs'].values() if j['role'] == 'formalizer')
         self.assertEqual(job['task']['element'], 'Small.root_alt')
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = engine.identity['pid']
+        with self.mock_launch(engine):
             engine.dispatch_pending()
         self.assertEqual(job['status'], 'running')
         self.assertEqual([row['elements'] for row in board(self.instance, engine.state) if row['role'] == 'formalizer'],
@@ -2442,7 +2494,7 @@ theorem twice (n : Nat) : oddSum n + oddSum n = 2 * (n * n) := by
         retired = self.finish(engine, sid)
         self.assertEqual(retired['status'], 'done', retired.get('last_error'))
         self.assertNotIn('Small.root_alt', engine.model['elements'])
-        self.assertEqual(knowledge.formalizable(engine.model), ['Small.root'])
+        self.assertEqual(engine.model['formalizable'], ['Small.root'])
         engine.populate()
         self.assertEqual([(p['element'], p['stage']) for p in engine.state['pipelines'].values()
                           if p['role'] == 'formalizer'], [('Small.root_alt', 'producing')])
@@ -2616,10 +2668,21 @@ theorem twice (n : Nat) : oddSum n + oddSum n = 2 * (n * n) := by
         write(output / 'rewrite/lean/Small/First.lean', module_text(text))
         return sid, output
 
-    def published_low(self):
-        """Small.low in a module of its own, proved in Lean by `rfl`."""
-        return self.publish(self.candidate(modules={'Small/Low.lean': module_text(self.low('rfl'))},
-                                           records={'Small/low.md': record_text(self.LOW_DOC)}))
+    def published_low(self, *, private=False):
+        """Start each test from its own copy of one of the two initial publications."""
+        def build():
+            records = {'Small/low.md': record_text(self.LOW_DOC)}
+            if private:
+                modules = {'Small/Low.lean': self.with_private('lowAux', 'low'),
+                           'Small/Mid.lean': self.with_private('midAux', 'mid')}
+                records['Small/mid.md'] = record_text(self.LOW_DOC)
+            else:
+                modules = {'Small/Low.lean': module_text(self.low('rfl'))}
+            self.publish(self.candidate(modules=modules, records=records))
+
+        self.scenario('low and mid with private proofs' if private else 'low proved by rfl', build)
+        [event] = self.events()
+        return event['id'], runtime.Runner(self.instance, self.skill)
 
     def test_copying_a_declaration_without_removing_the_original_is_not_a_move(self):
         cid, engine = self.published_low()
@@ -2739,10 +2802,7 @@ theorem twice (n : Nat) : oddSum n + oddSum n = 2 * (n * n) := by
         # proofs of the canon keep their text apart from that one name, and what they rest on stays the same once
         # the public theorem is read as what its proof rests on. The public theorem is proved in Lean from the
         # allowed axioms and enters as accepted, as every theorem an organizer adds does.
-        cid, engine = self.publish(self.candidate(
-            modules={'Small/Low.lean': self.with_private('lowAux', 'low'),
-                     'Small/Mid.lean': self.with_private('midAux', 'mid')},
-            records={'Small/low.md': record_text(self.LOW_DOC), 'Small/mid.md': record_text(self.LOW_DOC)}))
+        cid, engine = self.published_low(private=True)
         before = self.canon().load_index()
         self.assertEqual((before['entries']['Small.low']['uses'], before['entries']['Small.mid']['uses']),
                          (['Small.oddSum'], ['Small.oddSum']))
@@ -2772,10 +2832,7 @@ theorem twice (n : Nat) : oddSum n + oddSum n = 2 * (n * n) := by
         self.assertNotEqual((self.canon().lean / 'Small/Mid.lean').read_text(encoding='utf-8'), mid)
 
     def test_what_a_promotion_does_not_permit(self):
-        cid, engine = self.publish(self.candidate(
-            modules={'Small/Low.lean': self.with_private('lowAux', 'low'),
-                     'Small/Mid.lean': self.with_private('midAux', 'mid')},
-            records={'Small/low.md': record_text(self.LOW_DOC), 'Small/mid.md': record_text(self.LOW_DOC)}))
+        cid, engine = self.published_low(private=True)
         sid, output = self.organizer(engine, [cid])
         write_json(output / 'organization.json', {**PASS})
         write_json(output / 'change.json', {})
@@ -3727,8 +3784,8 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
         self.settled_canon()
         # The candidate adds Small.sharpStep, proved in Lean, and Small.sharp, whose written proof names it, and
         # derives Small.pair, which is settled through its own proof alone, from Small.sharp in Lean.
-        self.assertEqual(self.peer_errors(**self.sharpened()), [])
         folder = self.candidate(**self.sharpened())
+        self.assertEqual(check_session(self.install('speer', 'peer', {'source_role': 'attempt'}, folder)), [])
         session = self.review_of(folder)
         good = self.verdicts(folder)
         self.assertEqual([(row['element'], row['correct'], row['accepted'], row.get('replaces')) for row in good['elements']],

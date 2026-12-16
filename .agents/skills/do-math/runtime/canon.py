@@ -130,15 +130,18 @@ PREPARED = 'prepared.json'
 BESIDE_CANDIDATE = (PREPARED, 'end-decision.json')
 
 
-def tree_hash(root, skip=()):
-    """One identity for a folder's files, by relative path and content."""
+def tree_hash(root, skip=(), *, file_hashes=None):
+    """Hash relative paths and contents. Optionally collect each included file's hex digest by relative path."""
     digest = hashlib.sha256()
     root = Path(root)
     for path in sorted(p for p in root.rglob('*') if p.is_file()):
         relative = path.relative_to(root).as_posix()
         if relative in skip:
             continue
-        digest.update(relative.encode('utf-8') + b'\0' + hashlib.sha256(path.read_bytes()).digest())
+        content = hashlib.sha256(path.read_bytes()).digest()
+        digest.update(relative.encode('utf-8') + b'\0' + content)
+        if file_hashes is not None:
+            file_hashes[relative] = content.hex()
     return digest.hexdigest()
 
 
@@ -361,7 +364,10 @@ def add_imports(text, imports):
 
 def declaration_text(text, span):
     """The source text of a declaration; span is [first line, column, last line, column], lines from 1."""
-    lines = text.split('\n')
+    return declaration_from_lines(text.split('\n'), span)
+
+
+def declaration_from_lines(lines, span):
     first, start, last, end = span
     if first == last:
         return lines[first - 1][start:end]
@@ -396,13 +402,18 @@ def with_importers(lean_root, library, modules):
     not change can therefore come out different when a module it imports gained an import: an instance
     or a notation that is now in scope can alter what an unchanged statement says. The index of such a
     module is extracted again with the modules that changed, so that the checks of a change see it."""
-    needs = {name: set(header_scan(path.read_text(encoding='utf-8').replace('\r\n', '\n').split('\n'))[2])
-             for name, path in library_modules(lean_root, library)}
-    reached, pending = set(modules), list(modules)
+    reached = set(modules)
+    if not reached:
+        return []
+    importers = {}
+    for name, path in library_modules(lean_root, library):
+        lines = path.read_text(encoding='utf-8').split('\n')
+        for imported in header_scan(lines)[2]:
+            importers.setdefault(imported, []).append(name)
+    pending = list(reached)
     while pending:
-        current = pending.pop()
-        for name, imported in needs.items():
-            if current in imported and name not in reached:
+        for name in importers.get(pending.pop(), ()):
+            if name not in reached:
                 reached.add(name)
                 pending.append(name)
     return sorted(reached)
@@ -414,7 +425,12 @@ CHANGE_KEYS = {'title', 'description', 'replace', 'questions', 'resolutions', 'r
 
 
 def load_change(candidate):
-    """A candidate's manifest, with the files its folders hold, checked for structure only.
+    """Return the structurally checked manifest and file lists."""
+    return load_candidate(candidate)[0]
+
+
+def load_candidate(candidate):
+    """Return the checked manifest, records by name path and normalized descriptions.
 
     A candidate mirrors the canon: lean/ holds new modules, records/ new or replacing records,
     approaches/ entries, questions/ replacing understanding texts, evidence/ files, and
@@ -482,8 +498,7 @@ def load_change(candidate):
     data['records'] = files('records', '.md')
     data['approaches'] = files('approaches', '.md')
     data['understanding'] = files('questions', '.md')
-    for relative in data['records']:
-        parse_record((candidate / 'records' / relative).read_text(encoding='utf-8-sig'), 'records/' + relative)
+    records = candidate_records(candidate, data)
     for relative in data['approaches']:
         text = (candidate / 'approaches' / relative).read_text(encoding='utf-8-sig')
         entry = parse_approach(text, 'approaches/' + relative)
@@ -502,7 +517,7 @@ def load_change(candidate):
     described = candidate_descriptions(candidate)
     data['module_lines'], data['folder_descriptions'] = sorted(described['modules']), sorted(described['folders'])
     data['index_reports'] = candidate_reports(candidate)
-    return data
+    return data, records, described
 
 
 def relative_file(root, name, key):
@@ -541,6 +556,11 @@ def case_collisions(names):
     for name in names:
         groups.setdefault(name_path(name).casefold(), []).append(name)
     return sorted(tuple(sorted(group)) for group in groups.values() if len(group) > 1)
+
+
+def needs_lean_tree(candidate, change, delete):
+    """Preparation and publication both stage sources for additions, replacements and rearrangements."""
+    return bool(change['modules'] or change['replace'] or (candidate / 'rewrite').is_dir() or delete)
 
 
 def apply_rearrangement(lean_root, candidate, delete):
@@ -787,7 +807,7 @@ def publication_conflicts(canon, change, records, receipt, index, question_id=la
                           'removed the declaration or moved its proof to another name after preparation. '
                           'Check the history before reusing the argument'})
         elif (receipt['bases'].get(name, entry['source_sha']) != entry['source_sha']
-              or receipt['written_bases'].get(name, written_base(canon, name)) != written_base(canon, name)):
+              or (current := written_base(canon, name)) != receipt['written_bases'].get(name, current)):
             found.append({'declaration': name, 'reason': f'the proof of {name} was replaced by another publication '
                           'after this candidate was prepared. Compare the Lean declaration, the written proof '
                           'and the "proves" and "refutes" fields. The written argument can change even when '
@@ -1111,11 +1131,6 @@ def parse_rows(output):
     return rows, pairs
 
 
-def is_prefix(shorter, longer):
-    a, b = name_parts(shorter), name_parts(longer)
-    return len(a) < len(b) and b[:len(a)] == a
-
-
 def contains(outer, inner):
     return (outer[0], outer[1]) <= (inner[0], inner[1]) and (inner[2], inner[3]) <= (outer[2], outer[3])
 
@@ -1151,22 +1166,23 @@ def update_index(index, rows, pairs, lean_root, revision, modules=()):
     `hidden` also names every axiom of the canon that is no entry, whether the author wrote it as
     private or Lean generated it, because a candidate that declares an axiom is refused (check_applied)."""
     lean_root = Path(lean_root)
-    modules = sorted(set(modules) | {row['module'] for row in rows})
-    entries = {name: entry for name, entry in index['entries'].items() if entry['module'] not in modules}
-    aux = {name: parent for name, parent in index['aux'].items() if parent is None or parent in entries}
-    hidden = {name: item for name, item in index['hidden'].items() if item['module'] not in modules}
+    modules = set(modules) | {row['module'] for row in rows}
+    entries, aux, hidden = retained_declarations(index, modules)
     raw = {row['name']: row for row in rows}
     candidates = [row for row in rows if row['span'] and not row['private'] and not row['internal']
                   and row['kind'] in ENTRY_KINDS]
-    # A declaration stands inside another only within one module, so a row is held against the rows of its
-    # own module and not against every row of the extraction, whose number grows with the library.
-    by_module = {}
+    # Only a strict prefix in the same module can enclose a declaration.
+    # Compare name components so a dot inside «…» stays part of one component.
+    spans = {}
     for row in candidates:
-        by_module.setdefault(row['module'], []).append(row)
+        parts = tuple(name_parts(row['name']))
+        spans.setdefault((row['module'], parts), []).append(row['span'])
     new = {}
     for row in candidates:
-        inside = any(is_prefix(other['name'], row['name']) and contains(other['span'], row['span'])
-                     for other in by_module[row['module']] if other is not row)
+        parts = tuple(name_parts(row['name']))
+        inside = any(contains(span, row['span'])
+                     for length in range(1, len(parts))
+                     for span in spans.get((row['module'], parts[:length]), ()))
         if not inside:
             new[row['name']] = row
     known = set(entries) | set(new)
@@ -1238,11 +1254,11 @@ def update_index(index, rows, pairs, lean_root, revision, modules=()):
                 resolve(child, name, seen, uses, folded)
         relative = module_file(row['module'])
         if relative not in sources:
-            sources[relative] = (lean_root / relative).read_text(encoding='utf-8').replace('\r\n', '\n')
-        text = sources[relative]
+            sources[relative] = (lean_root / relative).read_text(encoding='utf-8').replace('\r\n', '\n').split('\n')
+        lines = sources[relative]
         entries[name] = {
             'name': name, 'kind': row['kind'], 'module': row['module'], 'file': relative, 'span': row['span'],
-            'source_sha': sha256_text(declaration_text(text, row['span'])),
+            'source_sha': sha256_text(declaration_from_lines(lines, row['span'])),
             'statement': row['sig'], 'statement_hash': row['statement'], 'prop': bool(row['prop']),
             'statement_uses': sorted(statement_uses), 'uses': sorted(uses - {name}),
             'library': sorted(folded['library']), 'axioms': sorted(row['collected']),
@@ -1259,7 +1275,7 @@ def update_index(index, rows, pairs, lean_root, revision, modules=()):
                         'generated': bool(row['internal']), 'uses': sorted(uses),
                         'library': sorted(folded['library']), 'sorry': folded['sorry']}
     table = dict(index['modules'])
-    for module in modules:
+    for module in sorted(modules):
         relative = module_file(module)
         if (lean_root / relative).is_file():
             table[module] = {'file': relative, 'sha256': hashlib.sha256((lean_root / relative).read_bytes()).hexdigest()}
@@ -1269,14 +1285,22 @@ def update_index(index, rows, pairs, lean_root, revision, modules=()):
             'pairs': {**index['pairs'], **pairs}}
 
 
+def retained_declarations(index, modules):
+    """Keep declarations outside the modules being removed or extracted again."""
+    entries = {n: e for n, e in index['entries'].items() if e['module'] not in modules}
+    hidden = {n: item for n, item in index['hidden'].items() if item['module'] not in modules}
+    # An auxiliary without an owning entry has its module recorded in hidden.
+    aux = {n: owner for n, owner in index['aux'].items()
+           if (n in hidden if owner is None else owner in entries)}
+    return entries, aux, hidden
+
+
 def drop_modules(index, modules):
     """The index without the entries of modules that no longer exist."""
     modules = set(modules)
-    entries = {n: e for n, e in index['entries'].items() if e['module'] not in modules}
-    return {**index, 'entries': entries,
-            'modules': {m: v for m, v in index['modules'].items() if m not in modules},
-            'aux': {n: p for n, p in index['aux'].items() if p is None or p in entries},
-            'hidden': {n: item for n, item in index['hidden'].items() if item['module'] not in modules}}
+    entries, aux, hidden = retained_declarations(index, modules)
+    return {**index, 'entries': entries, 'aux': aux, 'hidden': hidden,
+            'modules': {m: v for m, v in index['modules'].items() if m not in modules}}
 
 
 def beyond_allowed(entry, allowed):
@@ -1567,8 +1591,8 @@ def organizer_text_errors(old, new, change, sources, private, public):
     def text(root, entry):
         path = root / entry['file']
         if path not in files:
-            files[path] = path.read_text(encoding='utf-8').replace('\r\n', '\n')
-        return declaration_text(files[path], entry['span'])
+            files[path] = path.read_text(encoding='utf-8').replace('\r\n', '\n').split('\n')
+        return declaration_from_lines(files[path], entry['span'])
 
     def canon_text(name):
         entry = old['entries'][name]
@@ -2102,22 +2126,31 @@ def read_record(canon, name):
         return None
 
 
-def read_approaches(canon, name):
-    """The approach entries of an element, by entry ID, in file order.
+def read_approach(path):
+    """Parse the entry and retain the same text for display or measurement.
 
-    An entry of the canon ends in the Review section that publication appended (with_review), and it is read as
-    publication cuts it (split_review): what stands before that heading is the entry, and everything after it
-    is review's text, in which a line that begins with `## ` opens no section of the entry."""
+    Everything after the Review heading belongs to the reviewer, even lines
+    that would start another section in the entry.
+    """
+    text = path.read_text(encoding='utf-8')
+    body, review = split_review(text.removeprefix('\ufeff'))
+    entry = parse_approach(body, path.name)
+    if review:
+        entry['sections'][REVIEW_SECTION] = review
+    return entry, text
+
+
+def read_approaches(canon, name, *, include_text=False):
+    """Return valid entries by key in file order, with the original text on request."""
     folder = canon.approaches / name_path(name)
     entries = {}
     if folder.is_dir():
         for path in sorted(folder.glob('*.md')):
-            body, review = split_review(path.read_text(encoding='utf-8-sig'))
             try:
-                entry = parse_approach(body, path.name)
+                entry, text = read_approach(path)
             except CanonError:
                 continue
-            if review:
-                entry['sections'][REVIEW_SECTION] = review
+            if include_text:
+                entry['text'] = text
             entries[path.stem] = entry
     return entries

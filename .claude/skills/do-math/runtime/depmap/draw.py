@@ -318,14 +318,13 @@ def layered(data, cards):
 
     # Layers: the longest path from the sources, then every unit moved up to just before its first user.
     waiting = {name: len(before[name]) for name in ids}
-    ready, sequence = [name for name in ids if not waiting[name]], []
-    while ready:
-        name = ready.pop(0)
-        sequence.append(name)
+    sequence = [name for name in ids if not waiting[name]]
+    # Visit newly ready cards in the order they join the end of the sequence.
+    for name in sequence:
         for target in after[name]:
             waiting[target] -= 1
             if not waiting[target]:
-                ready.append(target)
+                sequence.append(target)
     layer = {}
     for name in sequence:
         layer[name] = max((layer[p] + 1 for p in before[name]), default=0)
@@ -335,12 +334,11 @@ def layered(data, cards):
     count = max(layer.values(), default=0) + 1
 
     # Bands: one per group, in the order of where their units stand from left to right.
-    group = {unit['id']: unit['group'] for unit in data['units']}
     members = {}
-    for name in ids:
-        members.setdefault(group[name], []).append(name)
+    for unit in data['units']:
+        members.setdefault(unit['group'], []).append(unit['id'])
     bands = sorted(members, key=lambda g: (sum(layer[n] for n in members[g]) / len(members[g]), g))
-    band = {name: bands.index(group[name]) for name in ids}
+    band = {name: index for index, key in enumerate(bands) for name in members[key]}
 
     # A net is the set of edges that leave one card with one meaning. It is drawn as one line that branches: the
     # edges leave the card at one point and part where their targets are. An edge that closes a cycle is a net alone.
@@ -422,9 +420,11 @@ def layered(data, cards):
             lane[1] = max(lane[1], layer[b] - 1)
             lane[2].add(layer[b] - 1)
     row_of, deep = {}, [0] * len(bands)
-    for index in range(len(bands)):
+    by_band = [[] for _ in bands]
+    for key in lanes:
+        by_band[key[1]].append(key)
+    for index, mine in enumerate(by_band):
         taken = []
-        mine = [key for key in lanes if key[1] == index]
         for key in sorted(mine, key=lambda key: (-len(lanes[key][2]), lanes[key][0], lanes[key][1], str(key))):
             first, last, _ = lanes[key]
             at = next((r for r, spans in enumerate(taken) if all(last < f or l < first for f, l in spans)), len(taken))
@@ -501,6 +501,7 @@ def layered(data, cards):
     # upright line stands on a track; two share a track only where they are well apart, and a space is as wide as
     # its tracks need. The trunks stand nearer the cards the lines leave, the branches nearer the cards they reach.
     trunks, drops = [{} for _ in range(count)], [{} for _ in range(count)]
+    stubs_by_layer = [{} for _ in range(count)]  # net -> arrival heights in the next layer
 
     def widen(found, key, *values):
         span = found.setdefault(key, [values[0], values[0]])
@@ -514,15 +515,12 @@ def layered(data, cards):
             widen(drops[layer[b] - 1], (nets[number], band[b]), y, y2)
         else:
             widen(trunks[layer[a]], nets[number], y1, y2)
+            stubs_by_layer[layer[a]].setdefault(nets[number], []).append(y2)
     # A net leaves its card on a level stub as far as its trunk, and a branch arrives at a card of the next layer on
     # a level stub from its trunk. Where two such stubs of different nets lie at nearly one height, the trunk of
     # the leaving one is kept to the left of the other, so that the two stubs do not run along each other.
     track, edge = {}, [GROUP_PAD_X]
-    for index in range(count):
-        stubs = {}  # net -> the heights at which its branches arrive in the next layer
-        for number, (a, b) in enumerate(oriented):
-            if layer[a] == index and not far[number]:
-                stubs.setdefault(nets[number], []).append(port[(number, 'left')])
+    for index, stubs in enumerate(stubs_by_layer):
         before = [(first, second) for first in trunks[index] for second, heights in stubs.items() if first != second
                   and any(abs(port[(first, 'right')] - y) < PORT_MIN for y in heights)]
         used = 0

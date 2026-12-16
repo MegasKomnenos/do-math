@@ -17,6 +17,7 @@ that a later rule answers the next. The first rule that applies says what the re
     "refuse": <reason>    the provider or the model refuses: usage_limit, model_requires_usage_credits, model_refusal
     "exit": <code>        the CLI ends at once with this exit code and reports no result
     "error": <text>       the CLI reports an error that is no refusal
+    "error_without_usage": <text>   the CLI reports an error without token counts or a cost
     "error_subtype": <subtype>   the CLI reports an error by a result of that subtype, which carries no text
 and it may carry "hold": <file name>: the request is recorded (below) and then waits, before the CLI writes
 anything for it, until that file is there under the scenario folder (up to a minute), so a test finds the
@@ -85,19 +86,24 @@ def message_text(line):
 
 def answer(scenario, argv, system, request, beside, number):
     """Give one request what the first rule that applies says: (whether the process ends here, its exit code)."""
-    records = [json.loads(path.read_text(encoding='utf-8')) for path in sorted((scenario / 'calls').glob('*.json'))]
+    counts = None
     applied = None
     for index, rule in enumerate(json.loads((scenario / 'script.json').read_text(encoding='utf-8'))):
         if ('deaf' not in rule and 'linger' not in rule and rule.get('system', '') in system
                 and rule.get('request', '') in request):
-            if 'times' not in rule or sum(record['rule'] == index for record in records) < rule['times']:
-                applied = index, rule
-                break
+            if 'times' in rule:
+                if counts is None:
+                    from collections import Counter
+                    counts = Counter(json.loads(path.read_text(encoding='utf-8'))['rule']
+                                     for path in (scenario / 'calls').glob('*.json'))
+                if counts[index] >= rule['times']:
+                    continue
+            applied = index, rule
+            break
     index, rule = applied or (None, {'answer': '{"hits": [], "unpublished": []}'})
     # The record is named by the time, the process and the turn, so two calls that run side by side write two
     # files, and so do two turns of one process within one tick of the clock, which on Windows can be 16 ms.
-    # It is written under another name and then given its own: a stand-in that runs beside this one and the
-    # test both read every record there is, and each then finds this record whole or not at all.
+    # Publish by rename so a test or another reader counting calls sees only complete records.
     record = scenario / 'calls' / f'{time.time_ns():020d}-{os.getpid()}-{number:04d}.json'
     record.with_suffix('.part').write_text(json.dumps({
         'argv': argv, 'cwd': os.getcwd(), 'system': system, 'request': request, 'rule': index, 'beside': beside,
@@ -110,6 +116,9 @@ def answer(scenario, argv, system, request, beside, number):
         emit({'type': 'system', 'subtype': 'init', 'tools': [], 'mcp_servers': [], 'model': 'claude-stand-in'})
     if 'exit' in rule:
         return True, rule['exit']
+    if 'error_without_usage' in rule:
+        emit({'type': 'result', 'is_error': True, 'result': rule['error_without_usage'], 'duration_ms': 1200})
+        return False, 1
     if 'error' in rule:
         emit(result(rule['error'], number, error=True))
         return False, 1

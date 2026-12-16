@@ -123,8 +123,7 @@ class AvailabilityTests(ScenarioCase):
                   'handed_over', 'The conversation is nearly full; the task goes on in a new session.')
         self.runner.finish(sid, ended)
         job = self.runner.state['jobs'][ended['job']]
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = self.runner.identity['pid']
+        with self.mock_launch(self.runner):
             self.assertTrue(self.runner.dispatch(job['id']))
         return job['session']
 
@@ -205,8 +204,7 @@ class AvailabilityTests(ScenarioCase):
         self.assertTrue(self.runner.attempt_dispatch_ready())
         self.assertEqual(self.runner.state['attempt_dispatch_gate']['reason'], 'ended_or_changed_work')
         key = self.runner.producer('attempt')
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = self.runner.identity['pid']
+        with self.mock_launch(self.runner):
             self.assertTrue(self.runner.dispatch(key))
             second = self.runner.producer('attempt')
             self.assertFalse(self.runner.dispatch(second))
@@ -426,8 +424,7 @@ class AvailabilityTests(ScenarioCase):
         sid, session, _ = self.report()
         self.runner.finish(sid, session)
         key = self.runner.producer('attempt')
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = self.runner.identity['pid']
+        with self.mock_launch(self.runner):
             self.runner.schedule()
             self.runner.schedule()
         self.assertEqual(self.runner.state['jobs'][key]['status'], 'pending')
@@ -441,8 +438,7 @@ class AvailabilityTests(ScenarioCase):
                                 {'id': 'op-block', 'statement': 'What does the common block tell about the object?',
                                  'grounds': 'The same obstruction recurs.'}])
         self.runner.model = replay(self.instance)
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = self.runner.identity['pid']
+        with self.mock_launch(self.runner):
             self.runner.schedule()
         self.assertEqual(len([a for _, a in self.runner.active() if a['role'] == 'explore']), 3)
         self.assertEqual(self.runner.state['jobs'][key]['status'], 'pending')
@@ -452,8 +448,7 @@ class AvailabilityTests(ScenarioCase):
         with patch('builtins.print'):
             main(['reconsider-attempts', str(self.instance)])
         self.runner.ingest_inputs()
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = self.runner.identity['pid']
+        with self.mock_launch(self.runner):
             key = self.runner.producer('attempt')
             self.assertTrue(self.runner.dispatch(key))
             probe = self.runner.state['jobs'][key]['session']
@@ -471,8 +466,7 @@ class AvailabilityTests(ScenarioCase):
 
         reconsider()
         key = self.runner.producer('attempt')
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = self.runner.identity['pid']
+        with self.mock_launch(self.runner):
             self.assertTrue(self.runner.dispatch(key))
         first = self.runner.state['jobs'][key]['session']
         authorize(self.runner.session_dir(first), {'maximum': 3, 'resumptions': 0, 'request': None},
@@ -482,8 +476,7 @@ class AvailabilityTests(ScenarioCase):
         self.assertFalse(self.runner.attempt_dispatch_ready())
         reconsider()
         self.assertFalse(self.runner.attempt_dispatch_ready())
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = self.runner.identity['pid']
+        with self.mock_launch(self.runner):
             self.assertTrue(self.runner.dispatch(key))
         successor = self.runner.state['jobs'][key]['session']
         self.assertEqual(self.runner.state['attempt_dispatch_gate']['probe_session'], successor)

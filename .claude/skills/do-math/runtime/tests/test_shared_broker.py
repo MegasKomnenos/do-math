@@ -223,8 +223,7 @@ class SharedBrokerTests(SharedFixture):
         root = self.instance / "sessions/s1/work"
         source(root / "A.lean", imports=())
         target = source(root / "B.lean", imports=("A",))
-        with patch.object(lean_broker, "ensure_broker", return_value={}):
-            build = lean_broker.build(self.paths, root, [target], 60, "s1")["build"]
+        build = self.build(root, [target])
         self.turn(lambda: any(j.get("module") == "A" for j in first.running()))
         with patch.object(first, "new_job", side_effect=OSError("cannot queue B")), \
                 patch.object(lean_broker.traceback, "print_exc"):
@@ -275,6 +274,26 @@ class SharedBrokerTests(SharedFixture):
             self.turn(lambda: not client.is_alive())
         self.assertEqual(ended, [True])
         self.assertEqual(list(self.served.served), [self.other])
+
+    def test_a_read_error_does_not_withdraw_a_members_request(self):
+        first, other = self.join()
+        entry = self.shared.entry(self.instance)
+        read = lean_broker.read_json
+        refused = []
+
+        def refuse_one(path):
+            if path == entry:
+                refused.append(path)
+                raise PermissionError("request temporarily unreadable")
+            return read(path)
+
+        with patch.object(lean_broker, "read_json", side_effect=refuse_one):
+            self.served.tick()
+        self.assertEqual(refused, [entry])
+        self.assertTrue(entry.exists())
+        self.assertCountEqual(self.served.started(), [first, other])
+        self.served.tick()
+        self.assertCountEqual(self.served.started(), [first, other])
 
     def test_a_broker_that_still_serves_the_instance_alone_is_waited_for(self):
         self.served = self.shared_broker()

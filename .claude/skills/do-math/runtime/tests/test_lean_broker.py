@@ -224,7 +224,10 @@ class ImportClosureTests(unittest.TestCase):
                 (lib / "Foobar.olean").write_text(sibling, encoding="utf-8")  # another module's file
                 files = lean_broker.emitted_files(lib / "Foo.olean")
                 self.assertEqual([suffix for suffix, _ in files], [".ir", ".olean", ".olean.private", ".olean.server"])
-                return lean_broker.output_identities(files)
+                with patch.object(Path, "read_bytes", autospec=True, side_effect=Path.read_bytes) as read:
+                    identities = lean_broker.output_identities(files)
+                self.assertCountEqual([call.args[0] for call in read.call_args_list], [path for _, path in files])
+                return identities
             first = emit("statement", "proof")
             self.assertEqual(first, emit("statement", "proof", sibling="changed"))
             proof = emit("statement", "another proof")
@@ -775,7 +778,10 @@ class BrokerTests(BrokerFixture):
         calibration.record_job("closure", 100, 1)
         reserves_with(default)
         calibration.record_job("closure", 200, 1)
-        reserves_with(2 ** 0.5 / 4)  # excesses 100, 100 and 200: a deviation of 47.1 over a mean of 133.3
+        with patch.object(lean_broker.statistics, "pstdev", wraps=lean_broker.statistics.pstdev) as deviation:
+            for _ in range(2):
+                reserves_with(2 ** 0.5 / 4)  # excesses 100, 100 and 200: a deviation of 47.1 over a mean of 133.3
+            deviation.assert_called_once()
         # The table keeps the last HISTORY samples of a closure, and the spread is theirs: the table is written
         # whole after each compile and does not grow with every one. Once that many equal excesses have pushed
         # the differing ones out, nothing differs, and default_spread stands in again.
@@ -1685,26 +1691,22 @@ class BuildTests(BrokerFixture):
         root = self.instance / 'sessions/sreview/work/lean'
         source(root / 'Basis.lean', imports=())
         source(root / 'Target.lean', imports=('Basis',), marker='REVIEW-TARGET')
-        warm = self.build(root, [root / 'Target.lean'], session='sauthor')
-        self.until(lambda: self.build_record(warm)['status'] in lean_broker.FINISHED)
-        self.assertEqual(self.build_record(warm)['status'], 'finished')
-        self.assertTrue(all(m['exit_code'] == 0 for m in self.build_record(warm)['modules'].values()))
+        targets = [root / 'Target.lean']
+        warm = self.built(root, targets, session='sauthor')
+        self.assertEqual(warm['status'], 'finished')
+        self.assertTrue(all(m['exit_code'] == 0 for m in warm['modules'].values()))
         original_files = {}
-        for name, module in self.build_record(warm)['modules'].items():
+        for name, module in warm['modules'].items():
             olean = Path(module['olean'])
             original_files[name] = {p.name: p.read_bytes()
                                     for p in olean.parent.glob(olean.stem + '.*')}
             self.assertEqual(set(original_files[name]), {name + suffix for suffix in self.EMITTED})
 
-        cached = self.build(root, [root / 'Target.lean'], session='sauthor')
-        self.until(lambda: self.build_record(cached)['status'] in lean_broker.FINISHED)
+        cached = self.built(root, targets, session='sauthor')
         self.assertTrue(all(m['status'] == 'cached' and m['job'] is None
-                            for m in self.build_record(cached)['modules'].values()))
-        with patch.object(lean_broker, 'ensure_broker', return_value={}):
-            fresh = lean_broker.build(self.paths, root, [root / 'Target.lean'], 60,
-                                      'sreview', fresh_targets=True)['build']
-        self.until(lambda: self.build_record(fresh)['status'] in lean_broker.FINISHED)
-        result = lean_broker.job_record(self.paths, fresh)
+                            for m in cached['modules'].values()))
+        fresh = self.built(root, targets, session='sreview', fresh_targets=True)
+        result = lean_broker.job_record(self.paths, fresh['id'])
         self.assertEqual((result['status'], result['session']), ('finished', 'sreview'))
         basis, target = result['modules']['Basis'], result['modules']['Target']
         self.assertEqual((basis['status'], basis['job']), ('cached', None))
@@ -1714,7 +1716,7 @@ class BuildTests(BrokerFixture):
         self.assertEqual(set(target), {'key', 'job', 'status', 'exit_code', 'reason', 'measured'})
         self.assertNotIn('sources', result)
         # The fresh compile of Target read Basis from the build's lib, where the cache's files were put for it.
-        restored = Path(self.build_record(fresh)['modules']['Basis']['olean'])
+        restored = Path(fresh['modules']['Basis']['olean'])
         self.assertEqual({p.name: p.read_bytes()
                           for p in restored.parent.glob(restored.stem + '.*')},
                          original_files['Basis'])
@@ -1722,8 +1724,7 @@ class BuildTests(BrokerFixture):
         self.assertIsNotNone(target['job'])
         compiled = lean_broker.job_record(self.paths, target['job'])
         self.assertEqual(compiled['session'], 'sreview')
-        self.assertEqual(compiled['source_sha256'],
-                         self.build_record(warm)['modules']['Target']['source_sha256'])
+        self.assertEqual(compiled['source_sha256'], warm['modules']['Target']['source_sha256'])
         self.assertIn('REVIEW-TARGET',
                       (self.paths.job(target['job']) / 'stdout.log').read_text(encoding='utf-8'))
 
@@ -1731,11 +1732,7 @@ class BuildTests(BrokerFixture):
         for missing in ('.artifacts.json', '.olean.server', '.stdout.log', '.stderr.log'):
             with self.subTest(missing=missing):
                 (self.paths.cache / (basis['key'] + missing)).unlink()
-                with patch.object(lean_broker, 'ensure_broker', return_value={}):
-                    rebuilt = lean_broker.build(self.paths, root, [root / 'Target.lean'], 60,
-                                                'sreview', fresh_targets=True)['build']
-                self.until(lambda: self.build_record(rebuilt)['status'] in lean_broker.FINISHED)
-                rebuilt_record = self.build_record(rebuilt)
+                rebuilt_record = self.built(root, targets, session='sreview', fresh_targets=True)
                 self.assertEqual(rebuilt_record['status'], 'finished', rebuilt_record)
                 self.assertTrue(all(m['status'] == 'finished' and m['exit_code'] == 0
                                     and m['job'] for m in rebuilt_record['modules'].values()))
@@ -2147,6 +2144,28 @@ class BuildTests(BrokerFixture):
         self.assertTrue(all(m["status"] in ("cancelled", "failed") for m in record["modules"].values()))
         self.assertFalse(runtime_support.alive(self.module_job(build_id, "A").get("lean")))
 
+    def test_build_cancellation_closes_queued_modules_in_one_pass(self):
+        self.start_broker()
+        root = self.instance / "sessions/s1/work"
+        for name in ("A", "B"):
+            source(root / f"{name}.lean", imports=())
+        target = source(root / "Top.lean", imports=("A", "B"))
+        build_id = self.build(root, [target])
+        self.broker.ingest()
+        rows = self.build_record(build_id)["modules"]
+        jobs = [rows[name]["job"] for name in ("A", "B")]
+        self.assertIsNone(rows["Top"]["job"])
+        lean_broker.cancel(self.paths, build_id)
+        with patch.object(self.broker, "advance_build", wraps=self.broker.advance_build) as advance:
+            self.broker.collect()
+        advance.assert_called_once()
+        result = lean_broker.job_record(self.paths, build_id)
+        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual(self.module_statuses(result), dict.fromkeys(("A", "B", "Top"), ("cancelled", None)))
+        for job in jobs:
+            self.assertEqual(lean_broker.job_record(self.paths, job)["status"], "cancelled")
+            self.assertFalse((self.paths.job(job) / "launch.json").exists())
+
     def test_single_file_submission_is_not_a_duplicate_of_a_module_compile(self):
         self.start_broker()
         root = self.tree(A={"sleep": 3})
@@ -2190,10 +2209,8 @@ class BuildTests(BrokerFixture):
         self.assertLess(started["runner"]["second"], started["runner"]["between"])
 
     def test_a_pruned_build_loses_its_lib_folder_and_keeps_its_result(self):
-        # Pruning is the one place the broker deletes a folder. A finished build stays in the state for
-        # KEEP_BUILD_SECONDS, the time for which `status` lists it. When a compile ends after that time, the
-        # broker prunes the build from the state and takes its lib folder and nothing else, and the build's
-        # outcome stays readable from its result.json.
+        # At the next state write after KEEP_BUILD_SECONDS the broker removes the finished
+        # build and its lib folder. The result remains available from result.json.
         self.start_broker()
         def build_once(name):
             root = self.instance / "sessions/s1/work" / name
@@ -2209,6 +2226,22 @@ class BuildTests(BrokerFixture):
         self.assertFalse(first_lib.exists())
         self.assertTrue((Path(self.build_record(second)["lib"]) / "Target.olean").is_file())
         self.assertEqual(lean_broker.job_record(self.paths, first)["status"], "finished")
+
+    def test_an_all_cached_build_does_not_keep_expired_builds_in_the_next_save(self):
+        self.start_broker()
+        root = self.instance / "sessions/s1/work"
+        target = source(root / "Target.lean", imports=())
+        first = self.built(root, [target])
+        self.assertEqual(self.module_statuses(first), {"Target": ("finished", 0)})
+        saved = lean_broker.job_record(self.paths, first["id"])
+        first["finished_at"] -= lean_broker.KEEP_BUILD_SECONDS + 1
+        second = self.built(root, [target])
+        self.assertEqual(self.module_statuses(second), {"Target": ("cached", 0)})
+        self.broker.save(now=True)
+        self.assertEqual(list(self.on_disk()["builds"]), [second["id"]])
+        self.assertNotIn(first["id"], self.broker.state["builds"])
+        self.assertFalse(Path(first["lib"]).exists())
+        self.assertEqual(lean_broker.job_record(self.paths, first["id"]), saved)
 
     def test_pruning_finished_jobs_leaves_a_waiting_module_what_it_needs(self):
         # A waiting module learns that its imports compiled, and what they emitted, from the build's own
@@ -2302,10 +2335,7 @@ class OutputKeyTests(BrokerFixture):
         # --fresh-targets compiles the target although an entry with its key exists, and leaves that entry as it is.
         manifest = self.paths.cache / (before["Uses"]["key"] + ".artifacts.json")
         stored = manifest.read_bytes()
-        with patch.object(lean_broker, "ensure_broker", return_value={}):
-            fresh_id = lean_broker.build(self.paths, root, [root / "Uses.lean"], 60, "s1", fresh_targets=True)["build"]
-        self.until(lambda: self.build_record(fresh_id)["status"] in lean_broker.FINISHED)
-        fresh = self.build_record(fresh_id)
+        fresh = self.built(root, [root / "Uses.lean"], fresh_targets=True)
         self.assertEqual(self.statuses(fresh), {"Basis": "cached", "Uses": "finished"})
         self.assertIsNotNone(fresh["modules"]["Uses"]["job"])
         self.assertEqual(fresh["modules"]["Uses"]["key"], before["Uses"]["key"])

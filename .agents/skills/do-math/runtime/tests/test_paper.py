@@ -329,6 +329,8 @@ _FOUND = None  # the materials of the instance as it was published, kept for the
 class PaperCase(InstanceCase):
     """An instance whose root is proved in Lean, made once through the real publication path."""
 
+    needs_collection = True
+
     def starting_instance(self):
         """The published instance once the first test has made it; before that, the one `init` created."""
         return _SETTLED or super().starting_instance()
@@ -363,7 +365,8 @@ class PaperCase(InstanceCase):
         self.servers, self.options = [], []
         # A collection made for the test stands in for the skill's own.
         self.exemplars = self.root / 'exemplars'
-        make_collection(self.exemplars)
+        if self.needs_collection:
+            make_collection(self.exemplars)
         collection = patch('paper.EXEMPLARS', self.exemplars)
         collection.start()
         self.addCleanup(collection.stop)
@@ -425,8 +428,7 @@ class PaperCase(InstanceCase):
             # Without TeX the macro goes unnoticed: the manuscript is read and compared, and the lemma is judged as written.
             with patch('paper.shutil.which', return_value=None):
                 self.assertEqual(self.run_paper(script, tex=None), 3)
-            rows = read_json(self.out / 'correspondence.json')['statements']
-            self.assertEqual([r['comparison']['verdict'] for r in rows], ['same'] * 3)
+            self.assert_standard_comparisons()
             compared = len(self.calls('compare'))
             # Typesetting later repairs the lemma and does not compare again, so its present text has no verdict.
             self.assertEqual(self.run_paper(script, only=True), 2)
@@ -468,17 +470,32 @@ class PaperCase(InstanceCase):
     def events(self, kind):
         return [e for e in read_json(self.out / 'log.json') if e['event'] == kind]
 
-    def assert_independent_retry(self, call, problem):
-        self.assertIn(command_sessions.READ_AGAIN, call['prompt'])
+    def assert_event_fields(self, kind, index, **expected):
+        event = self.events(kind)[index]
+        self.assertEqual({key: event[key] for key in expected if key in event}, expected, (kind, index))
+
+    def assert_independent_retry(self, call, problem, *others):
         self.assertFalse(any(name.startswith('previous-output/') for name in call['given']))
         attempts = [c for c in self.calls(call['kind']) if c['section'] == call['section']]
         index = attempts.index(call)
         self.assertGreater(index, 0)
-        folder = 'sessions/' + attempts[index - 1]['folder']
+        previous = attempts[index - 1]
+        self.assertEqual(call['prompt'], previous['prompt'] + command_sessions.READ_AGAIN)
+        self.assertEqual(call['given'], previous['given'])
+        folder = 'sessions/' + previous['folder']
         checks = [event for event in self.events('check') if event.get('folder') == folder
                   and event['check'] == 'output of the ' + call['kind'] + ' session']
         self.assertEqual(len(checks), 1, folder)
-        self.assertIn(problem, '\n'.join(checks[0]['problems']))
+        reported = '\n'.join(checks[0]['problems'])
+        for expected in (problem, *others):
+            self.assertIn(expected, reported)
+
+    def assert_standard_comparisons(self):
+        """Check that the three statements of PLAN each match their element, in manuscript order."""
+        correspondence = read_json(self.out / 'correspondence.json')
+        self.assertEqual([(row['label'], row['comparison']['verdict']) for row in correspondence['statements']],
+                         [(label, 'same') for label in LABELS])
+        return correspondence
 
     def assert_placements_from_good(self):
         reported = json.loads(good()['place'][0]['output/placement.json'])
@@ -568,6 +585,8 @@ class RefutedMaterialsTests(RefutedRootCase):
 
 
 class MaterialsTests(PaperCase):
+    needs_collection = False
+
     def test_the_materials_are_what_the_formal_proof_rests_on_in_dependence_order(self):
         model = replay(self.read_from)
         self.assertEqual(model['root_state'], 'formal_proved')
@@ -723,6 +742,8 @@ class MaterialsTests(PaperCase):
 
 
 class PlanTests(PaperCase):
+    needs_collection = False
+
     def setUp(self):
         super().setUp()
         self.found = self.settled_materials()  # no test of this class changes the instance
@@ -973,6 +994,8 @@ class PlanTests(PaperCase):
 
 
 class ManuscriptTests(PaperCase):
+    needs_collection = False
+
     def setUp(self):
         super().setUp()
         self.found = self.settled_materials()  # no test of this class changes the instance
@@ -1267,12 +1290,22 @@ class TypesettingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
             (folder / 'paper.tex').write_text('', encoding='utf-8')
-            lasting = ('import subprocess, sys, time; subprocess.Popen([sys.executable, "-c", "import time; '
-                       'time.sleep(30)"], stdout=sys.stdout, cwd=sys.prefix); time.sleep(30)')
+            # The child inherits stdout and signals that it has started. Removing the test
+            # directory releases it. Keep a fallback deadline if the command waits for EOF.
+            ready = folder / 'child-ready'
+            child = ('import os, sys, time\n'
+                     'os.mkdir(sys.argv[1])\n'
+                     'until = time.monotonic() + 30\n'
+                     'while os.path.isdir(sys.argv[1]) and time.monotonic() < until:\n'
+                     '    time.sleep(0.1)\n')
+            lasting = ('import subprocess, sys\n'
+                       'subprocess.run([sys.executable, "-c", sys.argv[1], sys.argv[2]], '
+                       'stdout=sys.stdout, cwd=sys.prefix)\n')
             began = time.monotonic()
             with patch('paper.TEX_SECONDS', 2), self.assertRaisesRegex(paper.Stop, 'did not finish within 2 seconds'):
-                paper.typeset(folder, paper.tex_recipe([sys.executable, '-c', lasting]))
+                paper.typeset(folder, paper.tex_recipe([sys.executable, '-c', lasting, child, str(ready)]))
             self.assertLess(time.monotonic() - began, 15)
+            self.assertTrue(ready.is_dir(), 'The child did not start before the timeout.')
 
     def test_a_file_that_the_tex_installation_lacks_stops_the_run_and_goes_to_no_repair(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1644,6 +1677,12 @@ class LikenessShapeTests(unittest.TestCase):
 
 
 class RunTests(PaperCase):
+    def assert_production_guidance(self, delivered):
+        self.assertIn('Leave out accounts of alternative approaches, whether they succeeded or were abandoned.', delivered)
+        self.assertIn('explain what you compute, how you obtain the result and why it suffices.', delivered)
+        self.assertIn('Do not name or describe the software used to compute or verify results or say where '
+                      'the software or its output is kept.', delivered)
+
     def test_one_command_leaves_the_paper_and_what_stands_beside_it(self):
         # The test instance sends every role to the common list; review gets its own list, as in the default settings.
         self.configure(roles={'review': [{'model': 'claude/opus', 'effort': 'high'}]})
@@ -1724,10 +1763,7 @@ class RunTests(PaperCase):
             delivered = (self.folder(call) / 'paper-method.md').read_text(encoding='utf-8')
             self.assertEqual(delivered.splitlines()[0], whole.splitlines()[0])
             self.assertNotIn('## What you are confirming', delivered)
-            self.assertIn('Leave out accounts of alternative approaches, whether they succeeded or were abandoned.', delivered)
-            self.assertIn('explain what you compute, how you obtain the result and why it suffices.', delivered)
-            self.assertIn('Do not name or describe the software used to compute or verify results or say where '
-                          'the software or its output is kept.', delivered)
+            self.assert_production_guidance(delivered)
             self.assertEqual(delivered[delivered.index('## The reader\n'):].strip(), whole[start:cut].strip())
         # Two readings beside papers the plan did not choose, each with papers of its own, found nothing.
         likeness = self.calls('likeness')
@@ -1771,11 +1807,13 @@ class RunTests(PaperCase):
         self.assertEqual(rows['statements'][2]['lean_statement'],
                          'Small.sq_step (k : Nat) : k * k + (2 * k + 1) = (k + 1) * (k + 1)')
         self.assertIn('statements.json', calls[8]['given'])
-        self.assertEqual(self.events('end')[0], {**self.events('end')[0], 'status': 'complete', 'open': []})
+        self.assert_event_fields('end', 0, status='complete', open=[])
         self.assertEqual(len(self.events('session')), 12)
         # Planning and writing use the first common model; the readings and the comparisons the first model of review.
-        chosen = {(c['kind'], tuple(read_json(self.out / 'sessions' / c['folder'] / 'session.json')[key]
-                                    for key in ('model', 'effort'))) for c in self.calls()}
+        chosen = set()
+        for call in calls:
+            session = read_json(self.folder(call) / 'session.json')
+            chosen.add((call['kind'], (session['model'], session['effort'])))
         self.assertEqual(chosen, {('plan', ('codex/gpt-6.1-sol', 'xhigh')), ('write', ('codex/gpt-6.1-sol', 'xhigh')),
                                   ('read', ('claude/opus', 'high')), ('likeness', ('claude/opus', 'high')),
                                   ('compare', ('claude/opus', 'high')), ('cover', ('claude/opus', 'high'))})
@@ -1799,8 +1837,9 @@ class RunTests(PaperCase):
         script['plan'] = [{}]  # the planning session leaves nothing
         write_json(self.scenario / 'script.json', script)
         self.assertEqual(self.said(['--model', 'claude/sonnet', '--effort', 'low', '--tex', *TEX])[0], 1)
-        self.assertEqual([tuple(read_json(self.folder(call) / 'session.json')[key] for key in ('kind', 'model', 'effort'))
-                          for call in self.calls()], [('plan', 'claude/sonnet', 'low')] * paper.PLAN_ATTEMPTS)
+        sessions = [read_json(self.folder(call) / 'session.json') for call in self.calls()]
+        self.assertEqual([(s['kind'], s['model'], s['effort']) for s in sessions],
+                         [('plan', 'claude/sonnet', 'low')] * paper.PLAN_ATTEMPTS)
 
     def test_a_compile_error_goes_to_a_repair_session_and_the_manuscript_is_typeset_again(self):
         script = good()
@@ -1829,12 +1868,8 @@ class RunTests(PaperCase):
         self.assertFalse({'materials.md', 'brief.md', 'exemplars.md'} & set(repair[0]['given']))
         # The repairer gets the same production excerpt as the writer.
         delivered = (self.folder(repair[0]) / 'paper-method.md').read_text(encoding='utf-8')
-        self.assertIn('Leave out accounts of alternative approaches, whether they succeeded or were abandoned.', delivered)
-        self.assertIn('explain what you compute, how you obtain the result and why it suffices.', delivered)
-        self.assertIn('Do not name or describe the software used to compute or verify results or say where '
-                      'the software or its output is kept.', delivered)
-        self.assertEqual((self.folder(repair[0]) / 'paper-method.md').read_text(encoding='utf-8'),
-                         paper.method_before_checks())
+        self.assert_production_guidance(delivered)
+        self.assertEqual(delivered, paper.method_before_checks())
         # It has the planning session's account of the chosen papers and the papers the plan names for the sections.
         self.assertEqual(self.given(repair[0]), sorted(CHOSEN))
         self.assertIn('study.md', repair[0]['given'])
@@ -2077,8 +2112,7 @@ class RunTests(PaperCase):
         self.assertFalse((self.exemplars / 'runs.txt').exists())
         self.assertEqual(len(self.calls()), launched)
         self.assertTrue((self.out / 'paper.pdf').is_file())
-        rows = read_json(self.out / 'correspondence.json')['statements']
-        self.assertEqual([r['comparison']['verdict'] for r in rows], ['same'] * 3)
+        self.assert_standard_comparisons()
         self.assertEqual([e['status'] for e in self.events('end')], ['no_tex', 'complete'])
         with self.assertRaisesRegex(paper.Stop, 'the TeX command no-such-tex-command was not found'):
             paper.tex_recipe(['no-such-tex-command'])
@@ -2176,8 +2210,7 @@ class RunTests(PaperCase):
         self.assertEqual(self.close(closing), 0)
         self.assertEqual(self.kinds(launched), [('compare', 'tools')])
         self.assertEqual([s['label'] for s in read_json(self.folder(self.calls('compare')[-1]) / 'statements.json')], ['lem:square'])
-        rows = read_json(self.out / 'correspondence.json')['statements']
-        self.assertEqual([r['comparison']['verdict'] for r in rows], ['same'] * 3)
+        self.assert_standard_comparisons()
         end = self.events('end')[-1]
         self.assertEqual((end['status'], end['open']), ('complete', []))
 
@@ -2227,9 +2260,9 @@ class RunTests(PaperCase):
                           'results and proofs.',
                           call['prompt'])
         self.assertEqual((self.out / 'study.md').read_text(encoding='utf-8'), STUDY)
-        for reason in ('"likeness" must be a nonempty string', 'departure 1: "quote" must be a string',
-                       'departure 1: "evidence" must be an array of objects with string fields "exemplar" and "quote".'):
-            self.assert_independent_retry(likeness[1], reason)
+        self.assert_independent_retry(
+            likeness[1], '"likeness" must be a nonempty string', 'departure 1: "quote" must be a string',
+            'departure 1: "evidence" must be an array of objects with string fields "exemplar" and "quote".')
         # The reading done again has the papers of the reading it replaces; the next reading has others.
         self.assertEqual([self.given(c) for c in likeness], [sorted(FIRST_FOUR), sorted(FIRST_FOUR), sorted(NEXT_FOUR)])
         self.assertEqual([e['round'] for e in self.events('likeness')], [1, 2])
@@ -2287,7 +2320,7 @@ class RunTests(PaperCase):
             tex = (self.folder(call) / 'paper.tex').read_text(encoding='utf-8')
             self.assertIn('Version 0 of the introduction.', tex)
             self.assertIn('Expand, version 0.', tex)
-        self.assertEqual(self.events('end')[0], {**self.events('end')[0], 'status': 'complete', 'open': []})
+        self.assert_event_fields('end', 0, status='complete', open=[])
 
     def test_readings_without_two_clean_ones_in_succession_leave_the_last_departures_to_the_resolving_session(self):
         # Every odd reading has a departure and every even one has none, so no two clean readings follow each other.
@@ -2318,8 +2351,7 @@ class RunTests(PaperCase):
         # When the papers the plan did not choose are used up, the readings take them again from the first.
         self.assertEqual([e['exemplars'] for e in self.events('likeness')], [FIRST_FOUR, NEXT_FOUR] * (rounds // 2))
         # The comparison still runs, and its verdicts stand beside the paper.
-        rows = read_json(self.out / 'correspondence.json')['statements']
-        self.assertEqual([r['comparison']['verdict'] for r in rows], ['same'] * 3)
+        self.assert_standard_comparisons()
         self.assertTrue((self.out / 'paper.pdf').is_file())
 
     def test_what_the_repair_after_the_last_reading_beside_real_papers_keeps_goes_on_with_its_reason(self):
@@ -2406,8 +2438,7 @@ class RunTests(PaperCase):
         state = read_json(self.out / 'state.json')
         self.assertEqual((state['narrow'], state['rewritten']), (None, False))
         # The statements were compared afterwards, in the normal course.
-        rows = read_json(self.out / 'correspondence.json')['statements']
-        self.assertEqual([r['comparison']['verdict'] for r in rows], ['same'] * 3)
+        self.assert_standard_comparisons()
 
     def test_a_change_that_the_reading_of_the_changes_faults_is_undone_and_its_finding_goes_on_with_the_reason(self):
         script = good()
@@ -2583,6 +2614,9 @@ class RunTests(PaperCase):
         self.assertEqual(kinds, [('read', None), ('likeness', None), ('repair', 'likeness'), ('likeness', None),
                                  ('likeness', None), *COMPARED, *COVERED])
         self.assertEqual(self.events('repair')[0]['changed'], [])
+        self.assertEqual([event['check'] for event in self.events('check')
+                          if event['check'] in (paper.MACHINE, paper.TYPESETTING, paper.WIDE)],
+                         [paper.MACHINE, paper.TYPESETTING, paper.WIDE])
 
     def test_the_known_engines_are_run_in_the_way_each_needs(self):
         found = {'latexmk': 'C:/tex/latexmk.exe', 'pdflatex': 'C:/tex/pdflatex.exe', 'C:/tex/pdflatex.exe': 'C:/tex/pdflatex.exe',
@@ -2959,8 +2993,7 @@ class SideBySideTests(PaperCase):
                                               {'section': 'proof', 'findings': [2], 'changed': ['proof']}])
         for name, text in PARTS.items():
             self.assertEqual((self.out / 'parts' / (name + '.tex')).read_text(encoding='utf-8'), text)
-        rows = read_json(self.out / 'correspondence.json')['statements']
-        self.assertEqual([r['comparison']['verdict'] for r in rows], ['same'] * 3)
+        self.assert_standard_comparisons()
         self.assertEqual(self.events('materials')[0]['parallel'], 2)
 
     def test_a_run_stopped_between_sections_keeps_what_was_written_and_is_continued(self):
@@ -3012,8 +3045,10 @@ class SideBySideTests(PaperCase):
         for name, text in PARTS.items():
             self.assertEqual((self.out / 'parts' / (name + '.tex')).read_text(encoding='utf-8'), text)
         # A run that came to its end has nothing to continue.
-        with self.assertRaisesRegex(paper.Stop, r'finished \(complete\)\. There is nothing to resume'):
-            self.run_paper(good(), resume=True)
+        with patch('paper.load_collection', wraps=paper.load_collection) as load:
+            with self.assertRaisesRegex(paper.Stop, r'finished \(complete\)\. There is nothing to resume'):
+                self.run_paper(good(), resume=True)
+            load.assert_not_called()
         self.assertEqual(self.run_paper(good(), only=True), 0)
 
     def test_an_interrupt_ends_the_sessions_that_run_side_by_side_and_the_run_can_be_continued(self):
@@ -3170,7 +3205,7 @@ class SideBySideTests(PaperCase):
         self.assertEqual((final['done'], final['rewritten']),
                          ({'reading': True, 'likeness': True, 'rereading': True, 'comparison': True, 'resolve': True,
                            'coverage': True, 'placement': True}, False))
-        self.assertEqual(self.events('end')[-1], {**self.events('end')[-1], 'status': 'complete', 'open': []})
+        self.assert_event_fields('end', -1, status='complete', open=[])
 
     def test_a_run_stopped_in_the_reading_after_those_readings_is_continued_with_it(self):
         script = good()
@@ -3188,8 +3223,7 @@ class SideBySideTests(PaperCase):
         script['compare:tools'] = [{}]
         state = self.continued(script, COMPARED + COVERED)
         self.assertEqual(state['done'], {'reading': True, 'likeness': True, 'rereading': True})
-        rows = read_json(self.out / 'correspondence.json')['statements']
-        self.assertEqual([r['comparison']['verdict'] for r in rows], ['same'] * 3)
+        self.assert_standard_comparisons()
 
     def test_a_run_stopped_after_a_repair_of_a_statement_reads_the_manuscript_before_it_compares_again(self):
         script = good()
@@ -3202,9 +3236,8 @@ class SideBySideTests(PaperCase):
         state = self.continued(script, [('read', None), *COMPARED, *COVERED, *PLACED])
         self.assertEqual((state['done'], state['rewritten']), ({'reading': True, 'likeness': True, 'rereading': True}, True))
         self.assertEqual((self.out / 'parts/tools.tex').read_text(encoding='utf-8'), TOOLS)
-        rows = read_json(self.out / 'correspondence.json')['statements']
-        self.assertEqual([r['comparison']['verdict'] for r in rows], ['same'] * 3)
-        self.assertEqual(self.events('end')[-1], {**self.events('end')[-1], 'status': 'complete', 'open': []})
+        self.assert_standard_comparisons()
+        self.assert_event_fields('end', -1, status='complete', open=[])
 
     def test_a_run_stopped_in_the_repair_after_the_last_reading_makes_that_repair_again_and_not_the_readings(self):
         script = good()
@@ -3396,8 +3429,7 @@ class SideBySideTests(PaperCase):
         # again before its statements were compared once more: that reader had the statement as the repair left it.
         reread = self.calls('read')[-1]
         self.assertIn('k^2 + (2k + 1)', (self.folder(reread) / 'paper.tex').read_text(encoding='utf-8'))
-        rows = read_json(self.out / 'correspondence.json')['statements']
-        self.assertEqual([r['comparison']['verdict'] for r in rows], ['same'] * 3)
+        rows = self.assert_standard_comparisons()['statements']
         self.assertIn('k^2 + (2k + 1)', rows[2]['paper_statement'])
 
     def test_a_dry_run_of_a_new_paper_launches_nothing_and_writes_nothing(self):
@@ -3529,7 +3561,7 @@ class OpenFindingsTests(PaperCase):
         end = self.events('end')[-1]
         self.assertEqual((end['status'], end['open']), ('open_findings', [self.left[0], {
             'check': paper.COVERAGE, 'after_repairs': 2, 'problems': [{**self.PARITY_REPORTED, 'open_because': self.kept}]}]))
-        self.assertEqual(self.events('open findings')[0], {**self.events('open findings')[0], 'chosen': [3], 'listed': 3})
+        self.assert_event_fields('open findings', 0, chosen=[3], listed=3)
         # No statement changed, so none was compared; the one that differs still does.
         self.assertEqual(len(self.events('comparison')), paper.COMPARISON_ROUNDS)
         self.assertEqual(read_json(self.out / 'state.json')['narrow'], None)
@@ -3558,9 +3590,8 @@ class OpenFindingsTests(PaperCase):
         compared = self.calls('compare')[-1]
         self.assertEqual([s['label'] for s in read_json(self.folder(compared) / 'statements.json')], ['lem:square'])
         self.assertIn('lists only statements in this section without a current comparison', compared['prompt'])
-        self.assertEqual(self.events('comparison')[-1], {**self.events('comparison')[-1], 'statements': ['lem:square'], 'differing': []})
-        rows = read_json(self.out / 'correspondence.json')['statements']
-        self.assertEqual([r['comparison']['verdict'] for r in rows], ['same'] * 3)
+        self.assert_event_fields('comparison', -1, statements=['lem:square'], differing=[])
+        self.assert_standard_comparisons()
         end = self.events('end')[-1]
         self.assertEqual((end['status'], end['open']), ('complete', []))
         self.assertEqual((self.part('intro'), self.part('tools')), (INTRO, TOOLS))
@@ -3729,6 +3760,8 @@ class TerminationTests(unittest.TestCase):
 
 class SessionsTests(PaperCase):
     """The class that launches sessions, used by itself as another command of the skill uses it."""
+
+    needs_collection = False
 
     def test_recovery_names_the_checked_output_even_if_a_later_session_was_stopped(self):
         sessions = paper.Sessions(self.instance, self.root / 'work')
@@ -4142,6 +4175,9 @@ class DraftTests(PaperCase):
                          paper.render_brief(self.materials(), read_json(self.out / 'plan.json'), PLAN['sections'][1]))
         # The comparison has the sketched statements of its section and its formulas that name an element, each with
         # the gap that was declared for it; there is no manuscript yet.
+        self.assertEqual(read_json(self.folder(sketching) / 'plan.json'), {**PLAN, 'citations': CITATIONS})
+        for call in self.calls('compare'):
+            self.assertEqual(read_json(self.folder(call) / 'plan.json'), {'notation': PLAN['notation']})
         comparing = calls[7]
         self.assertEqual(comparing['given'], sorted(['paper-method.md', 'plan.json', 'prompt.txt', 'records.md', 'session.json',
                                                      'statements.json', 'elements.md'] + RECORD_FILES[3:]))
@@ -4483,7 +4519,7 @@ class FromDraftTests(PaperCase):
                          [('thm:main', 'same'), ('lem:increasing', 'same'), ('lem:expand', 'same'), ('lem:square', 'same')])
         # The correspondence file names the source of the statement that the paper cites in place of a proof.
         self.assertEqual([r['cited'] for r in rows], [None, None, 'euclid', None])
-        self.assertEqual(self.events('end')[-1], {**self.events('end')[-1], 'status': 'complete', 'open': [], 'kept': []})
+        self.assert_event_fields('end', -1, status='complete', open=[], kept=[])
         # The author line and the subject classification are written by the script from the title page, of which the
         # folder keeps a copy.
         lines = (self.out / 'paper.tex').read_text(encoding='utf-8').split('\n')
@@ -5545,8 +5581,8 @@ class CoverageTests(PaperCase):
         self.assert_independent_retry(self.calls('cover')[-1], '"nearest", the name of an element as elements.md gives it')
         # A reported passage is later found in the manuscript by the words quoted for it, so a report whose quotation
         # the text does not have word for word goes back, with the entry it names.
-        self.assert_independent_retry(requoted, '"quote" is copied exactly from the text of its entry')
-        self.assert_independent_retry(requoted, 'it is not in entry 2')
+        self.assert_independent_retry(requoted, '"quote" is copied exactly from the text of its entry',
+                                      'it is not in entry 2')
         self.assertEqual(covering['given'], sorted(['paper-method.md', 'paper.tex', 'prompt.txt', 'records.md', 'session.json',
                                                     'text.json', 'elements.md'] + RECORD_FILES[3:]))
         # Of the method it has the sections by which it judges.
@@ -5740,9 +5776,7 @@ class CoverageTests(PaperCase):
         self.assertEqual(end['closed'], [{'kind': 'removed', **REPORTED}])
         self.assertEqual(read_json(self.out / 'state.json')['closed'], end['closed'])
         # Nothing compares the text after a deletion, and every statement keeps the verdict it had.
-        rows = read_json(self.out / 'correspondence.json')['statements']
-        self.assertEqual([(row['label'], row['comparison']['verdict']) for row in rows],
-                         [(label, 'same') for label in LABELS])
+        self.assert_standard_comparisons()
         # Typesetting the manuscript later keeps what was closed: its `end` event and the state carry the same list.
         self.assertEqual(self.run_paper(good(), only=True), 0)
         self.assertEqual(self.events('end')[-1]['closed'], end['closed'])
@@ -6203,9 +6237,7 @@ class SafeguardTests(PaperCase):
         script['compare:tools'] = self.STOPPED * 2 + good()['compare:tools']
         self.assertEqual(self.run_paper(script, choice=self.CLAUDE), 0)
         self.assertEqual(len(self.events('not done')), 1)
-        correspondence = read_json(self.out / 'correspondence.json')
-        self.assertEqual([(row['label'], row['comparison']['verdict']) for row in correspondence['statements']],
-                         [(label, 'same') for label in LABELS])
+        correspondence = self.assert_standard_comparisons()
         self.assertFalse(any('not_done' in row['comparison'] for row in correspondence['statements']))
         self.assertEqual((correspondence['not_done'], read_json(self.out / 'not-done.json')), ([], []))
         self.assertNotIn('not_done', self.events('end')[-1])

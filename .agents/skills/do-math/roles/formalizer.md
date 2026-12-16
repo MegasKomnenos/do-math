@@ -11,13 +11,13 @@ If `task.continues` lists earlier sessions, begin with [their handover](../refer
 Several declarations can prove the same statement. The runner selects one proof as your starting point. The proof and the statement can have different names.
 
 * **For the assigned proof**, use the name in `task.element`. Run `view <element> --full` and `view <element> --part source` in `commands.canon`. Read the statement and its definitions. Compare the argument in the record with the Lean source and check the current `proof version` and verdict.
-* **For earlier approaches**, find your pipeline on the live board in `commands.updates`. In that row, `element` gives the statement’s own current name. Use it with `view <element> --part approaches`. The list `elements` includes the statement’s name and any current names in a peer’s description.
+* **For earlier approaches**, find your pipeline on the live board in `commands.updates`. In that row, `element` gives the statement’s own current name. Read the entries under that name. If the full view above already covers them at the current revision, use it. Otherwise run `view <element> --part approaches` with the statement’s name. The list `elements` includes the statement’s name and any current names in a peer’s description.
 
 If `view` reports that the assigned declaration was retired, the organizer moved its proof under the statement’s own name. Confirm the move by running `view <element> --part history` with that name. Read the record and Lean source under the surviving name. Adapt your work to the current source and tell your peer where the proof moved.
 
 The runner assigns only one formalizer at a time to each statement. The assignment itself serves as your board entry. Other researchers may still be working on the proof or its premises. Look under `comprehensive_reviews` for challenges to published arguments.
 
-[Search the canon](../reference/canon.md) for work on the statement and its proof. Use the canon’s terminology in your question and include the Lean statement and the full names of relevant definitions. Explain what you’re looking for, even if you’re still deciding which argument to follow. Read each answer in full and follow up on the sources it points to.
+[Search the canon](../reference/canon.md) for work on the assigned statement and its proof. Include the Lean statement and the full names of relevant definitions. Explain what you’re looking for even if you’re still deciding which argument to follow.
 
 ### Which declarations can you use in the proof?
 

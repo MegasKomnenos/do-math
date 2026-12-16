@@ -6,9 +6,9 @@ An **official review** judges a frozen candidate or investigates work already in
 
 | Your role | What to obtain | How to obtain it |
 |---|---|---|
-| Peer | [An advisory examination](#before-submitting-a-peer-or-organizer-proposal) of the candidate | `commands.examine` with a mathematical briefing |
+| Peer | [An advisory examination](examinations.md#before-submitting-a-peer-or-organizer-proposal) of the candidate | `commands.examine` with a mathematical briefing |
 | Organizer | An independent study of the research followed by an examination of the entire proposal | `commands.examine` with an optional briefing for the second stage |
-| Lead reviewer | [Two official sub-reviews](#official-sub-reviews) | For each model, use your CLI’s delegation tool if it can start a fresh conversation at the required effort. Otherwise, use `commands.subreview`. |
+| Lead reviewer | [Two official sub-reviews](examinations.md#official-sub-reviews) | For each model, use your CLI’s delegation tool if it can start a fresh conversation at the required effort. Otherwise, use `commands.subreview`. |
 
 Both commands wait for a report. If the wait ends early, see [Waiting, interruptions and retries](#waiting-interruptions-and-retries).
 

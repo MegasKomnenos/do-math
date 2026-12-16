@@ -112,7 +112,7 @@ def shown(block, pack, reads):
     return block
 
 
-def conversation(source, destination, native, *, append=False, label=None, note=None):
+def conversation(source, destination, native, *, append=False, label=None, note=None, observe=None):
     """Retain all canonical messages and tool contents without truncating their middles, except the text of the
     pack.md that stands beside the destination, what a Claude session read of a file that an ended session
     left under its `output/`, and the bytes of a file that a block carries as base64 (readable). The first
@@ -187,8 +187,6 @@ def conversation(source, destination, native, *, append=False, label=None, note=
                     payload = item.get('content') or None
             elif not native and kind in ('item.completed', 'assistant', 'user', 'error', 'turn.failed'):
                 payload = event.get('item', event.get('message', event))
-            if payload is None:
-                continue
             if kind in ('assistant', 'user') and isinstance(payload, dict) and 'content' in payload:
                 # A Claude message arrives inside the API's account of the call (model, stop reason, token
                 # counts). The role and the content are what was said; the rest stays in the raw source.
@@ -202,8 +200,13 @@ def conversation(source, destination, native, *, append=False, label=None, note=
                               if not (isinstance(block, dict) and block.get('type') == 'thinking'
                                       and not str(block.get('thinking') or '').strip())]
                     if payload['content'] and not blocks:
-                        continue
-                    payload['content'] = [shown(block, pack, reads) for block in blocks]
+                        payload = None
+                    else:
+                        payload['content'] = [shown(block, pack, reads) for block in blocks]
+            if observe is not None:
+                observe(event, payload is not None)
+            if payload is None:
+                continue
             body = readable(payload)
             if whole:
                 body = body.replace(whole, PACK_WHOLE)
@@ -293,6 +296,12 @@ def report_totals(report, provider):
     return tokens, cost if type(cost) in (int, float) else None
 
 
+def reported_totals(report, provider):
+    """Return None when the event states neither a token count nor a total cost."""
+    tokens, cost = report_totals(report, provider)
+    return (tokens, cost) if tokens or cost is not None else None
+
+
 def model_totals(report, provider, model):
     """The tokens by kind and the cost of each model that one report of a CLI's use states, under the model's
     name with its provider in front, as the settings name models: {model: {'tokens': ..., 'cost_usd': ...}}.
@@ -350,7 +359,12 @@ def usage(session, provider, model):
         report = None
         for event in events(stream):
             if event.get('type') == kind:
-                report = {key: event[key] for key in kept if key in event}
+                fields = {key: event[key] for key in kept if key in event}
+                models = fields.get('modelUsage')
+                if reported_totals(fields, provider) is not None or (isinstance(models, dict) and any(
+                        isinstance(row, dict) and type(row.get('costUSD')) in (int, float)
+                        for row in models.values())):
+                    report = fields
         turns.append({'stream': stream.relative_to(session).as_posix(), 'report': report})
     last = next((turn['report'] for turn in reversed(turns) if turn['report'] is not None), {})
     tokens, cost = report_totals(last, provider)
@@ -409,25 +423,8 @@ def capture(session, provider):
                                 copy_function=copy_to_disk)
                 companions.append('transcript-' + identity)
             break
-    native_activity = False
-    for name in copied:
-        for event in events(session / name):
-            if provider == 'codex' and event.get('type') == 'response_item':
-                item = event.get('payload')
-                if not isinstance(item, dict):
-                    continue
-                if item.get('type') == 'message':
-                    native_activity |= item.get('role') == 'assistant' and bool(item.get('content'))
-                elif item.get('type') == 'reasoning':
-                    native_activity |= bool(item.get('summary') or item.get('content'))
-                else:
-                    native_activity |= item.get('type') not in ('error', None)
-            # Claude's native transcript stores the internal isApiErrorMessage flag;
-            # the CLI stream read above names the same flag is_api_error_message.
-            elif provider == 'claude' and event.get('type') == 'assistant' and not event.get('isApiErrorMessage'):
-                native_activity = True
     receipt = {'native_transcripts': copied, 'native_companions': companions,
-               'cli_activity': activity, 'native_activity': native_activity,
+               'cli_activity': activity, 'native_activity': False,
                'streams': [str(path.relative_to(session)).replace('\\', '/')
                            for stream in streams for path in (stream, stream.with_name('cli.stderr.log'))],
                'limitation': None if copied else 'The runner found no native transcript. Consult the saved CLI streams and session files.'}
@@ -439,16 +436,42 @@ def capture(session, provider):
             'under ' + ', '.join(name + '/' for name in companions)
             + '. For sub-agent conversations, look in the `subagents/` folders there or, after archiving, '
             'at the same paths in `subagents.tar.xz`. The tool results stay in place.') if companions else None
+    readable_activity = False
+
+    def observe_native(event, visible):
+        nonlocal readable_activity
+        if readable_activity:
+            return
+        if provider == 'codex' and event.get('type') == 'response_item':
+            item = event.get('payload')
+            if not isinstance(item, dict):
+                return
+            if item.get('type') == 'message':
+                active = item.get('role') == 'assistant' and bool(item.get('content'))
+            elif item.get('type') == 'reasoning':
+                active = bool(item.get('summary') or item.get('content'))
+            else:
+                active = item.get('type') not in ('error', None)
+        elif provider == 'claude' and event.get('type') == 'assistant':
+            # The CLI stream calls this flag is_api_error_message.
+            active = not event.get('isApiErrorMessage')
+        else:
+            return
+        if active:
+            # A signature alone counts as activity for the runner but leaves no entry for the peer.
+            receipt['native_activity'] = True
+            readable_activity = visible
+
     if sources:
         receipt['conversation_items'] = sum(conversation(source, session / 'conversation.md', bool(copied),
                                                         append=i > 0, label=source.relative_to(session).as_posix(),
-                                                        note=note)
+                                                        note=note, observe=observe_native if copied else None)
                                             for i, source in enumerate(sources))
-        if copied and (not receipt['conversation_items'] or (activity and not native_activity)):
+        if copied and (not receipt['conversation_items'] or (activity and not readable_activity)):
             fallback = [stream for stream in streams if stream.is_file()]
             if fallback:
                 if receipt['conversation_items']:
-                    receipt['limitation'] = ('The CLI recorded activity missing from the native transcript. '
+                    receipt['limitation'] = ('The CLI recorded activity that the readable entries from the native transcript do not show. '
                                              'The following CLI entries may repeat earlier messages.')
                 else:
                     receipt['limitation'] = ('The native transcript yielded no readable items. This account uses the '

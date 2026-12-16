@@ -59,16 +59,21 @@ def root_in_lean(instance):
 
 def rebase_links(body, source, session, scope):
     """Keep local links usable when a source is embedded in the launch pack."""
+    base = scope.resolve()
+    paths = {}
+
     def link(match):
         target = match[1]
         if target.startswith(('#', 'http:', 'https:', 'mailto:')):
             return match[0]
         path, separator, fragment = target.partition('#')
-        resolved = (source.parent / unquote(path)).resolve()
-        if not resolved.is_relative_to(scope.resolve()):
-            raise ValueError('context reference escapes its source area: ' + target)
-        relative = Path(os.path.relpath(resolved, session)).as_posix()
-        return '](' + quote(relative, safe='/') + (separator + fragment if separator else '') + ')'
+        if path not in paths:
+            resolved = (source.parent / unquote(path)).resolve()
+            if not resolved.is_relative_to(base):
+                raise ValueError('context reference escapes its source area: ' + target)
+            relative = Path(os.path.relpath(resolved, session)).as_posix()
+            paths[path] = quote(relative, safe='/')
+        return '](' + paths[path] + separator + fragment + ')'
     return re.sub(r'\]\(([^)]+)\)', link, body)
 
 
@@ -153,7 +158,7 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
     omitted = ' without `candidate_hashes`' if len(shown) != len(task) else ''
     assignment = {
         'attempt': 'Study what’s already known and choose the work that could contribute most to proving or refuting the root.',
-        'explore': 'Use your question as a starting point. Follow what interests you and develop a deeper understanding of the mathematics.',
+        'explore': 'Whether you receive a question at launch, inherit one or choose one yourself, use it as a starting point. Follow what interests you and develop a deeper understanding of the mathematics.',
         'formalizer': 'Use `task.element` to find the assigned declaration. Give a complete Lean proof of its exact statement.',
         'peer': 'Take a fresh look at the work in `task.source` and develop it for publication.',
         'review': ('Independently assess the proposed change against the original work and decide whether to publish it.'
@@ -168,13 +173,10 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
         # A reconciliation preserves the repair count (coordination.repair_round, check.repairs_check).
         rounds = task['repair_round']
         parts += [f'The candidate you’re reviewing is a repair (round {rounds}). Examine the whole candidate and '
-                  'record all findings, including opportunities for improvement. Reconciling a conflict '
-                  'with another publication uses no additional repair round.', '',
-                  'Request another repair only for a serious outstanding defect, such as a false claim or a '
-                  'missing essential argument. Write the request in `output/repairs/report.md`. In the '
-                  '`repair_exception` field of `output/assessment.json`, explain the defect and why it warrants '
-                  'another peer and a full review. If you request no repair, omit both `repair_exception` '
-                  'and the `output/repairs/` folder.', '']
+                  'record all findings, including opportunities for improvement. Request another repair '
+                  'only for a serious outstanding defect. If you do, explain in `repair_exception` why the '
+                  'defect warrants another peer and a full review. See “Requesting repairs” in the review '
+                  'output guide.', '']
     if task.get('continues'):
         chain = [Path(folder) for folder in task['continues']]
         place = 'output/report.md' if role in PRODUCERS else 'work/report.md'
@@ -230,13 +232,22 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
                   '`continues`, if any. Either list can include an interrupted session.', '',
                   'Run `commands.updates` in your own folder. Check current sources and publications before '
                   'relying on an earlier draft or resuming an exchange with another session.', '']
-    if role == 'explore' and not task.get('question'):
-        parts += ['Your assignment names no question. Use `commands.updates` to find your pipeline on the live board. '
-                  'Keep any question shown on your row, even if a predecessor chose it. If the row shows none, '
-                  'see “Choosing a question” in your role guide to decide whether to take one.', '']
     for name in documents:
         source = context / name
         body = source.read_text(encoding='utf-8-sig')
+        if name == 'reference/examinations.md':
+            # Keep the full guide on disk. Include the common introduction and waiting
+            # instructions with the procedure and recovery for the command this role has.
+            sections = re.split(r'(?m)(?=^## |^### Recover )', body)
+            headings = [section.partition('\n')[0] for section in sections[1:]]
+            if headings == ['## Before submitting a peer or organizer proposal', '## Official sub-reviews',
+                            '## Waiting, interruptions and retries', '### Recover an advisory examination',
+                            '### Recover an official sub-review']:
+                intro, advisory, official, waiting, retry_advisory, retry_official = sections
+                if EXAMINATION_COMMANDS[role] == 'subreview':
+                    body = intro + official + waiting + retry_official
+                else:
+                    body = intro + advisory + waiting + retry_advisory
         body = rebase_links(body, source, session, context)
         parts += [f'<!-- begin {name} -->', body, f'<!-- end {name} -->', '']
     understanding = instance / 'canon/questions/q0.md'
@@ -249,9 +260,7 @@ def assemble(skill, instance, session, role, task, pipeline, revision, settings)
     parts += view('Index of the canon at launch: the folder level', folders,
                   'This listing shows the top of the index. Use `commands.canon` with `index` and a folder or '
                   'module name to see the next level.\n\n'
-                  'Use `commands.search` to find relevant work. In your question, use the canon’s terms, '
-                  'Lean names and formulations wherever you can. If you’re still learning the terminology, '
-                  'describe the mathematics you need and refine your question as you read.\n\n'
+                  'Use `commands.search` to find relevant work across folders.\n\n'
                   + folders.read_text(encoding='utf-8-sig'))
     parts += view('Board at launch', instance / 'knowledge/board.md')
     parts += ['# User conditions supplied at launch', '',

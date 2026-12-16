@@ -11,7 +11,6 @@ from pathlib import Path
 import shutil
 import sys
 import unittest
-from unittest.mock import patch
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
 from check import check_session, tree_hashes
@@ -118,19 +117,7 @@ class LimitTests(SubmissionCase):
     def test_a_further_peer_repairs_the_outstanding_defect_that_the_review_of_a_repair_explains(self):
         engine, key, review = self.review(repaired=True, exception=DEFECT)
         self.assertEqual(check_session(review), [])
-        # The runner ends after it has sent the peer and before it closes the publication. The one that follows comes
-        # to the same review again, closes the publication and sends no second peer.
-        with patch.object(Runner, 'notify', side_effect=RuntimeError('simulated end of the runner')), \
-                self.assertRaisesRegex(RuntimeError, 'simulated'):
-            engine.finish('sreview', engine.state['sessions']['sreview'])
-            self.drain(engine)
-        engine = Runner(self.instance, self.skill)
-        queued, = self.further(engine)
-        producer = engine.state['pipelines'][queued]['producer']
-        self.drain(engine)
-        self.assertIsNotNone(engine.state['pipelines'][REPAIR]['record'])
-        further, = self.further(engine)
-        self.assertEqual((further, engine.state['pipelines'][further]['producer']), (queued, producer))
+        engine, further = self.repair_after_restart(engine, REPAIR, self.further)
         submission = {'by': 'sreview', 'role': 'review', 'task': REPAIR, 'reason': None, 'repair_exception': DEFECT}
         self.assertEqual(engine.state['pipelines'][further]['submission'], submission)
         self.assertEqual(engine.state['jobs'][further + ':peer']['task']['submission'], submission)
@@ -147,8 +134,7 @@ class LimitTests(SubmissionCase):
         self.finish_submission_peer(engine, peer)
         review_job = engine.state['jobs'][further + ':review:' + peer.name]
         self.assertEqual(review_job['task']['repair_round'], 2)
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = engine.identity['pid']
+        with self.mock_launch(engine):
             engine.dispatch_pending()
         self.assertEqual(review_job['status'], 'running')
         pack = (engine.session_dir(review_job['session']) / 'pack.md').read_text(encoding='utf-8')

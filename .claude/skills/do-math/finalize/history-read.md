@@ -28,59 +28,9 @@ If a reviewer declined a replacement proof and the peer proposed no approach ent
 
 In the archived files, `<account>` may stand for the account name or the name of the home folder in a path. Use the supplied record paths exactly. Do not compile anything.
 
-## Check attribution and publication
+## Check the account of each publication
 
-Use `by` to identify the source of the work where possible. Distinguish what the researcher set out to do from what they achieved.
-
-* In an `attempt`, a researcher worked toward a proof or refutation of the original proposition, possibly by tackling one part of the problem.
-* In an `explore` session, a researcher investigated the mathematics behind a question. The exploration could yield an insight and leave the question open.
-* A `formalizer` worked on a Lean proof of an assigned statement.
-
-A peer developed the work for publication and a reviewer assessed it. The organizer maintained the library and the account of the whole problem. The operator is the agent helping the user run the research.
-
-When `by` is `submission`, check who submitted the work and who did it. Read the fields of the `submission` object together in `provenance.json`.
-
-- With `by: operator`, the operator submitted the work. A researcher may have done it.
-- If `role` is `attempt`, `explore` or `formalizer`, a researcher in that role submitted part of the work while continuing the investigation.
-- With `role: review`, a reviewer requested repairs. If you see `submission.reconciliation` too, the peer also had to resolve a conflict with intervening work.
-- With `role: reconciliation`, the conflict itself prompted the submission. In this case, `repair: true` means the deferred work was itself a repair.
-
-### What actually entered the library?
-
-For a reviewed change, start with the additions and replacements in `applied.json`. Check `withheld` before relying on the title, description or assessment. These texts can cover material deferred because of another publication. A peer can reconcile that work with intervening changes and submit it for review again. Only a later publication can show whether the work eventually entered the library.
-
-In `assessment.json`, match the entries in `elements` by name. Check `correct` and `accepted` separately. The reviewer can confirm a proof without accepting it. The program can publish a proof the reviewer held for improvement or defer one the reviewer accepted.
-
-In the published `change.json`, find each question or resolution and match its `id` to `proposal` in the corresponding list in `assessment.json`. For a resolution, `id` identifies the proposal and `question` identifies the question it answers.
-
-Look for `verdict: admitted` for a question or `resolved: true` for an accepted resolution. Count a resolution only if the reviewer accepted it and the publication included it. An accepted resolution can cite a proof that was deferred. Preserve both facts if that happened. If the files give only the question ID and the action taken, report just those facts.
-
-For an organizer’s publication, compare `organization.json` with `applied.json`. An organizer could add a proof without a separate official review. When retiring a declaration, the organizer could transfer its proof to the statement’s original name. Check `retired` against the entry’s account of any transfer relevant to the event.
-
-## Check each finding against the proof in place at publication
-
-A declaration can keep its name through several changes of proof. Even the Lean source can stay the same if only the written argument changes. Before reporting a change of verdict, identify the version the reviewer examined and the one in place when the program published the finding.
-
-Check `findings` in `assessment.json` for both reviewed changes and separate reviews. In a finding, `"status": "confirmed"` means the reviewer confirmed a defect. In `elements`, `"correct": "confirmed"` means the reviewer confirmed the proof.
-
-Confirming a defect alone leaves the verdict on the proof unchanged. The reviewer requests withdrawal of confirmation in `invalidates`, and confirmation or restoration in `validates`. For each name in either list, check which version the reviewer identified in the finding’s `proof_versions`.
-
-* **Numbered versions.** Compare the number with the value for the same name in `versions_at_publication` on the row in `entries.json`. The program traces which publication installed the proof under that name, including any replacement in this event. Zero denotes the initial version. A match means the request applied. A different number means another proof was in place. A null value means the name had been retired.
-* For `"candidate"`, the request took effect only if this change installed the proposed proof. Look for the name in `added` or `replaced` in this change’s `applied.json`.
-
-Preserve the reviewer’s judgment even if the request didn’t apply. Correct any suggestion that a finding about an earlier proof or an unpublished proposal changed the verdict on another argument. If the version evidence is missing, report only the judgment the files support. A missing field doesn’t mean version zero.
-
-If a confirmation took effect, look for `accepted` in the finding. With `true`, the reviewer also accepted the proof. With `false`, the reviewer confirmed its correctness but withheld acceptance. If the finding omits `accepted`, the previous acceptance decision stands. The files in this folder may leave that decision unknown.
-
-## Check requests to reopen questions
-
-Check the `reopens` list in each finding in `assessment.json`, even if the verdict on the proof stayed the same. Keep the reviewer’s request and the ID used in the finding. The question may already have been open. Report that a question reopened only when the files show that its status changed from resolved to open.
-
-For questions other than `q0`, the request clears all resolutions then in force. This includes a resolution accepted and recorded earlier in the same publication. If that happened, make sure the entry reports both actions.
-
-After a merge, the old ID leads to the surviving question. A request under either ID clears all the surviving question’s resolutions, including any it inherited.
-
-The question about the whole problem, `q0`, stays resolved for as long as a formal proof settles the root or its negation. A request to reopen `q0` has no effect on its status. Report a reopening only if the files show that the root lost its formal settlement.
+Apply the publication guide above to each row in `entries.json` and the accompanying archive files. Correct any mismatch in attribution, publication or review. In particular, check each verdict change against the proof in place at publication and distinguish a request to reopen a question from an actual change of status.
 
 ## Check what the entry tells a visitor
 

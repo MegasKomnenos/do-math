@@ -29,6 +29,7 @@ and remaining work. Exit 1 means the command refused to proceed. Exit 2 can indi
 invalid arguments (usage on stderr) or a stopped run (see the report path on stderr).
 """
 import argparse
+from collections import Counter
 import hashlib
 import json
 import os
@@ -330,13 +331,15 @@ class Run:
     def prompt(self, instruction, names=None):
         """Shared context, assignment and applicable Lean reference, with `{{name}}` fields filled.
 
-        An instruction of WITHOUT_LEAN is given the common text without its LEAN_SECTIONS, and any other
-        instruction that is not of COMPILING with the first of them alone. The visitor gets only the
-        introductory workspace instructions preceding the research context. A section runs from its heading
-        to the next line that begins with `## `."""
+        Only the two timeline tasks receive the guide to interpreting publications.
+        The visitor receives just the workspace instructions. Tasks that work with Lean
+        receive the reading guide and, if they compile, the build and file requirements.
+        Each section runs up to the next level-two heading."""
         folder = SKILL / 'finalize'
         common = package.read_text(folder / 'common.md')
         left_out = LEAN_SECTIONS if instruction in WITHOUT_LEAN else () if instruction in COMPILING else LEAN_SECTIONS[1:]
+        if instruction not in ('history-write', 'history-read'):
+            left_out += ('Interpreting a publication in the timeline',)
         if left_out:
             common = re.sub(r'^## (?:' + '|'.join(map(re.escape, left_out)) + r')\n.*?(?=^## |\Z)', '',
                             common, flags=re.M | re.S)
@@ -1175,18 +1178,20 @@ class Run:
                                 'beginning with a letter and containing only letters, digits and hyphens, '
                                 'and a "modules" array of module names.'])
             ids = [p['id'] for p in parts]
-            listed = [module for p in parts for module in p['modules']]
+            listed = Counter(module for p in parts for module in p['modules'])
             problems = []
             if len(set(ids)) != len(ids):
                 problems.append('Two parts have the same ID. Give each part a unique "id".')
-            twice = sorted({module for module in listed if listed.count(module) > 1})
+            twice = sorted(module for module, count in listed.items() if count > 1)
             if twice:
                 problems.append('List each module only once. Repeated modules: ' + ', '.join(twice))
-            if set(listed) - modules:
+            extra = listed.keys() - modules
+            missing = modules - listed.keys()
+            if extra:
                 problems.append('Remove these fixed or unknown modules from the assignments: '
-                                + ', '.join(sorted(set(listed) - modules)))
-            if modules - set(listed):
-                problems.append('Assign these missing modules to a part: ' + ', '.join(sorted(modules - set(listed))))
+                                + ', '.join(sorted(extra)))
+            if missing:
+                problems.append('Assign these missing modules to a part: ' + ', '.join(sorted(missing)))
             if not isinstance(cross, list) or not all(isinstance(c, dict) and is_text(c.get('id')) and is_text(c.get('what'))
                                                       for c in cross):
                 problems.append('Give "cross" as an array. Each item needs "id", "owner", "what" and "touches".')
@@ -1517,10 +1522,8 @@ class Run:
                                     'Lean did not confirm that relationship in this library.')
             return text
 
-        def write(number, group):
-            given = {**library, 'todo.json': as_json(group), **tree('records/', records),
-                     'bibliography.bib': bibliography.read_bytes(),
-                     'records-format.md': format_guide}
+        def write(number, group, shared):
+            given = {**shared, 'todo.json': as_json(group)}
 
             def read(output):
                 problems, texts = [], {}
@@ -1538,10 +1541,10 @@ class Run:
 
             return self.task('records-write', given, read, self.sessions.writer, label=f'{tag}-{number}')
 
-        def compare(number, group):
-            given = {**library, 'todo.json': as_json([{**item, 'record': 'records/' + name_path(item['declaration']) + '.md'}
-                                                      for item in group]),
-                     **tree('records/', records), 'records-format.md': format_guide}
+        def compare(number, group, shared):
+            todo = [{**item, 'record': 'records/' + name_path(item['declaration']) + '.md'}
+                    for item in group]
+            given = {**shared, 'todo.json': as_json(todo)}
 
             def read(output):
                 verdicts = unique_rows(output / 'verdicts.json', 'declaration')
@@ -1575,7 +1578,14 @@ class Run:
         findings, verdicts = [], []
 
         def written_and_compared(groups):
-            """The records of these groups written, and then each compared by a session that did not write it."""
+            """Write all records in these groups, then have independent sessions compare them with Lean."""
+            if not groups:
+                return
+
+            def run_batches(task, extra):
+                shared = {**library, **tree('records/', records), 'records-format.md': format_guide, **extra}
+                return self.sessions.side_by_side([lambda n=n, g=g: task(n, g, shared) for n, g in groups])
+
             # A rewrite can be due for several reasons. The first reason alone cannot tell
             # the writer whether Lean confirmed the record's existing relation in this index.
             for _, group in groups:
@@ -1589,12 +1599,13 @@ class Run:
                     for key, kind in (('proves', 'same'), ('refutes', 'negation')):
                         if key in meta:
                             item['confirmed'] = bool(confirmed.get(f"{kind}|{item['declaration']}|{meta[key]}"))
-            written = self.sessions.side_by_side([lambda n=n, g=g: write(n, g) for n, g in groups])
+            written = run_batches(write, {'bibliography.bib': bibliography.read_bytes()})
             for texts, found in written:
                 findings.extend(found)
                 for name, text in texts.items():
                     write_text(records / (name_path(name) + '.md'), text)
-            compared = self.sessions.side_by_side([lambda n=n, g=g: compare(n, g) for n, g in groups])
+            # Read the records again so every comparer sees all the writers' changes.
+            compared = run_batches(compare, {})
             for found, texts in compared:
                 verdicts.extend(found)
                 for name, text in texts.items():
@@ -1614,26 +1625,34 @@ class Run:
         # A record cites a work in its header, as the source of its result, and in its text, as `[key, place]`.
         known = package.bibliography_keys(package.read_text(bibliography))
         every = package.cited(records, index, known)
-        cited = [item for item in every if not any(row['key'] == item['key'] and row.get('status') == 'verified'
-                                                   for row in earlier)
-                 or any(row['declaration'] in listed for row in item['records'])]
-        still = [row for row in earlier if row.get('status') == 'verified'
-                 and row['key'] in {item['key'] for item in every} - {item['key'] for item in cited}]
-        settled = {row['key'] for row in still}
+        verified_before = {row['key'] for row in earlier if row.get('status') == 'verified'}
+        settled = {item['key'] for item in every if item['key'] in verified_before
+                   and not any(row['declaration'] in listed for row in item['records'])}
+        cited = [item for item in every if item['key'] not in settled]
+        still = [row for row in earlier if row.get('status') == 'verified' and row['key'] in settled]
         kept = {}  # the words that the entries of those steps hold of each such work
         for row in still:
             kept.setdefault(row['key'], []).extend(row.get('attributions') or [])
         sources, answers = list(still), []
         if cited or requests:
+            # The session receives each full record once at its listed path under records/.
+            for item in cited:
+                for record in item['records']:
+                    del record['text']
             given = {'bibliography.bib': bibliography.read_bytes(), 'cited.json': as_json(cited),
                      'requests.json': as_json(requests), **tree('records/', records), **library}
 
             def read(output):
-                loaded = [row for row in Sessions.load(output / 'sources.json', list) if isinstance(row, dict)]
-                # The steps after this one find every entry by its key, so an entry without one goes back to a session.
-                problems = ['An entry in sources.json is missing its bibliography key. Supply it in "key".'] \
-                    if not all(is_text(row.get('key')) for row in loaded) else []
-                rows = {row['key']: row for row in loaded if is_text(row.get('key'))}
+                rows, problems = {}, []
+                for row in Sessions.load(output / 'sources.json', list):
+                    key = row.get('key') if isinstance(row, dict) else None
+                    if not is_text(key):
+                        problems.append('An entry in sources.json is missing its bibliography key. Supply it in "key".')
+                    elif key in rows:
+                        problems.append(f'sources.json: give only one row for key {key}. '
+                                        'List all its attributions in that row.')
+                    else:
+                        rows[key] = row
                 problems += [f"sources.json has no status of \"verified\" or \"removed\" for {item['key']}" for item in cited
                             if rows.get(item['key'], {}).get('status') not in ('verified', 'removed')]
                 problems += [f'{key} is verified without an identifier' for key, row in rows.items()
@@ -1649,12 +1668,14 @@ class Run:
                              for key in unformed]
                 if not (output / 'bibliography.bib').is_file():
                     raise Unusable(problems + ['output/bibliography.bib was not written'])
-                keys = package.bibliography_keys(package.read_text(output / 'bibliography.bib'))
+                returned_bibliography = package.read_text(output / 'bibliography.bib')
+                keys = package.bibliography_keys(returned_bibliography)
                 changed = {}
                 for relative, path in package.files_under(output / 'records').items():
                     try:
-                        parse_record(package.read_text(path), relative)
-                        changed[relative] = package.read_text(path)
+                        text = package.read_text(path)
+                        parse_record(text, relative)
+                        changed[relative] = text
                     except CanonError as error:
                         problems.append(str(error))
                 paths = {name_path(name) + '.md': name for name in index['entries']}
@@ -1744,7 +1765,7 @@ class Run:
                                         'Report what you read in the "opened" field of sources.json.')
                 if problems:
                     raise Unusable(problems)
-                return list(rows.values()), package.read_text(output / 'bibliography.bib'), changed, answered
+                return list(rows.values()), returned_bibliography, changed, answered
 
             found, text, changed, answers = self.task('sources', given, read, self.sessions.assessor,
                                                       label=tag, servers=self.settings['mcp_servers'])
@@ -1926,9 +1947,10 @@ class Run:
                                         'or belongs to a fixed definition module.'})
             else:
                 by_part.setdefault(depmap.folder_of(entry['module']), []).append(item)
-        modules = [module for module, _ in canon.library_modules(arranged / 'lean', self.library)]
-        library, records = tree('lean/', arranged / 'lean'), tree('records/', self.work / 'lib' / '6-sources' / 'records')
-        target = self.work / 'lib' / '6-parts'
+        if by_part:
+            modules = [module for module, _ in canon.library_modules(arranged / 'lean', self.library)]
+            library = tree('lean/', arranged / 'lean')
+            records = tree('records/', self.work / 'lib' / '6-sources' / 'records')
 
         def fold(part, given_items):
             inside = lambda module: depmap.folder_of(module) == part
@@ -1982,16 +2004,7 @@ class Run:
 
         parts = sorted(by_part)
         results = self.sessions.side_by_side([lambda part=part: fold(part, by_part[part]) for part in parts])
-        accepted = []
-        target.mkdir(parents=True, exist_ok=True)
-        for part, result in zip(parts, results):
-            if result is None:
-                continue
-            label = part.replace('.', '-')
-            for relative, text in result['files'].items():
-                write_text(target / label / 'lean' / relative, text)
-            write_json(target / label / 'report.json', {**result['report'], 'deleted': result['deleted']})
-            accepted.append((part, result))
+        accepted = [(part, result) for part, result in zip(parts, results) if result is not None]
         if accepted:
             new, merged, discarded = self.merge_parts(
                 'Step 6: the fold-back', 'fold', arranged / 'lean', index,
@@ -2132,13 +2145,14 @@ class Run:
                 name in disagreeing or package.declaration_changed(before['entries'].get(name), entries.get(name)))
 
         def row(rid, kind, item, text, declaration):
-            declaration = declaration if declaration in entries else None
-            record = folded / 'records' / (name_path(declaration) + '.md') if declaration else None
-            lean = canon.declaration_text(package.read_text(folded / 'lean' / entries[declaration]['file']),
-                                          entries[declaration]['span']) if declaration else ''
+            entry = entries.get(declaration)
+            if entry is None:
+                declaration = None
+            record = 'records/' + name_path(declaration) + '.md' if declaration else None
             return {'id': rid, 'kind': kind, 'label': item.get('label'), 'section': item.get('section'), 'draft': text,
-                    'declaration': declaration, 'lean': lean,
-                    'record': package.read_text(record) if record and record.is_file() else ''}
+                    'declaration': declaration, 'lean': 'lean/' + entry['file'] if entry else None,
+                    'span': entry['span'] if entry else None,
+                    'record': record if record and (folded / record).is_file() else None}
 
         rows, placed = [], set()
         for kind, prefix, listed in (('statement', 's:', draft['statements']), ('formula', 'f:', draft['formulas'])):
@@ -2392,11 +2406,13 @@ class Run:
         archive = read_json(self.work / 'history' / 'archive.json')
         rows = read_json(self.work / 'history' / 'ledger.json')
         path = self.package / 'knowledge' / archive['archive']
-        # The archive is unpacked once. What a line of the ledger points to lies in the folder of its record
-        # (package.event_members), so the members of those folders are taken, and each line is given its own.
-        folders = tuple({row['record'].rsplit('/', 1)[0] + '/' for row in rows})
-        members = package.archive_members(path, lambda name: name.startswith(folders))
-        pointed = {row['event']: package.event_members(row, members) for row in rows}
+        # Keep publication folders (including nested files) and only the assigned undated records.
+        folders = {row['record'].rsplit('/', 1)[0] + '/' for row in rows
+                   if row['kind'] not in ('approach', 'question')}
+        records = {row['record'] for row in rows}
+        members = package.archive_members(path, lambda name: name in records or any(
+            folder in folders for folder in package.parent_folders(name)))
+        pointed = package.event_members(rows, members)
 
         def given_members(group):
             return {'archive/' + name: members[name] for row in group for name in pointed[row['event']]}
@@ -2619,8 +2635,10 @@ class Run:
 
         # The result in words: the selection's sentence, and the proposition as the record of the root states it.
         # root.md is not printed. It is a document of the research: it poses a task, and it names the research's files.
-        posed = ((package.read_records(self.package / 'records').get(name_path(self.root)) or {}).get('sections')
-                 or {}).get('Statement') or ''
+        root_file = self.package / 'records' / (name_path(self.root) + '.md')
+        posed = ''
+        if root_file.is_file():
+            posed = parse_record(package.read_text(root_file), root_file.name)['sections'].get('Statement', '')
         result = decision['sentence'].strip() + (
             f'\n\nThe package record for `{self.root}` states the original proposition as follows.\n\n{posed.strip()}'
             if posed.strip() else '')
@@ -3021,7 +3039,7 @@ class Run:
                 self.step('2.6-sources', [lib + '4-arranged', lib + '5-records', 'draft'], [lib + '6-sources'],
                           self.search_sources)
                 self.step('2.6-foldback', ['first', lib + '4-arranged', lib + '5-records', lib + '6-sources'],
-                          [lib + '6-parts', folded + 'lean', folded + 'index.json', folded + 'foldback.json'], self.foldback)
+                          [folded + 'lean', folded + 'index.json', folded + 'foldback.json'], self.foldback)
                 self.step('2.6-records', [lib + '4-arranged', 'draft', lib + '6-sources', folded + 'lean',
                                           folded + 'index.json', folded + 'foldback.json'],
                           [folded + name for name in ('records', 'bibliography.bib', 'findings.json', 'sources.json',

@@ -32,61 +32,13 @@ A publication’s heading gives its number (`event`), its `date` when available 
 
 Start with `title` and `description`. The program supplies titles for reviews and operator actions. A change can keep the title and description of the entire proposal even when the program published only part of it.
 
-### Who contributed the work?
-
-Use `by` to identify where the work came from. The `operator` is the agent helping the user run the research. For a researcher, the field can tell you the aim of the investigation.
-
-* In an `attempt`, a researcher worked toward a proof or refutation of the original proposition, possibly by tackling one part of the problem.
-* In an `explore` session, a researcher investigated the mathematics behind a question. The exploration could yield an insight and leave the question open.
-* A `formalizer` worked on a Lean proof of an assigned statement.
-
-When `by` is `submission`, a peer received material for publication, repair or reconciliation. To identify the submitter and the reason for the submission, open `provenance.json`. Read the fields of the `submission` object together.
-
-- With `by: operator`, the operator submitted the work. A researcher may have done it.
-- If `role` is `attempt`, `explore` or `formalizer`, a researcher in that role submitted part of the work while continuing the investigation.
-- With `role: review`, a reviewer requested repairs. If you see `submission.reconciliation` too, the peer also had to resolve a conflict with intervening work.
-- With `role: reconciliation`, the conflict itself prompted the submission. In this case, `repair: true` means the deferred work was itself a repair.
-
-### What entered the library?
-
-For a `change`, compare the files in the folder containing `change.json`. The reviewer can decline a proposed replacement. The program can also defer work the reviewer approved if another publication changed the same material.
-
-* **Publication.** Start with `applied.json` to identify additions and replacements. Check `withheld` for deferred material. A peer can reconcile that work with the intervening changes, but the new proposal needs its own review and publication. Report only the outcome you can verify.
-* **Review.** The ledger’s `review` and `contribution` fields give the reviewer’s overall reason and assessment of the contribution. Read `assessment.json` for the verdict on each proof, even if both ledger fields are empty. A published proof may lack acceptance or even confirmation. A proof the reviewer accepted may be missing from the publication.
-* **Questions.** In the published `change.json`, find each question or resolution and match its `id` to `proposal` in the corresponding list in `assessment.json`. A reviewer admits a question with `verdict: admitted` and accepts a resolution with `resolved: true`. On a resolution, `question` identifies the question and `id` identifies the proposal. If an accepted resolution credits a proof that the program deferred, report both facts.
+Use the publication guide above with each row of `ledger.json`. Check the verdict on every proof in `assessment.json` even if the ledger’s `review` and `contribution` fields give no overall reason or assessment of the contribution. For numbered proofs, look for `versions_at_publication` on the ledger row. In `questions`, `reopens` records the reviewer’s request.
 
 For `descriptions`, look in `descriptions.json` under `modules` and `folders` for the descriptions the operator published. The names under `skipped` no longer matched the library. The publication supplied no new descriptions for those names.
 
-For an organizer’s publication, read `organization.json` alongside `applied.json`. An organizer could add a proved theorem without a separate official review. When retiring a declaration, the organizer could also transfer its proof to the statement’s original name. Check `retired` and mention any transfer that helps explain the event. An edit that only updates a reference leaves the proof in place. Count only additions as new elements.
-
-### Which proof did a finding affect?
-
-Someone may have replaced a proof after the reviewer examined it but before the finding was published. A new written argument can leave both the declaration’s name and its Lean source unchanged. To report a change of verdict, match the proof the reviewer examined to the one in place at publication.
-
-Check `findings` in `assessment.json` for both reviewed changes and separate reviews. In a finding, `"status": "confirmed"` means the reviewer confirmed a defect. In `elements`, `"correct": "confirmed"` means the reviewer confirmed the proof.
-
-Confirming a defect alone leaves the proof’s verdict unchanged. For each request to withdraw confirmation (`invalidates`) or to confirm or restore it (`validates`), look up the name in the finding’s `proof_versions`.
-
-* **A number** identifies the publication that installed the proof under that name. Zero denotes the initial version. Compare the number with the value for the same name in `versions_at_publication` on the ledger row. The program follows the full publication sequence, including any replacement in this event. A match means the request applied. A different number means another proof was in place. A null value means the name had been retired.
-* **`"candidate"`** identifies the proposed proof. The request took effect only if this change installed that proof. Look for the name in `added` or `replaced` in this change’s `applied.json`.
-
-If the request didn’t apply, describe the reviewer’s judgment about the earlier proof or the proposal that never entered the library. Make clear that the verdict on the other proof stood. If the row lacks the version evidence you need, report only what the reviewer said. A missing field doesn’t mean version zero.
-
-If a confirmation took effect, check `accepted` for the reviewer’s decision on acceptance. If the finding omits this field, the earlier decision stands. The files you have may leave that decision unknown.
-
-### Did a question reopen?
-
-In the ledger’s `questions` field, `reopens` records a reviewer’s request. Read the finding in `assessment.json` and keep the ID the reviewer used. The question may already have been open. Report a change from resolved to open only when the supplied records show that it happened.
-
-For questions other than `q0`, the request clears all resolutions then in force, even if the verdict on a proof stays the same. The program records any accepted resolutions before applying the findings from the same publication. If a finding clears a resolution just accepted, report both actions.
-
-After a merge, the old ID leads to the surviving question. A request under either ID clears all the surviving question’s resolutions, including any it inherited.
-
-The question about the whole problem, `q0`, stays resolved for as long as a formal proof settles the root or its negation. It reopens only if the root loses that formal settlement. A request to reopen `q0` has no effect on its status.
-
 ## Approaches and question accounts
 
-In the undated sections, `event` numbers order the entries on the timeline. They don’t date the discoveries. Each `description` gives the full text of the archived file.
+In the undated sections, `event` numbers order the entries on the timeline. They don’t date the discoveries. Read the full account at `archive/<record>` for each entry.
 
 An `approach` row describes a method someone tried on the statement in `elements`. The archive keeps the entry even if a different proof settles that statement. A `question` row gives the archived account of the question named in `questions`. For either kind of entry, attribute any comments in a closing `## Review` section to the reviewer.
 

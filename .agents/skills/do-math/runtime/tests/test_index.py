@@ -76,15 +76,16 @@ class TextFormTests(unittest.TestCase):
                          ['Lib', 'Lib', 'Lib.Ext', 'Lib.Ext'])
         # The library's own module and the modules directly under the library stand at the top. `Lib.Ext` is a
         # module there and also a folder, and the module is no part of the folder.
-        self.assertEqual(canon_index.children(modules, 'Lib', 'Lib'), (['Lib.Bar', 'Lib.Ext'], ['Lib', 'Lib.Defs', 'Lib.Ext']))
-        self.assertEqual(canon_index.children(modules, 'Lib', 'Lib.Ext'), (['Lib.Ext.Moment'], ['Lib.Ext.Basic']))
+        levels = canon_index.children_by_parent(canon_index.folders_of(modules), modules, 'Lib')
+        self.assertEqual(levels['Lib'], (['Lib.Bar', 'Lib.Ext'], ['Lib', 'Lib.Defs', 'Lib.Ext']))
+        self.assertEqual(levels['Lib.Ext'], (['Lib.Ext.Moment'], ['Lib.Ext.Basic']))
         self.assertEqual(canon_index.counts(modules), {'Lib.Ext': (2, 3), 'Lib.Ext.Moment': (1, 1), 'Lib.Bar': (1, 0)})
         summary = {'modules': {'Lib.Ext.Basic': {'text': 'The line of the canon.'}}, 'folders': {}}
         overlay = {'modules': {'Lib.Ext.Basic': 'The line of the candidate.\n'}, 'folders': {}}
-        self.assertEqual(canon_index.level_items(modules, 'Lib', summary, 'Lib.Ext', overlay), [
+        self.assertEqual(canon_index.level_items(levels['Lib.Ext'], summary, overlay), [
             {'name': 'Lib.Ext.Moment', 'kind': 'folder', 'text': None},
             {'name': 'Lib.Ext.Basic', 'kind': 'module', 'text': 'The line of the candidate.'}])
-        self.assertEqual(canon_index.level_items(modules, 'Lib', summary, 'Lib.Ext')[1]['text'], 'The line of the canon.')
+        self.assertEqual(canon_index.level_items(levels['Lib.Ext'], summary)[1]['text'], 'The line of the canon.')
 
 
 class IndexCase(InstanceCase):
@@ -540,7 +541,9 @@ class OrganizerDescriptionTests(IndexCase):
         canon = self.instance / 'canon'
         lean, index = tree_hashes(canon / 'lean'), (canon / 'index.json').read_bytes()
         session = self.described()
-        code, printed = self.prepare_command(session)
+        with patch.object(canon_index, 'candidate_descriptions', wraps=canon_index.candidate_descriptions) as read:
+            code, printed = self.prepare_command(session)
+        read.assert_called_once_with(session / 'output')
         self.assertEqual((code, printed['ok'], printed['build'], printed['added']), (0, True, None, []), printed)
         self.assertEqual(read_json(session / 'output/prepared.json')['descriptions'],
                          {'modules': ['Small.Sums.Zero'], 'folders': ['Small.Sums'], 'revision': 1})
@@ -1477,7 +1480,9 @@ class ReportTests(IndexCase):
         kept = self.instance / 'runner/index-reports.jsonl'
         engine, job = self.exclude(self.reporting(), 'sexcluding', index_reports=[THEIRS])
         self.assertIsNone(engine.state['last_error'])
-        whole = kept.read_bytes()
+        # A complete JSON object can still have an invalid origin. Keep reading the valid reports after it.
+        whole = b'{"origin":[]}\n{"origin":{}}\n' + kept.read_bytes()
+        kept.write_bytes(whole)
         origin = 'candidate excluded by review sexcluding · revision 1'
         both = (f'{self.TITLE} (2)\n\n' + self.listed(origin, 'peer', MINE, 2) + self.listed(origin, 'review', THEIRS, 2)
                 + '\nFolders whose description')

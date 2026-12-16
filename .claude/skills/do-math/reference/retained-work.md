@@ -116,7 +116,7 @@ If the work is still on the board, look for a row with role `submission` in `com
 
 If you missed the row or need the outcome, open the instance’s `runner/state.json` without changing it. Look for the request filename in `seen_requests`.
 
-* **If the filename is absent**, the request appears to be pending. As the producer, check again as you work. As the peer responsible for the whole task, check the filename against the producer’s command output as described in your role guide.
+* **If the filename is absent**, the request appears to be pending. As the producer, check again as you work. As the peer responsible for the whole task, compare the filename with the producer’s retained command output. If you still can’t account for the request, report the discrepancy in the change description and continue with the available work.
 * **If the filename is present**, the runner processed the request. Look under `pipelines` for entries whose `submission.task` names the parent pipeline. Use each entry’s `producer` value as the folder name under `sessions/` and check `submission.json` for the three matching fields.
 
 If the runner processed the request but created no matching pipeline, it refused the copy. Look for the filename in `last_error`. A later error may have replaced the message.

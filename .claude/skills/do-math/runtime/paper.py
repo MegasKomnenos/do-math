@@ -191,9 +191,11 @@ def not_done_lines(entries):
             "A model safeguard stopped every attempt." for entry in entries]
 
 
-def method_part(title):
+def method_part(title, text=None):
     """One section of the method document, by its heading."""
-    match = re.search(r'^## ' + re.escape(title) + r'\n(.*?)(?=^## |\Z)', read_file(METHOD), re.M | re.S)
+    if text is None:
+        text = read_file(METHOD)
+    match = re.search(r'^## ' + re.escape(title) + r'\n(.*?)(?=^## |\Z)', text, re.M | re.S)
     if not match:
         raise Stop(f'{METHOD} has no section "{title}"')
     return match[1].strip()
@@ -211,7 +213,9 @@ def method_before_checks():
 
 def method_sections(*titles):
     """These sections of the method document, for a session with a specific comparison or correction to make."""
-    return '# How the paper is written\n\n' + '\n\n'.join(f'## {title}\n\n{method_part(title)}' for title in titles) + '\n'
+    text = read_file(METHOD)
+    sections = (f'## {title}\n\n{method_part(title, text)}' for title in titles)
+    return '# How the paper is written\n\n' + '\n\n'.join(sections) + '\n'
 
 
 # ----------------------------------------------------------------------------- the collection of real papers
@@ -519,14 +523,17 @@ def extract(instance, model, further=(), main=None):
             else:
                 order.append(name)
                 stack.pop()
-    # Repeat the traversal from the main and settling results alone. A dependency hidden behind a
-    # citation can still enter through a draft request.
-    rested, pending = {main, settles}, [main, settles]
-    while pending:
-        for used in below(pending.pop()):
-            if used not in rested:
-                rested.add(used)
-                pending.append(used)
+    rested = seen
+    if further:
+        # Only draft requests can add elements beyond the main and settling results.
+        # Follow the same edges so that cited proofs remain excluded.
+        rested = {main, settles}
+        pending = list(rested)
+        while pending:
+            for used in below(pending.pop()):
+                if used not in rested:
+                    rested.add(used)
+                    pending.append(used)
     # The elements that name or mention each one, in their order, by what the materials follow.
     users = {}
     for user in order:
@@ -1638,6 +1645,11 @@ def running_text(plan, parts, spans):
     proof refers: such a formula is used as a result, so it is held to the elements as a statement is.
     The abstract is running text throughout, and it goes with the first section, as in a repair."""
     texts = {name: uncommented('\n'.join(part_lines(parts[name]))) for name, _, _ in spans}
+
+    def references(text):
+        return (target.strip() for match in REF.finditer(text) for target in match[1].split(','))
+
+    total = Counter(target for text in texts.values() for target in references(text))
     first = {name: start for name, start, _ in spans}
     home = part_homes(plan)
     found = {section['id']: [] for section in plan['sections']}
@@ -1663,11 +1675,9 @@ def running_text(plan, parts, spans):
                                           'text': '\n'.join(visible for _, visible in passage)})
                 passage = []
         for start, end in proofs:
-            outside = ''.join(uncommented(other if other_name != name else other[:start] + other[end:])
-                              for other_name, other in texts.items())
-            referred = {target.strip() for match in REF.finditer(outside) for target in match[1].split(',')}
+            inside = Counter(references(text[start:end]))
             for display in DISPLAY.finditer(text, start, end):
-                labels = [label for label in LABEL.findall(display[0]) if label in referred]
+                labels = [label for label in LABEL.findall(display[0]) if total[label] > inside[label]]
                 if labels:
                     found[home[name]].append({
                         'kind': 'formula of a proof, referred to from outside that proof', 'part': name,
@@ -1927,7 +1937,9 @@ def machine_findings(materials, plan, parts, instances=()):
         found_problems.append({'part': part if part in parts else None, 'problem': problem})
 
     elements = {e['name']: e for e in materials['elements']}
-    texts ={'the title': plan['title'], 'abstract': parts['abstract'], **{s['id']: parts[s['id']] for s in plan['sections']}}
+    texts = {'the title': plan['title'], 'abstract': parts['abstract'], **{s['id']: parts[s['id']] for s in plan['sections']}}
+    uncommented_texts = {name: uncommented(text) for name, text in texts.items()}
+    citations = {name: set(cited_keys(text)) for name, text in uncommented_texts.items()}
     # Every numbered statement is one the plan names, of the planned kind, in the planned section and order.
     found = found_statements(plan, parts)
     planned = [(item['label'], item['kind'], item['section']) for item in plan['statements']]
@@ -1963,41 +1975,42 @@ def machine_findings(materials, plan, parts, instances=()):
         elif proof == item['section']:
             if not here['proof_follows']:
                 bad(proof, f"part {proof}: put the proof of {label} immediately after its statement in a proof environment.")
-        elif not re.search(r'\\begin\{proof\}\[[^\]]*\\ref\{' + re.escape(label) + r'\}', uncommented(parts[proof])):
+        elif not re.search(r'\\begin\{proof\}\[[^\]]*\\ref\{' + re.escape(label) + r'\}', uncommented_texts[proof]):
             bad(proof, f"part {proof}: the plan puts the proof of {label} here. Start it with "
                 f"\\begin{{proof}}[Proof of ...~\\ref{{{label}}}]")
     layout = None
     for item in plan['others']:
         element = elements[item['element']]
         key = element['source']
-        if item['treatment'] == 'cited' and key not in cited_keys(uncommented(parts[item['section']])):
+        if item['treatment'] == 'cited' and key not in citations[item['section']]:
             bad(item['section'], f"part {item['section']}: cite the source of {item['element']} in the running text. "
                 f"The required citation with key '{key}' is missing.")
         if item['treatment'] == 'absorbed' and element['kind'] == 'statement' and key:
             layout = layout or Layout(materials, plan)
             for sid in layout.homes(item['element']):
-                if key not in cited_keys(uncommented(parts[sid])):
+                if key not in citations[sid]:
                     bad(sid, f"part {sid}: cite the source of {item['element']} at the point of use. "
                         f"The required citation with key '{key}' is missing.")
     # A formula that several sections use is displayed by the section the plan names, under the plan's label.
     for entry in plan.get('displays') or []:
-        if '\\label{' + entry['label'] + '}' not in uncommented(parts[entry['section']]):
+        if '\\label{' + entry['label'] + '}' not in uncommented_texts[entry['section']]:
             one = len(entry['used_in']) == 1
             bad(entry['section'], f"part {entry['section']}: missing \\label{{{entry['label']}}}. "
                 + ('Section ' if one else 'Sections ') + ', '.join(entry['used_in']) + (' needs' if one else ' need')
                 + " this shared formula: " + shortened(entry['formula'], 200))
     # A statement that the draft found to be an instance of a cited theorem is proved by that citation.
     for label, key, proof in instances:
-        if key not in cited_keys(uncommented(parts[proof])):
+        if key not in citations[proof]:
             bad(proof, f"part {proof}: the proof of {label} requires \\cite{{{key}}}, which is missing. "
                 "Check the specialisation in the brief and show how the cited theorem applies.")
     # Labels and citations resolve. A label the plan gives to a section is that section's: when it is defined twice
     # the other part gives it up, and when it is missing the part that owes it is the one to correct.
     owner = {**{item['label']: item['section'] for item in plan['statements']},
              **{entry['label']: entry['section'] for entry in plan.get('displays') or []}}
-    defined = [(name, m[1]) for name, text in texts.items() for m in LABEL.finditer(uncommented(text))]
-    labels = ['sec:' + s['id'] for s in plan['sections']] + [label for _, label in defined]
-    for label in sorted({label for label in labels if labels.count(label) > 1}):
+    defined = [(name, m[1]) for name, text in uncommented_texts.items() for m in LABEL.finditer(text)]
+    labels = Counter('sec:' + section['id'] for section in plan['sections'])
+    labels.update(label for _, label in defined)
+    for label in sorted(label for label, count in labels.items() if count > 1):
         places = [name for name, other in defined if other == label]
         keeper = owner.get(label, None if label.startswith('sec:') else places[0])
         for name in dict.fromkeys(places):
@@ -2006,10 +2019,10 @@ def machine_findings(materials, plan, parts, instances=()):
                     + (f', here and in {keeper}; use a different label in this part' if name != keeper and keeper else ''))
     keys = set(materials['bibliography_keys'])
     for name, text in texts.items():
-        plain = uncommented(text)
-        for target in sorted({m[1] for m in REF.finditer(plain)} - set(labels)):
+        plain = uncommented_texts[name]
+        for target in sorted({m[1] for m in REF.finditer(plain) if m[1] not in labels}):
             bad(owner.get(target, name), f'{name}: \\ref{{{target}}} points to a label that the manuscript does not define')
-        for key in sorted(set(cited_keys(plain)) - keys):
+        for key in sorted(citations[name] - keys):
             bad(name, f"{name}: '{key}' in \\cite{{{key}}} is missing from references.bib. Cite only works listed there.")
         commands = sorted({m[1] for m in FORBIDDEN.finditer(plain)})
         if commands and name != 'the title':
@@ -2018,7 +2031,7 @@ def machine_findings(materials, plan, parts, instances=()):
         strange = sorted({c for c in text if ord(c) > 127})
         if strange:
             bad(name, f'{name}: the manuscript must be written in ASCII. Use LaTeX commands for these characters: ' + ' '.join(strange))
-    abstract = uncommented(parts['abstract'])
+    abstract = uncommented_texts['abstract']
     if REF.search(abstract) or CITE.search(abstract):
         bad('abstract', 'abstract: remove all references and citations so the abstract stands by itself, without \\ref and without \\cite')
     if ENVIRONMENT.search(abstract) or PROOF_ENVIRONMENT.search(abstract):
@@ -2929,7 +2942,7 @@ Your task is to judge what the supplied elements say now.
 proposed text ("draft_statement") and the sketcher's request ("declared_gap", null if none).
 - `records.md` gives full records for the assigned elements and summaries of other elements mentioned in their \
 statements. Use `elements.md` to find individual files in `elements/` when you need more detail.
-- Use `plan.json` for the agreed notation.
+- `plan.json` contains the plan’s complete notation table. Use it to interpret the symbols and conventions.
 
 ''' + COMPARISON_SCOPE + '''
 
@@ -3717,7 +3730,7 @@ class Paper(Sessions):
                    exemplars=self.plan['exemplars'], papers={s['id']: s['exemplars'] for s in self.plan['sections']},
                    notation=len(self.plan['notation']), **more)
 
-    def plan_from_draft(self, folder):
+    def plan_from_draft(self, given):
         """The plan of a draft, brought to the materials of this instance; a session repairs it only when it fails.
 
         The script carries the plan over (carried_plan) and the check of the plan decides. When the check
@@ -3726,7 +3739,7 @@ class Paper(Sessions):
         planning sessions. It is given no paper of the collection: the papers were read for the draft.
         In a run that keeps its title (produce), a plan that the session returns with another title
         than the draft's is sent back with the reason."""
-        plan, study, draft = read_draft(folder)
+        plan, study, draft = given
         draft = self.sketched or draft  # the draft as the run recorded it when it began, from which its materials were taken
         carried, notes = carried_plan(self.materials, plan, draft)
         problems = check_plan(self.materials, carried, self.keys(), prior=plan)
@@ -3883,7 +3896,7 @@ class Paper(Sessions):
             files = {'paper-method.md': method_sections('When one element can replace another',
                                                         'Matching a numbered statement to its declaration',
                                                         'Drafting the statements and formulas'),
-                     'plan.json': self.plan_text(),
+                     'plan.json': json.dumps({'notation': self.plan['notation']}, ensure_ascii=False, indent=2) + '\n',
                      'statements.json': json.dumps(rows, ensure_ascii=False, indent=2) + '\n',
                      'records.md': render_records(self.materials, {row['element'] for row in rows}, self.layout),
                      **{name: text for name, text in self.records().items() if name.startswith('elements')}}
@@ -4250,6 +4263,12 @@ class Paper(Sessions):
         self.event('repair', of=kind, **({'narrow': True} if narrow else {}), **report)
         return report
 
+    def settle_after_repair(self, report):
+        """Repeat the checks for an edit or an outstanding machine, typesetting or width problem."""
+        if report['changed'] or any(item['check'] in (MACHINE, TYPESETTING, WIDE) for item in self.open):
+            return self.settle()
+        return True
+
     def repair_session(self, kind, section, items, report, tex, spans, narrow):
         """One repair session, for one section or, without `section`, for the whole; the parts it changed and its answers."""
         sections = self.plan['sections']
@@ -4424,7 +4443,7 @@ class Paper(Sessions):
                 break
             repair = self.repair('reading', {'understanding': report['understanding'], 'findings': report['findings']},
                                  [named_part(self.plan, finding.get('section')) for finding in report['findings']])
-            if not self.settle():
+            if not self.settle_after_repair(repair):
                 return False
             pending = []
             for finding, answer in zip(report['findings'], repair['response']):
@@ -4509,9 +4528,10 @@ class Paper(Sessions):
                 return self.narrow_finish()
             # A repair that changed a part has recorded that the manuscript is to be read by itself again; one
             # that kept every passage leaves nothing to read again.
-            self.repair('likeness', departures, [named_part(self.plan, departure.get('section')) for departure in departures])
+            repair = self.repair('likeness', departures,
+                                 [named_part(self.plan, departure.get('section')) for departure in departures])
             repairs += 1
-            if not self.settle():
+            if not self.settle_after_repair(repair):
                 return False
         if left:
             # Reached with one clean reading after the last repair, or with none where a reading was not made.
@@ -4533,16 +4553,11 @@ class Paper(Sessions):
         # stage, a repair of what an earlier comparison found may have rewritten it since; it is read first.
         if not self.read_again():
             return False
-        sections = self.plan['sections']
         home = {item['label']: item['section'] for item in self.plan['statements']}
         for round_number in range(1, COMPARISON_ROUNDS + 1):
             tex, spans, rows = self.assemble()
-            groups = [(section, [row for row in rows if home[row['label']] == section['id']]) for section in sections]
-            results = self.side_by_side([lambda section=section, stated=stated: self.compare_section(section, stated, tex, spans)
-                                         for section, stated in groups if stated])
-            # A section whose comparison was not made (session) has no verdicts of this round. A statement of it keeps
-            # the verdict that an earlier round gave its present text, and without such a verdict it stays not compared.
-            verdicts = [verdict for result in results if result for verdict in result]
+            verdicts = self.compare_by_section(rows, tex, spans, home, 'the numbered statements of this section')
+            # A skipped section keeps any earlier verdicts for its present text.
             self.compared = {**{row['label']: self.compared[row['label']] for row in rows
                                 if row['comparison']['verdict'] != 'not compared'},
                              **self.kept_verdicts(verdicts, rows)}
@@ -4563,8 +4578,8 @@ class Paper(Sessions):
                 return True
             # A repair that changed a part corrected statements and adjusted proofs, so the manuscript is read by
             # itself again before its statements are compared once more; the last thing done is then a comparison.
-            self.repair('comparison', differing, [home[item['label']] for item in differing])
-            if not self.settle() or not self.read_again():
+            repair = self.repair('comparison', differing, [home[item['label']] for item in differing])
+            if not self.settle_after_repair(repair) or not self.read_again():
                 return False
 
     @staticmethod
@@ -4606,13 +4621,9 @@ class Paper(Sessions):
         statements that were not compared. The verdicts are kept with those of the other statements,
         and returned."""
         home = {item['label']: item['section'] for item in self.plan['statements']}
-        groups = [(section, [row for row in rows if home[row['label']] == section['id']]) for section in self.plan['sections']]
         listed = ('only statements in this section without a current comparison. A repair may have changed '
                   'the text or notation, or an earlier comparison may have missed the statement')
-        results = self.side_by_side([lambda section=section, stated=stated:
-                                     self.compare_section(section, stated, tex, spans, listed)
-                                     for section, stated in groups if stated])
-        verdicts = [verdict for result in results if result for verdict in result]
+        verdicts = self.compare_by_section(rows, tex, spans, home, listed)
         self.compared.update(self.kept_verdicts(verdicts, rows))
         # A resumed run skips rows with current verdicts. Save their findings with the verdicts.
         if record is not None:
@@ -4626,7 +4637,17 @@ class Paper(Sessions):
                                          for v in verdicts if is_text(v.get('record_disagreement'))])
         return verdicts
 
-    def compare_section(self, section, rows, tex, spans, listed='the numbered statements of this section'):
+    def compare_by_section(self, rows, tex, spans, home, listed):
+        """Group rows once and collect completed comparisons in manuscript order."""
+        groups = {}
+        for row in rows:
+            groups.setdefault(home[row['label']], []).append(row)
+        results = self.side_by_side([
+            lambda section=section: self.compare_section(section, groups[section['id']], tex, spans, listed)
+            for section in self.plan['sections'] if section['id'] in groups])
+        return [verdict for result in results if result for verdict in result]
+
+    def compare_section(self, section, rows, tex, spans, listed):
         """One session that compares the numbered statements of one section; its verdicts, in their order.
 
         None when the comparison was not made (session); each of these statements is then recorded as
@@ -4908,14 +4929,15 @@ class Paper(Sessions):
         self.narrow_end(self.cover_again() if passed else None)
         return passed
 
-    def cover_sections(self, ids, tex, spans, *, closing=False):
+    def cover_sections(self, ids, tex, spans, *, closing=False, entries=None):
         """Sessions that compare the running text of the sections `ids` with the elements, side by side.
 
         Returns for each of these sections what its session reported, in the order of the paper; a
         section without running text has no session and nothing reported. A section whose comparison
         was not made (session) is left out: nothing speaks for its text as it stands, so a caller
         that puts the result in the place of what was open or recorded leaves that section as it was."""
-        entries = running_text(self.plan, self.parts, spans)
+        if entries is None:
+            entries = running_text(self.plan, self.parts, spans)
         sections = [section for section in self.plan['sections'] if section['id'] in ids]
         covered = [section for section in sections if entries[section['id']]]
         results = self.side_by_side([lambda section=section: self.cover_section(section, entries[section['id']], tex, spans)
@@ -5026,7 +5048,7 @@ class Paper(Sessions):
         earlier = running_text(self.plan, before, spans)
         current = running_text(self.plan, self.parts, spans)
         changed.update(sid for sid in current if current[sid] != earlier[sid])
-        return self.cover_sections(changed, tex, spans)
+        return self.cover_sections(changed, tex, spans, entries=current)
 
     def cover_repaired(self):
         """The running text of the sections that a repair has changed since a closing pass began, compared once more.
@@ -5416,6 +5438,8 @@ class Paper(Sessions):
         answered = {answer['finding'] for answer in self.narrow['response'] if answer['action'] == 'revised'}
         changes = []
         for name, _, _ in spans:
+            if before[name] == self.parts[name]:
+                continue
             old, new = part_lines(before[name]), part_lines(self.parts[name])
             for i1, i2, j1, j2 in changed_passages(before[name], self.parts[name]):
                 lines = f'after line {first[name] + j1 - 1}' if j1 == j2 \
@@ -6041,17 +6065,6 @@ def produce(instance, out, tex=None, choice=None, parallel=PARALLEL, resume=Fals
                        + f' as its main result. The option --main {main} conflicts with that choice. Omit --main or specify the same result.')
         chosen = recorded
     materials = paper_materials(instance, model, stamp, run.further(model), chosen)
-    if dry:
-        # A dry run lists missing papers without fetching them.
-        (manifest, papers, wrong), fetched = unfetched_collection(), None
-    else:
-        manifest, papers, fetched = load_collection()
-    run.collection, run.papers = manifest, papers
-    said = ['Dry run: no session is launched and nothing is written.'] if dry else []
-    if dry and wrong:
-        said.append('The byte counts exclude the contents of missing or mismatched articles.')
-        said.append('Production would fetch these missing or mismatched articles: '
-                    + ', '.join(wrong) + '.')
     if resume:
         ended = last_end(run.log)
         if ended is not None:
@@ -6073,8 +6086,20 @@ def produce(instance, out, tex=None, choice=None, parallel=PARALLEL, resume=Fals
                        + '; continue it with --resume alone')
         draft, from_draft = bool(begun.get('draft')), from_draft or begun.get('from_draft')
         keep_title = keep_title or bool(begun.get('keep_title'))
-        run.materials = read_json(out / 'materials.json')
+        run.materials = stored
         same_canon(out, run.materials, materials, 'the run cannot be continued')
+    if dry:
+        # A dry run lists missing papers without fetching them.
+        (manifest, papers, wrong), fetched = unfetched_collection(), None
+    else:
+        manifest, papers, fetched = load_collection()
+    run.collection, run.papers = manifest, papers
+    said = ['Dry run: no session is launched and nothing is written.'] if dry else []
+    if dry and wrong:
+        said.append('The byte counts exclude the contents of missing or mismatched articles.')
+        said.append('Production would fetch these missing or mismatched articles: '
+                    + ', '.join(wrong) + '.')
+    if resume:
         run.take_up()
         said.append(f"The required library data match the saved materials.json: {counted(len(run.materials['elements']), 'element')}.")
         said += chosen_said(run.materials)
@@ -6132,7 +6157,7 @@ def produce(instance, out, tex=None, choice=None, parallel=PARALLEL, resume=Fals
         else:
             if run.plan is None:
                 if from_draft:
-                    run.plan_from_draft(from_draft)
+                    run.plan_from_draft(given or read_draft(from_draft))
                 else:
                     run.make_plan(draft)
             if draft:

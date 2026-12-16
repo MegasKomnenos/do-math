@@ -607,8 +607,7 @@ class ContextTests(InstanceCase):
         engine = Runner(self.instance, self.skill)
         engine.settings['mcp_servers'] = {'explicit': {'command': sys.executable, 'args': ['server.py']}}
         key = engine.producer('attempt')
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = engine.identity['pid']
+        with self.mock_launch(engine):
             self.assertTrue(engine.dispatch(key))
         sid = engine.state['jobs'][key]['session']
         session = engine.state['sessions'][sid]
@@ -715,8 +714,7 @@ class ContextTests(InstanceCase):
                 'claude': engine.enqueue('review', {'kind': 'comprehensive', 'concerns': [], 'conflicts': [],
                                                     'purpose': 'Examine the questioned proof.'})}
         for provider, key in keys.items():
-            with self.subTest(provider=provider), patch('runner.subprocess.Popen') as host:
-                host.return_value.pid = engine.identity['pid']
+            with self.subTest(provider=provider), self.mock_launch(engine):
                 self.assertTrue(engine.dispatch(key))
                 sid = engine.state['jobs'][key]['session']
                 self.assertEqual(engine.state['sessions'][sid]['provider'], provider)
@@ -1238,6 +1236,17 @@ class ContextTests(InstanceCase):
                     self.assertEqual(snapshot.read_bytes(), (self.skill / name).read_bytes())
                     expected_body = rebase_links(snapshot.read_text(encoding='utf-8-sig'),
                                                  snapshot, folder, folder / 'context')
+                    if name == 'reference/examinations.md':
+                        guide = expected_body
+                        advisory = guide.index('## Before submitting a peer or organizer proposal')
+                        official = guide.index('## Official sub-reviews')
+                        waiting = guide.index('## Waiting, interruptions and retries')
+                        retry = guide.index('### Recover an advisory examination')
+                        resume = guide.index('### Recover an official sub-review')
+                        if role == 'review':
+                            expected_body = guide[:advisory] + guide[official:retry] + guide[resume:]
+                        else:
+                            expected_body = guide[:official] + guide[waiting:resume]
                     self.assertEqual(body[begin + len(marker):previous_end].strip(),
                                      expected_body.strip(), name)
                 # The root and the assignment come before the first guide, and every other research view

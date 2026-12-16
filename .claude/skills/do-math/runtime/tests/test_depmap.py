@@ -184,24 +184,24 @@ class Derivation(MapCase):
         # not start from it. With every unit in scope its card and its line are drawn when it is a unit.
         open_rows = [statement('Lib.root', 'unit', proof=None),
                      statement('Lib.notRoot', 'unit', refutes='Lib.root', proof=None, module='Lib.Against')]
-        data = self.map(open_rows)
-        self.assertEqual((self.ids(data), self.unit(data, 'Lib.root')['refuted']), (['Lib.root'], False))
-        data = self.map(open_rows, everything=True)
-        self.assertEqual(self.edge(data, 'Lib.notRoot', 'Lib.root')['kind'], 'refutation')
+        open_map = self.map(open_rows)
+        self.assertEqual((self.ids(open_map), self.unit(open_map, 'Lib.root')['refuted']), (['Lib.root'], False))
+        all_units = self.map(open_rows, everything=True)
+        self.assertEqual(self.edge(all_units, 'Lib.notRoot', 'Lib.root')['kind'], 'refutation')
         # The drawing shows the refutation: its heavy line in the colour of its kind, the entry of the legend for
         # that line, and under the title how the root stands and that the map starts from the refutation as well.
-        tree = ElementTree.fromstring(draw.render(self.map(rows))[0])
+        tree = ElementTree.fromstring(draw.render(data)[0])
         heavy = [edge.get('stroke') for edge in tree.findall(f".//{SVG}g[@class='edge']") if edge.get('data-kind') == 'refutation']
         self.assertEqual(heavy, [draw.REFUTATION_COLOUR])
         texts = [''.join(element.itertext()) for element in tree.iter(f'{SVG}text')]
         self.assertIn(draw.LEGEND['refutation'], texts)
         self.assertTrue(any(draw.ROOT_STATES['informal_refuted'] in line
                             and 'the units reached from the root and from its refutation' in line for line in texts))
-        self.assertIn('data-scope="the units reached from the root and from its refutation"', draw.guide_of(self.map(rows)))
+        self.assertIn('data-scope="the units reached from the root and from its refutation"', draw.guide_of(data))
         # The command says the same of this map.
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        write_json(Path(folder.name) / 'dependency_map.json', self.map(rows))
+        write_json(Path(folder.name) / 'dependency_map.json', data)
         with contextlib.redirect_stdout(io.StringIO()) as shown:
             self.assertEqual(depmap.main([str(Path(folder.name) / 'dependency_map.json'), '--out', folder.name]), 0)
         # The line gives each count with its noun in the number of the count: this map has one group.
@@ -885,6 +885,22 @@ class Drawing(MapCase):
                         if file != path:
                             self.assertEqual(file.read_bytes(), content)
 
+    def test_redraw_rejects_unknown_link_and_card_styles_before_writing(self):
+        data = self.map([statement('Lib.root', 'unit', uses=['Lib.a']), statement('Lib.a', 'unit')])
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'map.json'
+            out = Path(folder) / 'redrawn'
+            for group, key, message in (('edges', 'kind', 'invalid link kind'),
+                                        ('units', 'role', 'invalid card role'),
+                                        ('units', 'status', 'invalid card status')):
+                with self.subTest(key=key):
+                    first, *rest = data[group]
+                    write_json(path, {**data, group: [{**first, key: 'unknown'}, *rest]})
+                    with contextlib.redirect_stderr(io.StringIO()) as errors:
+                        self.assertEqual(depmap.main([str(path), '--out', str(out)]), 2)
+                    self.assertIn(message, errors.getvalue())
+                    self.assertFalse(out.exists())
+
     def test_redraw_checks_steps_even_on_direct_links(self):
         for field in ('uses', 'mentions'):
             with self.subTest(field=field), tempfile.TemporaryDirectory() as folder:
@@ -999,7 +1015,7 @@ class Page(MapCase):
             r'$\notacommand x$ and $\begin{array}{r@{=}l}a&b\end{array}$.')
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.unit(data, 'Lib.diag')['description'] = 'Square $𝑥^2$.'
+        self.unit(data, 'Lib.diag')['description'] = 'Unimodal. Square $𝑥^2$.'
         depmap.write(data, temp.name)
         address = (Path(temp.name) / 'dependency_map.html').resolve().as_uri()
         seen = '''() => ({hash: location.hash, focus: document.body.classList.contains('focus'),
@@ -1048,9 +1064,12 @@ class Page(MapCase):
                                  [2, 2, ['p', 'q'], [r'\notacommand x', r'\begin{array}{r@{=}l}a&b\end{array}']])
                 page.goto(address)
                 page.reload()
+                page.fill('#query', 'diag square')
+                self.assertEqual(page.locator('#results a').first.get_attribute('href'), '#node=Lib.diag')
                 # A name typed in the search is found, among the units and among the folded steps.
                 page.fill('#query', 'unimodal')
                 self.assertEqual(page.locator('#results a').first.get_attribute('href'), '#node=Lib.root')
+                self.assertEqual(page.locator('#results a').count(), 1)
                 page.fill('#query', 'glue')
                 self.assertEqual(page.locator('#results a').first.get_attribute('href'), '#step=Lib.glue')
                 page.fill('#query', 'unimodal')

@@ -96,6 +96,29 @@ class AccountingTests(unittest.TestCase):
         self.assertEqual(model_totals({}, 'claude', 'claude/opus'), {})
         self.assertEqual(model_totals({}, 'codex', 'codex/gpt-6.2-sol'), {})
 
+    def test_an_empty_terminal_event_preserves_the_previous_report(self):
+        from examine import turn_result
+        from retention import usage as session_usage
+
+        self.session('sreader', 'review', model='codex/example')
+        folder = self.instance / 'sessions/sreader'
+        later = folder / 'turns/0001'
+        later.mkdir(parents=True)
+        first = {'type': 'turn.completed', 'usage': {'output_tokens': 40}}
+        (folder / 'cli.stdout.jsonl').write_text(json.dumps(first), encoding='utf-8')
+        stream = later / 'cli.stdout.jsonl'
+        empty = '{"type":"turn.completed"}'
+        stream.write_text(empty, encoding='utf-8')
+        self.assertIsNone(turn_result(stream, 'codex')[1])
+        self.state['sessions']['sreader']['usage'] = session_usage(folder, 'codex', 'codex/example')
+        shown = usage(self.instance, self.state)
+        self.assertEqual(shown['tokens'], {'codex': {'output_tokens': 40}})
+        self.assertEqual((shown['gaps']['partial'], shown['gaps']['unreported']), (1, 0))
+        stream.write_text(json.dumps(first) + '\n' + empty, encoding='utf-8')
+        self.assertEqual(turn_result(stream, 'codex')[1], ({'output_tokens': 40}, None))
+        stream.write_text('{"type":"turn.completed","usage":{"output_tokens":0}}', encoding='utf-8')
+        self.assertEqual(turn_result(stream, 'codex')[1], ({'output_tokens': 0}, None))
+
     def test_a_session_counts_once_under_each_model_it_used_and_what_it_did_not_report_is_a_gap(self):
         opus = {'tokens': tokens(inputTokens=10, outputTokens=100, cacheReadInputTokens=5000), 'cost_usd': 4.0}
         haiku = {'tokens': tokens(inputTokens=50, outputTokens=5), 'cost_usd': 0.125}

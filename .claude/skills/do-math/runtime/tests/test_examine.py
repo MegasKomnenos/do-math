@@ -392,7 +392,7 @@ class AdversarialTests(ExaminationCase):
 
 
     def test_an_unfinished_followup_leaves_no_final_report(self):
-        from examine import final_message
+        from examine import turn_result
 
         stream = self.root / 'cli.stdout.jsonl'
         for provider, previous, started, finished in (
@@ -407,7 +407,7 @@ class AdversarialTests(ExaminationCase):
                 for rows, expected in ((previous, 'Checking.'), (previous + started, None),
                                        (previous + started + finished, 'Checked.')):
                     stream.write_text('\n'.join(map(json.dumps, rows)), encoding='utf-8')
-                    self.assertEqual(final_message(stream, provider), expected)
+                    self.assertEqual(turn_result(stream, provider)[0], expected)
 
     def test_an_ended_command_is_continued_from_the_examiners_conversation(self):
         session = self.session('peer')

@@ -76,7 +76,8 @@ def write_json(path, value):
 
 
 def sha256_file(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    with Path(path).open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
 def product_hash(path):
@@ -121,8 +122,8 @@ def git_members(repository, commit, paths):
             for member in stream:
                 if member.isreg():
                     yield member.name, stream.extractfile(member).read()
-    except tarfile.ReadError:
-        pass  # Git wrote no archive; its exit code and message say why
+    except tarfile.ReadError as error:
+        raise CanonError(f'Could not read the Git archive for {commit}: {error}') from error
     finally:
         process.stdout.read()  # the padding after the last member: Git fails when its output is closed before the end
         process.stdout.close()
@@ -330,9 +331,7 @@ def take(index, lean_root, library, root, definitions, allowed):
     hidden = index['hidden']
     kept, staying = set(), set()
     while True:
-        for name in seeds:
-            if name not in kept:
-                kept |= rests_from(index, name, unproved)
+        extend_dependencies(index, seeds, kept, unproved)
         holders = {entries[name]['module'] for name in kept} | set(definitions) | {entries[root]['module']}
         staying = import_closure(imports, holders)
         # What a declaration that is no element names stays with it.
@@ -692,7 +691,7 @@ def cited_in(texts, keys):
 
 
 def cited(records_root, index, keys):
-    """`cited.json`: for every bibliography key that a record of the library cites, the records that cite it (cited_in)."""
+    """Group library records by the bibliography keys they cite, keeping the text for attribution checks."""
     texts = {}
     for name in index['entries']:
         path = Path(records_root) / (name_path(name) + '.md')
@@ -833,15 +832,21 @@ def rests_from(index, name, without=()):
     """Every element reached from one through `uses` and `statement_uses`, itself included.
 
     An element of `without` is not reached, and nothing is reached through it."""
+    reached = set()
+    extend_dependencies(index, [name], reached, without)
+    return reached
+
+
+def extend_dependencies(index, names, reached, without):
+    """Extend a closure computed with the same index and exclusions."""
     entries = index['entries']
-    reached, pending = set(), [name]
+    pending = list(names)
     while pending:
         current = pending.pop()
         if current in reached or current not in entries or current in without:
             continue
         reached.add(current)
         pending += entries[current]['uses'] + entries[current]['statement_uses']
-    return reached
 
 
 def lines_of(entry):
@@ -1269,9 +1274,12 @@ def registry_problems(lean_folder, licence):
 def freeze_hashes(package):
     """The SHA-256 of every file of `lean/` and `records/` of a package, and of the two folders."""
     package = Path(package)
-    return {'folders': {name: tree_hash(package / name) for name in ('lean', 'records')},
-            'files': {name + '/' + relative: sha256_file(path) for name in ('lean', 'records')
-                      for relative, path in files_under(package / name).items()}}
+    folders, files = {}, {}
+    for name in ('lean', 'records'):
+        hashes = {}
+        folders[name] = tree_hash(package / name, file_hashes=hashes)
+        files.update((name + '/' + relative, digest) for relative, digest in hashes.items())
+    return {'folders': folders, 'files': files}
 
 
 # ----------------------------------------------------------------------------- stage 3: archive and ledger
@@ -1684,18 +1692,31 @@ def ledger(members):
         title = re.search(r'^title:\s*(.*)$', text, re.M)
         rows.append({'event': number, 'date': '', 'kind': kind, 'by': '',
                      'title': title[1].strip() if kind == 'approach' and title else stem,
-                     'description': text, 'elements': [path_name(statement)] if kind == 'approach' else [],
+                     'elements': [path_name(statement)] if kind == 'approach' else [],
                      'review': '', 'contribution': '', 'questions': [stem] if kind == 'question' else [],
                      'record': name})
     return rows
 
 
-def event_members(row, names):
-    """The members of the archive that a ledger line points to: its record and the files beside it."""
-    if row['kind'] in ('approach', 'question'):
-        return [row['record']]
-    folder = row['record'].rsplit('/', 1)[0] + '/'
-    return [name for name in names if name.startswith(folder)]
+def parent_folders(name):
+    """Archive path prefixes ending at a directory separator, including the trailing slash."""
+    return (name[:match.end()] for match in re.finditer('/', name))
+
+
+def event_members(rows, names):
+    """Group archive paths by event, preserving archive order within each publication."""
+    folders, pointed = {}, {}
+    for row in rows:
+        if row['kind'] in ('approach', 'question'):
+            pointed[row['event']] = [row['record']]
+        else:
+            folder = row['record'].rsplit('/', 1)[0] + '/'
+            pointed[row['event']] = folders.setdefault(folder, [])
+    for name in names:
+        for folder in parent_folders(name):
+            if folder in folders:
+                folders[folder].append(name)
+    return pointed
 
 
 # What the research's own words for a publication's source are, where the event does not carry one.

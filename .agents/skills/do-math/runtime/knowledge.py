@@ -610,7 +610,7 @@ def statement_of(model, name):
     return name
 
 
-def settle(model):
+def settle(model, *, settlement_only=False):
     """Attach verdicts, compute every element's standing and which statements are settled.
 
     An element is settled when its proof is accepted and every statement of the canon that proof
@@ -620,10 +620,10 @@ def settle(model):
     and do not enter the computation. Beside settlement it computes what the views call proved, where
     review found a proof correct without accepting it as well (`sound`, `proved`, `disproved`).
 
-    The computation sets keys of the model, of each element and of each question, and appends to each
-    element's lists of concerns and findings. It writes nothing else. The checks of a candidate compute on a
-    model that shares everything else with the one they were given (check.trial_model), so where this
-    function comes to write anything else, the copy made there is extended with it."""
+    With settlement_only, stop after computing settlement and formal settlement.
+    This path assigns element fields and fills only newly allocated lists. Extend
+    check.trial_model if it ever writes to other data. Full replay also updates
+    model and question fields and appends to each element's concerns and findings."""
     elements = model['elements']
     allowed = set(model['allowed_axioms'])
     proofs = {}
@@ -654,16 +654,30 @@ def settle(model):
         return [elements[u]['statement_of'] for u in element['uses'] if u in elements and is_statement(elements[u])]
 
     def settled_without(excluded, standings=('accepted',)):
+        # A proof waits for each distinct statement it names, regardless of which proof supplies it.
+        waiting, missing, ready = {}, {}, []
+        for name, element in elements.items():
+            if element['standing'] not in standings:
+                continue
+            premises = set(named(element))
+            missing[name] = len(premises)
+            if not premises:
+                ready.append(name)
+            for statement in premises:
+                waiting.setdefault(statement, []).append(name)
+
         settled = set()
-        changed = True
-        while changed:
-            changed = False
-            for name, element in elements.items():
-                if name in settled or element['standing'] not in standings:
-                    continue
-                if all(s not in excluded and any(p in settled for p in elements[s]['proofs']) for s in named(element)):
-                    settled.add(name)
-                    changed = True
+        while ready:
+            proof = ready.pop()
+            settled.add(proof)
+            statement = elements[proof]['statement_of']
+            if statement in excluded:
+                continue
+            # Keep every settled proof, but discharge a premise only on its first proof.
+            for dependent in waiting.pop(statement, ()):
+                missing[dependent] -= 1
+                if not missing[dependent]:
+                    ready.append(dependent)
         return settled
 
     # Correct proofs cannot reach opposite outcomes for one statement. While a statement and its
@@ -701,6 +715,10 @@ def settle(model):
         # A statement whose negation is settled is refuted: no work on it remains, and a proof that
         # names it cannot become settled, so the statement that proof belongs to needs another one.
         element['refuted_by'] = sorted(refuted.get(name, [])) if name not in excluded else []
+    if settlement_only:
+        if model['root'] not in elements:
+            raise ValueError('the root declaration is missing from the canon: ' + model['root'])
+        return
     # What the views call proved (status_parts). A proof is sound when review found it correct, whether or not it
     # accepted it, and every statement it names has a sound proof. A statement is proved when one of its proofs is
     # sound, and disproved when a statement that Lean confirmed as its negation is proved. A proof held back for a
@@ -813,21 +831,24 @@ def settle_questions(model):
     withdrawn = {proof for statement in reached for proof in elements[statement]['proofs']
                  if (elements[proof]['verdict'] or {}).get('later_review')
                  and elements[proof]['verdict'].get('correct') != 'confirmed'}
+    # Index each finding once, even when it reopens a question under several aliases.
+    annotations = {}
+    for number, finding in enumerate(model['findings']):
+        targets = {canonical_question(model, q) for q in finding['questions']
+                   if q in model['questions'] or q in model['question_aliases']}
+        # Only withdrawals affecting a current proof on a route to the root annotate q0.
+        if (withdrawn and finding['status'] != 'cleared'
+                and withdrawn & (set(finding['elements']) - set(finding['earlier']) - set(finding['unapplied']))):
+            targets.add(ROOT_QUESTION)
+        for target in targets:
+            annotations.setdefault(target, []).append(number)
     for qid, question in model['questions'].items():
         representative = canonical_question(model, qid)
         question['canonical'] = representative
         root = representative == ROOT_QUESTION
         question['root_settlement'] = deepcopy(settlement) if root else None
         question['state'] = 'resolved' if (settlement if root else question['resolutions']) else 'open'
-        # A later review stays beside the question it reopened, under whatever name it used for it, and
-        # beside the root question when it withdrew a confirmation the root's settlement rested on.
-        # Neither a superseded proof nor a proposal that stayed out can explain a current withdrawal.
-        question['annotations'] = [
-            i for i, finding in enumerate(model['findings'])
-            if any(canonical_question(model, q) == representative for q in finding['questions']
-                   if q in model['questions'] or q in model['question_aliases'])
-            or (root and finding['status'] != 'cleared'
-                and withdrawn & (set(finding['elements']) - set(finding['earlier']) - set(finding['unapplied'])))]
+        question['annotations'] = list(annotations.get(representative, ()))
 
 
 def root_solved(model):

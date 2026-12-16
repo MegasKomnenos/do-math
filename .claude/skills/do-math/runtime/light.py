@@ -20,9 +20,9 @@ import subprocess
 import threading
 import time
 
-from cli_adapter import Command, provider_for_model
+from cli_adapter import Command, provider_for_model, stream_event
 from launch import WINDOW_SUFFIX, worker_command, worker_environment
-from retention import events, refusal, report_totals
+from retention import events, refusal, report_totals, reported_totals
 from runtime_support import InstanceLock, popen_options, write_text
 
 # The most tokens a light session may write, its reasoning included. A worker of the research may write
@@ -145,6 +145,23 @@ def results(folder):
     return [event for event in events(Path(folder) / 'cli.stdout.jsonl') if event.get('type') == 'result']
 
 
+def next_result(stream, process, deadline):
+    """Read from where the last turn stopped. Check once more after exit or timeout."""
+    while True:
+        final = process.poll() is not None or time.monotonic() >= deadline
+        while line := stream.readline():
+            event = stream_event(line.decode('utf-8', errors='replace'))
+            if event is not None and event.get('type') == 'result':
+                return event
+            if not line.endswith(b'\n'):
+                # The CLI may still be writing this line, even in the middle of a UTF-8 character.
+                stream.seek(-len(line), 1)
+                break
+        if final:
+            return None
+        time.sleep(TURN_POLL_SECONDS)
+
+
 def codex_turn(folder, system, text, executable, model, effort, retry_seconds):
     """One call of the Codex CLI that answers the one request `text` about a part: the second reader of a search
     (search.read_joint), for a question that the reader of the settings did not read.
@@ -241,7 +258,9 @@ def run_turns(folder, system, requests, *, executable, model, effort, retry_seco
     answered, exit_code, ended, unwritten = [], None, False, False
     started = time.time()
     try:
-        with (folder / 'cli.stdout.jsonl').open('wb') as out, (folder / 'cli.stderr.log').open('wb') as err:
+        stdout = folder / 'cli.stdout.jsonl'
+        with (stdout.open('wb') as out, (folder / 'cli.stderr.log').open('wb') as err,
+              stdout.open('rb') as reader):
             process = subprocess.Popen(argv, cwd=line.cwd, env=environment(), stdin=subprocess.PIPE, stdout=out,
                                        stderr=err, shell=False, **popen_options())
             try:
@@ -277,18 +296,14 @@ def run_turns(folder, system, requests, *, executable, model, effort, retry_seco
                             f'the request could not be written to the reader within {LIMIT_SECONDS} s' if time.monotonic() >= deadline else
                             'the input stream failed before the request could be delivered to the reader')})
                         break
-                    while (len(results(folder)) <= len(answered) and process.poll() is None
-                           and time.monotonic() < deadline):
-                        time.sleep(TURN_POLL_SECONDS)
-                    found = results(folder)
-                    if len(found) <= len(answered):
+                    event = next_result(reader, process, deadline)
+                    if event is None:
                         ended = process.poll() is None
                         answered.append({'text': None, 'refused': None, 'error': (
                             f'the reader timed out after {LIMIT_SECONDS} seconds without answering'
                             if ended else f'the Claude CLI exited with code {process.poll()} before answering '
                             f'this request. See {folder}')})
                         break
-                    event = found[len(answered)]
                     reply = event.get('result') if event.get('is_error') is not True else None
                     if not (isinstance(reply, str) and reply.strip()):
                         answered.append({'text': None, 'refused': None, 'error': (
@@ -323,8 +338,9 @@ def run_turns(folder, system, requests, *, executable, model, effort, retry_seco
     # Each turn reports its own time, where its use is the conversation's so far: the session's time is the sum of
     # the times its turns report, or the time measured around the process where no turn reports one.
     spent = [event['duration_ms'] for event in found if type(event.get('duration_ms')) in (int, float)]
-    usage = usage_of(found[-1] if found else None, sum(spent) / 1000 if spent else time.time() - started)
-    if found and len(found) < len(answered) and sent == [True]:
+    last = next((event for event in reversed(found) if reported_totals(event, 'claude') is not None), None)
+    usage = usage_of(last, sum(spent) / 1000 if spent else time.time() - started)
+    if last is not None and (last is not found[-1] or (len(found) < len(answered) and sent == [True])):
         usage['partial'] = True
     refused = refusal(folder, 'claude', model, started, retry_seconds)
     if refused is not None:

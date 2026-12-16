@@ -56,8 +56,14 @@ class CachedReads(unittest.TestCase):
     def test_a_file_rewritten_in_place_with_another_size_is_read_again(self):
         self.path.write_text('{"a": 1}', encoding="utf-8")
         self.assertEqual(read_json_cached(self.path), {"a": 1})
+        before = self.path.stat()
         self.path.write_text('{"a": 1, "b": 2}', encoding="utf-8")
+        os.utime(self.path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        after = self.path.stat()
+        self.assertEqual((after.st_ino, after.st_mtime_ns), (before.st_ino, before.st_mtime_ns))
+        self.assertNotEqual(after.st_size, before.st_size)
         self.assertEqual(read_json_cached(self.path), {"a": 1, "b": 2})
+        self.assertEqual(self.reads, 2)
 
     def test_no_file_reads_as_none_and_a_later_file_is_seen(self):
         self.assertIsNone(read_json_cached(self.path))

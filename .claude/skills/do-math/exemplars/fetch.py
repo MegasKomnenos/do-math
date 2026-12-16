@@ -192,7 +192,7 @@ END_RE = re.compile(r"\\end\s*\{document\}")
 TEX_EXT = (".tex", ".ltx")
 
 
-def resolve(name, files, base_dir):
+def resolve(name, files, base_dir, lower):
     name = name.strip().replace("\\", "/")
     if name.startswith("./"):
         name = name[2:]
@@ -202,9 +202,6 @@ def resolve(name, files, base_dir):
             path = posixpath.normpath(posixpath.join(folder, candidate))
             if path not in tries:
                 tries.append(path)
-    lower = {}
-    for key in sorted(files):
-        lower.setdefault(key.lower(), key)
     for path in tries:
         if not path.lower().endswith(TEX_EXT):
             continue
@@ -229,7 +226,7 @@ def flatten(name, files, bbl, state, stack=()):
                     return match.group(0)
                 state["bbl_done"] = True
                 return decode(files[bbl]).rstrip("\n") + "\n"
-            target = resolve(match.group(1) or match.group(2), files, base_dir)
+            target = resolve(match.group(1) or match.group(2), files, base_dir, state["lower"])
             if target is None or target == name or target in stack:
                 return match.group(0)
             body = flatten(target, files, bbl, state, stack + (name,))
@@ -339,9 +336,12 @@ def build(data):
     candidates = main_candidates(files)
     if not candidates:
         raise BuildError("no file contains \\begin{document} and either \\documentclass or \\documentstyle")
+    lower = {}
+    for key in sorted(files):
+        lower.setdefault(key.lower(), key)
     built = []
     for main in candidates:
-        state = {"bbl_done": False}
+        state = {"bbl_done": False, "lower": lower}
         text = cut_after_end(drop_comments(flatten(main, files, pick_bbl(main, files), state)))
         has_front = ("\\begin{abstract}" in text) or ("\\maketitle" in text)
         built.append((has_front, len(text), main, text))

@@ -24,13 +24,13 @@ Use `question q0` to read the current account, if there is one. Follow up on the
 
 ### What have the explorations taught us?
 
-Several explorations of `q0` may have finished since the last revision. For each one, the peer responsible for the whole investigation puts the discoveries in the **change description**. When the runner publishes any part of that candidate, it includes the full description and releases the hold on `q0`. As soon as `q0` is free, another explorer can take it without waiting for you to revise the account.
+Several explorations of `q0` may have finished since your last revision because explorers needn’t wait for you to update the account. For each exploration, look for the discoveries in the **change description** written by the peer responsible for the whole exploration. Even a partial publication includes the full description.
 
 Canon search omits both the log and the account of `q0`. Use `log --full --last <number>` to read the change descriptions, including those for submissions. Read the published feedback on explorations that bear on the account.
 
 Compare the discoveries with the account itself. A change may have appeared after the organizer finished writing but before the runner published the account. Go back far enough to cover anything the account might have missed. If there’s no account or you can’t tell which changes it covers, read the log from the beginning.
 
-For a narrower question, use `question <id>` to read the account, any review comments and the reasons for decisions on proposed resolutions. After a merge, the visible account may omit the argument behind an accepted answer. Read the reason for the merge and check `question <id> --history` for earlier versions.
+For a narrower question, use `question <id>` to read the account, any review comments and the reasons for decisions on proposed resolutions. If the questions have merged, include `--history` to read the earlier versions in the same view. Check the reason for the merge. The current account may omit the argument behind an accepted answer.
 
 If the runner deferred several accounts for the same question, check whether a reconciled account was published and which answer, if any, its reviewer accepted. For a partial publication, [trace the publication](canon.md#what-actually-entered-the-canon) to the frozen candidate. Compare each original account with the comment for its submitted path under `entry_reviews` in the original reviewer’s `output/assessment.json`. If you can’t recover a version, explain what the available evidence supports and what you couldn’t verify.
 

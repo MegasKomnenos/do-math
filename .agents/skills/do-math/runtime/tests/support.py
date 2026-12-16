@@ -7,6 +7,7 @@ Tests that change the canon go through the real candidate, build and publication
 helpers below; nothing here writes the index or the model by hand.
 """
 import atexit
+from contextlib import contextmanager
 from copy import deepcopy
 import functools
 import io
@@ -213,38 +214,30 @@ def kept_copy(instance, prefix):
     return base / 'instance'
 
 
-def light_command_file(folder, scenario):
-    """The command file that the settings of a test instance name as the Claude CLI, written into `folder`.
-
-    It hands every argument on to the stand-in tests/light_cli.py, which finds its script in the folder
-    `scenario` and records its calls there, so the command line that light.py builds reaches the stand-in."""
+def _command_file(folder, name, script, scenario):
+    """Forward the CLI arguments to a test script after its scenario folder."""
+    cli = Path(folder) / (name + '.cmd' if os.name == 'nt' else name)
+    command = f'"{sys.executable}" -B "{HERE / script}" "{scenario}"'
     if os.name == 'nt':
-        cli = Path(folder) / 'claude.cmd'
-        cli.write_text(f'@"{sys.executable}" -B "{HERE / "light_cli.py"}" "{scenario}" %*\r\n', encoding='utf-8')
+        cli.write_text(f'@{command} %*\r\n', encoding='utf-8')
     else:
-        cli = Path(folder) / 'claude'
-        cli.write_text(f'#!/bin/sh\nexec "{sys.executable}" -B "{HERE / "light_cli.py"}" "{scenario}" "$@"\n',
-                       encoding='utf-8')
+        cli.write_text(f'#!/bin/sh\nexec {command} "$@"\n', encoding='utf-8')
         cli.chmod(0o755)
     return cli
 
 
+def light_command_file(folder, scenario):
+    """The Claude CLI for light.py. The script reads its instructions and records each call in scenario."""
+    return _command_file(folder, 'claude', 'light_cli.py', scenario)
+
+
+def examiner_cli(folder, scenario, provider):
+    """The CLI for one provider in examine.py. The script records its calls in scenario."""
+    return str(_command_file(folder, provider + '-examiner', 'examiner_cli.py', scenario))
+
+
 def examiner_clis(folder, scenario):
-    """Command files for both CLIs that hand every argument on to the stand-in tests/examiner_cli.py, written into
-    `folder`: the `cli` setting under which examine.py launches an examiner, by provider. The stand-in finds its
-    script and records its calls in the folder `scenario`."""
-    clis = {}
-    for provider in ('codex', 'claude'):
-        if os.name == 'nt':
-            cli = Path(folder) / f'{provider}-examiner.cmd'
-            cli.write_text(f'@"{sys.executable}" -B "{HERE / "examiner_cli.py"}" "{scenario}" %*\r\n', encoding='utf-8')
-        else:
-            cli = Path(folder) / f'{provider}-examiner'
-            cli.write_text(f'#!/bin/sh\nexec "{sys.executable}" -B "{HERE / "examiner_cli.py"}" "{scenario}" "$@"\n',
-                           encoding='utf-8')
-            cli.chmod(0o755)
-        clis[provider] = str(cli)
-    return clis
+    return {provider: examiner_cli(folder, scenario, provider) for provider in ('codex', 'claude')}
 
 
 def session_record(sid, role, job, status='running', **fields):
@@ -339,6 +332,13 @@ class InstanceCase(unittest.TestCase):
         A subclass that keeps a published state for the whole test process returns that state once it
         has made it, so that each of its tests receives one copy and not a second one in its place."""
         return template(self.root_variant)
+
+    @contextmanager
+    def mock_launch(self, engine):
+        """Record Popen calls without starting children. Give each host the test runner's live PID."""
+        with patch('runner.subprocess.Popen') as launch:
+            launch.return_value.pid = engine.identity['pid']
+            yield launch
 
     def configure(self, **changes):
         """Change settings.json of the instance; keys given under `lean` are merged into the Lean settings."""
@@ -579,6 +579,12 @@ class InstanceCase(unittest.TestCase):
         and not its mathematics."""
         return self.publish(self.note_candidate(text), role='explore', question='q0', engine=engine)
 
+    @functools.cached_property
+    def examiner_commands(self):
+        scenario = self.root / 'examiner'
+        scenario.mkdir(exist_ok=True)
+        return examiner_clis(self.root, scenario)
+
     def examined(self, session, brief='What the output contributes, and the results it builds on.'):
         """Have the output of a peer or an organizer examined as the session itself has it examined, by the command
         `examine` (examine.py), with the stand-in tests/examiner_cli.py in place of both CLIs; returns what the
@@ -588,11 +594,9 @@ class InstanceCase(unittest.TestCase):
         may lack: the settings, with the stand-in as both CLIs, the commands that the examiner is told to read the
         research with, and the user conditions."""
         session = Path(session)
-        scenario = self.root / 'examiner'
-        scenario.mkdir(exist_ok=True)
         inp = read_json(session / 'input.json')
         settings = validate(inp.get('settings') or read_json(self.instance / 'settings.json'))
-        inp['settings'] = {**settings, 'cli': examiner_clis(self.root, scenario)}
+        inp['settings'] = {**settings, 'cli': self.examiner_commands}
         runtime = HERE.parent
         inp.setdefault('commands', {
             'canon': [sys.executable, str(runtime / 'canon_tool.py'), '<command>', str(session)],
@@ -666,6 +670,13 @@ class InstanceCase(unittest.TestCase):
         """One command of the operator (runner.main): its exit code and what it printed."""
         with patch('builtins.print') as shown:
             code = main([str(argument) for argument in argv])
+        return code, json.loads(shown.call_args.args[0])
+
+    def coordination(self, *argv):
+        """Run coordination.main with the command's arguments in order and return its exit code and JSON."""
+        from coordination import main as coordination_main
+        with patch('sys.argv', ['coordination.py', *map(str, argv)]), patch('builtins.print') as shown:
+            code = coordination_main()
         return code, json.loads(shown.call_args.args[0])
 
     def session(self, engine, sid, role='attempt'):

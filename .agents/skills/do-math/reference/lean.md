@@ -10,7 +10,7 @@ A successful build tells you that Lean accepted the files. Lean can accept a the
 
 Start with the definitions and results already available. [Search the canon](canon.md) before beginning each new piece of mathematics. If your briefing already supplies answers for this step, read them in full and search again for anything they leave uncovered.
 
-Use the canon’s terms, names and formulations in your question wherever you can. Explain what you need and include the Lean statement and full names of relevant definitions when you know them. If you’re still learning the terminology, describe the objects, their relationships and your assumptions. Refine later questions with the terms you find.
+In your [search request](canon.md#writing-a-request), explain how the objects are related, what you assume and what you need to prove. Include the Lean statement and full names of relevant definitions when you know them.
 
 Compare the hypotheses of promising results with your assumptions. Use the results by name where they apply, even if they prove only part of your claim.
 
@@ -299,17 +299,6 @@ Each version comes from a broker startup check. Treat missing, null or empty val
 For each theorem in `added` or `replaced`, look up its name under `entries` in the receipt. Compare the theorems in `uses` with the premises the argument actually needs. The list may include definitions and dependencies from auxiliary declarations. The `statement_uses` field covers references in the type. A successful check can’t tell you whether the Lean body names every premise of a written argument.
 
 An organizer can transfer a proof by rewriting a module. The destination can appear in `retired` without an entry in `replaced`. Follow [Organizer output](organizer-output.md#compare-both-declarations-and-records-again) to check the two declarations and their records.
-
-### Evidence for the lead reviewer
-
-When you confirm a complete Lean proof in a candidate, give the build ID from your latest successful verification as required by [Review output](review-output.md). Neither a scratch build nor a predecessor’s verification can supply that receipt.
-
-A comprehensive review has no candidate to verify. In either a comprehensive review or a candidate review, you may be the first reviewer to confirm a complete Lean proof already in the canon. If no reviewer has verified that published version, take these steps before confirming it.
-
-1. Check out the canon and make sure the copy contains the proof version you’ll name in your finding.
-2. Under the module root, create a scratch file that imports the published module and runs `#print axioms` on the exact declaration, as shown [below](#which-axioms-does-this-proof-use). Omit the `module` header.
-3. Give the broker both the published module and the scratch file as targets of one build with `--fresh-targets`. Check that the build succeeded and compare every axiom Lean reports for that declaration with the list currently in force. The axioms in `view` come from the last index extraction and may predate this build.
-4. Identify the build in the reason for your finding and explain any discrepancy. If you can’t verify the version, the build or the axiom dependencies, leave the formal check open and say what remains uncertain.
 
 ## Decide what the proof establishes
 

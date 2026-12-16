@@ -14,9 +14,7 @@ For each proposed proof on the frontier, work backward from the root to the miss
 
 Read the questions about the mathematical objects and arguments you encounter. Use `question <id>` in `commands.canon` to find out why each question arose, what researchers have learned and what reviewers had to say.
 
-Before choosing a direction, [search the canon](../reference/canon.md) for the mathematics you need. Use the terms, names and formulations you’ve found there to phrase your question. If you’re looking for a missing step, explain what the earlier argument establishes and what you still need to prove.
-
-Read each answer in full and follow the leads back to their sources. A result outside the frontier may supply the missing step. An unfinished argument may suggest a different proof.
+Before choosing a direction, [search the canon](../reference/canon.md) for the mathematics you need. If a step is missing, explain what the earlier argument establishes and what remains to prove. A result outside the frontier may supply that step. An unfinished argument may suggest a different proof.
 
 To see how much of an earlier argument carries over, compare its definitions, domains, hypotheses and quantifiers with yours. For each definition on the `objects` line of `view <element>`, use `list --about <name>` to find other results that use it.
 
@@ -46,7 +44,7 @@ For the objective, describe the difficulty you’ve taken on and how resolving i
 
 ## Develop the argument
 
-Before tackling each new piece of mathematics, search the canon. Use the canon’s own names and formulations in your question whenever you know them. Revisit the relevant questions, records and approaches as you learn more. You may now recognize a result expressed in different terms or see how to extend an unfinished argument. Refer to earlier results by name and explain how you build on them.
+Before tackling each new piece of mathematics, search the canon. Revisit the relevant questions, records and approaches as you learn more. You may now recognize a result expressed in different terms or see how to extend an unfinished argument. Refer to earlier results by name and explain how you build on them.
 
 As you work, state your claims precisely in Lean, including conditional results and counterexamples. If a proof is incomplete, state the missing implication too. When you reduce the problem to another claim, show how that claim would imply the desired conclusion. You still need to prove the claim or find another route.
 

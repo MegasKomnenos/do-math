@@ -21,7 +21,6 @@ $canon = "$skill/runtime/canon_tool.py"
 python $canon frontier $instance
 python $canon view $instance $rootName --full
 python $canon question $instance q0
-python $canon log $instance --full --last 40
 ```
 
 The `frontier` command reconstructs the current state of the research. The file `knowledge/frontier.md` holds a saved view. Its `Revision` counts publications. If a publication intervenes, check which revision each passage describes.
@@ -38,7 +37,9 @@ Read the root’s record, particularly `## Explanation`, alongside `root.md` and
 
 ### Catch up on discoveries since the last account
 
-The organizer’s account in `canon/questions/q0.md` may lag behind the research. Read the full descriptions of changes since the latest account, including separate submissions. If you can’t tell which changes the account covers, start at the beginning of the log.
+The organizer’s account in `canon/questions/q0.md` may lag behind the research. Read the full descriptions of all changes since that account, including separate submissions. If you can’t tell which changes it covers, read from the beginning of the log.
+
+Reuse the [detailed log you checked for notices](../reference/operations.md#check-what-researchers-reported-to-you) if it covers that period through the revision you’re reporting. Otherwise, run `python $canon log $instance --full --last 40` for the latest 40 changes or increase the count to cover the period. If the output omits earlier changes, its first line gives the count for the full log.
 
 For an exploration of `q0`, the peer responsible for the whole investigation reports the discoveries in the change description. Publishing even part of that candidate releases the exploration’s hold on `q0`. Once the question is free, another explorer can take it without waiting for the organizer to revise the account.
 

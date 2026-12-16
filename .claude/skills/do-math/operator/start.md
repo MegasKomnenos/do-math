@@ -334,11 +334,7 @@ If the runner has already exited, check `finished`, outstanding work and the log
 
 While dispatch is paused, the runner can collect requests, assign an intake part to a pending peer and publish questions or descriptions. It can’t launch the peer. [Check the request](../reference/operations.md#follow-a-request-to-its-effect) and resolve any refusal before lifting the stop.
 
-For an ordered intake, first verify that the runner accepted the request. The mathematics will go through review only after you lift the stop.
-
-1. Look for the request filename, including `.json`, in `state.seen_requests`. If it’s missing, make sure the runner is alive and check `status` again to see whether the runner collected it.
-2. Once the filename appears, match it to `intake.intakes[].request`. If there’s no matching entry, the runner refused the intake. Check `state.last_error`, fix the underlying problem and verify the new request while dispatch remains paused.
-3. Check that the entry lists the intended parts in order, that its `ended_at` is null and that `intake.held` is true.
+For an ordered intake, [verify acceptance and the hold](contributions.md#check-the-hold-and-the-results) while dispatch remains paused. Confirm that the matching intake lists the intended parts in order, that its `ended_at` is null and that `intake.held` is true. Review starts only after you lift the stop.
 
 How you lift the stop depends on what the user needs.
 

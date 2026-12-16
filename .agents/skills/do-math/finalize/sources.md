@@ -29,10 +29,12 @@ An empty result means the database found nothing for that query. Restricted acce
 
 ## Check the citations in the records
 
-For each key in `cited.json`, you receive the path and text of every record that cites the work. The `header` flag tells you whether the record names that work as its source. The `citations` array lists each distinct bracketed citation once. Check every occurrence in the text, including repetitions. Other keys may have been checked earlier.
+For each key in `cited.json`, open every record that cites the work using its listed `path` under `records/`. If several keys point to the same record, you can check them together. Other keys may have been checked earlier.
+
+The `header` flag tells you whether the record names the work as its source. The `citations` array lists each distinct bracketed citation once. Check every occurrence in the full record, including repetitions.
 
 ```json
-[{"key": "abel1826", "records": [{"declaration": "Lib.abel", "path": "records/Lib/abel.md", "text": "...", "header": true, "citations": ["[abel1826, p. 159]"]}]}]
+[{"key": "abel1826", "records": [{"declaration": "Lib.abel", "path": "records/Lib/abel.md", "header": true, "citations": ["[abel1826, p. 159]"]}]}]
 ```
 
 For each key, identify the work the record cites before judging what it supports.
@@ -143,7 +145,7 @@ If they match, enter the source and supporting evidence as for an exact match. O
 
 ### Evidence by work
 
-Write `output/sources.json`. Include each key in `cited.json`, each key you added and each existing key for which you added or changed an attribution. Omit a required verdict only for an inconclusive search, as described above.
+Write `output/sources.json` with one row per bibliography key. Group the attributions you report for each key in that row’s `attributions` array. Include each key in `cited.json`, each key you added and each existing key for which you added or changed an attribution. Omit a required verdict only for an inconclusive search, as described above.
 
 ```json
 [{"key": "abel1826", "status": "verified", "identifier": "...", "opened": "full", "note": "...",

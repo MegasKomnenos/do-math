@@ -100,11 +100,9 @@ If you can’t delegate the handover comparison, [make the comparison yourself](
 
 Before briefing the readers, use `commands.search` to find earlier work relevant to the review. For a candidate, search for each definition, main result and lemma developed for the proofs. For a comprehensive review, search for the mathematics you need to check any requested elements, investigate each assigned concern and assess both sides of any conflict.
 
-Write each question in a separate request file. Explain what you need to check and which assumptions apply. Use the canon’s terms and formulations wherever possible and include the relevant Lean names and statements you know.
+In each [request](../reference/canon.md#writing-a-request), explain what you need to check and which assumptions apply. If the candidate introduces unfamiliar notation, describe what it means. A theorem stated using a different definition may still justify a step in the argument.
 
-If the candidate introduces unfamiliar notation, describe what it means. As you find corresponding terms in the canon, use them to refine later questions. A theorem that uses a different definition may still justify a step in the argument.
-
-You can group independent requests in one search if they have the same scope. Read every answer file in full and check the sources. Use the results to distinguish what was already available from what still needs proof. As the review raises new mathematical questions, search again before working on each one.
+Read every answer in full and check its sources. Distinguish what was already available from what still needs proof. As the review raises new mathematical questions, search again before working on each one.
 
 Give each reader the same full assignment in a fresh conversation with a separate working folder. Neither should know your conclusions or the other reader’s. Follow [Official sub-reviews](../reference/examinations.md#official-sub-reviews) for the briefing, exact models and effort, commands and recovery. Supply the same material whether you use a native tool or `commands.subreview`.
 
@@ -161,9 +159,7 @@ For an addition or replacement, put the correction in the element’s `reason`. 
 
 If a candidate offers a complete Lean proof, run `commands.verify` in your own review session and inspect the reported axioms. This applies even if the peer or sub-reviewers compiled the same files, or you plan to decline a replacement. [Review output](../reference/review-output.md) explains the required build evidence.
 
-`commands.verify` checks the frozen proposal. The candidate may leave a published proof untouched or offer a different proof under the same name. In a comprehensive review there’s no candidate, so you can’t use `commands.verify` even though your pack lists it.
-
-In either kind of review, if no reviewer has verified the published version of a complete Lean proof, check out a copy of the canon before confirming it. Match the proof to the version you’ll name in your finding. Follow the [Lean guide](../reference/lean.md#evidence-for-the-lead-reviewer) to rebuild the published module with `--fresh-targets` and inspect the axioms of that declaration in the same broker build. Identify the build and explain what you checked in the reason for your finding.
+A comprehensive review has no candidate, so `commands.verify` doesn’t apply. In either kind of review, you may need to confirm a proof already in the canon. If no reviewer has verified that version, check it out and build the published module and a [scratch file that prints the declaration’s axioms](../reference/lean.md#which-axioms-does-this-proof-use) together with `--fresh-targets`. Identify the build in your finding.
 
 Compare every axiom Lean reports with the list the instance currently allows. Include axioms inherited through dependencies. The list in `settings.lean.allowed_axioms` reflects the settings at launch, both in your pack and in `input.json`. Follow “Which axioms does the instance allow now?” in the [Lean guide](../reference/lean.md) to check for changes or a rejected edit. If you’re unsure whether the instance allows an axiom the proof uses, identify it and leave the formal check open until you can confirm the applicable list.
 

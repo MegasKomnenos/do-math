@@ -24,7 +24,7 @@ Read the examiner’s independent account and report, along with any response fr
 
 Start by reading the root in words and in Lean, the frontier, the questions and any account of `q0`. Run `commands.updates` to read your messages, the live board and current comprehensive reviews. Check what’s changed since launch.
 
-Before deciding where to focus, [search the canon](../reference/canon.md) for related work. Use the canon’s terms, names and formulations in your question wherever possible. If two arguments use different definitions, give both names if you know them and explain the connection you’re looking for. Read each answer file in full and follow up on the sources it points to.
+Before deciding where to focus, [search the canon](../reference/canon.md) for related work. If two arguments use different definitions, give both names if you know them and explain the connection you’re looking for.
 
 As you work, use `commands.search` again before tackling each new piece of mathematics. Someone may already have proved the correspondence you have in mind.
 

@@ -429,10 +429,9 @@ def question_wait(session, question, timeout=None):
             if joined:
                 leave(table, sid, keep=question)
                 entry['queue'].append({'session': sid, 'since': time.time()})
-            table = normalize(table, state)
-            # Every reader normalizes the table, so a session still waiting in the
-            # same queue can skip the write.
-            if joined or sid in question_view(question, table, rows)['holders']:
+            # The read already promoted the first waiter if the lease was free.
+            # Save new entries and promotions, but skip writes while still waiting.
+            if joined or any(h['session'] == sid for h in entry['holders']):
                 table = save_question_leases(instance, table, state)
             view = question_view(question, table, rows)
             if sid in view['holders']:
@@ -444,7 +443,7 @@ def question_wait(session, question, timeout=None):
             return {'leased': False, 'waiting': True, 'position': position, 'timeout': True,
                     'hint': 'The wait timed out. You kept your place. Run commands.question_wait again '
                             'or use commands.question_release to leave the queue.',
-                    **question_view(question, table, rows)}
+                    **view}
         time.sleep(WAIT_POLL_SECONDS)
 
 
@@ -459,8 +458,8 @@ def question_release(session, question):
         entry = table.get(question, {'holders': [], 'queue': []})
         entry['holders'] = [h for h in entry['holders'] if h['session'] != inp['session']]
         entry['queue'] = [w for w in entry['queue'] if w['session'] != inp['session']]
-        save_question_leases(instance, table, state)
-        return {'released': True, **question_view(question, normalize(table, state), board(instance, state, model))}
+        table = save_question_leases(instance, table, state)
+        return {'released': True, **question_view(question, table, board(instance, state, model))}
 
 
 def question_take(session, question):
@@ -495,10 +494,9 @@ def question_take(session, question):
         data['question'] = {'id': question, 'at': time.time(), 'by': 'session'}
         write_json(path, data)
         table[question]['holders'] = [h for h in table[question]['holders'] if h['session'] != sid]
-        save_question_leases(instance, table, state)
+        table = save_question_leases(instance, table, state)
         rows = board(instance, state, model)
-        return {'taken': True, 'question': question, 'at': data['question']['at'],
-                **{k: v for k, v in question_view(question, normalize(table, state), rows).items() if k != 'question'}}
+        return {'taken': True, 'at': data['question']['at'], **question_view(question, table, rows)}
 
 
 def updates(session):
@@ -536,10 +534,11 @@ def updates(session):
                 for entry, to in ((read_json(path), to) for path, to in arrived)
                 if to is None or 'from' in entry]
     availability = question_availability(instance, state, model, rows, leases=leases)
+    free = set(availability['free'])
     # Who holds each question, and whether it is free. What a question asks is not sent again with every call:
     # the frontier lists the open questions with their statements, and the canon commands print any question.
     questions = [{'id': qid, 'state': q['state'],
-                  'occupied_by': availability['occupied'].get(qid, []), 'free': qid in availability['free']}
+                  'occupied_by': availability['occupied'].get(qid, []), 'free': qid in free}
                  for qid, q in model['questions'].items() if q['canonical'] == qid]
     # Board rows identify the source even after the work passes to a peer or reviewer.
     # Use session status here. A review job can still say running in the publication queue.
@@ -638,7 +637,8 @@ def repair_round(pipelines, pid):
 
 
 def copy_submission(instance, places, kind='submission'):
-    """Return the request ID, path to the independent copy, and file count.
+    """Return the request ID, the path to the independent copy, and a list of file counts
+    in the order of the destinations in places.
 
     Each key in places is a destination inside the copy. A submission uses the empty
     string for its root. An ordered intake uses numbered subfolders starting at 1.
@@ -654,17 +654,24 @@ def copy_submission(instance, places, kind='submission'):
         if destination.is_relative_to(Path(folder).resolve()):
             raise ValueError(f'{folder} contains the destination for the submission copy. '
                              'Prepare a separate folder outside the instance.')
+    counts = []
+
+    def copy_file(source, target):
+        copied = copy_to_disk(source, target)
+        counts[-1] += 1
+        return copied
+
     try:
         for place, folder in places.items():
-            shutil.copytree(folder, staging / place, copy_function=copy_to_disk)
-        files = sum(1 for path in staging.rglob('*') if path.is_file())
+            counts.append(0)
+            shutil.copytree(folder, staging / place, copy_function=copy_file)
         rename_directory(staging, copy)
     except BaseException:
         # No request can name the staging folder.
         if staging.exists():
             remove_tree(staging)
         raise
-    return rid, copy, files
+    return rid, copy, counts
 
 
 def submission_in_process(instance, state, task):
@@ -720,7 +727,7 @@ def submit(session, folder):
     held = submission_in_process(instance, read_json(instance / 'runner/state.json'), inp['pipeline'])
     if held is not None:
         raise ValueError(held)
-    rid, copy, files = copy_submission(instance, {'': folder})
+    rid, copy, (files,) = copy_submission(instance, {'': folder})
     # Copy outside the lock, then recheck under it so concurrent submissions from the
     # same task cannot both succeed.
     path = instance / 'control/requests' / (rid + '.json')

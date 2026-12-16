@@ -20,7 +20,7 @@ from cli_adapter import claude_answer, provider_for_model
 from command_sessions import SELF_SCHEDULING, interrupt_on_termination
 from context import root_in_lean
 from launch import worker_command, worker_environment
-from retention import USAGE_REPORTS, conversation_identity, events, model_blocked, refusal, report_totals
+from retention import USAGE_REPORTS, conversation_identity, events, model_blocked, refusal, reported_totals
 from runtime_support import (COMPACT_ENCODER, InstanceLock, alive, append_lines, popen_options, process_identity,
                              read_json, require_current_instance, terminate_process, write_json, write_text)
 
@@ -459,17 +459,30 @@ def brief_text(record):
 
 # ----------------------------------------------------------------------------- one call of the CLI
 
-def final_message(stream, provider):
-    """The final message of the conversation in one turn's stream, or None where the turn gave none.
+def turn_result(stream, provider):
+    """Read the final message, cumulative usage, conversation ID and any ID error in one pass.
 
     The Claude CLI ends a call with a `result` event that carries the final message when the call succeeded. A
     call goes on after a result where the session left a command or an agent at work in the background, and the
     last result is then the one that counts (retention.model_refused). The Codex CLI writes each message of the
     model as an `agent_message` item, and a turn that ends well with `turn.completed`; its final message is the
     last such item of a completed turn."""
-    answer = pending = None
+    answer = pending = used = identity = error = None
+    usage_kind = USAGE_REPORTS[provider][0]
     for event in events(stream):
         kind = event.get('type')
+        if kind == usage_kind:
+            used = reported_totals(event, provider) or used
+        value = conversation_identity(event, provider)
+        if value is not None:
+            try:
+                current = str(uuid.UUID(value))
+            except (ValueError, TypeError, AttributeError):
+                error = 'The CLI returned an invalid conversation ID.'
+            else:
+                if identity and current != identity and not error:
+                    error = 'The CLI returned multiple conversation IDs.'
+                identity = current
         if provider == 'claude':
             if claude_answer(event):
                 answer = None
@@ -486,33 +499,8 @@ def final_message(stream, provider):
             answer = pending
         elif kind in ('turn.failed', 'error'):
             answer = pending = None
-    return answer.strip() if isinstance(answer, str) and answer.strip() else None
-
-
-def announced(stream, provider):
-    """The identity of the conversation that a turn's stream announces, or None; ValueError where it announces
-    more than one or one that is no identity."""
-    found = set()
-    for event in events(stream):
-        value = conversation_identity(event, provider)
-        if value is not None:
-            try:
-                found.add(str(uuid.UUID(value)))
-            except (ValueError, TypeError, AttributeError):
-                raise ValueError('The CLI returned an invalid conversation ID.') from None
-    if len(found) > 1:
-        raise ValueError('The CLI returned multiple conversation IDs.')
-    return next(iter(found), None)
-
-
-def reported_use(stream, provider):
-    """What the CLI reported at the end of one turn, as (tokens, cost), or None where it reported nothing."""
-    kind = USAGE_REPORTS[provider][0]
-    report = None
-    for event in events(stream):
-        if event.get('type') == kind:
-            report = event
-    return None if report is None else report_totals(report, provider)
+    message = answer.strip() if isinstance(answer, str) else None
+    return message or None, used, identity, error
 
 
 def log_usage(session, attempt, purpose):
@@ -553,6 +541,7 @@ def run_call(session, record, attempt, phase, prompt, resume):
                                  settings['mcp_servers'], resume_id=resume, withheld=SELF_SCHEDULING)
     except ValueError as exc:
         turn.update(launch_error=str(exc), ended_at=time.time())
+        save(record)
         return turn
     stream = place / 'cli.stdout.jsonl'
     with stream.open('wb') as out, (place / 'cli.stderr.log').open('wb') as err:
@@ -561,6 +550,7 @@ def run_call(session, record, attempt, phase, prompt, resume):
                                      stdout=out, stderr=err, shell=False, **popen_options())
         except OSError as exc:
             turn.update(launch_error=str(exc), ended_at=time.time())
+            save(record)
             return turn
         try:
             turn['process'] = process_identity(child.pid)
@@ -593,20 +583,18 @@ def conclude(session, record, attempt, turn):
     organizer's examiner gives first."""
     place, provider = Path(session) / turn['folder'], attempt['provider']
     stream = place / 'cli.stdout.jsonl'
-    used = reported_use(stream, provider)
+    answer, used, identity, error = turn_result(stream, provider)
     if used is not None:
         attempt['usage'].update(tokens=used[0], cost_usd=used[1], reported=True)
     log_usage(session, attempt, record['purpose'])
     turn['refusal'] = refusal(place, provider, attempt['model'], turn['started_at'], record['settings']['retry_seconds'])
-    try:
-        identity = announced(stream, provider)
-        if attempt['conversation'] and identity and identity != attempt['conversation']:
-            raise ValueError('The resumed CLI announced a different conversation ID.')
+    if error:
+        turn['launch_error'] = error
+    elif attempt['conversation'] and identity and identity != attempt['conversation']:
+        turn['launch_error'] = 'The resumed CLI announced a different conversation ID.'
+    else:
         attempt['conversation'] = attempt['conversation'] or identity
-    except ValueError as exc:
-        turn['launch_error'] = str(exc)
-    answer = None if turn['launch_error'] or turn['refusal'] or turn['exit_code'] else final_message(stream, provider)
-    if answer is not None:
+    if answer is not None and not (turn['launch_error'] or turn['refusal'] or turn['exit_code']):
         turn['answered'] = True
         write_text(Path(record['folder']) / (UNDERSTANDING if turn['phase'] == 'investigate' else REPORT),
                    answer + '\n')
@@ -630,9 +618,11 @@ def phases(record, role):
     return ['investigate', 'examine'] if record['purpose'] == 'adversarial' and role == 'organizer' else ['examine']
 
 
-def numbered_folder(parent, number):
-    """Keep directories left by an interruption before the record reached disk."""
+def numbered_folder(parent, number=None):
+    """Claim a new folder even if another command or an interrupted write took the next number."""
     parent.mkdir(parents=True, exist_ok=True)
+    if number is None:
+        number = 1 + max((int(p.name) for p in parent.iterdir() if p.name.isdigit()), default=0)
     while True:
         folder = parent / str(number)
         try:
@@ -689,7 +679,6 @@ def carry_attempt(session, inp, record, attempt):
             return 'unavailable', ('A usage limit reported during this examination applies until '
                                    + time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(reset)))
         turn = run_call(session, record, attempt, phase, prompt, resume)
-        save(record)
         if turn['launch_error']:
             return 'unavailable', 'The CLI failed to start or returned no usable conversation ID. ' + turn['launch_error']
         if turn['refusal']:
@@ -735,7 +724,8 @@ def carry_out(session, inp, record):
     folder = Path(record['folder'])
     with InstanceLock(folder / 'lock', refusal=f'Another command is running the examination in '
                                                f'{folder.as_posix()}. Wait for it to finish.'):
-        if (folder / RECORD).is_file():
+        recorded = (folder / RECORD).is_file()
+        if recorded:
             current = load(folder)
             if any(current[key] != record[key] for key in ('session', 'purpose', 'choices', 'brief_text')):
                 raise Refusal(f'{folder.as_posix()} contains another examination. Use a separate folder.')
@@ -744,8 +734,9 @@ def carry_out(session, inp, record):
                 return record
         elif record['purpose'] != 'subreview' or any(p.name != 'lock' for p in folder.iterdir()):
             raise Refusal(f'Cannot initialize an examination in {folder.as_posix()}. Use a new folder.')
-        record['status'] = 'running'
-        save(record)
+        if not recorded or record['status'] != 'running':
+            record['status'] = 'running'
+            save(record)
         if record['brief_text'] is not None and not (folder / BRIEF).exists():
             write_text(folder / BRIEF, record['brief_text'] + '\n')
         last = record['attempts'][-1] if record['attempts'] else None
@@ -851,15 +842,7 @@ def examine(session, brief=None, resume=None, conditions=None):
     choices = adversarial_choices(settings, own_choice(session))
     if not choices:
         raise Refusal('No examination model is configured and your session’s model is unknown.')
-    root.mkdir(parents=True, exist_ok=True)
-    number = 1 + max([int(p.name) for p in root.iterdir() if p.name.isdigit()], default=0)
-    while True:
-        folder = root / str(number)
-        try:
-            folder.mkdir()
-            break
-        except FileExistsError:  # an examination started at the same moment took the number
-            number += 1
+    _, folder = numbered_folder(root)
     record = {'folder': str(folder), 'purpose': 'adversarial', 'role': role, 'session': session.name,
               'created_at': time.time(), 'brief_text': text, 'conditions': later,
               'material': {'folder': str(output), 'file': MATERIAL[role], 'tree': tree_hash(output)},
@@ -910,18 +893,17 @@ def subreview(session, model, folder, brief=None, effort=None):
 
 # ----------------------------------------------------------------------------- the mandate
 
-def completed_examinations(session):
-    """The folders of the adversarial examinations in a session folder that ended with a report."""
-    found = []
-    for path in sorted((Path(session) / EXAMINATIONS).glob('*/' + RECORD)):
+def has_completed_examination(session):
+    """Does this session have at least one completed advisory examination with readable results?"""
+    for path in (Path(session) / EXAMINATIONS).glob('*/' + RECORD):
         try:
             record = read_json(path)
         except (OSError, ValueError):
             continue
         if (isinstance(record, dict) and record.get('purpose') == 'adversarial'
                 and record.get('status') == 'completed' and missing_result(path.parent, record) is None):
-            found.append(path.parent)
-    return found
+            return True
+    return False
 
 
 def mandate_fault(session, inp):
@@ -935,7 +917,7 @@ def mandate_fault(session, inp):
         return None
     task = inp.get('task') or {}
     folders = [Path(session), *map(Path, task.get('continues', [])), *map(Path, task.get('previous_partial_sessions', []))]
-    if any(completed_examinations(folder) for folder in folders):
+    if any(has_completed_examination(folder) for folder in folders):
         return None
     return MANDATE_FAULT
 

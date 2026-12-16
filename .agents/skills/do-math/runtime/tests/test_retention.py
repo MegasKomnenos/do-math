@@ -917,6 +917,30 @@ class RetentionTests(unittest.TestCase):
             self.assertIn('cli.stdout.jsonl:2', body)
             self.assertIn('The sum is four.', body)
 
+    def test_a_signature_alone_does_not_hide_the_cli_answer(self):
+        identity = '01234567-89ab-cdef-0123-456789abcdef'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            native = root / 'profile/projects/project' / (identity + '.jsonl')
+            native.parent.mkdir(parents=True)
+            rows = [{'type': 'user', 'message': {'role': 'user', 'content': 'Add one and three.'}},
+                    {'type': 'assistant', 'message': {'role': 'assistant', 'content': [
+                        {'type': 'thinking', 'thinking': '', 'signature': 'SIGNATURE_ALONE'}]}}]
+            native.write_text('\n'.join(map(json.dumps, rows)), encoding='utf-8')
+            stream = [{'type': 'system', 'session_id': identity},
+                      {'type': 'assistant', 'message': {'role': 'assistant', 'content': 'The sum is four.'}}]
+            (root / 'cli.stdout.jsonl').write_text('\n'.join(map(json.dumps, stream)), encoding='utf-8')
+            with patch.dict(os.environ, {'CLAUDE_CONFIG_DIR': str(root / 'profile')}):
+                receipt = capture(root, 'claude')
+            self.assertTrue(receipt['native_activity'])
+            self.assertEqual(receipt['conversation_items'], 2)
+            body = (root / receipt['conversation']).read_text(encoding='utf-8')
+            self.assertIn('Add one and three.', body)
+            self.assertNotIn('SIGNATURE_ALONE', body)
+            self.assertIn(receipt['limitation'], body)
+            self.assertIn('cli.stdout.jsonl:2', body)
+            self.assertIn('The sum is four.', body)
+
     def test_capture_copies_claude_output_stored_beside_the_transcript(self):
         identity = '01234567-89ab-cdef-0123-456789abcdef'
         with tempfile.TemporaryDirectory() as tmp:

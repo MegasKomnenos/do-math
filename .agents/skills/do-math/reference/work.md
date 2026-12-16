@@ -52,14 +52,6 @@ The list `work.elements` omits retired names. For a formalization, `element` giv
 
 ## When to contact another session
 
-Compare plans when choosing a direction, as the work develops and when your report or candidate is ready. Investigations with different objectives can converge on the same lemma. Read recent changes to the proofs and accounts you depend on or propose to revise.
+Compare plans when choosing a direction, as the work develops and when your report or candidate is ready. Different objectives can lead to the same lemma. Check recent changes to the proofs and accounts you rely on or plan to revise.
 
-If sharing plans or evidence could help you avoid duplication, resolve a discrepancy or build on another researcher’s work, [send a message](tools.md#messages) while they can still act.
-
-Look under `sessions` in `commands.updates` for a running session. For a producer, peer or candidate reviewer, match the role and pipeline. Organizers and comprehensive reviewers have no pipeline. Find the organizer by role. For a comprehensive reviewer, match the session ID to the assignment in `comprehensive_reviews`.
-
-A reviewer sees only messages sent to their own ID. A session marked `publishing` has finished, even if the board still says `review`.
-
-Identify the claim or passage. Explain what you’ve found or plan to change and why it matters to the other researcher. Give the evidence for a correction and leave each reviewer to judge it independently. Record any agreement or unresolved discrepancy in your files. A delivery receipt can’t tell you whether the other researcher saw the message in time.
-
-Another publication can intervene after your last check. The runner can then defer a proof while publishing an account that relies on it. Before relying on the account, check what actually entered the canon. If the outcome is still pending when you finish, tell the next researcher what to check.
+If you see a chance to build on another researcher’s work, resolve a discrepancy or avoid duplication, [contact the running session](tools.md#messages). Describe the step you plan to change and why it matters to them. Record any agreement or unresolved discrepancy, and [check the outcome](tools.md#check-what-happened) before relying on it.

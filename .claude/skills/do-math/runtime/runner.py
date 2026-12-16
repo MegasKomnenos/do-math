@@ -12,10 +12,11 @@ import traceback
 import uuid
 
 from canon import (BUILD_AGAIN, EXTRACT_MODULE, EXTRACTION, Canon, CanonError, apply_lean, apply_rearrangement,
-                   apply_written, beneath_sections, build_outcome, candidate_records, carries_anything, check_applied,
+                   apply_written, beneath_sections, build_outcome, carries_anything, check_applied,
                    check_definition_modules, copy_tree, declaration_text,
                    definition_modules, drop_modules, empty_index, ended_early, history_entry, library_modules,
-                   load_change, module_file, name_path, parse_record, path_name, publication_conflicts,
+                   load_candidate, load_change, module_file, name_path, needs_lean_tree, parse_record, path_name,
+                   publication_conflicts,
                    read_record, record_file, remove_derived, required_pairs,
                    separate, sha256_text, start_build,
                    statement_differences, sync_tree, update_index, wait_build, with_importers, withhold)
@@ -133,22 +134,28 @@ def intake_hold(state):
     return any(intake['ended_at'] is None for intake in state.get('intakes', ()))
 
 
-def intake_chain(pipelines, pid):
-    """List a pipeline and all its descendants in breadth-first order.
+def submission_children(pipelines):
+    """Group submitted parts, repairs and reconciliations by submission.task.
 
-    A submission with a parent names that pipeline in submission.task. Follow that
-    link through submitted parts, repairs and reconciliations. An intake waits
-    for the entire chain before assigning the next part. The peer for a whole
-    investigation waits for its descendants only (awaited_submissions).
-
-    A review queues its follow-ups before its pipeline reaches the final stage,
-    so a completed chain cannot acquire another follow-up.
+    Keep siblings in the order they appear in pipelines.
     """
     below = {}
     for pipeline in pipelines.values():
         above = (pipeline.get('submission') or {}).get('task')
         if above:
             below.setdefault(above, []).append(pipeline['id'])
+    return below
+
+
+def intake_chain(pipelines, pid, *, children=None):
+    """List a pipeline and all its descendants in breadth-first order.
+
+    An intake waits for the entire chain before assigning the next part.
+    The peer for a whole investigation waits only for the descendants
+    (awaited_submissions). A review queues its follow-ups before its pipeline
+    reaches the final stage, so a completed chain cannot grow.
+    """
+    below = submission_children(pipelines) if children is None else children
     chain, place = [pid], 0
     while place < len(chain):
         chain += below.get(chain[place], [])
@@ -164,10 +171,15 @@ def intake_view(state):
     if not intakes:
         return None
     shown = []
+    children = None
     for intake in intakes:
         parts = []
         for part in intake['parts']:
-            chain = intake_chain(state['pipelines'], part['pipeline']) if part['pipeline'] else []
+            chain = []
+            if part['pipeline']:
+                if children is None:
+                    children = submission_children(state['pipelines'])
+                chain = intake_chain(state['pipelines'], part['pipeline'], children=children)
             parts.append({'folder': part['folder'],
                           'status': ('done' if part['done_at'] is not None else
                                      'in_progress' if part['pipeline'] else
@@ -351,6 +363,10 @@ def initialize(instance, root_file, canon_folder, root_declaration, settings_fil
     source = Path(canon_folder).resolve()
     if not (source / 'lean').is_dir():
         raise ValueError('the canon folder needs lean/ with the modules that state the root')
+    for folder in (source / 'lean', source / 'records'):
+        if instance.is_relative_to(folder.resolve()):
+            raise ValueError(f'The instance path {instance} is inside {folder}. '
+                             'Choose a new path outside the folders that init copies.')
     tops = sorted({p.relative_to(source / 'lean').parts[0].removesuffix('.lean')
                    for p in (source / 'lean').rglob('*.lean')})
     if not tops:
@@ -548,12 +564,12 @@ class Runner:
     def active(self):
         return [(sid, s) for sid, s in self.state['sessions'].items() if s['status'] in ACTIVE_STATUSES]
 
-    def enqueue(self, role, task, pipeline=None, key=None):
+    def enqueue(self, role, task, pipeline=None, key=None, *, save=True):
         key = key or uid('j')
         exists = key in self.state['jobs']
         self.state['jobs'].setdefault(key, {'id': key, 'role': role, 'task': task, 'pipeline': pipeline,
                                            'status': 'pending', 'session': None, 'retries': 0, 'not_before': 0})
-        if not exists:
+        if save and not exists:
             self.save()
         return key
 
@@ -642,7 +658,8 @@ class Runner:
         now = time.time()
         listed = self.settings['roles'].get(role, self.settings['models'])
         last = {}
-        for s in (self.state['sessions'].values() if job else ()):
+        # Refusal history matters only when the job has a choice of models.
+        for s in (self.state['sessions'].values() if job and len(listed) > 1 else ()):
             if s.get('job') == job['id'] and (s.get('refusal') or {}).get('reason') == 'model_refusal':
                 last[s['model']] = max(last.get(s['model'], 0), s['started_at'])
         # Stable sorting preserves the configured preference order for ties.
@@ -1293,7 +1310,9 @@ class Runner:
                     self.take_submission(name, sid, submission, part['pipeline'])  # saves, with what changed above
                     return
                 pipelines = self.state['pipelines']
-                if any(pipelines[pid]['stage'] != 'done' for pid in intake_chain(pipelines, part['pipeline'])):
+                current = part['pipeline']
+                if (pipelines[current]['stage'] != 'done'
+                        or any(pipelines[pid]['stage'] != 'done' for pid in intake_chain(pipelines, current)[1:])):
                     if changed:
                         self.save()
                     return
@@ -1586,7 +1605,7 @@ class Runner:
         the old one. A declined replacement leaves the declaration and its record as the canon has them, and so
         does a replacement that is held back."""
         candidate = self.publication_candidate(publication)
-        change = load_change(candidate)
+        change, records, _ = load_candidate(candidate)
         declined = set()
         if publication['event']['kind'] == 'change':
             assessment = read_json(self.session_dir(publication['session']) / 'output/assessment.json')
@@ -1596,8 +1615,8 @@ class Runner:
         change['replace'] = [item for item in change['replace'] if item['declaration'] not in declined]
         change = withhold(change, publication.get('withheld') or {})
         skipped = {name_path(name) for name in declined}
-        records = {path: record for path, record in candidate_records(candidate, change).items() if path not in skipped}
-        return change, records
+        return change, {relative[:-3]: records[relative[:-3]] for relative in change['records']
+                        if relative[:-3] not in skipped}
 
     def publication_failed(self, publication, reason):
         """A candidate that cannot be applied or does not build on the canon as it now is, or that the check of what
@@ -1637,8 +1656,43 @@ class Runner:
                        availability=False)
         return False
 
+    def candidate_matches(self, publication):
+        """Check the files assigned to review before using the candidate again."""
+        event = publication['event']
+        job = self.state['jobs'][publication['job']]
+        candidate = self.publication_candidate(publication)
+        expected = job['task']['candidate_hashes']
+        # Another session may have run a script here since check_session cleaned up after review.
+        # Keep caches present at assignment and compare anything we could not remove (canon.DERIVED).
+        try:
+            remove_derived(candidate, expected)
+        except OSError:
+            pass
+        if tree_hashes(candidate) == expected:
+            return True
+
+        if (self.instance / 'knowledge' / event['folder']).exists():
+            # The event may already be recorded and the canon partly installed. Resume this same publication.
+            raise RuntimeError(
+                f"Publication {event['id']} stopped because {candidate} changed after review. "
+                f"Preserve the changed files. Compare the peer's output with candidate_hashes in job "
+                f"{job['id']} and restore the assigned files in {candidate} before restarting.")
+
+        self.state['publication'] = None
+        session = self.state['sessions'][publication['session']]
+        # If recovery fails, run saves this state. The next runner can collect a running session
+        # and detect the change again in finish. A publishing session would wait forever.
+        session.update(status='running', record=None)
+        self.recover_candidate(job, session, CANDIDATE_CHANGED)
+        # A retry or restart may have left either copy. Recovery has now saved the state without them.
+        for prefix in ('stage-', 'event-'):
+            stage = self.instance / 'runner' / (prefix + event['id'])
+            if stage.exists():
+                remove_tree(stage)
+        return False
+
     def advance_build(self, publication):
-        """Apply a candidate to a copy of the canon, build it through the broker and check what it changed.
+        """Check the candidate against the current canon. Build Lean changes on a copy through the broker.
 
         Returns True when the publication is ready to be committed and False while it waits for the
         build or after it failed. Each stage is saved, so a restarted runner continues the same build. A
@@ -1677,35 +1731,9 @@ class Runner:
                     and stopped_by_operator(paths)):
                 return False
         index = canon.load_index()
-        if publication['stage'] == 'apply':
-            job = self.state['jobs'][publication['job']]
-            if not organizer:
-                # What Python left beside a script of the candidate is no change to the candidate (canon.DERIVED).
-                # The check of the review's output removed what the review's own runs had left
-                # (check.check_session). The candidate has waited for its turn since then, and a session that
-                # checks unpublished work can have run one of its scripts where it stands. So it is removed here
-                # as well, apart from the files of that kind that the candidate was frozen with, and every file
-                # that is then there is compared. What cannot be removed is left to that comparison.
-                try:
-                    remove_derived(candidate, job['task']['candidate_hashes'])
-                except OSError:
-                    pass
-            if not organizer and tree_hashes(candidate) != job['task']['candidate_hashes']:
-                self.state['publication'] = None
-                session = self.state['sessions'][publication['session']]
-                # The review no longer waits for a publication. If the recovery below fails, the runner ends
-                # and saves this state (run); a session left as publishing would then belong to no publication
-                # and never be collected. As running it is collected again by the next runner, whose transport
-                # check finds the changed candidate as it does when a review ends (finish).
-                session.update(status='running', record=None)
-                self.recover_candidate(job, session, CANDIDATE_CHANGED)
-                # A publication that comes back to this step has a stage from its earlier pass: after a build that
-                # ended early (below), after a change of the extraction (above), or in a runner that started after
-                # the stage was made and before its build was saved. Nothing names that stage once the publication
-                # is given up, so it is removed here, after recover_candidate has saved the state without the
-                # publication, as publication_failed removes it.
-                if stage.exists():
-                    remove_tree(stage)
+        applying = publication['stage'] == 'apply'
+        if applying:
+            if not organizer and not self.candidate_matches(publication):
                 return False
             try:
                 receipt = read_json(candidate / PREPARED)
@@ -1720,11 +1748,17 @@ class Runner:
                 return self.reconcile(publication, withheld)
             if stage.exists():
                 remove_tree(stage)
-            # Copied without the read-only flag that a file of the canon can carry, so that the copy can be sent
-            # to the disk below.
-            shutil.copytree(canon.lean, stage / 'lean', copy_function=shutil.copyfile)
             try:
                 change, records = self.effective_change(publication)
+                delete = read_json(candidate / 'organization.json').get('delete', []) if organizer else []
+            except (CanonError, OSError, ValueError) as exc:
+                if out_of_memory(exc):
+                    raise
+                return self.publication_failed(publication, str(exc))
+            if needs_lean_tree(candidate, change, delete):
+                # A failure copying the canon belongs to the runner. Keep read-only flags off the copy for fsync.
+                shutil.copytree(canon.lean, stage / 'lean', copy_function=shutil.copyfile)
+            try:
                 if organizer:
                     # An organizer's change is made again whole on the current canon (publication_failed).
                     conflicts = publication_conflicts(canon, change, records, receipt, index,
@@ -1739,8 +1773,7 @@ class Runner:
                     # change which proof stands higher or leave only one route to settlement. Even if
                     # each transfer still works alone, it can rely on a proof another transfer removes.
                     retirement_check(self.model, *change['retire'])
-                    written, removed = apply_rearrangement(
-                        stage / 'lean', candidate, read_json(candidate / 'organization.json').get('delete', []))
+                    written, removed = apply_rearrangement(stage / 'lean', candidate, delete)
                     changed = sorted(set(changed) | set(written))
                 # The refusal that `prepare` makes, made again on the canon as it now is: the runner takes it
                 # from no receipt.
@@ -1761,7 +1794,7 @@ class Runner:
                             os.fsync(stream.fileno())
             # A module that imports a changed one is compiled in a new environment, so its index is taken again
             # too: an unchanged statement can come out different when its module's imports bring more into scope.
-            extracted = with_importers(stage / 'lean', self.model['library'], changed)
+            extracted = with_importers(stage / 'lean', self.model['library'], changed) if changed else []
             publication.update(changed=changed, extracted=extracted, removed=removed, extraction=EXTRACTION)
             if changed or removed:
                 try:
@@ -1812,6 +1845,8 @@ class Runner:
             publication['stage'] = 'check'
             self.save()
         if publication['stage'] == 'check':
+            if not organizer and (not applying or publication.get('build')) and not self.candidate_matches(publication):
+                return False
             change, records = self.effective_change(publication)
             new = read_json(stage / 'index.json') if (stage / 'index.json').exists() else {**index, 'revision': event['sequence']}
             # An organizer's change is compared with the text of the canon as it is now, which this publication
@@ -2245,12 +2280,9 @@ class Runner:
         `index` is the staged index as publish read it, or None for a publication that changed no Lean source
         and staged none. The stage is left in place: publish removes it once the publication is saved as installed.
 
-        A publication that changed no module and removed none puts no module in place. Its stage holds a copy
-        of the canon's module root and nothing else. The copy of a publication that changes or removes a module
-        is sent to the disk before its build is saved (advance_build); this one is not, while the stages the
-        publication reaches are saved through to the disk in the same pass. A runner that starts after a loss
-        of power can therefore find the files of the copy without their content, and installing from them
-        would put those files over the canon's modules."""
+        Only a publication that changed or removed a module flushes the staged files before saving
+        its build. Install modules only in that case. A text-only publication needs no copy, and
+        any unflushed files left after a power loss may be empty."""
         event = publication['event']
         canon = Canon(self.instance)
         stage = self.instance / 'runner' / ('stage-' + event['id'])
@@ -2280,7 +2312,10 @@ class Runner:
         kind = event['kind']
         sid = publication['session']
         job = self.state['jobs'][publication['job']] if publication['job'] else None
-        if kind in ('change', 'organization') and publication['stage'] != 'commit' and not self.advance_build(publication):
+        if publication['stage'] == 'commit':
+            if kind == 'change' and not publication.get('installed') and not self.candidate_matches(publication):
+                return
+        elif kind in ('change', 'organization') and not self.advance_build(publication):
             return
         canon = Canon(self.instance)
         destination = self.instance / 'knowledge' / event['folder']
@@ -2604,10 +2639,10 @@ class Runner:
             exit_file = session / 'exit.json'
             if exit_file.exists():
                 s.update(read_json(exit_file))
-            # Every session comes here once its host has ended, also one whose host died. What its CLI reported
-            # of its use is written into its folder, and its totals are kept for the total of the run
-            # (accounting.usage).
-            s['usage'] = usage(session, s['provider'], s['model'])
+            # Both processes have exited. Once finish saves retention and
+            # usage together, retrying the handoff needs no new stream scan.
+            if not s.get('retained') or 'usage' not in s:
+                s['usage'] = usage(session, s['provider'], s['model'])
             self.finish(sid, s)
 
     def ensure_broker(self):
@@ -2740,8 +2775,9 @@ class Runner:
                         if p['record']:
                             previous.append(p['record'])
                 self.producer('formalizer', {'element': name, 'previous_changes': previous})
-        due = [cid for cid in model['changes'] if cid not in model['organized']]
-        if len(due) >= self.settings['organizer_every_records'] and not any(j['role'] == 'organizer' for j in pending):
+        # Only make_pack selects batch IDs, always from published changes. Build the list at launch.
+        due = len(model['changes']) - len(model['organized'])
+        if due >= self.settings['organizer_every_records'] and not any(j['role'] == 'organizer' for j in pending):
             # make_pack fixes the batch from the published changes when the organizer launches.
             self.enqueue('organizer', {})
 
@@ -2837,7 +2873,7 @@ class Runner:
         gate = self.state['attempt_dispatch_gate']
         if gate is None:
             return True
-        before = json.dumps(gate, sort_keys=True)
+        before = gate.copy()  # The baseline is replaced below, never edited in place.
         current = self.current_availability()
         if gate['mode'] == 'suppressed':
             if self.attempt_registered_since(gate['baseline'], current):
@@ -2861,7 +2897,7 @@ class Runner:
                 return True
             if not self.reassessment_pending(sid):
                 gate['probe_session'] = None
-        if before != json.dumps(gate, sort_keys=True):
+        if before != gate:
             self.save()
         return gate['mode'] == 'reassess' and gate['probe_session'] is None
 
@@ -2971,6 +3007,7 @@ class Runner:
         changed = False
         ordered = sorted((job for job in self.state['jobs'].values() if job['status'] == 'pending'),
                          key=lambda j: (not j['task'].get('continues'), PRIORITY[j['role']]))
+        free = None
         for place, job in enumerate(ordered):
             # A job whose last session handed its task over continues work that is under way (hand_over).
             # What cancels or holds back a new attempt, exploration or formalizer does not apply to it, apart from
@@ -2987,10 +3024,14 @@ class Runner:
                 self.state['pipelines'][job['pipeline']]['stage'] = 'done'
                 changed = True
                 continue
-            # A stop prevents launches. Keep checking the rest of the queue for obsolete jobs.
+            # Keep cancelling obsolete jobs even when no launch is possible.
             if stopped or (self.instance / 'control/STOP').exists():
                 continue
-            if self.room(ordered[:place + 1]) <= 0:
+            # No sessions are collected during this pass. Retry delays can
+            # expire, so count them separately at each position in the queue.
+            if free is None:
+                free = self.room(())
+            if free <= 0 or self.delayed(ordered[:place + 1]) >= free:
                 continue
             # An intake, a drain, a backlog of peers and reviews or a submission that a peer waits for holds the job
             # back (held). Nothing below is asked of it, so the hold neither spends the launch interval nor uses up a
@@ -3012,8 +3053,8 @@ class Runner:
                     continue
             if self.waits_for_its_kind(job):
                 continue
-            if job['not_before'] <= time.time() and self.selection(job['role'], job):
-                self.dispatch(job['id'])  # saves what it changes
+            if job['not_before'] <= time.time() and self.dispatch(job['id']):
+                free -= 1
         if changed:
             self.save()
 
@@ -3065,7 +3106,7 @@ class Runner:
         rows = board(self.instance, self.state, self.model)
         investigations = [(j['id'], j['status']) for j in self.state['jobs'].values()
                           if j['role'] == 'review' and j['task']['kind'] == 'comprehensive']
-        signature = json.dumps([rows, self.model['sequence'], investigations], sort_keys=True)
+        signature = (rows, self.model['sequence'], investigations)
         if signature != self.last_board:
             # A change of the board leaves the research as it is. The views that hold the research alone were
             # written when this runner last made its model (publish), or are written here on its first pass.
@@ -3184,12 +3225,13 @@ class Runner:
                 self.state['seen_requests'].append(path.name)
                 self.save()
                 continue
+            # Save operator jobs together with their request names at the end of this iteration.
             if request['kind'] == 'review':
                 task = {'kind': 'comprehensive', 'concerns': request['concerns'], 'conflicts': [],
                         'requested_elements': request['elements'], 'purpose': request['reason']}
-                self.enqueue('review', task, key='operator:' + path.stem)
+                self.enqueue('review', task, key='operator:' + path.stem, save=False)
             elif request['kind'] == 'organize':
-                self.enqueue('organizer', {}, key='operator:' + path.stem)
+                self.enqueue('organizer', {}, key='operator:' + path.stem, save=False)
             elif request['kind'] == 'withdrawal':
                 # The parts of the intake that have not gone to a peer are not given (advance_intake). The mark changes
                 # nothing of an intake that has ended, and an intake that was refused is not there to be marked. The
@@ -3813,7 +3855,7 @@ def main(argv=None):
             if not args.reason.strip():
                 raise ValueError('submit needs a nonempty --reason')
             # The copy is complete before the request names it (copy_submission).
-            rid, copy, files = copy_submission(instance, {'': submission_folder(args.folder)})
+            rid, copy, (files,) = copy_submission(instance, {'': submission_folder(args.folder)})
             path = instance / 'control/requests' / (rid + '.json')
             try:
                 write_json(path, {'kind': 'submission', 'folder': str(copy), 'reason': args.reason, 'by': 'operator',
@@ -3858,12 +3900,11 @@ def main(argv=None):
                 submission_folder(folder)
             # Each part is copied into a folder of the request named by its number, as submit copies its folder, so
             # that the folders given here are not read again. The copy is complete before the request names it.
-            rid, copy, _ = copy_submission(instance, {str(number): folder for number, folder in enumerate(args.folder, 1)},
-                                           'intake')
+            places = {str(number): folder for number, folder in enumerate(args.folder, 1)}
+            rid, copy, counts = copy_submission(instance, places, 'intake')
             parts = [copy / str(number) for number in range(1, len(args.folder) + 1)]
             path = instance / 'control/requests' / (rid + '.json')
             try:
-                counts = [sum(1 for item in part.rglob('*') if item.is_file()) for part in parts]
                 write_json(path, {'kind': 'intake', 'folders': [str(part) for part in parts], 'reason': args.reason})
             except BaseException:
                 try:

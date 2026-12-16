@@ -160,13 +160,8 @@ __SVG__
   var unit = Object.create(null), into = Object.create(null), out = Object.create(null);
   data.units.forEach(function (u) { unit[u.id] = u; into[u.id] = []; out[u.id] = []; });
   data.edges.forEach(function (e, i) { e.el = 'e' + i; into[e.target].push(e); out[e.source].push(e); });
-  var edgeEl = {}, byNode = Object.create(null), nodeEl = Object.create(null);
-  function adj(n) { return byNode[n] || (byNode[n] = { into: [], out: [] }); }
-  svg.querySelectorAll('g.edge').forEach(function (g) {
-    edgeEl[g.id] = g;
-    adj(g.dataset.source).out.push(g.id);
-    adj(g.dataset.target).into.push(g.id);
-  });
+  var edgeEl = {}, nodeEl = Object.create(null);
+  svg.querySelectorAll('g.edge').forEach(function (g) { edgeEl[g.id] = g; });
   svg.querySelectorAll('g.node').forEach(function (g) { nodeEl[g.dataset.node] = g; });
   // A stretch that several edges of a net share is drawn once, in a group that names them; it is lit with any of them.
   var sharedEl = {};
@@ -587,21 +582,22 @@ __SVG__
   window.addEventListener('popstate', arrived);
   window.addEventListener('hashchange', arrived);
 
-  // Upstream follows incoming edges to the end, downstream follows outgoing edges; only the edges on those chains are kept.
-  function walk(start, dir, N, E) {
+  // Count every reachable card in this direction, even when only adjacent links are highlighted.
+  function walk(start, links, other, direct, N, E) {
     var queue = [start], seen = Object.create(null);
     seen[start] = true;
-    while (queue.length) {
-      var n = queue.shift();
-      var ids = dir === 'up' ? adj(n).into : adj(n).out;
-      for (var i = 0; i < ids.length; i++) {
-        var id = ids[i];
-        E[id] = true;
-        var m = dir === 'up' ? edgeEl[id].dataset.source : edgeEl[id].dataset.target;
-        N[m] = true;
-        if (!seen[m]) { seen[m] = true; queue.push(m); }
+    for (var i = 0; i < queue.length; i++) {
+      var edges = links[queue[i]];
+      for (var j = 0; j < edges.length; j++) {
+        var edge = edges[j], next = edge[other];
+        if (!direct || i === 0) {
+          E[edge.el] = true;
+          N[next] = true;
+        }
+        if (!seen[next]) { seen[next] = true; queue.push(next); }
       }
     }
+    return queue.length - 1;
   }
   function count(set, but) { return Object.keys(set).filter(function (key) { return key !== but; }).length; }
   function mark(N, E, pick) {
@@ -622,20 +618,12 @@ __SVG__
     content.textContent = '';
     results.hidden = true;
     if (state.node) {
-      var n = state.node, upN = Object.create(null), downN = Object.create(null), N = Object.create(null);
-      var upE = {}, downE = {}, E = {};
-      walk(n, 'up', upN, upE);
-      walk(n, 'down', downN, downE);
+      var n = state.node, direct = state.mode === 'direct', N = Object.create(null), E = {};
       N[n] = true;
-      if (state.mode === 'direct') {
-        adj(n).into.forEach(function (id) { E[id] = true; N[edgeEl[id].dataset.source] = true; });
-        adj(n).out.forEach(function (id) { E[id] = true; N[edgeEl[id].dataset.target] = true; });
-      } else {
-        [upN, downN].forEach(function (set) { Object.keys(set).forEach(function (m) { N[m] = true; }); });
-        [upE, downE].forEach(function (set) { Object.keys(set).forEach(function (id) { E[id] = true; }); });
-      }
+      var above = walk(n, into, 'source', direct, N, E);
+      var below = walk(n, out, 'target', direct, N, E);
       mark(N, E, n);
-      showUnit(n, count(upN, n), count(downN, n));
+      showUnit(n, above, below);
       if (move) reveal(n);
       var others = count(N, n);
       live.textContent = unit[n].label + ' selected; ' + others + (others === 1 ? ' other unit is' : ' other units are') + ' highlighted.';
@@ -915,30 +903,35 @@ __SVG__
     results.textContent = '';
     results.hidden = !words.length;
     if (!words.length) return;
-    var found = [];
+    var ranked = [[], [], []];
     entries.forEach(function (entry) {
-      var near = words.every(function (word) { return entry.near.indexOf(word) >= 0; });
-      if (!near && !words.every(function (word) { return (entry.near + ' ' + entry.far).indexOf(word) >= 0; })) return;
-      var id = entry.id.toLowerCase(), last = id.slice(id.lastIndexOf('.') + 1);
-      var rank = id === text || last === text || entry.label.toLowerCase() === text ? 0
-               : near && (last.indexOf(text) === 0 || entry.label.toLowerCase().indexOf(text) === 0) ? 1 : near ? 2 : 3;
-      found.push({ rank: rank, entry: entry });
+      if (!words.every(function (word) { return entry.near.indexOf(word) >= 0; })) return;
+      var id = entry.id.toLowerCase(), last = id.slice(id.lastIndexOf('.') + 1), label = entry.label.toLowerCase();
+      var rank = id === text || last === text || label === text ? 0
+               : last.indexOf(text) === 0 || label.indexOf(text) === 0 ? 1 : 2;
+      ranked[rank].push(entry);
     });
-    found.sort(function (a, b) { return a.rank - b.rank; });
-    if (found.length && found[0].rank < 3) found = found.filter(function (item) { return item.rank < 3; });
-    else if (found.length) results.appendChild(el('p', 'These matches include words from descriptions or module names.'));
+    var found = ranked[0].concat(ranked[1], ranked[2]);
+    if (!found.length) {
+      found = entries.filter(function (entry) {
+        return words.every(function (word) {
+          return entry.near.indexOf(word) >= 0 || entry.far.indexOf(word) >= 0;
+        });
+      });
+      if (found.length) results.appendChild(el('p', 'These matches include words from descriptions or module names.'));
+    }
     if (!found.length) {
       results.appendChild(el('p', 'No match for “' + query.value.trim() + '”. This map shows ' +
         guide.querySelector('.about').dataset.scope +
         ' and the steps folded into the links between them. Try fewer words or part of a Lean name. For declarations missing from the map, check the library index or the package’s Lean files.'));
       return;
     }
-    found.forEach(function (item) {
+    found.forEach(function (entry) {
       var a = el('a');
-      a.href = item.entry.hash;
-      a.appendChild(el('b', item.entry.label));
-      a.appendChild(el('code', item.entry.id));
-      a.appendChild(el('span', ' · ' + item.entry.what));
+      a.href = entry.hash;
+      a.appendChild(el('b', entry.label));
+      a.appendChild(el('code', entry.id));
+      a.appendChild(el('span', ' · ' + entry.what));
       results.appendChild(a);
     });
   }

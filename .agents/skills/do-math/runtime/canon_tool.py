@@ -12,10 +12,10 @@ import sys
 
 import canon_index
 from canon import (BESIDE_CANDIDATE, EXTRACTION, PREPARED, Canon, CanonError, apply_lean, apply_rearrangement,
-                   build_outcome, candidate_records, check_applied, check_definition_modules, copy_canon,
-                   declaration_text, drop_modules, history_files,
-                   load_change, name_path, read_approaches, read_question_account, read_record, remove_derived,
-                   required_pairs, sha256_text, split_review, start_build, text_bases, tree_hash, update_index,
+                   build_outcome, check_applied, check_definition_modules, copy_canon,
+                   declaration_text, drop_modules, history_files, load_candidate, name_path, needs_lean_tree,
+                   read_approaches, read_question_account, read_record, remove_derived,
+                   required_pairs, REVIEW_SECTION, sha256_text, start_build, text_bases, tree_hash, update_index,
                    wait_build, with_importers, with_review, written_base)
 from coordination import board
 from knowledge import (REMAINS, canonical_question, event_names, frontier_lines, frontier_notes, is_statement,
@@ -134,19 +134,19 @@ def lean_text(canon, entry):
     return found
 
 
-def approach_texts(canon, name, keys):
-    """The approach entries `keys` of an element as a view prints them: the file of each, whole, under a heading
-    with its key, in the order given.
+def approach_texts(entries, keys):
+    """Print the requested entries in key order, each with its heading and original text.
 
     Publication writes beneath each entry review's commentary on that entry (canon.apply_written). Where one
     review wrote the same commentary on several entries of one statement, that text is printed under the first
     of them, and each later one says in its place under which entry it stands."""
     texts, first = [], {}
     for key in keys:
-        text = (canon.approaches / name_path(name) / (key + '.md')).read_text(encoding='utf-8')
-        body, review = split_review(text)
+        entry = entries[key]
+        text = entry['text']
+        review = entry['sections'].get(REVIEW_SECTION)
         if review and review in first:
-            text = with_review(body, f"See the same review comments above under approach {first[review]}.")
+            text = with_review(text, f"See the same review comments above under approach {first[review]}.")
         elif review:
             first[review] = key
         texts.append(f'### Approach {key}\n\n' + text)
@@ -195,12 +195,12 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
         raise no_such_element(model, name)
     if approach:
         keys = list(dict.fromkeys(approach))
-        entries = read_approaches(canon, name)
+        entries = read_approaches(canon, name, include_text=True)
         missing = [key for key in keys if key not in entries]
         if missing:
             raise CanonError(f"no approach {', '.join(missing)} is recorded on {name}"
                              + (f": its approaches are {', '.join(entries)}" if entries else ''))
-        return approach_texts(canon, name, keys)
+        return approach_texts(entries, keys)
     record = read_record(canon, name)
     sections = record['sections'] if record else {}
     if loaded_index is None:  # the caller read the index for the model, or it is read here
@@ -220,11 +220,11 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
                           'The record and earlier versions under the old name follow.', *held]
         return '\n\n'.join(texts) or 'No history.'
     if part == 'approaches':
-        entries = read_approaches(canon, name)
+        entries = read_approaches(canon, name, include_text=True)
         if not entries:
             elsewhere = tried_on_statement(canon, element)
             return f'No approaches recorded under {name}; {elsewhere}' if elsewhere else 'No approaches recorded.'
-        return approach_texts(canon, name, entries)
+        return approach_texts(entries, entries)
     if part:
         title = part.capitalize()
         return sections.get(title) or f'The record has no text under "{title}".'
@@ -355,7 +355,7 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
             aim = (' '.join(row['work']['objective'].split()) if row['work'] else
                    f"Assigned to formalize the statement {row['element']}." if row['element'] else 'no description yet')
             lines.append(f"under way     {row['session'] or row['pipeline']} ({row['role']}, {row['stage']}): {aim}")
-    approaches = read_approaches(canon, name)
+    approaches = read_approaches(canon, name, include_text=full)
     for key, entry in approaches.items():
         # The beginning only: the line is one of a list, and `--part approaches` prints every entry whole, which for
         # one statement can be many pages. A text that goes on beyond the line ends there in ` ...`.
@@ -370,7 +370,7 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
         for title in available:
             lines += ['', '## ' + title, '', sections[title]]
         if approaches:
-            lines += ['', approach_texts(canon, name, approaches)]
+            lines += ['', approach_texts(approaches, approaches)]
     else:
         # The parts are named as --part takes them, so that a name read off this line can be given to the option.
         if not available and not approaches:
@@ -459,11 +459,15 @@ def question_view(instance, model, qid, history=False):
     return '\n'.join(lines)
 
 
+def change_heading(change):
+    return f"{change['id']} · revision {change['sequence']} · {change['role']} · {change['title']}"
+
+
 def whole_change(change):
     withheld = change.get('withheld')
     # The record can change even when the proof keeps its version.
     other_records = sorted(set(change['records']) - set(change['added']) - set(change['replaced']))
-    return [f"{change['id']} · revision {change['sequence']} · {change['role']} · {change['title']}",
+    return [change_heading(change),
             *([f"  Question explored: {change['question']}"] if change['question'] else []),
             f"  {change['description']}", f"  Review: {change['contribution']}",
             f"  Added: {', '.join(change['added']) or '(none)'}; proofs replaced: "
@@ -510,7 +514,7 @@ def log(model, last, full=False, name=None):
                       if one else ['Changes not yet grouped under an organizer’s published decision', ''])
             shown = one
         if one is not row:
-            lines += whole_change(row) if full else [whole_change(row)[0]]
+            lines += whole_change(row) if full else [change_heading(row)]
     return '\n'.join(lines).rstrip('\n') or 'No change has been published yet.'
 
 
@@ -530,16 +534,15 @@ def module_names(folder):
                   for path in folder.rglob('*.lean') if path.is_file()) if folder.is_dir() else []
 
 
-def modules_after(candidate, modules, deleted):
-    """The names of the modules of the canon as a change leaves it: `modules`, those the canon has, and those whose
-    files the candidate carries, a peer's under lean/ and an organizer's also under rewrite/lean/, without
-    `deleted`, the modules an organizer's change deletes."""
+def modules_after(candidate, modules, deleted, added=None):
+    """Predict the modules after the change. Preparation already has the names under lean/."""
     candidate = Path(candidate)
-    return (set(modules) | set(module_names(candidate / 'lean'))
-            | set(module_names(candidate / 'rewrite/lean'))) - set(deleted)
+    if added is None:
+        added = module_names(candidate / 'lean')
+    return (set(modules) | set(added) | set(module_names(candidate / 'rewrite/lean'))) - set(deleted)
 
 
-def description_errors(candidate, change, index, role, organization, instance, session):
+def description_errors(candidate, change, index, role, described, added, modules, instance, session):
     """What `prepare` finds wrong with the descriptions of a change; empty when they are in order.
 
     Asked where `prepare` builds the candidate (build_candidate).
@@ -556,13 +559,10 @@ def description_errors(candidate, change, index, role, organization, instance, s
 
     Everything here is read from the files of the candidate, the index of the canon and the folder of the
     test, so a candidate that fails is refused before anything is compiled."""
-    candidate = Path(candidate)
-    described = canon_index.candidate_descriptions(candidate)
     path = canon_index.description_path
-    added = module_names(candidate / 'lean')
-    created, modules = set(added), modules_after(candidate, index['modules'], organization.get('delete', []))
+    created = added
     if role == 'organizer':
-        created |= set(module_names(candidate / 'rewrite/lean')) - set(index['modules'])
+        created = added | modules.difference(index['modules'])
     errors = [f"Module {name} needs a description. Write one paragraph in {path('module', name)} "
               'and run descent-test.'
               for name in sorted(created) if name not in described['modules']]
@@ -639,12 +639,12 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
     organizer = role == 'organizer'
     if organizer and not (candidate / 'organization.json').is_file():
         # Said in words: reading the missing file would answer the session with the system's error text and a path.
-        # And said before change.json is read: without this file beside it, load_change takes the change for a
+        # And said before change.json is read: without this file beside it, load_candidate takes the change for a
         # peer's and asks change.json for the title and the description, which an organizer gives in this file.
         raise CanonError('Write output/organization.json before running prepare. Its "delete" field affects the '
                          'proposed change, and the receipt covers the file.')
     try:
-        change = load_change(candidate)
+        change, records, described = load_candidate(candidate)
     except (CanonError, OSError, ValueError) as exc:
         result['errors'] = [str(exc)]
         return result
@@ -666,9 +666,10 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
         result['errors'] = ['The current index has no matching modules for these names in "delete": '
                             + ', '.join(map(repr, unknown)) + '. Check the spelling and capitalization in organization.json.']
         return result
-    records = candidate_records(candidate, change)
     model = None  # the research, read once where a part of the change asks for it
     if descriptions:
+        added = {'.'.join(Path(relative).with_suffix('').parts) for relative in change['modules']}
+        left = modules_after(candidate, index['modules'], deleted, added)
         result['descriptions'] = {'modules': change['module_lines'], 'folders': change['folder_descriptions']}
         if change['module_lines'] or change['folder_descriptions']:
             # The revision of the canon these descriptions are written or confirmed against: the sequence of
@@ -696,7 +697,6 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
             carried = existing & (carrying['modules'] | carrying['folders'])
             if carried:
                 summary = canon_index.read_summary(instance)
-                left = modules_after(candidate, index['modules'], organization.get('delete', []))
                 after = {'modules': left, 'folders': set(canon_index.folders_of(left))}
 
                 def answered(report):
@@ -710,7 +710,7 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
                     {'description': report['description'], 'element': report['element'], 'purpose': report['purpose'],
                      'from': report['from'], 'answered_at_this_revision': answered(report)}
                     for report in listed if report['description'] in carried]
-        refused = description_errors(candidate, change, index, role, organization, instance, session_id)
+        refused = description_errors(candidate, change, index, role, described, added, left, instance, session_id)
         if refused:
             # Before the build: a correction changes the files of the candidate, and the build is made again
             # for the changed candidate in any case.
@@ -731,8 +731,7 @@ def build_candidate(instance, session_id, candidate, folder, expect_mb, timeout,
     state_path = folder / 'state.json'
     state = read_json(state_path) if state_path.exists() else {}
     lean_root = folder / 'lean'
-    touches_lean = bool(change['modules'] or change['replace'] or (candidate / 'rewrite').is_dir()
-                        or organization.get('delete'))
+    touches_lean = needs_lean_tree(candidate, change, deleted)
     new_index = index
     if touches_lean:
         kept = (state.get('tree') == tree and state.get('revision') == index['revision']

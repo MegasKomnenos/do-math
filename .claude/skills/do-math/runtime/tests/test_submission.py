@@ -7,7 +7,6 @@ candidate, a review judges it, and the runner publishes it. The canon is built t
 and publication path of tests/support.py.
 """
 import copy
-import json
 import os
 from pathlib import Path
 import shutil
@@ -18,7 +17,7 @@ from unittest.mock import patch
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
 from availability import NO_NONDUPLICATIVE_WORK
 from check import check_session, tree_hashes
-from coordination import board, main as coordination_main, question_availability, updates
+from coordination import board, question_availability, updates
 from ending import authorize
 from knowledge import replay
 from runner import Runner
@@ -61,14 +60,6 @@ class SubmissionCase(ScenarioCase):
             path.write_text(text, encoding='utf-8')
         return folder
 
-    def coordination(self, *argv):
-        """One coordination command through the entry point of the program (coordination.main), with the arguments
-        that the caller writes in the order in which `commands` of input.json gives them: its exit code and what
-        it printed."""
-        with patch('sys.argv', ['coordination.py', *map(str, argv)]), patch('builtins.print') as shown:
-            code = coordination_main()
-        return code, json.loads(shown.call_args.args[0])
-
     def requests(self):
         """The request files and the folders under control/requests/, by name."""
         return sorted(path.name for path in (self.instance / 'control/requests').iterdir())
@@ -87,8 +78,7 @@ class SubmissionCase(ScenarioCase):
 
     def dispatched_peer(self, engine, pid):
         """The peer of a submission's pipeline, launched by dispatch_pending with its host held back: its folder."""
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = engine.identity['pid']
+        with self.mock_launch(engine):
             engine.dispatch_pending()
         job = engine.state['jobs'][pid + ':peer']
         self.assertEqual(job['status'], 'running')
@@ -124,6 +114,26 @@ class SubmissionCase(ScenarioCase):
         job.update(status='running', session='sreview')
         engine.save()
         return review
+
+    def repair_after_restart(self, engine, parent, repairs):
+        """Interrupt publication after the repair is queued. Recovery must keep that one assignment."""
+        def assignment(runner):
+            ids = repairs(runner)
+            self.assertEqual(len(ids), 1, ids)
+            repair = ids[0]
+            return repair, runner.state['pipelines'][repair]['producer']
+
+        with patch.object(Runner, 'notify', side_effect=RuntimeError('simulated end of the runner')), \
+                self.assertRaisesRegex(RuntimeError, 'simulated'):
+            engine.finish('sreview', engine.state['sessions']['sreview'])
+            self.drain(engine)
+        recovered = Runner(self.instance, self.skill)
+        self.assertIsNotNone(recovered.state['publication'])
+        queued = assignment(recovered)
+        self.drain(recovered)
+        self.assertIsNotNone(recovered.state['pipelines'][parent]['record'])
+        self.assertEqual(assignment(recovered), queued)
+        return recovered, queued[0]
 
 
 class SubmissionTests(SubmissionCase):
@@ -595,8 +605,7 @@ class SubmissionTests(SubmissionCase):
         self.work(producer / 'output', 'The approach is published. The arithmetic remains unchecked.')
         end_producer(producer, 'handed_over')
         engine = Runner(self.instance, self.skill)
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = engine.identity['pid']
+        with self.mock_launch(engine):
             engine.dispatch_pending()
         successor = engine.session_dir(engine.state['jobs'][task + ':producer']['session'])
         self.assertEqual(read_json(successor / 'input.json')['task']['continues'], [str(producer)])
@@ -633,21 +642,8 @@ class RepairTests(SubmissionCase):
 
     def test_what_a_review_wants_repaired_goes_to_one_peer_once_its_change_is_published(self):
         engine, pid, review = self.review(repairs='# To repair\n\nThe entry leaves out the case of no terms.\n')
-        # The runner ends after it has sent the peer and before it closes the publication. The one that follows comes
-        # to the same review again, closes the publication and sends no second peer.
-        with patch.object(Runner, 'notify', side_effect=RuntimeError('simulated end of the runner')), \
-                self.assertRaisesRegex(RuntimeError, 'simulated'):
-            engine.finish('sreview', engine.state['sessions']['sreview'])
-            self.drain(engine)
-        engine = Runner(self.instance, self.skill)
-        self.assertIsNotNone(engine.state['publication'])
-        queued, = self.submissions(engine)
-        producer = engine.state['pipelines'][queued]['producer']
-        self.drain(engine)
-        self.assertIsNotNone(engine.state['pipelines'][pid]['record'])
-        repair, = self.submissions(engine)
+        engine, repair = self.repair_after_restart(engine, pid, self.submissions)
         pipeline = engine.state['pipelines'][repair]
-        self.assertEqual((repair, pipeline['producer']), (queued, producer))
         self.assertEqual((pipeline['stage'], pipeline['submission']),
                          ('peer', {'by': 'sreview', 'role': 'review', 'task': pid, 'reason': None}))
         job = engine.state['jobs'][repair + ':peer']

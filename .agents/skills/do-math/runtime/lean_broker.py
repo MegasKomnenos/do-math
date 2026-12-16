@@ -212,7 +212,19 @@ def discover_modules(root, targets):
     their two output identities its compile depends on. Rejects an import cycle, an unreadable
     file, and a local module that would shadow the toolchain or an external import."""
     root = Path(root).resolve()
-    modules, order, visiting = {}, [], []
+    modules = _direct_modules(root, (module_name(root, target) for target in targets))
+    for module in modules.values():
+        module["needs"] = reached(module["local"], lambda dep: modules[dep]["needs"])
+    return list(modules.items())
+
+
+def _direct_modules(root, names):
+    """Read the target modules and their imports under a resolved root, in dependency order.
+
+    Registration already has the target names. It needs only direct edges here.
+    advance_build computes transitive dependencies when it can form a cache key.
+    """
+    modules, visiting = {}, []
 
     @functools.cache  # the modules of a canon share most of their imports
     def is_local(name):
@@ -234,25 +246,26 @@ def discover_modules(root, targets):
             visit(dep)
         visiting.pop()
         modules[name] = {"source": str(source), "source_sha256": hashlib.sha256(data).hexdigest(),
-                         "imports": imports, "local": local, "external": [i for i in imports if i not in local],
-                         "needs": reached(local, lambda dep: modules[dep]["needs"]), "reads": reads_of(header)}
-        order.append(name)
+                         "imports": imports, "local": local, "external": [i for i in imports if not is_local(i)],
+                         "reads": reads_of(header)}
 
-    for target in targets:
-        visit(module_name(root, target))
-    external = sorted({i for m in modules.values() for i in m["external"]})
-    for name in order:
+    for name in names:
+        visit(name)
+    external = {}
+    for imported in sorted({i for m in modules.values() for i in m["external"]}):
+        external.setdefault(imported.partition(".")[0], imported)
+    for name in modules:
         first = name.split(".")[0]
         if first in TOOLCHAIN_ROOTS:
             raise ValueError(f"local module {name} would shadow the toolchain's {first} modules")
         # An import with no file under the root is read as the library's, so a mistyped or missing
         # module of the session's own lands here as well; the reason names both readings.
-        clash = next((i for i in external if i.split(".")[0] == first), None)
+        clash = external.get(first)
         if clash:
             raise ValueError(f"local module {name} would shadow the library's {first} modules. "
                              f"The source file is missing for {clash}, so the broker treated that import "
                              f"as external. If it should be local, check the name and path under the module root.")
-    return [(name, modules[name]) for name in order]
+    return modules
 
 
 def module_key(environment, name, source_sha256, read):
@@ -291,14 +304,16 @@ def output_identities(files):
 
     `public` is a hash of the .olean and .ir files, which are all that a `module` file reads
     on an ordinary import; `full` is a hash of every emitted file."""
-    def identity(chosen):
-        digest = hashlib.sha256()
-        for suffix, path in chosen:
-            data = Path(path).read_bytes()
-            digest.update(f"{suffix}\n{len(data)}\n".encode("utf-8"))
-            digest.update(data)
-        return digest.hexdigest()[:32]
-    return {"public": identity([f for f in files if f[0] in PUBLIC_SUFFIXES]), "full": identity(files)}
+    public, full = hashlib.sha256(), hashlib.sha256()
+    for suffix, path in files:
+        data = Path(path).read_bytes()
+        header = f"{suffix}\n{len(data)}\n".encode("utf-8")
+        full.update(header)
+        full.update(data)
+        if suffix in PUBLIC_SUFFIXES:
+            public.update(header)
+            public.update(data)
+    return {"public": public.hexdigest()[:32], "full": full.hexdigest()[:32]}
 
 
 def cached_entry(cache, key):
@@ -525,6 +540,7 @@ class Calibration:
     def __init__(self, path):
         self.path = Path(path)
         self.data = read_json(self.path) if self.path.exists() else {"entries": {}}
+        self._spreads = {}  # One value per measured history, shared by jobs of this closure.
         self.dirty = False
 
     def entry(self, key):
@@ -567,16 +583,20 @@ class Calibration:
         if entry is None:
             return
         entry["excess_mb"] = (entry["excess_mb"] + [round(excess_mb, 1)])[-HISTORY:]
+        self._spreads.pop(key, None)
         entry["seconds"] = (entry["seconds"] + [round(seconds, 1)])[-HISTORY:]
         self.dirty = True
 
     def spread(self, key):
         """The measured spread of the closure's excess relative to its mean; None until two samples."""
-        entry = self.entry(key)
-        excess = entry["excess_mb"] if entry else []
-        if len(excess) < 2 or not statistics.fmean(excess):
-            return None
-        return statistics.pstdev(excess) / statistics.fmean(excess)
+        if key not in self._spreads:
+            entry = self.entry(key)
+            excess = entry["excess_mb"] if entry else []
+            if len(excess) < 2:
+                return None
+            mean = statistics.fmean(excess)
+            self._spreads[key] = statistics.pstdev(excess) / mean if mean else None
+        return self._spreads[key]
 
     def save(self):
         if self.dirty:
@@ -786,6 +806,8 @@ class Broker:
         if self.library:
             self.library.save()
         if self.dirty and (now or self.urgent or time.monotonic() - self.written_at >= STATE_SECONDS):
+            # Cached builds and jobs cancelled in the queue can end without a call to finish.
+            self.prune()
             # A build that has ended is written as its result.json holds it. Nothing reads the rest of its rows
             # once it is over, and in one running instance the builds that had ended, written whole, were
             # most of the file.
@@ -1043,7 +1065,7 @@ class Broker:
         try:
             resolved = Path(root).resolve()  # once for the build: module_name takes the root resolved
             build["targets"] = [module_name(resolved, t) for t in targets]
-            modules = discover_modules(root, targets)
+            modules = _direct_modules(resolved, build["targets"]).items()
             build["sources"] = {name: module["source_sha256"] for name, module in modules}
             # The same work is the same sources asked for in the same way: the keys that would say so
             # exist only as the build proceeds. A build whose cancellation has been requested ends
@@ -1182,10 +1204,10 @@ class Broker:
         """Take up a build's cancellation request: its compiles are cancelled and its waiting modules closed."""
         build["cancel_requested"] = True
         build["reason"] = "cancelled on request"
-        for module in list(build["modules"].values()):
+        for module in build["modules"].values():
             job = self.state["jobs"].get(module.get("job"))
             if job and job["status"] in ACTIVE and not job.get("cancel_requested"):
-                self.cancel(job, "build cancelled on request")
+                self.cancel(job, "build cancelled on request", defer_build=True)
         self.advance_build(build)
         self.settle_build(build)
 
@@ -1484,7 +1506,6 @@ class Broker:
         self.dirty = self.urgent = True  # written at the end of this poll; see save
         self.log(event=job["status"], job=job["id"], session=job["session"], exit_code=job["exit_code"],
                  measured=measured)
-        self.prune()
 
     def release_waiting(self, calibration):
         """Let the compiles that waited for a calibration that recorded nothing go ahead on their own estimates,
@@ -1493,9 +1514,12 @@ class Broker:
             if waiting["status"] == "queued" and waiting.get("waiting_for") == calibration["id"]:
                 waiting["uncalibrated"] = calibration["id"]
 
-    def finish_module(self, job):
-        """Record a module's outcome in its build with the identities of its output, keep a
-        successful compile's files in the cache, and let the modules that waited for it go on."""
+    def finish_module(self, job, *, defer_build=False):
+        """Record the module's outcome and cache successful output.
+
+        Normally advance the build immediately. When cancelling the whole build,
+        cancel_build advances and settles it once after updating all queued jobs.
+        """
         identities = {}
         if job["status"] == "finished" and job["exit_code"] == 0:
             files = emitted_files(job["olean"])
@@ -1522,8 +1546,9 @@ class Broker:
             return
         build["modules"][job["module"]].update(status=job["status"], exit_code=job["exit_code"],
                                                reason=job.get("reason"), measured=job.get("measured"), **identities)
-        self.advance_build(build)
-        self.settle_build(build)
+        if not defer_build:
+            self.advance_build(build)
+            self.settle_build(build)
 
     def cached_module(self, key):
         """A complete cache entry's emitted suffixes and output identities, or None (cached_entry)."""
@@ -1600,10 +1625,12 @@ class Broker:
         row for every module it reached, so it goes when that time has passed and does not weigh
         on every later write of the state. A pruned build loses its lib folder, which no compile
         reads once the build is over."""
-        finished = sorted((j for j in self.state["jobs"].values() if j["status"] in FINISHED),
-                          key=lambda j: j["finished_at"] or 0)
-        for job in finished[:-KEEP_FINISHED] if len(finished) > KEEP_FINISHED else []:
-            del self.state["jobs"][job["id"]]
+        jobs = self.state["jobs"]
+        if len(jobs) > KEEP_FINISHED:
+            finished = sorted((j for j in jobs.values() if j["status"] in FINISHED),
+                              key=lambda j: j["finished_at"] or 0)
+            for job in finished[:-KEEP_FINISHED]:
+                del jobs[job["id"]]
         listed_since = time.time() - KEEP_BUILD_SECONDS
         for build in [b for b in self.state["builds"].values()
                       if b["status"] in FINISHED and (b["finished_at"] or 0) <= listed_since]:
@@ -1621,7 +1648,7 @@ class Broker:
             self.state["builds"][job["build"]]["modules"][job["module"]]["status"] = "queued"
         self.dirty = True
 
-    def cancel(self, job, reason):
+    def cancel(self, job, reason, *, defer_build=False):
         job["cancel_requested"] = True
         job["reason"] = reason
         self.dirty = True
@@ -1630,7 +1657,7 @@ class Broker:
             job["status"] = "cancelled"
             job["measured"] = job["measured"] or {"peak_mb": 0.0, "current_mb": 0.0, "seconds": 0.0}
             if job.get("build"):
-                self.finish_module(job)
+                self.finish_module(job, defer_build=defer_build)
             if job["kind"] == "calibration":
                 self.release_waiting(job)
             write_json(self.paths.job(job["id"]) / "result.json", job)
@@ -1842,7 +1869,7 @@ class Broker:
         A running job is followed by identity and its exit read from the job host,
         never relaunched. A job whose host never received GO has not started Lean:
         ABORT_HOST stops that host. Only a client's CANCEL cancels the queued work."""
-        # A copy: finishing a job below can prune older finished jobs from the state.
+        # A module's outcome can queue new jobs while we adopt the previous broker's jobs.
         for job_id, job in list(self.state["jobs"].items()):
             if job["status"] != "running":
                 continue
@@ -2101,15 +2128,17 @@ class SharedBroker:
 
     def take_up(self):
         """Begin to serve the instances that ask for it, and let go of those that no longer do."""
-        asking = {}
+        asking, unreadable = {}, set()
         for path in self.paths.instances.glob("*.json"):
             try:
                 asking[Path(read_json(path)["instance"])] = path
+            except FileNotFoundError:
+                continue  # The request was withdrawn after the listing.
             except (OSError, ValueError, KeyError, TypeError):
-                continue  # still being written; read again at the next poll
+                unreadable.add(path)  # Retry next poll without dropping the member or its reservations.
         for instance, one in list(self.served.items()):
-            if instance not in asking and not one["starting"].is_alive():
-                self.let_go(instance, "asked to")
+            if instance not in asking and self.paths.entry(instance) not in unreadable and not one["starting"].is_alive():
+                self.let_go(instance, "asked to", withdraw=False)
         for instance, path in asking.items():
             if instance not in self.served and time.monotonic() >= self.retry.get(instance, 0.0):
                 self.join(instance, path)
@@ -2159,15 +2188,17 @@ class SharedBroker:
         one["starting"].start()
         self.log(event="joined", instance=str(instance))
 
-    def let_go(self, instance, reason, again=False):
-        """Stop serving an instance. Its running compiles go on, and whichever broker follows adopts them.
+    def let_go(self, instance, reason, again=False, *, withdraw=True):
+        """Stop serving an instance. Running compiles continue. The next broker adopts them.
 
-        The instance then has to ask anew (connect); with `again` it is taken up again after a pause."""
+        With again, retry after a pause. Otherwise withdraw the request unless the
+        client already did so. A new request can arrive at the same path meanwhile.
+        """
         one = self.served.pop(instance)
         broker = one["broker"]
         if again:
             self.retry[instance] = time.monotonic() + REJOIN_SECONDS
-        else:
+        elif withdraw:
             remove_request(self.paths.entry(instance))
         starting = one["starting"].is_alive()  # only where this process ends, which then frees the lock
         if again and not starting and broker.config is not None:

@@ -82,8 +82,14 @@ def check_resources(values, prefix=''):
         if key in values and (type(values[key]) is not int or values[key] < 0):
             raise ValueError(f'{prefix}{key} must be a nonnegative integer')
     for key in ('confidence', 'default_spread'):
-        if key in values and (type(values[key]) not in (int, float) or not math.isfinite(values[key])
-                              or values[key] < 0):
+        if key not in values:
+            continue
+        number = values[key]
+        try:
+            valid = type(number) in (int, float) and number >= 0 and math.isfinite(number)
+        except OverflowError:
+            valid = False
+        if not valid:
             raise ValueError(f'{prefix}{key} must be a nonnegative finite number')
 
 
@@ -138,12 +144,13 @@ def validate(raw):
                          'list in "models".')
     if not isinstance(value['mcp_servers'], dict) or not all(isinstance(k, str) and isinstance(v, dict) for k, v in value['mcp_servers'].items()):
         raise ValueError('mcp_servers must map each server name to a JSON object with its configuration.')
-    # Paper and package sessions use the first entry of models as the default writer.
-    # Validate that list even if every research role has an override. The unknown-key
-    # check above ensures that the last iteration cannot pick up a role named models.
-    for role in (*ROLES, 'models'):
-        key = 'roles.' + role if role in value['roles'] else 'models'
-        pool = value['roles'].get(role, value['models'])
+    # Check each configured list once, in order of first use. The paper and package writers
+    # need models even if all research roles have their own lists.
+    roles = value['roles']
+    pools = [role if role in roles else 'models' for role in ROLES]
+    for role in dict.fromkeys([*pools, 'models']):
+        key = 'roles.' + role if role in roles else 'models'
+        pool = roles.get(role, value['models'])
         if not isinstance(pool, list) or not pool:
             raise ValueError(f'{key} must be a nonempty list of models in order of preference')
         for choice in pool:

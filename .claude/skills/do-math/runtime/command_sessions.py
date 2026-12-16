@@ -170,13 +170,15 @@ def stopped_by_safeguard(folder, provider):
     answers again, check the output normally. Otherwise ignore even files
     written before the refusal. The exit code alone cannot distinguish a
     refusal from another failure. We check for this signal only on Claude."""
+    if provider != 'claude':
+        return False
     stopped = False
     for event in events(Path(folder) / 'cli.stdout.jsonl'):
         if model_refused(event):
             stopped = True
         elif claude_answer(event):
             stopped = False
-    return provider == 'claude' and stopped
+    return stopped
 
 
 class Sessions:

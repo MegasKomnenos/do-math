@@ -67,7 +67,14 @@ class StudyTests(InstanceCase):
         one, two = self.changes(2)
         self.organize(title='One route', description='Both come down to one lemma.')
         three, = self.changes(1)
-        shown = self.command_line('log', self.reader())[1]
+        reader = self.reader()
+
+        def log(*args, expected=0):
+            code, output = self.command_line('log', reader, *args)
+            self.assertEqual(code, expected, (args, output))
+            return output
+
+        shown = log()
         lines = shown.splitlines()
         self.assertEqual(lines[0], 'Organized at revision 3 · One route')
         self.assertEqual(lines[1], '  Both come down to one lemma.')
@@ -76,24 +83,24 @@ class StudyTests(InstanceCase):
         self.assertTrue(lines[8].startswith(three + ' · revision 4'))
         self.assertNotIn('Review:', shown)
         # One change whole, and all of them.
-        whole = self.command_line('log', self.reader(), two)[1]
+        whole = log(two)
         self.assertTrue(whole.startswith(two))
         self.assertEqual(whole.splitlines()[1], '  Question explored: q0')
         self.assertIn('  Review: ', whole)
         self.assertNotIn(one, whole)
-        full = self.command_line('log', self.reader(), '--full')[1]
+        full = log('--full')
         self.assertEqual(full.count('  Review: '), 3)
         self.assertIn('Both come down to one lemma.', full)
-        self.assertIn('no published change has the ID', self.command_line('log', self.reader(), 'cnone')[1])
+        self.assertIn('no published change has the ID', log('cnone', expected=1))
         # A log that is cut short says what it left out and keeps the heading of what it shows.
-        cut = self.command_line('log', self.reader(), '--last', '2')[1]
+        cut = log('--last', '2')
         self.assertTrue(cut.startswith('1 earlier change not printed'))
         self.assertIn('Organized at revision 3', cut)
         self.assertNotIn(one, cut)
         # What an organizer wrote for which no change was waiting stands in its turn.
         self.organize()
         self.organize(title='The account', description='It is built around that lemma now.')
-        self.assertEqual(self.command_line('log', self.reader())[1].splitlines()[-3:],
+        self.assertEqual(log().splitlines()[-3:],
                          ['', 'Organized at revision 6 · The account', '  It is built around that lemma now.'])
 
     def test_the_organizers_account_of_q0_is_published_without_a_build_or_a_review(self):

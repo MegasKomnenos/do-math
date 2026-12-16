@@ -46,9 +46,7 @@ class ScheduleCase(ScenarioCase):
 
     def hosts(self, engine):
         """Session hosts are stood in for: a launch is recorded and starts no process."""
-        started = patch('runner.subprocess.Popen')
-        started.start().return_value.pid = engine.identity['pid']
-        self.addCleanup(started.stop)
+        self.enterContext(self.mock_launch(engine))
 
     def producing_folder(self, engine, sid):
         folder = engine.session_dir(sid)

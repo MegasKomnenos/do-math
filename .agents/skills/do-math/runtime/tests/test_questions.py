@@ -3,6 +3,7 @@
 A question carries its understanding so far, a text in canon/questions/. A resolution is that text
 together with review's judgment that it settles what the question asks. Question q0 is the root
 problem as a whole: it is resolved by the root's formal settlement and by nothing else."""
+from functools import cached_property
 import io
 import json
 import os
@@ -17,7 +18,7 @@ from availability import NO_NONDUPLICATIVE_WORK, no_research_outcome
 from canon import Canon, split_review
 from canon_tool import main as canon_main, question_view
 from check import Invalid, assessment_check, change_check, check_session, organization_check
-from coordination import (board, claims_lock, main as coordination_main, question_availability, question_lease,
+from coordination import (board, claims_lock, question_availability, question_lease,
                           question_lease_table, question_release, question_take, question_wait, updates)
 from ending import authorize
 from knowledge import canonical_question, question_proposal_lines, render, replay, resolved_question_lines
@@ -53,6 +54,10 @@ def resolution(rid, qid):
 
 class QuestionCase(InstanceCase):
     """Brings the root, questions and merges into a state through the real publication path."""
+
+    def ask(self, *ids):
+        """Start from a private copy of these questions published by the operator, before any other work."""
+        self.scenario(('qops', ids), lambda: self.questions('qops', [question(qid) for qid in ids]))
 
     def frontier(self, model=None):
         render(self.instance, model or replay(self.instance), [])
@@ -154,7 +159,7 @@ class QuestionKnowledgeTests(QuestionCase):
         self.assertIn('op-scale', current['questions'])
 
     def test_root_question_is_always_present_open_and_unresolvable(self):
-        self.questions('qops', [question('op-scale')])
+        self.ask('op-scale')
         model = replay(self.instance)
         q0 = model['questions']['q0']
         self.assertEqual((q0['state'], q0['origin'], q0['canonical'], q0['resolutions'], q0['root_settlement']),
@@ -169,7 +174,7 @@ class QuestionKnowledgeTests(QuestionCase):
         self.assertNotIn('Resolved by', section)
 
     def test_root_question_is_resolved_by_a_formal_proof_of_the_root(self):
-        self.questions('qops', [question('op-scale')])
+        self.ask('op-scale')
         self.prove_root()
         self.assert_settlement('formal_proved', ['Small.root'])
 
@@ -267,7 +272,7 @@ class QuestionKnowledgeTests(QuestionCase):
         self.assertEqual(sorted(question_availability(self.instance)['free']), ['op-existing', 'q0', 'speer-sharp'])
 
     def test_a_resolution_comes_with_its_text_and_a_later_finding_reopens_the_question(self):
-        self.questions('qops', [question('op-scale')])
+        self.ask('op-scale')
         cid = self.account('op-scale', resolution_id='res')
         model = replay(self.instance)
         self.assertEqual(model['questions']['op-scale']['state'], 'resolved')
@@ -310,7 +315,7 @@ class QuestionKnowledgeTests(QuestionCase):
                          ('resolved', [again + '/res']))
 
     def test_unaccepted_resolution_leaves_the_question_open(self):
-        self.questions('qops', [question('op-scale')])
+        self.ask('op-scale')
         cid = self.account('op-scale', resolution_id='res', resolved=False)
         model = replay(self.instance)
         self.assertEqual(model['questions']['op-scale']['state'], 'open')
@@ -325,7 +330,7 @@ class QuestionKnowledgeTests(QuestionCase):
                       question_view(self.instance, model, 'op-scale'))
 
     def test_organizer_merges_duplicate_questions_and_preserves_aliases(self):
-        self.questions('qops', [question('op-a'), question('op-b')])
+        self.ask('op-a', 'op-b')
         model = replay(self.instance)
         output = self.empty_output()
         merge = {'from': 'op-a', 'into': 'op-b', 'reason': 'Both ask about the same scale.'}
@@ -387,7 +392,7 @@ class QuestionKnowledgeTests(QuestionCase):
         self.assertEqual(published['entry_reviews'], {'questions/op-c.md': ENTRY_REVIEW})
 
     def test_a_resolution_against_a_merged_alias_resolves_the_surviving_question(self):
-        self.questions('qops', [question('op-a'), question('op-b')])
+        self.ask('op-a', 'op-b')
         self.organize([{'from': 'op-a', 'into': 'op-b', 'reason': 'Both ask about the same scale.'}])
         model = replay(self.instance)
         # A peer whose exploration took op-a before the merge still names it; the check accepts the account
@@ -415,7 +420,7 @@ class QuestionKnowledgeTests(QuestionCase):
                 self.assertIn(ACCOUNT.strip(), shown)
 
     def test_a_finding_that_reopens_through_an_alias_reopens_the_surviving_question_and_stays_beside_it(self):
-        self.questions('qops', [question('op-a'), question('op-b')])
+        self.ask('op-a', 'op-b')
         self.account('op-b', resolution_id='res')
         self.organize([{'from': 'op-a', 'into': 'op-b', 'reason': 'Both ask about the same scale.'}])
         model = replay(self.instance)
@@ -462,7 +467,7 @@ class UnderstandingTests(QuestionCase):
     """The understanding so far of questions that are merged, and the command that lists questions."""
 
     def test_a_merge_leaves_the_surviving_question_one_understanding_and_keeps_the_absorbed_text_in_its_history(self):
-        self.questions('qops', [question('op-a'), question('op-b'), question('op-c'), question('op-d')])
+        self.ask('op-a', 'op-b', 'op-c', 'op-d')
         self.account('op-a')                   # of op-a and op-b, only the question to be absorbed has a text
         self.account('op-c')                   # op-c and op-d both have one
         self.account('op-d', LATER_ACCOUNT)
@@ -599,7 +604,7 @@ class OperatorQuestionTests(QuestionCase):
         return sorted(p.name for p in (self.instance / 'knowledge/events').glob('*.json'))
 
     def test_the_command_refuses_a_file_outside_the_format_or_the_identifier_rules(self):
-        self.questions('qops', [question('op-a'), question('op-b')])
+        self.ask('op-a', 'op-b')
         self.organize([{'from': 'op-a', 'into': 'op-b', 'reason': 'Same.'}])
         model = replay(self.instance)
         self.assertEqual(model['question_aliases'], {'op-a': 'op-b'})
@@ -933,7 +938,7 @@ class QuestionCheckTests(QuestionCase):
                     self.assertEqual(errors, [])
 
     def test_a_peers_check_reads_the_proposal_prefix_from_its_own_session(self):
-        self.questions('qops', [question('op-scale')])
+        self.ask('op-scale')
         for sid, proposal, errors in (('speer', 'speer-why', None), ('speer2', 'speer-why', 'peer session prefix — speer2-')):
             session = self.instance / 'sessions' / sid
             session.mkdir(parents=True)
@@ -951,7 +956,7 @@ class QuestionCheckTests(QuestionCase):
                     self.assertIn(errors, found[0])
 
     def test_assessment_check_requires_a_verdict_for_every_question_and_resolution(self):
-        self.questions('qops', [question('op-scale')])
+        self.ask('op-scale')
         model = replay(self.instance)
         folder = self.candidate(questions=[question('speer-new')], understanding={'op-scale.md': ACCOUNT},
                                 resolutions=[resolution('res', 'op-scale')])
@@ -1025,15 +1030,9 @@ class QuestionCheckTests(QuestionCase):
 
 
 class QuestionCoordinationTests(QuestionCase):
-    def setUp(self):
-        super().setUp()
-        self.engine = Runner(self.instance, self.skill)
-
-    def ask(self, *ids):
-        """The operator places questions; the test's runner then reads what that publication saved."""
-        self.questions('qops', [question(qid) for qid in ids])
-        self.engine.state = read_json(self.engine.state_path)
-        self.engine.model = replay(self.instance)
+    @cached_property
+    def engine(self):
+        return Runner(self.instance, self.skill)
 
     def session(self, sid, role='explore'):
         return super().session(self.engine, sid, role)
@@ -1184,10 +1183,8 @@ class QuestionCoordinationTests(QuestionCase):
                 question_release(a, 'op-scale')
 
         clock = SimpleNamespace(time=time.time, monotonic=lambda: next(hours), sleep=pause)
-        with patch('coordination.time', clock), patch('builtins.print') as shown, \
-                patch('sys.argv', ['coordination.py', 'question-wait', str(b), 'op-scale']):
-            code = coordination_main()
-        served = json.loads(shown.call_args.args[0])
+        with patch('coordination.time', clock):
+            code, served = self.coordination('question-wait', b, 'op-scale')
         self.assertEqual((code, served['leased'], served['holders'], len(pauses)), (0, True, ['sb'], 1))
 
     def test_a_narrower_question_is_refused_while_the_root_question_is_free(self):
@@ -1383,10 +1380,7 @@ class QuestionCoordinationTests(QuestionCase):
         a, b, c = self.session('sa'), self.session('sb'), self.session('sc')
         attempt = self.session('sattempt', role='attempt')
 
-        def run(*argv):
-            with patch('sys.argv', ['coordination.py', *argv]), patch('builtins.print') as shown:
-                code = coordination_main()
-            return code, json.loads(shown.call_args.args[0])
+        run = self.coordination
 
         code, answer = run('question-lease', str(a), 'op-scale')
         self.assertEqual((code, answer['leased']), (1, False))
@@ -1683,8 +1677,7 @@ class QuestionDispatchTests(QuestionCase):
 
     def test_runner_assigns_the_root_question_when_it_is_free(self):
         runner = self.runner()
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             first = runner.producer('explore')
             self.assertTrue(runner.dispatch(first))
             sid = runner.state['jobs'][first]['session']
@@ -1725,14 +1718,13 @@ class QuestionDispatchTests(QuestionCase):
                              read_json(self.instance / 'runner/state.json')['jobs'][key]['task'].get('question'),
                              read_json(session / 'declaration.json')['question']['by']))
 
-        with patch('runner.claims_lock', observed), patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with patch('runner.claims_lock', observed), self.mock_launch(runner) as host:
             self.assertTrue(runner.dispatch(key))
             host.assert_called_once()
         self.assertEqual([(list(occupied), assigned, by) for occupied, assigned, by in seen], [(['q0'], 'q0', 'runner')])
 
     def test_suppressed_attempts_fill_free_questions_with_explorers_one_request_at_a_time(self):
-        self.questions('qops', [question('op-scale'), question('op-block')])
+        self.ask('op-scale', 'op-block')
         runner = self.runner()
         runner.settings['max_sessions'] = 8
         runner.settings['launch_interval'] = 0  # launch spacing has its own test
@@ -1740,8 +1732,7 @@ class QuestionDispatchTests(QuestionCase):
         self.suppress_attempts(runner)
         self.assertFalse(runner.attempt_dispatch_ready())
         self.assertFalse(runner.state['explore_requested'])
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             runner.schedule()
         explorers = [sid for sid, s in runner.active() if s['role'] == 'explore']
         self.assertEqual(len(explorers), 3)
@@ -1751,8 +1742,7 @@ class QuestionDispatchTests(QuestionCase):
         # The request is renewed while attempts stay held back, and waits for a free question.
         self.assertTrue(runner.state['explore_requested'])
         self.assertFalse(runner.question_slot())
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             runner.schedule()
         self.assertEqual(len([s for _, s in runner.active() if s['role'] == 'explore']), 3)
         self.assertFalse(any(s['role'] == 'attempt' for _, s in runner.active()))
@@ -1773,8 +1763,7 @@ class QuestionDispatchTests(QuestionCase):
         write_json(runner.session_dir('sprevious') / 'declaration.json',
                    {'question': {'id': 'q0', 'at': 1, 'by': 'runner'}, 'at': 1})
         runner.state['explore_requested'] = True
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             runner.schedule()
             self.assertEqual([s['role'] for _, s in runner.active()], ['attempt'])
             self.assertTrue(runner.state['explore_requested'])
@@ -1840,8 +1829,7 @@ class QuestionDispatchTests(QuestionCase):
         job['not_before'] = 0
         runner.state['blocks'].clear()
         self.assertTrue(runner.question_slot(launching=True))
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             runner.dispatch_pending()
         self.assertNotIn(job['session'], (None, sid))
         self.assertEqual(job['task']['question'], 'q0')
@@ -1858,8 +1846,7 @@ class QuestionDispatchTests(QuestionCase):
         self.assertFalse(runner.question_slot())
         visible = self.board_text(runner)
         self.assertEqual(visible.count('· producer: (not launched) · explore · queued · question: (choosing)'), 2)
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             runner.dispatch_pending()
         self.assertEqual(sorted(runner.state['jobs'][key]['status'] for key in (first, second)), ['pending', 'running'])
         launched = next(key for key in (first, second) if runner.state['jobs'][key]['status'] == 'running')
@@ -1867,7 +1854,7 @@ class QuestionDispatchTests(QuestionCase):
         self.assertEqual(question_availability(self.instance, runner.state, runner.model)['free'], [])
 
     def test_two_pending_explorations_do_not_hold_each_other_back(self):
-        self.questions('qops', [question('op-scale')])
+        self.ask('op-scale')
         runner = self.runner()
         first, first_session, first_job, first_folder = self.ended_explorer(runner, 'q0')
         second, second_session, second_job, second_folder = self.ended_explorer(runner, None)
@@ -1888,8 +1875,7 @@ class QuestionDispatchTests(QuestionCase):
         for job in (first_job, second_job):
             job['not_before'] = 0
         runner.state['blocks'].clear()
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             runner.dispatch_pending()
         self.assertEqual(sorted(j['status'] for j in (first_job, second_job)), ['pending', 'running'])
         launched = first_job if first_job['status'] == 'running' else second_job
@@ -1915,7 +1901,7 @@ class QuestionDispatchTests(QuestionCase):
         # While q0 is under review, two other questions are free. Each explorer considers the available
         # questions, takes none and reports no_research. With attempts paused, we can see exactly when
         # a publication or a change in the free questions makes the runner launch another explorer.
-        self.questions('qops', [question('op-scale'), question('op-block')])
+        self.ask('op-scale', 'op-block')
         self.configure(max_sessions=8)
         runner = self.runner()
         self.suppress_attempts(runner)
@@ -1930,8 +1916,7 @@ class QuestionDispatchTests(QuestionCase):
 
         def explorers():
             """The explorers at work after one pass of the scheduling."""
-            with patch('runner.subprocess.Popen') as host:
-                host.return_value.pid = runner.identity['pid']
+            with self.mock_launch(runner):
                 runner.schedule()
             return [sid for sid, s in runner.active() if s['role'] == 'explore']
 
@@ -2004,16 +1989,14 @@ class QuestionDispatchTests(QuestionCase):
         # Another coordination command holds the lock, and only the length of the runner's wait for it is cut,
         # to nothing; the refusal is the one claims_lock itself gives when that wait ends.
         with claims_lock(self.instance), patch('coordination.CLAIM_LOCK_SECONDS', 0), \
-                patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+                self.mock_launch(runner):
             runner.schedule()
         jobs = [j for j in runner.state['jobs'].values() if j['role'] == 'explore']
         self.assertEqual([j['status'] for j in jobs], ['pending'])
         self.assertEqual(runner.active(), [])
         self.assertEqual(list((self.instance / 'sessions').iterdir()), [])
         self.assertTrue(runner.state['explore_requested'])
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             runner.schedule()
         self.assertEqual(jobs[0]['status'], 'running')
         self.assertEqual(jobs[0]['task']['question'], 'q0')
@@ -2040,8 +2023,7 @@ class QuestionDispatchTests(QuestionCase):
             return remove(path, *args, **kwargs)
 
         with claims_lock(self.instance), patch('coordination.CLAIM_LOCK_SECONDS', 0), \
-                patch('os.rmdir', side_effect=held_once), patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+                patch('os.rmdir', side_effect=held_once), self.mock_launch(runner):
             runner.schedule()
         self.assertEqual(len(refused), 1)
         self.assertEqual(list((self.instance / 'sessions').iterdir()), [])

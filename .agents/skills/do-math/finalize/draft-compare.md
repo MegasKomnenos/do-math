@@ -10,11 +10,11 @@ Other passages concern gaps in the draft. Each gap records a request for a resul
 
 Work from the assigned rows and the current files in `lean/` and `records/`. The Lean reference at the end explains where to find definitions. You have only the assigned passages, and some may have missed an earlier comparison. Do not write or compile Lean.
 
-The example below shows a row for a numbered result. For each `id`, use the passage and evidence in `rows.json`, even if the same `id` appears in the example.
+The example below shows a row for a numbered result. For each `id`, use the passage and file locations in your own `rows.json`.
 
 ```json
 [{"id": "g1", "kind": "statement", "label": "lem:tail", "section": "tail", "draft": "...",
-  "declaration": "Lib.tail_lt", "lean": "...", "record": "..."}]
+  "declaration": "Lib.tail_lt", "lean": "lean/Lib/Tail.lean", "span": [12, 0, 18, 7], "record": "records/Lib/tail_lt.md"}]
 ```
 
 Use `section` and the LaTeX `label`, if present, to locate the passage. Read `draft` according to its `kind`.
@@ -22,11 +22,11 @@ Use `section` and the LaTeX `label`, if present, to locate the passage. Read `dr
 * A `statement` is a numbered result. A `formula` is a display used as a result outside the argument containing it. For both, `draft` gives the proposed LaTeX.
 * An `assertion` is a separate claim the section needs. You may receive it in words without a label.
 
-The row gives the assigned public name in `declaration`, the declaration itself in `lean` and its written account in `record`. Consult the library for definitions and the records for notation.
-
-A numbered statement or formula may retain its original wording even when the assigned declaration now proves more. If a request went unfulfilled, the row may point to the original result. Compare the supplied text with the declaration in that row.
-
 If `declaration` is `null`, use `cut`. The row supplies no supporting declaration. This verdict concerns support in the library, regardless of whether the claim is true.
+
+Otherwise, open the file at `lean` and locate the public name in `declaration`. The four numbers in `span` give the first line and column and the last line and end column. Lines start at 1 and columns at 0. Stop just before the end column. Open the file at `record` for the written account unless that field is `null`. Consult the library for definitions and the records for notation.
+
+A numbered statement or formula may retain its original wording even when the assigned declaration now proves more. If a request went unfulfilled, the row may point to the original result. Check each passage against its assigned declaration, even when several rows refer to the same files.
 
 ## The comparison
 

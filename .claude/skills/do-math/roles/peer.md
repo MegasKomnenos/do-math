@@ -36,11 +36,7 @@ Compare any report with the original evidence, keeping the researcher’s aim in
 
 ### Compare the work with earlier and ongoing research
 
-Use `commands.search` to find earlier work on the main objects, methods and results in the material you received. Where possible, phrase each question in the canon’s terms and formulations. Include the relevant Lean names and statements you know.
-
-If the source uses different terms, explain how they correspond or ask about the connection you suspect. If you don’t yet know the canon’s terminology, describe the mathematics and use what you learn to refine later questions.
-
-Write each question in a separate file. You can group independent requests in one command if they have the same scope. Read every answer in full and check its sources.
+Use `commands.search` to find earlier work on the main objects, methods and results in the material you received. If the source uses different terms from the canon, explain the correspondence in your [request](../reference/canon.md#writing-a-request) or ask about the connection you suspect.
 
 For each relevant definition in the canon, use `list --about <name>` to find declarations that refer to it. Follow the [canon guide](../reference/canon.md) to read the relevant proofs, review comments, approach entries and question accounts. Check the main methods and results against the [literature](../reference/literature.md) too. Earlier work can suggest how to fill a gap or help you see what this contribution adds.
 
@@ -123,15 +119,11 @@ For unfinished work, use the change description to explain how far the formalize
 
 ### Approaches and leads
 
-Read the existing entries for the statement, even if it has since been settled. Add an entry for a new approach. If the work takes an existing approach further, update that entry. If repeating the work taught you nothing new, leave the entry as it stands.
+Read the existing entries even for a settled statement. Compare them with the work you received to decide [which approaches to add or update](../reference/records.md#approaches-tried). Check earlier review comments against the evidence. If a comment alone prompts the edit, first check that your assignment calls for that repair. Correct substantiated errors, preserve relevant qualifications and leave the commentary to the next reviewer.
 
-When revising an entry, check earlier review comments against the evidence. Correct errors you can substantiate and keep the qualifications that still matter. Leave the commentary itself to the next reviewer. If a comment is your only reason to edit the entry, first check that your assignment calls for that repair.
+Show what the method established and [where the work stopped](../reference/records.md#explain-where-the-work-stopped). If a calculation finished without answering the question, explain what it left undecided. Give the argument up to any missing step. Explain what made the step difficult or say that nobody tried it.
 
-Explain what the method established and where the work ended. For a counterexample, show how it meets the assumptions and contradicts the conclusion. If a calculation ran to completion without answering the question, explain what it left undecided.
-
-If the researcher couldn’t prove a step, give the argument up to that point and explain the difficulty. If nobody tried the step, say so. Calling it a failed approach could discourage someone from taking the very step that would make it work.
-
-Preserve promising leads that you or the producer didn’t pursue. Explain what suggested each one and how someone could test it. A conjecture can stand as an element without a proof. A test nobody ran belongs with the approach.
+Preserve promising leads you or the producer left unexplored. Explain what suggested them and how to test them. A conjecture can stand as an element without a proof. A test nobody ran belongs with the approach.
 
 Check whether the account of `q0` contains an explanation you couldn’t find elsewhere. If it belongs in a record, approach entry or question account you’re preparing, verify it and include it there so readers can find it after the organizer revises the account of `q0`.
 
@@ -139,17 +131,15 @@ Check whether the account of `q0` contains an explanation you couldn’t find el
 
 If you’re responsible for a submitted part, develop that part and leave the question account to the peer responsible for the whole exploration. If you have the whole exploration, check which question it held. If it held none, there’s no account to update.
 
-**For a narrower question**, use `question <id>` to find the current wording and the ID that survived any merge. Read the earlier accounts with `question <id> --history`. Write the full, up-to-date account in `questions/<id>.md` even if the explorer finished without an answer.
+**For a narrower question**, run `question <id> --history`. Read the current wording, account and earlier texts. Use the ID that survived any merge. Write the full, up-to-date account in `questions/<id>.md` even if the explorer finished without an answer.
 
 Explain each discovery where it changes the reader’s understanding of the subject. If several explorations reached the same obstacle, show what they had in common. Identify connections that remain tentative and promising steps nobody has tried.
 
 Check the entire account, including material this exploration didn’t revisit. An open claim may now have a proof or a counterexample. Refer to elements by name and preserve the hypotheses and limitations of earlier results.
 
-The question stays occupied until the runner publishes the account or a reviewer excludes the candidate containing it. If the runner defers the account, the hold continues through reconciliation. After a merge, the next exploration waits for every existing hold to end.
-
 **For `q0`**, put discoveries about the whole problem in the **change description**. Explain what the organizer should reconsider in the current account and why. Only the organizer writes `questions/q0.md`.
 
-When the runner publishes any part of your candidate for the whole exploration, it includes the full description and releases the hold on `q0`. A decision to exclude the candidate also releases the hold. Another explorer can then take an open `q0` without waiting for the organizer. If the runner defers the entire proposal, the question stays occupied through reconciliation.
+Write for the next explorer as well as the organizer. Even if the runner publishes only part of your candidate for the whole exploration, the next explorer can read your full description before the organizer revises the account.
 
 ### When to include other question accounts
 
@@ -231,7 +221,9 @@ If `task.previous_review` names a folder, the earlier candidate reached review b
 
 ### The whole investigation
 
-For a whole investigation, `task.source` points to the final producer’s session folder. Read its `pack.md` to see the producer’s assignment and the conditions that applied. Base your own decisions on your current instructions.
+For a whole investigation, `task.source` points to the final producer’s session folder. Read its `pack.md` to understand the assignment, the state of the research and the conditions at launch. Base your own decisions on your current instructions.
+
+To avoid rereading shared guides, use a tool to compare the full text between each guide’s `<!-- begin … -->` and `<!-- end … -->` markers in both packs. You can skip a second reading only if the texts match exactly and the guide you read in full is still in context. Read the rest of the producer’s pack in full, including any guide you couldn’t compare. Resolve relative links in that pack from the producer’s session folder.
 
 For an exploration, look for `question` in your assignment. It can be empty if the session never took a question. For a formalization, `element` names the assigned declaration.
 
@@ -239,7 +231,7 @@ The `work` field gives a snapshot of the task description, if any. Check your pi
 
 Read the final session’s `output/report.md` if it exists. Read the retained conversation from beginning to end and inspect everything the session left, including notes, Lean sources, calculations, inputs, outputs and the literature log. An interrupted or canceled session may leave no final report. Even a complete report can omit a derivation from a discarded trial or miss a later calculation that overturned a claim.
 
-Check `retention.json` to see what was captured and what limitations apply. Follow references in `conversation.md` to text kept in other files, including the pack and lines from earlier outputs. Before relying on those lines, compare the output file’s SHA-256 with the recorded value.
+Check `retention.json` to see what was captured and what limitations apply. Follow references in `conversation.md` to text kept in other files. When a reference points to the full launch message, use the producer’s pack you just read. When a tool read `pack.md`, the call shows the range requested. Check the original result to see how much the tool returned. Before relying on lines from an earlier output, compare the output file’s SHA-256 with the recorded value.
 
 For the original events, consult the named streams or transcripts in the session folder or its `raw.tar.xz`. Look for archived working files in `work.tar.xz`. Use copies under your own `work/` for any extraction or calculation. If evidence is missing, say which checks you couldn’t make.
 
@@ -271,14 +263,9 @@ Use published results under their current names. Remove duplicates from the file
 
 #### If a request has no matching pipeline
 
-If a producer was interrupted, check for requests they had no chance to record. Follow [the submission guide](../reference/retained-work.md#did-the-runner-collect-the-request) to find requests for your pipeline in the instance’s `control/requests/`.
+After an interruption, look for requests the producer had no chance to record. For every reported or recovered request missing from `task.submitted`, even if there’s no list, follow [Did the runner collect the request?](../reference/retained-work.md#did-the-runner-collect-the-request). The runner normally collects requests before launching your session.
 
-For each reported or recovered request with no matching pipeline, find out what happened even if there’s no list. Read the instance’s `runner/state.json` without changing it. The runner normally collects requests before launching your session.
-
-* If the filename is missing from `seen_requests`, check it against the producer’s retained command output. If you still can’t account for the request, report the discrepancy in the change description and continue with the available work.
-* If the filename appears in `seen_requests`, look in `pipelines` for entries whose `submission.task` matches the top-level `pipeline` ID in your `input.json`. You share that ID with the producer. For each match, use the entry’s `producer` field to find `sessions/<producer>/submission.json` and check the request filename.
-
-If the runner processed the request but created no matching pipeline, it refused the copy. No separate peer received it. Only the producer follows the instructions to resubmit. Recover the work from the producer’s files and consider it with the rest of the task. Explain any gaps in the evidence in the change description.
+Only the producer can resubmit. Account for any discrepancy or missing evidence in your change description and develop the work left for you.
 
 ### A part submitted by a producer
 

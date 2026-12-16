@@ -405,11 +405,7 @@ If the research needs a configured server, [check for successful calls](../../.c
 
 The start record can appear before the runner has [collected your requests](#requests-the-runner-processes). While launches are paused, the runner can publish questions or descriptions and assign work to a researcher. The researcher’s session has to wait until you lift the stop.
 
-Check each prerequisite before lifting the stop. For an intake, first verify that the runner accepted the **request**.
-
-1. In `status`, look for the request filename, including `.json`, in `state.seen_requests`. If it’s missing, check `runner_alive`. If the runner has exited, [restart it under the stop](#restart-after-an-interruption). Check again for the filename before considering another submission.
-2. Once the filename appears, look for that name under `request` in `intake.intakes`. If `intake` is null or no entry matches, the runner refused the request. Check `state.last_error`, fix the cause and submit the corrected intake. Repeat these checks with the stop still in place.
-3. Check that the matching entry lists the intended parts in order, that `ended_at` is null and that `intake.held` is true.
+Check each prerequisite before lifting the stop. For an intake, [verify acceptance and the hold](../../.claude/skills/do-math/operator/contributions.md#check-the-hold-and-the-results). A filename in `state.seen_requests` can also mean refusal. Find the matching intake, check the parts in order and confirm that `ended_at` is null and `intake.held` is true. Keep the stop in place while resolving any refusal.
 
 Once the runner has accepted the intake and you’ve verified any other prerequisites, [lift the stop](#pause-or-end-a-run) to let peers and reviewers start. The intake itself blocks new attempts, explorations and formalizations until processing ends.
 
@@ -534,21 +530,13 @@ To regenerate the research views, run `python $runner render $instance` only whi
 
 If you’re running low on disk space, preview cleanup with `python $runner cleanup $instance --dry-run`. Read `conditions` and `removable`. The `cleanup` command itself deletes files and can restart the broker. Preserve the locks and runner state.
 
-Follow the [maintenance procedure](../../.claude/skills/do-math/operator/recovery.md#prepare-for-cleanup-or-a-change-of-lean) for each affected instance before cleaning up, running `restart-broker` or changing Lean or its libraries.
-
-1. Stop dispatch and let current turns finish. A session waiting for its next turn can stay paused. Keep dispatch stopped throughout maintenance.
-2. Wait for queued and active publications, builds and compilations to finish. Check recent Lean build requests by ID. Look for requests still awaiting collection that could start a publication.
-3. Run the cleanup preview again and check that `conditions` is empty. If the broker is running, verify `lean.state_request_answered` in `status` before relying on an empty queue. Before cleanup, save any build results and logs you still need outside the instance.
+Before cleaning up, running `restart-broker` or changing Lean or its libraries, [follow the maintenance procedure](../../.claude/skills/do-math/operator/recovery.md#prepare-for-cleanup-or-a-change-of-lean) for every affected instance. Keep dispatch stopped throughout. Wait for current turns, publications and builds to finish. Check recent requests as well as the broker’s response before trusting an empty queue. Proceed only when the preview lists no unmet conditions. Save any build results and logs you need outside the instance before cleanup.
 
 #### Which builds still apply after Lean or a library changes?
 
-After changing Lean or a library, give `lean.cache_epoch` a fresh value before running `restart-broker`. This prevents the broker from reusing modules cached under the earlier value. [Build the canon](../../.claude/skills/do-math/operator/recovery.md#changing-lean) to check compatibility before restoring dispatch. That build leaves the structural index in `canon/index.json` unchanged.
+Give `lean.cache_epoch` a fresh value before running `restart-broker`. This prevents reuse of modules cached under the old value. [Build the canon](../../.claude/skills/do-math/operator/recovery.md#changing-lean) to check compatibility before restoring dispatch.
 
-A session can still reuse a build it saved before maintenance. A peer or organizer checks a proposed change with `prepare`, and a reviewer checks the peer’s candidate with `verify`. Repeating either check on the same candidate can return the saved build without asking the broker to compile again.
-
-To find out which environment a build used, [look up the saved build ID](../../.claude/skills/do-math/operator/recovery.md#changing-lean) and follow any `duplicate_of` reference to the original build. Once `lean.state_request_answered` is true in `status`, compare the build’s `environment_key` and `version` with `lean.environment_key` and `lean.version`, respectively.
-
-Each broker checks the Lean version at startup. A missing, null or empty version leaves the comparison incomplete. Even matching keys and versions can miss a library update at the same path. Say what you could verify in the new environment and where evidence is missing.
+That build leaves the structural index unchanged. Repeating `prepare` or `verify` can still return a candidate build saved before maintenance. [Check the original build’s environment and Lean version](../../.claude/skills/do-math/operator/recovery.md#what-a-compatibility-build-leaves-unchecked) before relying on it. Even a match can miss a library update at the same path.
 
 ## Pause or end a run
 
@@ -574,23 +562,13 @@ After a completed drain, clearing the flags leaves the last `finished` value in 
 
 ### If you must interrupt immediately
 
-Ending the runner alone can leave session hosts and the Lean broker running. Follow the [operating procedure](../../.claude/skills/do-math/reference/operations.md#end-the-processes-of-this-run) and verify each stage before proceeding.
-
-**Pause launches first.** Issue `stop` and verify `stopped`. Identify active sessions in `state.sessions`. If the runner has exited with work outstanding, follow [Recovery](../../.claude/skills/do-math/operator/recovery.md) to restore collection while dispatch stays paused. Let current turns finish where possible.
+**Pause launches first.** Issue `stop` and verify `stopped`. Check `state.sessions` and let current turns finish where possible. If the runner has exited with work outstanding, [restore collection](../../.claude/skills/do-math/operator/recovery.md#restart-the-runner) while dispatch stays paused.
 
 **To preserve conversations waiting for another turn, stop here.** Leave dispatch paused with the runner and hosts alive.
 
 A full shutdown requires canceling the remaining sessions. Canceling a producer normally sends its retained work to a peer, even if the investigation was unfinished. The runner can retry a job that produced nothing or replace a canceled peer, reviewer or organizer.
 
-1. **Cancel each remaining session**, including those waiting for another turn. Check the session’s role and task, set `$id` to its ID and run `python $runner kill-session $instance $id`. Verify the target in the `terminated` response and check that the host exits.
-
-2. **Wait for the runner to collect the results.** Verify that no session is starting, running or publishing and no publication is active or queued. Check for surviving computations, active builds in `lean.builds` and queued or running compilations. If you can’t tell why work remains, follow [Recovery](../../.claude/skills/do-math/operator/recovery.md) before proceeding.
-
-3. **End the runner if it’s still alive.** If `runner_alive` is true, match both `process.pid` and `process.birth` in `runner/process.json` to the live process. End only that runner. On Windows, use `Stop-Process -Id` with the verified ID. Recheck `runner_alive`. Never target all Python processes or rely on an old PID.
-
-4. **Check the broker.** Read `lean.broker_alive` and `lean.broker` in a fresh status report. If you see `lean.broker.shared`, leave that shared broker running.
-
-   For a live private broker, check `lean.state_request_answered` before relying on the lists of work. If it’s false, [investigate the broker](../../.claude/skills/do-math/reference/lean-broker.md). Once all builds have ended and `lean.queued` and `lean.running` are empty, match the ID in `lean.broker.process.pid` and the creation time to the live process. End only that process. Confirm that it exited and check for surviving compilations.
+Follow [the shutdown procedure](../../.claude/skills/do-math/reference/operations.md#end-the-processes-of-this-run) to verify the pause, cancel sessions and check collection before ending the runner. Ending the runner alone can leave hosts and the Lean broker running. Match each process by ID and creation time, leave a shared broker running and check for surviving work.
 
 When you’re ready to continue, use `resume` to allow fresh research or `drain` to process outstanding work only. Then use `start` if the runner is down.
 
@@ -769,7 +747,9 @@ When you report a result, say whether the research proved or refuted the root. A
 
 #### Identify the proof
 
-Run `python $canon question $instance q0`. To find the saved list of declarations that formally settle the problem, look under `questions.q0.root_settlement.proofs` in `knowledge/state.json`. For a refutation, look for a proof of the negation. Open the named declaration with `view` and compare the statement, source, premises and reported axioms.
+Run `python $canon question $instance q0` for the current list of declarations that formally settle the problem. For a refutation, look for a proof of the negation. Open the named declaration with `view` and compare the statement, source, premises and reported axioms.
+
+The last saved list is under `questions.q0.root_settlement.proofs` in `knowledge/state.json` when the saved state shows formal settlement. Changing the allowed axioms while the runner is down can leave that list out of date even at the same publication number. Use the current command output to identify qualifying proofs.
 
 One proof must both settle the claim and meet the Lean requirements. An accepted written proof and a separate complete Lean proof held for improvement can’t meet that test together. A proof that uses an unfinished declaration can inherit `sorryAx` even if another declaration supplies a formal proof of the lemma.
 
@@ -788,7 +768,7 @@ Match `proof` to a declaration that still settles the problem formally. Match `r
 
 Search the Lean sources under `canon/lean/` for disabled kernel checks and code that runs during compilation. Follow the [source inspection procedure](../../.claude/skills/do-math/operator/results.md#inspect-the-lean-sources) and report what you found or couldn’t check. A search that finds nothing can’t certify that the kernel checked every declaration. The axiom list alone can’t reveal whether a program bypassed that check.
 
-If the Lean environment changed, [trace the build the reviewer used](#which-builds-still-apply-after-lean-or-a-library-changes). Look for the build ID in the change’s `verify.json` and follow any `duplicate_of` reference in the [broker result](../../.claude/skills/do-math/reference/lean-broker.md#find-the-build-and-the-module-it-needs). Even a matching environment key can miss changes to a library at the same path. Say which environment you could verify and whether cleanup removed any evidence.
+If the Lean environment changed, use the change’s `verify.json`, when available, to [trace the reviewer’s build](../../.claude/skills/do-math/operator/recovery.md#what-a-compatibility-build-leaves-unchecked). Say which environment you could verify and whether cleanup removed any evidence.
 
 #### Check whether the run has ended
 
@@ -867,7 +847,7 @@ The preview launches no sessions and downloads no papers. Check the element coun
 
 #### Which proof would the paper use?
 
-The default preview omits the declaration’s name and whether the proof establishes the root or its negation. To see which proof the paper would use, [check the formal result](#check-a-formal-result) and run `python $canon question $instance q0`.
+The default preview omits the declaration’s name and whether the proof establishes the root or its negation. Use the `question q0` output from [checking the formal result](#identify-the-proof). Refresh it if the research or the allowed axioms may have changed.
 
 The output lists the declarations that formally settle the problem, sorted by name. The paper uses the original root declaration if it qualifies. Otherwise, it uses the first entry. For a refutation, this is a proof of the negation. Check the chosen declaration with `view`.
 
@@ -889,14 +869,9 @@ Compare the saved proof and verdict with the records at the research revision gi
 
 #### Check the outcome
 
-Check the exit code and stderr against the **last** event in `log.json`, if present. An older `end` event can describe a previous pass. Before retrying, consult the [paper procedure](../../.claude/skills/do-math/operator/paper.md). Even a request to typeset a manuscript can launch sessions to make repairs.
+Check the exit code and stderr against the **last** event in `log.json`, if present. An older `end` event can describe a previous pass. On exit 0 from ordinary production, read the manuscript and PDF alongside the reports below. Some checks may still have been skipped.
 
-| Exit from ordinary paper production | What to do |
-|---|---|
-| 0 | Read the manuscript and PDF alongside the reports. Some checks may have been skipped even if production finished successfully. |
-| 1 | Read the error and fix the cause. For an interrupted run with `materials.json`, preview the continuation with `--resume --dry-run` in the same output folder before using `--resume`. This option can’t resume a finished pass. |
-| 2 | If the command printed usage information, fix the arguments. Otherwise, inspect `open` in the `open_findings` end event. If machine checks or typesetting still failed at the end of the original writing run, preserve the folder and start again elsewhere. For later passes or other findings, follow the paper procedure before retrying. |
-| 3 | The manuscript is ready, but no TeX command was available to produce a PDF. Make `tectonic`, `latexmk` or `pdflatex` available and use `--typeset-only` with the same output folder. |
+For any interruption or nonzero exit, preserve the output and [choose the next command from the outcome](../../.claude/skills/do-math/operator/paper.md#choose-the-next-command-from-the-outcome). Only an unfinished pass can resume. On exit 2, distinguish a command-line error from open findings. If machine checks or typesetting failed during the original writing run and remained open at its end, start in a new folder. A later pass can have a different remedy. On exit 3, the manuscript awaits a TeX engine. Even typesetting alone can launch sessions to make repairs.
 
 #### Read the manuscript and check reports
 

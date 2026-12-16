@@ -18,7 +18,7 @@ from availability import no_research_outcome
 from canon import Canon
 from coordination import board, claims_lock, main as coordination_main, message, updates, work as coordination_work
 from ending import authorize
-from knowledge import STANDINGS, canonical_question, formalizable, render, replay, rests_on, root_settlement, root_solved
+from knowledge import STANDINGS, canonical_question, render, replay, rests_on, root_settlement, root_solved
 from lean_broker import Paths, broker_alive, broker_status, cached_entry, ensure_broker, job_record
 from runner import Runner, archive_finished, initialize, main, start, status
 from runtime_support import InstanceLock, alive, git, read_json, remove_tree, terminate_process, write_json
@@ -392,7 +392,7 @@ class KnowledgeTests(ScenarioCase):
         self.assertEqual((elements['Small.root']['standing'], elements['Small.root']['settled'], model['root_state']),
                          ('accepted', False, 'unresolved'))
         # A contested statement is not formalized, and what rests on it waits.
-        self.assertEqual(formalizable(model), ['Small.sumSucc'])
+        self.assertEqual(model['formalizable'], ['Small.sumSucc'])
         # The frontier opens it under the root and says so; it is review's to examine, not an attempt's to take on.
         self.assertEqual([(row['name'], row['standing'], row['contested']) for row in model['frontier']],
                          [('Small.root', 'accepted', False), ('Small.sumZero', 'accepted', True)])
@@ -434,7 +434,7 @@ class KnowledgeTests(ScenarioCase):
         self.assertEqual(model['concerns']['v1/boundary']['status'], 'pending')
         self.assertEqual((element['concerns'], element['standing'], element['settled']), (['v1/boundary'], 'accepted', True))
         # The questioned proof is still accepted mathematics: its formalization goes ahead.
-        self.assertEqual(formalizable(model), ['Small.sumZero'])
+        self.assertEqual(model['formalizable'], ['Small.sumZero'])
         render(self.instance, model, [])
         self.assertIn('- v1/boundary on `Small.sumZero`: A boundary case needs checking. (pending); '
                       'comprehensive review pending assignment', frontier_view(self.instance))
@@ -448,7 +448,7 @@ class KnowledgeTests(ScenarioCase):
         self.assertEqual([model['findings'][number]['source'] for number in element['findings']], ['v2'])
         self.assertEqual(model['concerns']['v1/boundary']['status'], 'confirmed')
         self.assertEqual(model['concerns']['v1/boundary']['finding'], {'review': 'v2', 'reason': 'The boundary case fails.'})
-        self.assertEqual((formalizable(model), model['remaining']), ([], ['Small.sumSucc', 'Small.sumZero']))
+        self.assertEqual((model['formalizable'], model['remaining']), ([], ['Small.sumSucc', 'Small.sumZero']))
         # A finding that clears the concern and restores the confirmation closes it.
         self.event('v3', 'review', comprehensive([finding('The boundary case holds on a second reading.', status='cleared',
                                                           concerns=['v1/boundary'], version=2, validates=['Small.sumZero'])]))
@@ -590,7 +590,7 @@ class RefutationTests(RefutedRootCase):
         # complete on a formal refutation as on a formal proof. A settled refutation of the root that has
         # no formal proof is therefore work for a formalizer, as a settled proof of the root is.
         self.refuted()
-        self.assertEqual(formalizable(replay(self.instance)), ['Small.notRoot'])
+        self.assertEqual(replay(self.instance)['formalizable'], ['Small.notRoot'])
 
     def test_a_negation_settled_through_another_declaration_refutes_the_root(self):
         # The declaration that carries the negation has no proof of its own. A second declaration with the
@@ -616,7 +616,7 @@ class RefutationTests(RefutedRootCase):
         self.assertEqual(elements['Small.root']['refuted_by'], ['Small.notRoot'])
         settlement = {'state': 'formal_refuted', 'proofs': ['Small.notRootAlt']}
         self.assertEqual((model['root_state'], root_solved(model), root_settlement(model)), ('formal_refuted', True, settlement))
-        self.assertEqual((model['remaining'], formalizable(model), model['contested']), ([], [], []))
+        self.assertEqual((model['remaining'], model['formalizable'], model['contested']), ([], [], []))
         # A proof of the root beside it makes the pair contested, as when the negation's own declaration holds the proof.
         self.replace_proof('Small.root', self.root_text(), 'By induction on $n$, comparing consecutive squares.')
         model = replay(self.instance)
@@ -630,7 +630,7 @@ class RefutationTests(RefutedRootCase):
             element = model['elements'][name]
             self.assertEqual((element['contested'], element['statement_settled'], element['statement_formal']),
                              (True, False, False), name)
-        self.assertEqual((model['remaining'], formalizable(model)), ([], []))
+        self.assertEqual((model['remaining'], model['formalizable']), ([], []))
         # A contested root is not a solved one, although its refutation is formal, and it does not close q0.
         self.assertEqual((root_solved(model), root_settlement(model), model['questions']['q0']['state']),
                          (False, None, 'open'))
@@ -721,16 +721,16 @@ class FrontierTests(ScenarioCase):
 class FormalizableTests(ScenarioCase):
     def test_a_proof_is_formalized_once_what_it_names_has_formal_proofs(self):
         self.proved()
-        self.assertEqual(formalizable(replay(self.instance)), ['Small.sumSucc', 'Small.sumZero'])
+        self.assertEqual(replay(self.instance)['formalizable'], ['Small.sumSucc', 'Small.sumZero'])
         folder = self.candidate(replace={'Small.sumZero': theorem('sumZero', SUM_ZERO, proof='rfl')})
         self.publish(folder)
         # sumZero has its formal proof; the root still waits for the other statement its proof names.
-        self.assertEqual(formalizable(replay(self.instance)), ['Small.sumSucc'])
+        self.assertEqual(replay(self.instance)['formalizable'], ['Small.sumSucc'])
         folder = self.candidate(replace={'Small.sumSucc': theorem('sumSucc', SUM_SUCC, proof='rfl')})
         self.publish(folder)
-        self.assertEqual(formalizable(replay(self.instance)), ['Small.root'])
+        self.assertEqual(replay(self.instance)['formalizable'], ['Small.root'])
         self.formal()
-        self.assertEqual(formalizable(replay(self.instance)), [])
+        self.assertEqual(replay(self.instance)['formalizable'], [])
 
     def test_a_complete_lean_proof_that_names_an_open_declaration_is_formalized_once_what_it_names_is_formal(self):
         # The root's own Lean text is complete, but it names sumZero and sumSucc, whose declarations end in sorry,
@@ -742,7 +742,7 @@ class FormalizableTests(ScenarioCase):
         model = replay(self.instance)
         root = model['elements']['Small.root']
         self.assertEqual((root['lean_proof'], root['formal'], root['settled']), ('complete', False, True))
-        self.assertEqual(formalizable(model), ['Small.sumSucc', 'Small.sumZero'])
+        self.assertEqual(model['formalizable'], ['Small.sumSucc', 'Small.sumZero'])
 
         def formal_alternative(name, statement, target):
             folder = self.candidate(
@@ -756,24 +756,24 @@ class FormalizableTests(ScenarioCase):
         self.assertEqual((model['elements']['Small.sumZero']['lean_proof'], model['elements']['Small.sumZero']['statement_formal']),
                          ('sorry', True))
         # The root still names a statement without a formal proof, and waits.
-        self.assertEqual(formalizable(model), ['Small.sumSucc'])
+        self.assertEqual(model['formalizable'], ['Small.sumSucc'])
         formal_alternative('sumSuccAlt', SUM_SUCC, 'Small.sumSucc')
         model = replay(self.instance)
         root = model['elements']['Small.root']
         self.assertEqual((root['lean_proof'], root['axioms'], root['formal']), ('complete', ['sorryAx'], False))
         self.assertTrue(all(model['elements'][name]['statement_formal'] for name in ('Small.sumZero', 'Small.sumSucc')))
-        self.assertEqual(formalizable(model), ['Small.root'])
+        self.assertEqual(model['formalizable'], ['Small.root'])
 
     def test_one_proof_per_statement_is_formalized_the_statements_own_declaration_first(self):
         self.direct()
         publish_second_proof(self)
         model = replay(self.instance)
         self.assertTrue(model['elements']['Small.root']['settled'] and model['elements']['Small.rootAlt']['settled'])
-        self.assertEqual(formalizable(model), ['Small.root'])
+        self.assertEqual(model['formalizable'], ['Small.root'])
         # When the statement is settled through the other proof alone, that proof is the one to formalize.
         self.event('v1', 'review', comprehensive([finding('The induction step fails.',
                                                           version=1, invalidates=['Small.root'])]))
-        self.assertEqual(formalizable(replay(self.instance)), ['Small.rootAlt'])
+        self.assertEqual(replay(self.instance)['formalizable'], ['Small.rootAlt'])
 
 
 class CoordinationTests(ScenarioCase):
@@ -826,8 +826,7 @@ class CoordinationTests(ScenarioCase):
         self.assertTrue(runner.attempt_dispatch_ready())
         runner.settings['max_sessions'] = 8  # the three sessions above leave room for another
         key = runner.producer('attempt')
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             runner.dispatch_pending()
         self.assertEqual(runner.state['jobs'][key]['status'], 'running')
 
@@ -906,10 +905,7 @@ class CoordinationTests(ScenarioCase):
         write_json(request, {'objective': 'Prove the root.', 'investigation': 'An induction on n.',
                              'elements': ['Small.missing']})
 
-        def run(*argv):
-            with patch('sys.argv', ['coordination.py', *argv]), patch('builtins.print') as shown:
-                code = coordination_main()
-            return code, json.loads(shown.call_args.args[0])
+        run = self.coordination
 
         code, answer = run('work', str(a), '--file', str(request))
         self.assertEqual(code, 1)
@@ -942,8 +938,7 @@ class CoordinationTests(ScenarioCase):
                   'The conversation is nearly full; the task goes on in a new session.')
         runner.state['sessions']['sa'].update(exit_code=0, retained=True, retention={'cli_activity': True})
         runner.finish('sa', runner.state['sessions']['sa'])
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             self.assertTrue(runner.dispatch(job['id']))
         later = job['session']
         self.assertEqual(read_json(runner.session_dir(later) / 'declaration.json'), read_json(a / 'declaration.json'))
@@ -1324,6 +1319,24 @@ class RunnerTests(ScenarioCase):
         self.assertEqual(shown['search'], {'searches': 0, 'descent_tests': 0, 'light_sessions': 0, 'cost_usd': 0,
                                            'without_cost': 0, 'seconds': 0, 'tokens': {}})
 
+    def test_collection_reuses_saved_usage_when_retrying_a_handoff(self):
+        runner = self.runner()
+        sid, session, job = self.ended(runner, 'attempt')
+        folder = runner.session_dir(sid)
+        (folder / 'GO').write_bytes(b'go\n')
+        with patch('runner.claims_lock', side_effect=RuntimeError('busy')):
+            runner.collect()
+        self.assertEqual(session['status'], 'running')
+        self.assertTrue(session['retained'])
+        totals = read_json(folder / 'usage.json')['totals']
+        self.assertEqual(totals['turns'], 1)
+        recovered = self.runner()
+        with patch('runner.usage', side_effect=AssertionError('usage already saved')):
+            recovered.collect()
+        saved = read_json(recovered.state_path)
+        self.assertEqual(saved['sessions'][sid]['usage'], totals)
+        self.assertEqual(saved['jobs'][job['pipeline'] + ':peer']['status'], 'pending')
+
     def test_retention_file_error_retries_preservation_after_restart(self):
         runner = self.runner()
         sid, session, job = self.ended(runner, 'attempt')
@@ -1572,8 +1585,7 @@ class RunnerTests(ScenarioCase):
         (runner.session_dir(sid) / 'CANCEL').touch()
         runner.finish(sid, session)
         self.assertEqual((job['status'], job['retries']), ('pending', 1))
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             self.assertTrue(runner.dispatch(job['id']))
             second = job['session']
             authorize(runner.session_dir(second), {'maximum': 3, 'resumptions': 0, 'request': None}, 'worker',
@@ -1756,8 +1768,7 @@ class RunnerTests(ScenarioCase):
         self.assertNotIn(job['pipeline'] + ':peer', runner.state['jobs'])
         with patch('runner.time.time', return_value=2000 + 10 ** 6):
             self.assertEqual(runner.selection('attempt', job)['model'], 'codex/gpt-6.1-sol')
-            with patch('runner.subprocess.Popen') as host:
-                host.return_value.pid = runner.identity['pid']
+            with self.mock_launch(runner):
                 self.assertTrue(runner.dispatch(job['id']))
         self.assertEqual(runner.state['sessions'][job['session']]['model'], 'codex/gpt-6.1-sol')
         pack = (runner.session_dir(job['session']) / 'pack.md').read_text(encoding='utf-8')
@@ -1948,8 +1959,7 @@ class RunnerTests(ScenarioCase):
         self.assertEqual(runner.state['blocks'], {})
         self.assertEqual(runner.state['pipelines'][job['pipeline']]['stage'], 'producing')
         self.assertNotIn(job['pipeline'] + ':peer', runner.state['jobs'])
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             self.assertTrue(runner.dispatch(job['id']))
         second = job['session']
         successor = runner.session_dir(second)
@@ -2161,8 +2171,7 @@ class RunnerTests(ScenarioCase):
         runner.state['pipelines'][pid]['stage'] = 'peer'
         key = runner.enqueue('peer', {'source': str(producer), 'source_role': 'attempt'}, pid, pid + ':peer')
         job = runner.state['jobs'][key]
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             self.assertTrue(runner.dispatch(key))
             first = job['session']
             describe(runner.session_dir(first), 'Small.root', 'Small.oddSum', objective='Prove the root.',
@@ -2326,12 +2335,12 @@ class RunnerTests(ScenarioCase):
         # (Runner.advance_build). The copy of the canon's modules that the earlier pass made then stands under
         # runner/stage-<event>. Where the candidate is found changed at that step, the publication is given up and
         # its work goes to a new peer, so nothing names that stage again, and the runner removes it. The runner
-        # that ended is stood in for by an error where the candidate is first read after the stage was made, as
-        # the tests above stand in for one at a write. The candidate is then changed by a file written into it.
+        # that ended is simulated at apply_lean, after copying the library for a proof replacement.
         runner = self.runner()
-        candidate = self.note_candidate('The sum grows by one odd number at a time.')
+        candidate = self.candidate(replace={'Small.root': self.root_text(proof='cases n <;> sorry')},
+                                   records={'Small/root.md': self.root_record('By cases on $n$.')})
         with patch.object(self, 'drain'):  # the candidate is queued and carried no further
-            self.publish(candidate, role='explore', question='q0', engine=runner, expect=False)
+            self.publish(candidate, engine=runner, expect=False)
         job = runner.state['jobs'][runner.state['publish_queue'][-1]['job']]
         with patch('runner.apply_lean', side_effect=RuntimeError('simulated end of the runner')), \
                 self.assertRaisesRegex(RuntimeError, 'simulated'):
@@ -2351,8 +2360,7 @@ class RunnerTests(ScenarioCase):
         self.split()  # sumZero and sumSucc are work that remains
         runner = self.runner()
         self.assertEqual(runner.settings['launch_interval'], 180)
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             runner.schedule()
             runner.schedule()
             self.assertEqual((len(self.launched(runner, 'attempt')), len(self.launched(runner, 'explore'))), (1, 0))
@@ -2376,8 +2384,7 @@ class RunnerTests(ScenarioCase):
         # Pending or retried jobs launch from dispatch_pending(), not schedule(); they wait too.
         self.split()
         runner = self.runner()
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             self.assertTrue(runner.dispatch(runner.producer('attempt')))
             explore = runner.producer('explore')
             runner.dispatch_pending()
@@ -2436,8 +2443,7 @@ class RunnerTests(ScenarioCase):
         runner.settings['roles']['review'] = [{'model': 'codex/gpt-6.1-sol', 'effort': 'xhigh'}]
         runner.state['blocks']['provider:codex'] = {'until': 10**12}
         review = runner.enqueue('review', {'kind': 'comprehensive', 'concerns': [], 'conflicts': []})
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             runner.schedule()
         self.assertEqual(runner.state['jobs'][review]['status'], 'pending')
         self.assertEqual(runner.active(), [])
@@ -2447,8 +2453,7 @@ class RunnerTests(ScenarioCase):
         earlier = runner.session_dir('searlier')
         earlier.mkdir()
         fresh['task']['continues'] = [str(earlier)]
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             runner.dispatch_pending()
         self.assertEqual([s['role'] for _, s in runner.active()], ['attempt'])
 
@@ -2457,8 +2462,7 @@ class RunnerTests(ScenarioCase):
         runner.settings['max_sessions'] = 3
         runner.settings['launch_interval'] = 0  # launch spacing has its own test
         first = runner.enqueue('organizer', {})
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             self.assertTrue(runner.dispatch(first))
             second = runner.enqueue('organizer', {})
             self.assertTrue(runner.dispatch(runner.producer('explore')))
@@ -2474,8 +2478,7 @@ class RunnerTests(ScenarioCase):
         runner.settings['launch_interval'] = 0  # launch spacing has its own test
         task = {'kind': 'comprehensive', 'concerns': [], 'conflicts': []}
         first = runner.enqueue('review', dict(task))
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             self.assertTrue(runner.dispatch(first))
             second = runner.enqueue('review', dict(task))
             self.assertTrue(runner.dispatch(runner.producer('explore')))
@@ -2502,8 +2505,7 @@ class RunnerTests(ScenarioCase):
         runner.enqueue('peer', {'source': str(self.instance / 'sessions/source'), 'source_role': 'attempt'})
         runner.enqueue('review', {'kind': 'comprehensive', 'concerns': [], 'conflicts': []})
         runner.enqueue('organizer', {})
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             for expected in ('organizer', 'review', 'peer', 'formalizer', 'explore', 'attempt'):
                 with self.subTest(role=expected):
                     runner.dispatch_pending()
@@ -2556,8 +2558,7 @@ class RunnerTests(ScenarioCase):
         # last of the roles, before a review. The pass is the one the runner makes after
         # it has collected the session (tick): what is due is queued and what waits is launched.
         runner = self.runner()
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             job, review = self.handed_over(runner)
             runner.schedule()
             self.assertEqual((job['status'], review['status']), ('running', 'pending'))
@@ -2573,8 +2574,7 @@ class RunnerTests(ScenarioCase):
         # by, as such a job of any role is, and the slot goes to the next job that can launch.
         runner = self.runner()
         task = {'kind': 'comprehensive', 'concerns': [], 'conflicts': []}
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             job, review = self.handed_over(runner)
             # No model of the attempt's role is available, and a review has another.
             runner.settings['roles']['attempt'] = [{'model': 'codex/gpt-6.1-sol', 'effort': 'xhigh'}]
@@ -2609,8 +2609,7 @@ class RunnerTests(ScenarioCase):
         # waits for it, and an exploration is requested and could launch.
         runner = self.runner()
         runner.settings['launch_interval'] = 0  # launch spacing has its own test
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             job, review = self.handed_over(runner)
             runner.schedule()
             self.assertEqual((job['status'], review['status']), ('running', 'pending'))
@@ -2642,8 +2641,7 @@ class RunnerTests(ScenarioCase):
         runner.retry(job, {'id': 'sorganizer', 'model': 'codex/gpt-6.1-sol', 'provider': 'codex'},
                      'incomplete output', availability=False)
         self.assertGreater(job['not_before'], time.time())
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             # A new attempt comes after every waiting job, so the slot is kept from it.
             jobs = set(runner.state['jobs'])
             runner.schedule()
@@ -2666,8 +2664,7 @@ class RunnerTests(ScenarioCase):
         runner.state['explore_requested'] = True
         self.assertIsNotNone(runner.selection('attempt'))
         self.assertIsNotNone(runner.selection('explore'))
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             runner.schedule()
         self.assertEqual([s['role'] for _, s in runner.active()], ['explore'])
         self.assertEqual(job['status'], 'pending')
@@ -2692,8 +2689,7 @@ class RunnerTests(ScenarioCase):
         # The only question is occupied through peer and review, so no explorer can launch;
         # the request stays in force and the attempt is not held for it.
         self.assertFalse(runner.question_slot())
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             runner.schedule()
         self.assertEqual([s['role'] for _, s in runner.active()], ['attempt'])
         self.assertEqual(runner.state['jobs'][attempt]['status'], 'running')
@@ -2726,8 +2722,7 @@ class RunnerTests(ScenarioCase):
         self.assertEqual({row['role']: row['elements'] for row in board(self.instance, runner.state)},
                          {'attempt': ['Small.root'], 'formalizer': ['Small.root']})
         before = set(runner.state['sessions'])
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             runner.dispatch_pending()
         self.assertEqual(job['status'], 'running')
         self.assertEqual(set(runner.state['sessions']) - before, {job['session']})
@@ -2744,8 +2739,7 @@ class RunnerTests(ScenarioCase):
         self.replace_proof('Small.root', self.root_text(), 'By induction on $n$, comparing consecutive squares.', engine=runner)
         self.assertEqual((runner.model['root_state'], runner.model['remaining']), ('informal_proved', []))
         self.assertFalse(runner.state['complete'])
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             self.assertTrue(runner.dispatch(runner.producer('explore')))
             runner.state['last_launch'] -= runner.settings['launch_interval'] + 1
             self.assertTrue(runner.launch_due())
@@ -2761,8 +2755,7 @@ class RunnerTests(ScenarioCase):
         self.direct()
         runner = self.runner()
         runner.settings['max_sessions'] = 2
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             runner.schedule()
         self.assertCountEqual([s['role'] for _, s in runner.active()], ['formalizer', 'explore'])
         self.assertFalse(any(p['role'] == 'attempt' and p['stage'] != 'done' for p in runner.state['pipelines'].values()))
@@ -2773,8 +2766,7 @@ class RunnerTests(ScenarioCase):
         runner = self.runner()
         attempt, explore = runner.producer('attempt'), runner.producer('explore')
         runner.check_root()  # an earlier pass compared the settled root with the first commit; no process starts below
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             runner.tick()
         self.assertTrue(runner.state['complete'])
         self.assertEqual([runner.state['jobs'][key]['status'] for key in (attempt, explore)], ['cancelled', 'cancelled'])
@@ -2827,8 +2819,7 @@ class RunnerTests(ScenarioCase):
         self.assertEqual(self.formalizers(runner), [('Small.sumZero', 'producing')])
         job = next(j for j in runner.state['jobs'].values() if j['role'] == 'formalizer')
         self.assertEqual(job['task'], {'element': 'Small.sumZero', 'previous_changes': []})
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             runner.dispatch_pending()
         self.assertEqual(job['status'], 'running')
         # The board shows the assigned statement from the pipeline; nothing is declared for the formalizer.
@@ -2848,8 +2839,7 @@ class RunnerTests(ScenarioCase):
         self.event('v1', 'review', comprehensive([finding('The empty sum was miscounted.',
                                                           version=2, invalidates=['Small.sumZero'])]))
         runner.model = replay(self.instance)
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             runner.dispatch_pending()
         self.assertEqual((runner.state['jobs'][stray]['status'], ready['status']), ('cancelled', 'cancelled'))
         self.assertEqual(sorted(self.formalizers(runner)), [('Small.sumTwo', 'done'), ('Small.sumZero', 'done')])
@@ -2863,8 +2853,7 @@ class RunnerTests(ScenarioCase):
         runner.populate()
         job = next(j for j in runner.state['jobs'].values() if j['role'] == 'formalizer')
         self.assertEqual(job['task'], {'element': 'Small.rootAlt', 'previous_changes': []})
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             runner.dispatch_pending()
         self.assertEqual(job['status'], 'running')
         # The board shows the statement the proof proves, which is what the formalizer settles formally.
@@ -2897,15 +2886,14 @@ class RunnerTests(ScenarioCase):
         runner.populate()
         job = next(j for j in runner.state['jobs'].values() if j['role'] == 'formalizer')
         self.assertEqual(job['task']['element'], 'Small.rootAlt')
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             runner.dispatch_pending()
         self.assertEqual(job['status'], 'running')
         # A later review restores the own proof, which comes first again. The formalizer at work still holds the
         # root whole, so no second formalizer is sent to the same statement.
         self.event('v2', 'review', comprehensive([finding('The induction step holds.', version=1, validates=['Small.root'])]))
         runner.model = replay(self.instance)
-        self.assertEqual(formalizable(runner.model), ['Small.root'])
+        self.assertEqual(runner.model['formalizable'], ['Small.root'])
         runner.populate()
         self.assertEqual(self.formalizers(runner), [('Small.rootAlt', 'producing')])
         # The formalizer's conversation fills, and it hands its task over. The job is work under way and no new
@@ -2916,8 +2904,7 @@ class RunnerTests(ScenarioCase):
                   'handed_over', 'The conversation is nearly full; the task goes on in a new session.')
         runner.finish(first, runner.state['sessions'][first])
         self.assertEqual((job['status'], job['task']['continues']), ('pending', [str(runner.session_dir(first))]))
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             runner.dispatch_pending()
         self.assertEqual(job['status'], 'running')
         self.assertNotEqual(job['session'], first)
@@ -3154,8 +3141,7 @@ class RunnerTests(ScenarioCase):
         peer = runner.enqueue('peer', {'source': str(self.instance / 'sessions/source'), 'source_role': 'attempt'})
         sid, session, job = self.ended(runner, 'attempt')
         (runner.session_dir(sid) / 'GO').write_bytes(b'go\n')  # the gate that dispatch opened
-        with patch('runner.subprocess.Popen') as host, patch('builtins.print'):
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner), patch('builtins.print'):
             self.assertEqual(main(['stop', str(self.instance)]), 0)
             runner.tick()
             self.assertEqual(runner.active(), [])
@@ -3174,8 +3160,7 @@ class RunnerTests(ScenarioCase):
         self.configure(organizer_every_records=1)
         runner = self.runner()
         runner.check_root()  # an earlier pass compared the settled root with the first commit; no process starts below
-        with patch('runner.subprocess.Popen') as host, patch('builtins.print'):
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner), patch('builtins.print'):
             self.assertEqual(main(['stop', str(self.instance)]), 0)
             self.assertFalse(runner.tick())
             self.assertFalse(runner.state['finished'])
@@ -3350,8 +3335,7 @@ class RunnerTests(ScenarioCase):
         self.formal()
         runner = self.runner()
         runner.check_root()  # an earlier pass compared the settled root with the first commit; no process starts below
-        with patch('runner.subprocess.Popen') as host, patch('builtins.print'):
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner) as host, patch('builtins.print'):
             self.assertTrue(runner.tick())
             self.assertTrue(runner.state['finished'])
             host.assert_not_called()
@@ -3526,8 +3510,7 @@ class RunnerTests(ScenarioCase):
         runner = self.runner()
         runner.populate()
         job = next(j for j in runner.state['jobs'].values() if j['role'] == 'formalizer')
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             runner.dispatch_pending()
         first = runner.session_dir(job['session'])
         original = read_json(first / 'input.json')
@@ -3550,8 +3533,7 @@ class RunnerTests(ScenarioCase):
         authorize(first, {'maximum': 3, 'resumptions': 0, 'request': None}, 'worker',
                   'handed_over', 'Check the axiom report against the current settings.')
         runner.finish(job['session'], runner.state['sessions'][job['session']])
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = runner.identity['pid']
+        with self.mock_launch(runner):
             runner.dispatch_pending()
         self.assertEqual(job['status'], 'running')
         successor = runner.session_dir(job['session'])
@@ -3671,6 +3653,8 @@ class RunnerTests(ScenarioCase):
         # printed that token (reference/operations.md). Dispatch is stopped first, so the runner launches no
         # session. The runner is the real process, as are the archiver and the broker that its first pass starts.
         receipt = self.instance / 'runner/process.json'
+        lock = self.instance / 'runner/archive-lock'
+        self.assertFalse(lock.exists())
 
         def end_runner():
             # As the operator ends a runner: the one process that runner/process.json names.
@@ -3696,16 +3680,14 @@ class RunnerTests(ScenarioCase):
         # The root is open, so this runner goes on; under the stop it has launched no session.
         self.assertTrue(alive(record['process']))
         self.assertEqual(read_json(self.instance / 'runner/state.json')['sessions'], {})
-        # The archiver and the broker write into the instance from processes of their own. Before the fixture
-        # removes the folder, the archiver has held and freed its lock, and the broker that the runner's first
-        # pass started has recorded itself, so that the fixture finds it and stops it. The test starts no broker
-        # of its own: started while the runner's has not yet recorded itself, a second one can reach the lock
-        # after the fixture has stopped the first, and it then serves the instance and holds broker.log in the
-        # folder that the fixture removes.
-        lock = self.instance / 'runner/archive-lock'
+        # Wait for the archiver to create its lock file before opening it ourselves. If it holds the
+        # lock, wait for it to finish. The file alone does not tell us who acquired the lock first.
+        # Wait for the runner's broker receipt too, so cleanup can stop that broker. Starting a second
+        # broker here could leave it serving the instance and holding broker.log after the first stops.
         deadline = time.monotonic() + 30
         while not lock.exists() and time.monotonic() < deadline:
             time.sleep(0.05)
+        self.assertTrue(lock.is_file(), 'the archiver did not create runner/archive-lock')
         with InstanceLock(lock, 'archiver', wait=30):
             pass
         paths = Paths(self.instance)
@@ -3885,6 +3867,11 @@ class InitializeTests(unittest.TestCase):
             with self.subTest(message), self.assertRaisesRegex(ValueError, message):
                 initialize(target, root, canon, 'Small.root', config)
             self.assertFalse(target.exists())
+        for name in ('lean', 'records'):
+            nested = whole / name / 'run'
+            with self.subTest(folder=name), self.assertRaisesRegex(ValueError, 'outside the folders that init copies'):
+                initialize(nested, goal, whole, 'Small.root', settings)
+            self.assertFalse(nested.exists())
         target.mkdir()
         with self.assertRaises(FileExistsError):
             initialize(target, goal, whole, 'Small.root', settings)
@@ -4065,6 +4052,8 @@ class SettingsTests(unittest.TestCase):
                  ('lean.threads must be a positive integer$', lean(threads=2.0)),
                  ('lean.memory_budget_mb must be a positive integer or null', lean(memory_budget_mb=0)),
                  ('lean.confidence must be a nonnegative finite number', lean(confidence='1.3')),
+                 ('lean.confidence must be a nonnegative finite number', lean(confidence=10**400)),
+                 ('lean.default_spread must be a nonnegative finite number', lean(default_spread=10**400)),
                  ('allowed_axioms must be a string list', lean(allowed_axioms='propext')))
         for pattern, config in cases:
             with self.subTest(pattern), self.assertRaisesRegex(ValueError, pattern):

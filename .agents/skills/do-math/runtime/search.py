@@ -68,7 +68,7 @@ import traceback
 
 import canon_index
 from canon import (LEAN_TOKEN, NAME_COMPONENT, PREPARED, REVIEW_SECTION, Canon, CanonError, declaration_text,
-                   history_files, name_path, parse_record, path_name, read_approaches, sha256_text)
+                   history_files, name_path, parse_record, path_name, read_approach, read_approaches, sha256_text)
 from canon_tool import context, head, modules_after, publication_under_way
 from cli_adapter import build_command, provider_for_model
 from knowledge import ROOT_QUESTION, event_names, is_statement, replay
@@ -380,31 +380,36 @@ def pack(units, limit, head=None):
         texts, held, shown, size = [], [], frozenset(), 0
 
     for unit in units:
+        lines = unit['lines']
+        end_size = measure(unit['outro'])
         done = 0
         while True:
             intro, seen = unit['intro'](shown, done > 0)
-            rest = unit['lines'][done:]
-            room = (limit - size - measure(top([tag for tag, _ in held] + [unit['tag']])) - measure(intro)
-                    - measure(unit['outro']))
+            framing = measure(intro) + end_size
+            budget = limit - framing
+            tag = unit['tag']
+            header = measure(head([key for key, _ in held] + [tag])) if head else 0
+            room = budget - size - header
+            # Keep cumulative sizes for the split-module search, including the first
+            # line beyond the budget. Other units need only the running total.
+            sizes = [0] if 'names' in unit else None
             count = taken = 0
-            for line in rest:
-                if taken + measure(line) + 1 > room:
+            for pos in range(done, len(lines)):
+                total = taken + measure(lines[pos]) + 1
+                if sizes is not None:
+                    sizes.append(total)
+                if total > room:
                     break
-                taken += measure(line) + 1
+                taken = total
                 count += 1
-            if texts and (count < len(rest) or room < 0):
+            split = done + count < len(lines)
+            if texts and (split or room < 0):
                 close()
                 continue
-            tag = unit['tag']
-            if 'names' in unit and (done or count < len(rest)):
-                # A split module starts on an empty part. Count the definitions needed by this
-                # slice, including definitions elsewhere in the same module.
-                budget = limit - measure(intro) - measure(unit['outro'])
-                sizes = [0]
-                for line in rest:
-                    sizes.append(sizes[-1] + measure(line) + 1)
-                    if sizes[-1] > budget:
-                        break
+            if sizes is not None and (done or split):
+                # A slice may need fewer definitions than the whole module.
+                while sizes[-1] <= budget and done + len(sizes) <= len(lines):
+                    sizes.append(sizes[-1] + measure(lines[done + len(sizes) - 1]) + 1)
                 low, high = 0, len(sizes) - 1
                 while low < high:
                     mid = (low + high + 1) // 2
@@ -414,12 +419,14 @@ def pack(units, limit, head=None):
                     else:
                         high = mid - 1
                 count = max(1, low)
+                taken = sizes[count]
                 tag = (tag, tuple(unit['names'][done:done + count]))
-            if rest and not count:
-                count = 1  # one line longer than a part: it goes in whole
-            texts.append(intro + ''.join(line + '\n' for line in rest[:count]) + unit['outro'])
+            if done < len(lines) and not count:
+                count = 1  # Keep even an oversized line whole.
+                taken = total
+            texts.append(intro + ''.join(line + '\n' for line in lines[done:done + count]) + unit['outro'])
             held.append((tag, count))
-            shown, size, done = seen, size + measure(texts[-1]), done + count
+            shown, size, done = seen, size + framing + taken, done + count
             if done >= len(unit['lines']):
                 break
             close()
@@ -463,7 +470,7 @@ def pack_whole(units, limit, fill, group, head=None):
     for together in groups.values():
         cut = pack(together, limit, head)
         merged = None
-        if takes_more and len(cut) == 1:
+        if fill > 0 and takes_more and len(cut) == 1:
             held = parts[-1]['held'] + cut[0]['held']
             body = parts[-1]['body'] + cut[0]['body']
             merged = {'text': (head([tag for tag, _ in held]) if head else '') + body, 'body': body, 'held': held}
@@ -637,17 +644,30 @@ def point(corpus, model, questions):
     for text in questions:
         writes = named_in(text)
         counted = {name for name in defined if writes(name)}
-        scores = {name: len(used[name] & counted) for name in scope}
-        most = max(scores.values(), default=0)
-        taken.append((sorted(counted), most, {name for name, score in scores.items() if score == most}) if most else None)
+        if not counted:
+            taken.append(None)
+            continue
+        most, best = 0, set()
+        for name in scope:
+            score = len(used[name] & counted)
+            if score > most:
+                most, best = score, {name}
+            elif score and score == most:
+                best.add(name)
+        taken.append((sorted(counted), most, best) if most else None)
+    if not any(taken):
+        return
     for part in corpus['parts']:
         if part['kind'] != 'canon':
             continue
         entries = []
         for found in taken:
+            if found is None:
+                entries.append(None)
+                continue
             here = [name for module in part['modules']
                     for name in part.get('partial', {}).get(module, by_module[module])
-                    if found and name in found[2]]
+                    if name in found[2]]
             entries.append({'named': found[0], 'most': found[1], 'elements': here} if here else None)
         if any(entries):
             part['pointers'] = entries
@@ -1150,6 +1170,7 @@ def read_turns(base, texts, parse, request, home, refused):
     carry `unavailable`, the reason of the refusal. Each session goes into the ledger when it ends, with what
     it used."""
     outcomes, tries, last = [None] * len(texts), [0] * len(texts), [None] * len(texts)
+    run = 0
     while True:
         pending = [number for number, outcome in enumerate(outcomes) if outcome is None]
         if not pending:
@@ -1161,7 +1182,15 @@ def read_turns(base, texts, parse, request, home, refused):
                                               f"({refused['reason']}). Estimated retry time: "
                                               f"{until_text(refused['until'])}"}
             return outcomes
-        folder = base / f"run-{1 + sum(1 for path in base.iterdir() if path.name.startswith('run-'))}"
+        # Cleanup may have left gaps. Reserve a fresh directory for every attempt.
+        while True:
+            run += 1
+            folder = base / f'run-{run}'
+            try:
+                folder.mkdir()
+            except FileExistsError:
+                continue
+            break
         answered, usage, _ = light.run_turns(folder, base / 'system.txt', [texts[number] for number in pending],
                                              executable=request['cli'], model=request['model'],
                                              effort=request['effort'], retry_seconds=request['retry_seconds'])
@@ -1217,7 +1246,7 @@ def remove_read(bases, outcomes):
                 shutil.rmtree(tried, ignore_errors=True)  # what another program holds stays, as the text does
 
 
-def read_parts(folder, texts, parses, request):
+def read_parts(folder, levels, request):
     """Read every part of a blind test that has no outcome yet, `parallel` at a time: the outcomes of all parts,
     and whether this run began with a part still to read.
 
@@ -1227,15 +1256,21 @@ def read_parts(folder, texts, parses, request):
     slot, which is held from its first light session to its last, as a part of a search is read (read_joint),
     and its request is the one text of that reading (read_turns)."""
     home = folder.parent
-    bases = [folder / 'parts' / f'{number:02d}' for number in range(1, len(texts) + 1)]
+    bases = [folder / 'parts' / f'{number:02d}' for number in range(1, len(levels) + 1)]
     kept = [read_json(base / 'outcome.json') if (base / 'outcome.json').is_file() else None for base in bases]
     todo = [number for number, outcome in enumerate(kept) if outcome is None or not outcome['ok']]
     refused = {}
 
     def one(number):
+        base, level = bases[number], levels[number]
+        base.mkdir(parents=True, exist_ok=True)
+        write_text(base / 'system.txt', BLIND + '\nBEGIN LEVEL\n' + level['listing'] + '\nEND LEVEL\n')
+        purposes = level['purposes']
+        lines = '\n'.join(f"{i}. {item['purpose']}" for i, item in enumerate(purposes, 1))
+        text = PURPOSES.format(text=lines, count=len(purposes))
         with light.slot(home, request['parallel']):
-            outcome, = read_turns(bases[number], [texts[number]], parses[number], request, home, refused)
-        write_json(bases[number] / 'outcome.json', outcome)
+            outcome, = read_turns(base, [text], opened_of(len(purposes)), request, home, refused)
+        write_json(base / 'outcome.json', outcome)
         return outcome
 
     with ThreadPoolExecutor(max_workers=request['parallel']) as pool:
@@ -1303,8 +1338,8 @@ def read_joint(home, sha, base, kind, request, refused):
         if not any(entry['path'] == mine for entry in entries):
             raise CanonError(f'Cannot find the waiting request at {mine}. Repeat the search command.')
         reader = {**request, 'for': sorted({entry['key'] for entry in entries})}
-        asked = [(entry, number, text) for entry in entries for number, text in enumerate(entry['questions'], 1)]
-        texts = [request_text(text, entry['pointers'][number - 1]) for entry, number, text in asked]
+        texts = [request_text(text, pointer) for entry in entries
+                 for text, pointer in zip(entry['questions'], entry['pointers'])]
         parse = hits_of(kind)
         outcomes = read_turns(base, texts, parse, reader, home, refused['claude'])
         # Whatever kept the first reader from a question, the second is asked it: a refusal of the provider of
@@ -1326,17 +1361,20 @@ def read_joint(home, sha, base, kind, request, refused):
                         f"{first['reason']} — second reader ({SEARCH_FALLBACK}) also failed: "
                         f"{outcome['reason']}"), **({'unavailable': unavailable} if unavailable else {})}
         write_error = None
+        offset = 0
         for entry in entries:
-            mine_ = [(number, outcome) for (owner, number, _), outcome in zip(asked, outcomes) if owner is entry]
-            failed = [outcome for _, outcome in mine_ if not outcome['ok']]
-            if failed:
-                written = {'ok': False, 'reason': failed[0]['reason'],
-                           **({'unavailable': failed[0]['unavailable']} if failed[0].get('unavailable') else {})}
+            end = offset + len(entry['questions'])
+            answers = outcomes[offset:end]
+            offset = end
+            failed = next((outcome for outcome in answers if not outcome['ok']), None)
+            if failed is not None:
+                written = {'ok': False, 'reason': failed['reason'],
+                           **({'unavailable': failed['unavailable']} if failed.get('unavailable') else {})}
             else:
                 written = {'ok': True, 'searches': len(entries),
-                           'answer': [{**hit, 'question': number} for number, outcome in mine_
+                           'answer': [{**hit, 'question': number} for number, outcome in enumerate(answers, 1)
                                       for hit in outcome['answer']]}
-                if any(outcome.get('fallback') for _, outcome in mine_):
+                if any(outcome.get('fallback') for outcome in answers):
                     written['fallback'] = True
             try:
                 write_json(entry['outcome'], written)
@@ -1520,27 +1558,32 @@ def named_in(text):
     return named
 
 
-def entries_of(canon, name):
-    """The approach entries of an element (read_approaches), each with `size`: the number of characters of its
-    file, which `view <element> --approach <key>` prints (canon_tool.approach_texts)."""
-    entries = read_approaches(canon, name)
-    for key, entry in entries.items():
-        try:
-            entry['size'] = len((canon.approaches / name_path(name) / (key + '.md')).read_text(encoding='utf-8-sig'))
-        except (OSError, UnicodeDecodeError):  # replaced at this moment by a publication: what was read of it stands
-            entry['size'] = sum(len(text) for text in entry['sections'].values())
-    return entries
+def approach_details(canon, name, key):
+    """Read the current title and length together for a key found in the search part."""
+    try:
+        entry, text = read_approach(canon.approaches / name_path(name) / (key + '.md'))
+    except (FileNotFoundError, CanonError):
+        return None
+    return canon_index.one_line(entry['meta']['title']), len(text.removeprefix('\ufeff'))
 
 
-def last_components(elements, modules):
-    """The elements filed in `modules` by the last component of their names, for each component in which exactly
-    one of them ends: {component: name}. render finds by it the element that a light session named with the
-    module, or another prefix, before that component."""
-    found = {}
+def last_components(elements, modules, partial=None, definitions=()):
+    """Resolve a suffix only if it identifies one declaration visible to the reader.
+
+    A split module contributes just its slice. Definitions in the header can
+    make a name ambiguous even though they cannot supply a hit on their own.
+    """
+    slices = {module: set(names) for module, names in (partial or {}).items()}
+    visible = set(definitions)
     for name, element in elements.items():
-        if element['module'] in modules:
-            found.setdefault(NAME_COMPONENT.findall(name)[-1], []).append(name)
-    return {last: names[0] for last, names in found.items() if len(names) == 1}
+        module = element['module']
+        if module in modules and (module not in slices or name in slices[module]):
+            visible.add(name)
+    found = {}
+    for name in visible:
+        last = NAME_COMPONENT.findall(name)[-1]
+        found[last] = None if last in found else name
+    return {last: name for last, name in found.items() if name is not None}
 
 
 def render(request, corpus, outcomes, model, folder):
@@ -1581,7 +1624,7 @@ def render(request, corpus, outcomes, model, folder):
     # texts of it was read.
     read_history, missed_history, read_tried, missed_tried = set(), set(), set(), set()
     accounts, read_accounts, missed_accounts = {}, set(), set()  # the accounts of questions, as with the history
-    approaches = {}  # the approach entries of the elements named in approach hits, read once
+    approaches = {}  # (element, key) -> current title and length, or None for a missing entry
     not_read = []  # (what a part held, the reason it was not read)
 
     fragments = {}
@@ -1674,9 +1717,9 @@ def render(request, corpus, outcomes, model, folder):
                 # the canon does not hold at all is no hit the answer can point to.
                 name, key = hit['name'], hit['approach']
                 if name in elements and key in part['entries'].get(name, ()):
-                    if name not in approaches:
-                        approaches[name] = entries_of(canon, name)
-                    if key in approaches[name]:
+                    if (name, key) not in approaches:
+                        approaches[name, key] = approach_details(canon, name, key)
+                    if approaches[name, key] is not None:
                         keep_fragment(tried_hits, (asked, kind, name, key), hit)
             # Check the module and, for a split module, the declarations in this part.
             # Readers may copy names from the request or from neighboring modules outside
@@ -1692,7 +1735,8 @@ def render(request, corpus, outcomes, model, folder):
                     # the session read, with the modules outside the scope that a narrowed search's part holds:
                     # a component that one element of the scope and one outside it end in names neither.
                     if short is None:
-                        short = last_components(elements, {*part['modules'], *part.get('outside', ())})
+                        short = last_components(elements, {*part['modules'], *part.get('outside', ())},
+                                                part.get('partial'), part.get('definitions', ()))
                     if LEAN_TOKEN.fullmatch(name):
                         name = hit['name'] = short.get(NAME_COMPONENT.findall(name)[-1], name)
                 if name not in elements or (asked, kind, name) in seen:
@@ -1747,9 +1791,9 @@ def render(request, corpus, outcomes, model, folder):
     def in_approaches(hit):
         # The size of the entry tells a session, before it asks for an entry or for several in one command, how
         # much that command will print.
-        entry = approaches[hit['name']][hit['approach']]
-        return [f"- approach {hit['approach']} on {hit['name']}: {canon_index.one_line(entry['meta']['title'])}",
-                f"  the entry, {plural(entry['size'], 'character')}: view {hit['name']} --approach {hit['approach']}",
+        title, size = approaches[hit['name'], hit['approach']]
+        return [f"- approach {hit['approach']} on {hit['name']}: {title}",
+                f"  the entry, {plural(size, 'character')}: view {hit['name']} --approach {hit['approach']}",
                 f"  why: {hit['why']}"]
 
     def in_accounts(hit):
@@ -2515,9 +2559,10 @@ def levels_of(instance, candidate, model):
                              'note the missing description for the organizer in your change description.')
         level = canon_index.parent(target, model['library'])
         levels.setdefault(level, []).append({'target': target, 'purpose': item['purpose'], 'tested': tested})
+    children = canon_index.children_by_parent(present['folder'], names, model['library'])
     found = []
     for level in sorted(levels, key=tree_order):
-        items = canon_index.level_items(names, model['library'], summary, level, overlay)
+        items = canon_index.level_items(children[level], summary, overlay)
         shown = shown_names(items)
         for purpose in levels[level]:
             for tested in purpose['tested']:
@@ -2548,13 +2593,7 @@ def descent_work(folder, request):
     so a session whose reader fails for a reason that persists is not held up by it. The result of such
     a test is not complete, and the same command, given again, has those levels read again (submit)."""
     levels = request['levels']
-    for number, level in enumerate(levels, 1):
-        base = folder / 'parts' / f'{number:02d}'
-        base.mkdir(parents=True, exist_ok=True)
-        write_text(base / 'system.txt', BLIND + '\nBEGIN LEVEL\n' + level['listing'] + '\nEND LEVEL\n')
-    texts = [PURPOSES.format(text='\n'.join(f"{number}. {item['purpose']}" for number, item in enumerate(level['purposes'], 1)),
-                             count=len(level['purposes'])) for level in levels]
-    outcomes, ran = read_parts(folder, texts, [opened_of(len(level['purposes'])) for level in levels], request)
+    outcomes, ran = read_parts(folder, levels, request)
     results, passed, failed, untested, without = [], [], [], [], []
     for level, outcome in zip(levels, outcomes):
         if not outcome['ok']:

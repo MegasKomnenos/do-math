@@ -69,7 +69,7 @@ Read each answer file in full and check what the search covered. Follow up on th
 Use `commands.canon` to examine the work itself. The [canon guide](canon.md) explains how to use the commands and what each search and listing covers.
 
 * To check a statement, read its record with `view <element> --full` and inspect the Lean declaration with `view <element> --part source`. Check the definitions it uses. For each definition on the `objects` line, run `list --about <name>` to find every indexed declaration that refers to it directly.
-* An **approach entry** describes a method someone tried and how far they got. If you’ve opened an alternative proof, look for the original name on the `statement` line. Use that name with `view <element> --part approaches` to find the entries. Before trying a method, read the relevant entries and review comments in full, even if another proof has since settled the statement. Check what the earlier work established, what it ruled out and what remains untried.
+* An **approach entry** describes a method someone tried and how far they got. The full view of the statement’s own declaration includes its entries. If you opened an alternative proof, use the original name on the `statement` line with `view <element> --part approaches`. Before trying a method, read the relevant entries and review comments in full, even after settlement. Check what earlier work established, ruled out or left untried.
 * For a question, use `question <id>` to read what prompted it, the account so far and any review comments. Revisit related accounts as you work. Check the change log for more recent discoveries, including those from explorations of `q0`. Canon search omits both the log and the account of `q0`.
 
 You can also browse by subject, starting with the folders and modules in your pack. If a description fails to lead you to a result that you later find another way, report what you were looking for, which description you read and which element you found. The organizer uses these reports to improve the index.
@@ -140,7 +140,9 @@ Unless the conflict rule below applies, one accepted proof settles a statement a
 
 Follow each proof separately. An open premise prevents that proof from settling the statement. A different proof can settle it without using that premise. If the only support for a premise comes from the very conclusion you’re trying to establish, the circular argument alone settles neither.
 
-When the `statement` line in `view` says **proved**, read what follows. Both “formally verified in Lean” and “not yet formally verified in Lean” mean the statement is settled. If the line calls for an improvement, every step has a correct proof but a hold somewhere in the argument still prevents settlement.
+Read the whole `statement` line in `view`. After **proved**, both “formally verified in Lean” and “not yet formally verified in Lean” mean the statement is settled. If **proved** is followed by a request for improvement, a correct argument reaches the conclusion, but a hold prevents settlement.
+
+An improvement request can also follow `open` and `follows from`. In that case, check the named premises too. Even if you make the requested improvement, you still need support for those premises.
 
 Sometimes `this proof` says “a simpler or more explanatory proof is sought for part of the argument” even though the reviewer accepted the deduction. Trace the deduction back through its premises to find the proof that needs improvement.
 
@@ -163,9 +165,7 @@ A proof is **formal** when it’s complete in Lean and uses only the allowed axi
 
 For example, an accepted written proof can settle a statement while a separate formal proof is held for improvement. In that case, neither proof gives formal settlement.
 
-On the `rests on` line of `view`, each **name** identifies the exact declaration the proof uses. The **status in parentheses** applies to the premise across all its proofs. It can say “formally verified in Lean” because a different declaration supplies a formal proof.
-
-If the named declaration ends in `sorry`, using it still introduces the disallowed axiom `sorryAx` into your proof. Follow the pointer below the line to find the formal proof and use that declaration’s name. The [Lean guide](lean.md) explains how to check it and its axioms.
+In `view`, the names on `rests on` tell you which declarations Lean uses. The status beside each name covers all proofs of that premise. Even if another proof settles it formally, using a declaration that ends in `sorry` introduces `sorryAx` into your proof. [Find the declaration you need](canon.md#check-the-proof-you-want-to-use) and [check its axioms](lean.md#which-axioms-does-this-proof-use).
 
 Formalization can begin while the root is open. The runner follows proposed proofs of the root to find settled statements that still need formalization. If the negation of the root is settled, the runner follows proofs of the negation too.
 
@@ -255,23 +255,14 @@ A peer can propose a question for review, and the operator can post one directly
 
 Once the runner assigns a question or an explorer takes it, it stays with the task through handovers, peer work and review. This gives the next explorer a chance to build on what the previous one learned. Submitting part of the work separately leaves the question with the exploration.
 
-To see when the hold ends, follow the candidate for the **whole exploration** through review and any reconciliation. If the reviewer excludes that candidate, the hold ends. If the reviewer selects it for publication, check whether the runner has published the findings.
+To see when a hold ends, follow the candidate for the **whole exploration** through review and any reconciliation. [Questions and their accounts](canon.md#questions-and-their-accounts) explains when publication or exclusion ends each hold.
 
-* For `q0`, the peer puts the discoveries in the change description. Whenever the runner publishes any part of that candidate, it publishes the full description and releases the hold. If it defers the entire candidate, the hold continues through reconciliation. Another explorer can take an open, free `q0` without waiting for the organizer to revise the account. Only formal settlement of the root in either direction resolves `q0`.
-* For a narrower question, the peer updates the account. Publishing that account releases the hold. If the runner defers the account, the hold continues through reconciliation.
-
-A peer can propose a resolution of a narrower question. The reviewer judges whether the account answers the question as worded. The question counts as resolved once the runner publishes a resolution the reviewer accepted.
+A question can be free and still open. Only formal settlement of the root or its negation resolves `q0`. For a narrower question, a peer can propose a resolution. The reviewer judges whether the account answers the question as worded. The question counts as resolved once the runner publishes a resolution the reviewer accepted.
 
 After a merge, a resolution of either question counts for the one that survives. A published finding can reopen the question by clearing its resolutions. That decision is separate from revising the account or withdrawing confirmation of a proof. Check whether the current evidence still supports the answer.
 
 ### Coordinating with other sessions
 
-Look for changes that could affect another investigation. For example, a proof under revision may be the basis for another researcher’s account. When it would help to compare plans or share evidence, use `commands.message` to contact the researcher directly.
+A proof you’re revising may support another researcher’s account. If comparing plans or sharing evidence could change either investigation, [message the researcher](tools.md#messages) while they can still act. Point to evidence they can check independently. A delivery receipt doesn’t tell you whether they read it.
 
-Look under `sessions` in `commands.updates` for a running session with the right role and assignment. A reviewer marked `publishing` has finished even if the review is still in the queue.
-
-Identify the affected argument or passage and explain what you found. Tell the recipient where they can check it within the scope of their assignment. Leave each reviewer to judge the evidence independently. A delivery receipt tells you the message reached an inbox. It doesn’t tell you whether anyone read it. See [Messages](tools.md#messages) for how to reach the right session.
-
-Once your work is ready, check for updates again before submitting it or finishing. If you keep working after submitting a part or return to the task later, check what happened in the meantime. Alert any active sessions affected by a correction.
-
-Another publication can intervene after your last check, and you may have no further turn. Leave the next researcher enough evidence to check any outcome that’s still uncertain.
+Check for updates before submitting work or finishing and whenever you return to the investigation. Alert affected sessions to corrections. Another publication can intervene after your last check, so leave the next researcher enough evidence to check any outcome that’s still uncertain.

@@ -272,7 +272,9 @@ A different proof could settle the identity without using the recurrence. In tha
 
 **What did Lean check?** The `proof form` line tells you whether the Lean proof is complete. If it’s incomplete, the line also tells you whether the record supplies a written proof. When present, the `axioms` line lists the axioms Lean found in the declaration and its dependencies. An unfinished auxiliary proof can make the declaration incomplete even if Lean reports no axioms.
 
-Even if a premise is formally settled, its formal proof may be under a different name. Using a declaration that still ends in `sorry` makes your proof depend on `sorryAx`. Follow the pointer below `rests on` to the formal proof and check that declaration.
+If the premise is formally settled but the named declaration isn’t formal, follow the pointer below `rests on` to the formal proof. Check that declaration and use its name. Using a declaration that ends in `sorry` brings `sorryAx` into your proof.
+
+A pointer that says another proof settles the premise may lead only to the statement. Check `proofs` for alternatives and inspect the proof form and axioms of each one you intend to use. If none supplies a formal proof, that step still needs one for your argument to be formal.
 
 ### Interpret the status
 

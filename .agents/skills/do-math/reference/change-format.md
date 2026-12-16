@@ -237,11 +237,7 @@ Before each preparation, run `commands.updates`. Read any intervening publicatio
 
 If comparing plans or sharing evidence could help resolve a conflict, contact the other researcher through `commands.message` as described in the [tools guide](tools.md). Identify the versions, the proposed edits and what each depends on. Check any agreement against what actually appears in the canon. If nobody can act on a message now, base the proposal on the available evidence and explain what the next reader still needs to check.
 
-**As an organizer**, check the current sources for every module you’re rewriting or deleting. For each retirement, compare both declarations and both records before and after preparation.
-
-Check all retirements together. An alternative that currently settles its statement may itself rely on a proof you plan to displace. Both `commands.check` and the runner at publication test whether the remaining proofs still settle the statements. [Organizer output](organizer-output.md) explains which changes the runner can detect and what you have to check yourself.
-
-For any organizer change, put `change.json` and its files in `output/` **before** writing `organization.json`. If an earlier session completed the examination, the host can accept the decision alone and end your session before you add the change. Prepare the change once both files are in place. Skip preparation if you intend to submit only a decision.
+**As an organizer**, follow [the submission order](organizer-output.md#what-to-submit) before placing files in `output/`. If you propose a change, put `change.json` and its files there before `organization.json`. Check [rewrites and deletions](organizer-output.md#changes-to-the-lean-library) against current sources and [all retirements together](organizer-output.md#retiring-a-separate-proof), comparing both declarations and both records before and after preparation.
 
 ### Run preparation and inspect the result
 

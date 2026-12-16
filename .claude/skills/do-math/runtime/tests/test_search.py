@@ -34,7 +34,7 @@ from knowledge import replay
 from launch import open_messages
 from accounting import search_usage
 from runner import Runner
-from runtime_support import InstanceLock, process_identity, read_json, write_json
+from runtime_support import InstanceLock, process_identity, read_json, remove_tree, write_json
 from settings import load_settings
 from canon import Canon
 from canon_tool import lean_text
@@ -157,7 +157,29 @@ def locked(path):
     return False
 
 
-class SearchCase(InstanceCase):
+class ReaderCLI:
+    """Install the stand-in used by both direct reader calls and search commands."""
+
+    def install_reader(self):
+        self.scenario_folder = self.root / 'cli'
+        self.scenario_folder.mkdir()
+        self.script([])
+        self.cli = str(light_command_file(self.root, self.scenario_folder))
+        # A light session's answer is looked for at pauses that suit the turn of a provider (light.run_turns). The
+        # stand-in answers at once.
+        looks = patch.object(light, 'TURN_POLL_SECONDS', 0.02)
+        looks.start()
+        self.addCleanup(looks.stop)
+
+    def script(self, rules):
+        write_json(self.scenario_folder / 'script.json', rules)
+
+    def calls(self):
+        folder = self.scenario_folder / 'calls'
+        return [read_json(path) for path in sorted(folder.glob('*.json'))] if folder.is_dir() else []
+
+
+class SearchCase(ReaderCLI, InstanceCase):
     """A canon of two folders, two modules directly under the library and six elements, with descriptions."""
 
     def setUp(self):
@@ -178,12 +200,8 @@ class SearchCase(InstanceCase):
                         for name, text in FOLDERS.items()},
             'since': {'Small.Defs': 0, 'Small.Root': 0, 'Small.Steps.Next': 1, 'Small.Sums.High': 1,
                       'Small.Sums.Low': 1}})
-        self.scenario_folder = self.root / 'cli'
-        self.scenario_folder.mkdir()
-        self.script([])
-        # The command file that the settings name as the Claude CLI. It hands every argument on to the stand-in.
-        cli = light_command_file(self.root, self.scenario_folder)
-        self.configure(cli={'codex': NO_CODEX, 'claude': str(cli)},
+        self.install_reader()
+        self.configure(cli={'codex': NO_CODEX, 'claude': self.cli},
                        search={'model': 'claude/sonnet', 'effort': 'low', 'parallel': 2})
         started = patch.object(search, 'start', side_effect=inline)
         alone = patch.object(search, 'SEARCH_FALLBACK', None)
@@ -191,11 +209,6 @@ class SearchCase(InstanceCase):
         self.addCleanup(alone.stop)
         started.start()
         self.addCleanup(started.stop)
-        # A light session's answer is looked for at pauses that suit the turn of a provider (light.run_turns). The
-        # stand-in answers at once.
-        looks = patch.object(light, 'TURN_POLL_SECONDS', 0.02)
-        looks.start()
-        self.addCleanup(looks.stop)
         self.inline = started
         self.home = self.instance / 'runner' / 'search'
 
@@ -211,13 +224,6 @@ class SearchCase(InstanceCase):
                      'Small/sumThree.md': record_text('The first three odd numbers sum to nine.'),
                      'Small/sumSucc.md': record_text('Passing from n to n + 1 adds the odd number 2n + 1.')})
         self.publish(folder)
-
-    def script(self, rules):
-        write_json(self.scenario_folder / 'script.json', rules)
-
-    def calls(self):
-        folder = self.scenario_folder / 'calls'
-        return [read_json(path) for path in sorted(folder.glob('*.json'))] if folder.is_dir() else []
 
     def command(self, *argv, main=search.main):
         """The exit code and the output of one command line of search.py, or of the canon tool."""
@@ -903,7 +909,12 @@ class LeanReaderTests(SearchCase):
                       '  Lean: Small.cutByDistances : oddSum 3 ≤ 9\n</unpublished>\n', work)
 
 
-class LightTests(SearchCase):
+class LightTests(ReaderCLI, unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(remove_tree, self.root)
+        self.install_reader()
+
     def test_the_command_of_a_light_session_has_no_tools_and_none_of_the_operators_settings(self):
         folder = self.root / 'light'
         folder.mkdir()
@@ -980,8 +991,8 @@ class LightTests(SearchCase):
     def run_turns(self, requests, name='turns'):
         folder = self.root / name
         (self.root / 'system.txt').write_text('Instructions and a text.', encoding='utf-8')
-        return folder, light.run_turns(folder, self.root / 'system.txt', requests, executable=read_json(
-            self.instance / 'settings.json')['cli']['claude'], model='claude/sonnet', effort='low', retry_seconds=5)
+        return folder, light.run_turns(folder, self.root / 'system.txt', requests, executable=self.cli,
+                                       model='claude/sonnet', effort='low', retry_seconds=5)
 
     def test_a_light_session_answers_each_request_in_a_turn_of_its_own_and_in_their_order(self):
         self.answering()
@@ -1023,6 +1034,14 @@ class LightTests(SearchCase):
         self.assertEqual([turn['text'] for turn in answered], ['Answer one.', None])
         self.assertEqual(answered[1]['error'], 'the reader finished the turn without answering')
 
+    def test_a_result_without_usage_keeps_the_readers_last_cumulative_report(self):
+        self.answering({'request': 'Request two.', 'error_without_usage': 'Interrupted.'})
+        _, (answered, usage, _) = self.run_turns(self.REQUESTS)
+        self.assertEqual([turn['text'] for turn in answered], ['Answer one.', None])
+        self.assertEqual(answered[1]['error'], 'the Claude CLI ended the turn with an error: Interrupted.')
+        self.assertEqual(usage['tokens']['outputTokens'], 40)
+        self.assertEqual((usage['cost_usd'], usage['seconds'], usage['partial']), (0.0125, 2.4, True))
+
     def test_a_light_session_asks_no_request_that_its_window_has_no_more_room_for(self):
         # The part is 24 / 2.5 = 9.6 tokens, a request 12 / 2.5 = 4.8 and an answer 11 / 2.5 = 4.4. Before the
         # second request the conversation holds 18.8 tokens, and before the third 28. With room for 28 besides what
@@ -1059,11 +1078,11 @@ class LightTests(SearchCase):
         self.assertIsNone(code)  # the CLI was ended here
         self.assertEqual([call['request'] for call in self.calls()], self.REQUESTS[:2])
         from accounting import usage as totals
-        home = self.instance / 'runner/search'
+        home = self.root / 'runner/search'
         home.mkdir(parents=True, exist_ok=True)
         search.record(home, {'kind': 'search', 'key': 'two-turns', 'caller': 'operator',
                              'model': 'claude/sonnet', 'effort': 'low'}, usage=usage)
-        shown = totals(self.instance, {'sessions': {}})
+        shown = totals(self.root, {'sessions': {}})
         self.assertEqual(shown['tokens']['claude']['outputTokens'], 40)
         self.assertEqual(shown['gaps']['partial'], 1)
         self.assertEqual(shown['by_role']['operator']['unmeasured'], 1)
@@ -1154,7 +1173,7 @@ class LightTests(SearchCase):
             folder.mkdir(exist_ok=True)
         (base / 'system.txt').write_text('Instructions and a text.', encoding='utf-8')
         request = {'kind': 'search', 'key': 's-turns-r1', 'caller': 'ssearcher', 'model': 'claude/sonnet', 'effort': 'low',
-                   'cli': read_json(self.instance / 'settings.json')['cli']['claude'], 'parallel': 1, 'retry_seconds': 5}
+                   'cli': self.cli, 'parallel': 1, 'retry_seconds': 5}
         return search.read_turns(base, texts, search.hits_of('canon'), request, home, refused)
 
     def test_a_question_whose_turn_gave_no_answer_in_the_form_asked_for_is_asked_again_in_another_session(self):
@@ -1162,8 +1181,13 @@ class LightTests(SearchCase):
         self.script([{'request': 'Question one.', 'times': 1, 'answer': 'Not in the form.'},
                      {'request': 'Question one.', 'answer': found},
                      {'request': 'Question two.', 'answer': 'Never in the form.'}])
+        previous = self.root / 'part' / 'run-2' / 'request.txt'
+        previous.parent.mkdir(parents=True)
+        previous.write_text('Earlier attempt.', encoding='utf-8')
         with patch.object(search, 'LIGHT_TRIES', 3):
             outcomes = self.read_turns(['Question one.', 'Question two.'], {})
+        self.assertEqual(previous.read_text(encoding='utf-8'), 'Earlier attempt.')
+        self.assertEqual(len(list(previous.parent.parent.glob('run-*/request.txt'))), 4)
         self.assertEqual(outcomes, [
             {'ok': True, 'answer': [{'name': 'Small.one', 'why': 'One.'}]},
             {'ok': False, 'reason': 'the reader returned an answer in the wrong format'}])
@@ -3710,6 +3734,26 @@ class PiecesTests(unittest.TestCase):
         hits = search.render(request, corpus, outcomes, {'elements': elements}, Path('/answers'))[3]
         self.assertEqual([(hit['name'], hit['why']) for hit in hits['canon']], [('Lib.«odd.sum»', 'Odd.')])
 
+    def test_name_recovery_counts_only_visible_declarations_including_the_header(self):
+        module = 'Lib.Sums'
+        elements = {name: {'module': module, 'head': name} for name in ('Lib.Odd.step', 'Lib.Even.step')}
+        part = {'kind': 'canon', 'modules': {module: 1}, 'partial': {module: ['Lib.Odd.step']}}
+        corpus = {'revision': 1, 'library': 'Lib', 'modules': {module: 2}, 'unpublished': {},
+                  'own': None, 'own_submissions': [], 'parts': [part]}
+        request = {'instance': tempfile.gettempdir(), 'text': 'Which step?', 'files': ['/q.md'],
+                   'folders': [module], 'history': False, 'model': 'claude/sonnet', 'effort': 'low'}
+        outcomes = [{'ok': True, 'answer': [{'name': 'Lib.Sums.step', 'why': 'A step.', 'question': 1}]}]
+
+        def names():
+            hits = search.render(request, corpus, outcomes, {'elements': elements}, Path('/answers'))[3]
+            return [hit['name'] for hit in hits['canon']]
+
+        self.assertEqual(names(), ['Lib.Odd.step'])
+        elements['Lib.Even.step']['module'] = 'Lib.Defs'
+        corpus['modules'][module] = 1
+        part['definitions'] = ['Lib.Even.step']
+        self.assertEqual(names(), [])
+
     def test_search_folder_reuses_the_latest_search_at_work_unchanged_or_with_an_answer_no_command_printed(self):
         home = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, home, True)
@@ -4310,8 +4354,11 @@ END LEVEL
         # The same command again has the level read that was not read. The top keeps the outcome it has: its
         # reader is not asked again, and what it opened then is what counts now.
         self.script([{'answer': self.opens(['Small.Sums.Low'])}])
-        code, text = self.command('descent-test', session, main=canon_tool_main)
+        with patch.object(search, 'write_text', wraps=search.write_text) as writes:
+            code, text = self.command('descent-test', session, main=canon_tool_main)
         self.assertEqual(code, 0, text)
+        self.assertEqual([call.args[0].parent.name for call in writes.call_args_list
+                          if call.args[0].name == 'system.txt'], ['02'])
         self.assertIn('2 purposes: 2 passed, 0 failed, 0 not tested.', text)
         later = self.calls()[1 + search.LIGHT_TRIES:]
         self.assertEqual(len(later), 1)

@@ -14,17 +14,15 @@ Check `task.question` and find your pipeline on the live board in `commands.upda
 
 If the runner assigned you a question, keep it. The same applies to a question you or a predecessor took after launch. If neither your assignment nor the live board names a question, follow [Choosing a question](#choosing-a-question), then return here.
 
-Read the root and the definitions of the objects it concerns. The frontier shows how the proposed solutions use these objects and which steps still need proof. Use `question <id>` in `commands.canon` to read your question, the account so far and any review comments. Find out what prompted the question and what earlier explorations left unexplained.
+Read the root and the definitions of the objects it concerns. The frontier shows how the proposed solutions use these objects and which steps still need proof. Use `question <id>` in `commands.canon` to read your question, the account so far and any review comments. If you already know of a merge, add `--history` to read the earlier accounts in the same view. Find out what prompted the question and what earlier explorations left unexplained.
 
 If you’re exploring [the whole problem](#exploring-the-whole-problem-q0), look beyond the account of `q0` for recent discoveries. If [questions have merged](#when-narrower-questions-merge), check the earlier accounts too.
 
 ## What have others learned about the subject?
 
-Before choosing a direction, [search the canon](../reference/canon.md) for work on your question and the ideas you’re considering. Use the canon’s terms, names and formulations wherever you know them. Include the Lean statement when you have one.
+Before choosing a direction, [search the canon](../reference/canon.md) for work on your question and the ideas you’re considering. You can ask about a connection long before you can state a conjecture. Describe the objects and how they seem to be related.
 
-You can ask about a connection long before you can state a conjecture. Describe the objects and how they seem to be related, then refine your search as you learn the terminology.
-
-Read each answer in full and follow the leads back to their sources. Look up the objects in the index and browse beyond the folders where you’d expect to find them. Researchers working on another question may have studied the same objects under different definitions.
+Look up the objects in the index and browse beyond the folders where you’d expect to find them. Researchers working on another question may have studied the same objects under different definitions.
 
 Read the relevant approach entries and review comments in full, even for statements that have since been settled. A failed approach can reveal something the successful proof never explains.
 
@@ -82,7 +80,7 @@ Include changes marked `submission` as well as those marked `explore`. If a conf
 
 When the organizer merges two questions, both IDs lead to the surviving question. Use the current ID on the live board. If the assignment and the board still point to different questions after you follow the aliases, tell your peer about the discrepancy. Don’t take a second question.
 
-Watch for merges as you work, even if your question’s ID stays the same. Read the surviving question and the organizer’s reason for merging the two. Use `question <id> --history` to find earlier accounts, even if there’s no current text. If an account is missing, say what you checked and what you couldn’t recover.
+Watch for merges as you work, even if your question’s ID stays the same. Read the surviving question, the organizer’s reason for merging the two and the earlier accounts. If you don’t already have the history for this merge, run `question <id> --history` even if there’s no current text. If an account is missing, say what you checked and what you couldn’t recover.
 
 After a merge, each exploration already under way keeps its hold on the surviving question. You can keep exploring even if the question inherits a resolution. Check how well the earlier answer fits the surviving question. Compare notes with other explorers when it would help you understand the subject, reconcile different accounts or decide how to divide the work.
 
@@ -126,10 +124,7 @@ When asked for an end decision, use `task_completed` for a finished exploration 
 
 Follow the [instructions for retaining your work](../reference/retained-work.md) when you finish. If the runner warns that the conversation is nearly full and you want to keep exploring, hand the task over as described there. Your successor keeps the same question.
 
-When you finish exploring, your task still holds the question through peer work and review. If the reviewer excludes the candidate containing your contribution, the hold ends. Otherwise it ends when the runner publishes your contribution to the question.
-
-* For `q0`, even if the runner publishes only part of your peer’s candidate, it includes the full change description. That publication ends your exploration’s hold on `q0`. If the runner defers the entire candidate, the hold continues through reconciliation.
-* For a narrower question, the hold lasts until the runner publishes the account, even if a peer first has to reconcile a conflict. After a merge, a new explorer waits for all the holds to end.
+When you finish exploring, your task still holds the question through peer work and review. To help the next explorer build on your discoveries, the peer records them in the change description for `q0` or in the account for a narrower question. See [Questions and their accounts](../reference/canon.md#questions-and-their-accounts) for when another explorer can begin after a merge or a conflict.
 
 ## Choosing a question
 

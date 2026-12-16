@@ -366,11 +366,15 @@ class FinalizeCase(InstanceCase):
         calls = read_json(self.scenario / 'calls.json') if (self.scenario / 'calls.json').exists() else []
         return [call for call in calls if kind in (None, call['kind'])]
 
-    def assert_independent_retry(self, call, problem):
+    def assert_independent_retry(self, call, problem, *, first=None, log=None):
         self.assertIn('Make your own assessment', call['prompt'])
         self.assertFalse(any(name.startswith('previous-output/') for name in call['given']))
-        errors = [reason for event in read_json(self.work / 'log.json')
-                  if event.get('check') == 'output of the ' + call['kind'] + ' session' for reason in event['problems']]
+        if log is None:
+            log = read_json(self.work / 'log.json')
+        errors = [reason for event in log
+                  if event.get('check') == 'output of the ' + call['kind'] + ' session'
+                  and (first is None or event.get('folder') == 'sessions/' + first['folder'])
+                  for reason in event['problems']]
         self.assertIn(problem, '\n'.join(errors))
 
     def steps(self):
@@ -1322,6 +1326,8 @@ class ArchiveTests(FinalizeCase):
     def test_history_without_publications_keeps_undated_accounts_and_can_be_empty(self):
         rows = package.ledger({'canon/questions/q0.md': b'The initial proof settles the question.'})
         self.assertEqual([(row['event'], row['kind']) for row in rows], [(1, 'question')])
+        self.assertNotIn('description', rows[0])
+        self.assertEqual(rows[0]['record'], 'canon/questions/q0.md')
         with patch('finalize.REPOSITORY', self.repository):
             run = finalize.Run(self.instance, 'odd', finalize.default_config())
         run.root = 'Small.root'
@@ -1388,7 +1394,9 @@ class ArchiveTests(FinalizeCase):
         self.assertIn('Small.sq_step', rows[0]['elements'])
         self.assertTrue(all(row['record'] in members for row in rows))
         self.assertEqual(rows[2]['record'], 'canon/questions/q0.md')
-        beside = package.event_members(rows[0], list(members))
+        pointed = package.event_members(rows, members)
+        self.assertEqual(pointed[rows[2]['event']], ['canon/questions/q0.md'])
+        beside = pointed[rows[0]['event']]
         self.assertIn(rows[0]['record'], beside)
         self.assertTrue(all(name.startswith(rows[0]['record'].rsplit('/', 1)[0] + '/') for name in beside))
         self.assertEqual(rows[0]['by'], 'attempt')  # the kind of session whose work the publication carries
@@ -1401,6 +1409,7 @@ class ArchiveTests(FinalizeCase):
         _, *tried = package.ledger({**published, 'canon/approaches/Small/root/by-induction.md':
                                     b'---\ntitle: Induction on n\n---\n## Idea\n\nInduct.\n',
                                     'canon/history/Small/root/000001-record.md': b'An earlier record.\n'})
+        self.assertNotIn('description', tried[0])
         self.assertEqual([(row['kind'], row['title'], row['elements'], row['record']) for row in tried],
                          [('approach', 'Induction on n', ['Small.root'], 'canon/approaches/Small/root/by-induction.md')])
         _, *open_ = package.ledger({**published, 'canon/approaches/Small/sq_step/by-cases.md':
@@ -1469,15 +1478,16 @@ class ArchiveTests(FinalizeCase):
         self.assertEqual((judged[1]['review'], judged[3]['description'], judged[4]['description']),
                          ('The induction skips a case.', 'The user asked.', 'The canon as it stood.'))
         self.assertEqual(judged[1]['versions_at_publication'], {'Small.a': 1, 'Small.b': 0})
-        self.assertCountEqual(package.event_members(judged[2], [
+        pointed = package.event_members(judged, [
             'knowledge/organizations/o1/organization.json', 'knowledge/organizations/o1/applied.json',
-            'knowledge/questions/e1/questions.json']), [
-            'knowledge/organizations/o1/organization.json', 'knowledge/organizations/o1/applied.json'])
-        # The files beside that record are the members its line points to, and the timeline names what was published.
-        self.assertEqual(package.event_members(judged[4], ['knowledge/descriptions/d1/descriptions.json',
-                                                           'knowledge/descriptions/d1/applied.json',
-                                                           'knowledge/organizations/o1/organization.json']),
-                         ['knowledge/descriptions/d1/descriptions.json', 'knowledge/descriptions/d1/applied.json'])
+            'knowledge/organizations/o1/details/note.md', 'knowledge/organizations/o10/organization.json',
+            'knowledge/questions/e1/questions.json', 'knowledge/descriptions/d1/descriptions.json',
+            'knowledge/descriptions/d1/applied.json'])
+        self.assertCountEqual(pointed[judged[2]['event']], [
+            'knowledge/organizations/o1/organization.json', 'knowledge/organizations/o1/applied.json',
+            'knowledge/organizations/o1/details/note.md'])
+        self.assertEqual(pointed[judged[4]['event']], ['knowledge/descriptions/d1/descriptions.json',
+                                                     'knowledge/descriptions/d1/applied.json'])
         self.assertIn('### 5 \u00b7 descriptions of modules and folders published by the operator\n\nThe operator '
                       'described the modules.\n',
                       package.timeline([{**judged[4], 'text': 'The operator described the modules.'}], 'Small.root'))
@@ -1645,6 +1655,21 @@ class ArchiveTests(FinalizeCase):
         with self.assertRaisesRegex(canon.CanonError, '^Git: '):
             package.export_commit(self.instance, 'f' * 40, ['canon'], self.root / 'absent')
         self.assertFalse((self.root / 'absent').exists())
+
+    def test_a_short_archive_is_an_error_even_when_git_exits_successfully(self):
+        import io
+        import tarfile
+
+        member = tarfile.TarInfo('knowledge/events/1.json')
+        member.size = 10
+        with patch.object(package.subprocess, 'Popen') as launch:
+            process = launch.return_value
+            process.stdout = io.BytesIO(member.tobuf() + b'{')
+            process.stderr = io.BytesIO()
+            process.wait.return_value = 0
+            with self.assertRaisesRegex(canon.CanonError, 'Could not read the Git archive'):
+                list(package.git_members(self.instance, 'HEAD', ['knowledge']))
+            process.wait.assert_called_once_with()
 
     def test_a_text_file_that_git_holds_with_windows_line_endings_is_read_with_line_feeds_alone(self):
         # `init` copies the operator's files into the instance as they are, and where Git converts no line ending the
@@ -2390,6 +2415,8 @@ class PromptTests(FinalizeCase):
             self.assertEqual(separator in text, name != 'package-read', name)
             if name == 'package-read':
                 self.assertNotIn(run.root, text)
+            self.assertEqual('## Interpreting a publication in the timeline' in text,
+                             name in ('history-write', 'history-read'), name)
             given = name not in ('history-write', 'history-read', 'readme-write', 'package-read')
             self.assertEqual(reading in text, given, name)
             compiles = name in ('selection', 'restore', 'simplify', 'arrange', 'foldback')
@@ -3096,9 +3123,10 @@ class RunTests(FinalizeCase):
         plan['readme-write:correction'] = [{'output/outline.md': 'The proof is by induction on n.\n',
                                             'output/obtained.md': 'The research made {{facts.publications}} publication.\n'}]
         self.assertEqual(self.run_command(plan, config=self.config()), 0, self.said)
-        told = {}
+        attempts = {}
         for call in self.calls():
-            told.setdefault(call['kind'] + ':' + str(call['section']), []).append(call['prompt'])
+            attempts.setdefault(call['kind'] + ':' + str(call['section']), []).append(call)
+        log = read_json(self.work / 'log.json')
         for key, wanted in (
                 ('selection-read:None', 'claim 1 has no verdict'),
                 ('selection-read:None', 'Claim 2: when "holds" is false, supply a nonempty "correction" and '
@@ -3130,19 +3158,18 @@ class RunTests(FinalizeCase):
                                       'Replace <key> with the exact key from facts.json.'),
                 ('package-read:None', 'Each finding needs a file path in "file", a description in "problem" and '
                                       'a string in "quote".')):
-            self.assertEqual(len(told[key]), 2, key)
-            self.assertNotIn(wanted, told[key][0])
-            kind, section = key.split(':')
-            retry = [call for call in self.calls(kind) if str(call['section']) == section][1]
-            if kind in ('selection-read', 'records-compare', 'sources', 'draft-compare', 'history-read', 'package-read'):
-                self.assert_independent_retry(retry, wanted)
+            self.assertEqual(len(attempts[key]), 2, key)
+            first, retry = attempts[key]
+            self.assertNotIn(wanted, first['prompt'])
+            if retry['kind'] in ('selection-read', 'records-compare', 'sources', 'draft-compare', 'history-read', 'package-read'):
+                self.assert_independent_retry(retry, wanted, first=first, log=log)
             else:
-                self.assertIn(wanted, told[key][1], key)
+                self.assertIn(wanted, retry['prompt'], key)
                 self.assertTrue(any(name.startswith('previous-output/') for name in retry['given']), key)
-        retry = told['history-write:01'][1].split('## Retrying this task', 1)[1]
+        retry = attempts['history-write:01'][1]['prompt'].split('## Retrying this task', 1)[1]
         self.assertIn('at most 120 words', retry)
         self.assertNotIn('not in these sentences', retry)
-        self.assertNotIn('121 words', told['history-read:01'][1])
+        self.assertNotIn('121 words', attempts['history-read:01'][1]['prompt'])
         timeline = (self.solved / 'history/timeline.md').read_text(encoding='utf-8')
         self.assertIn(summary + '\n\n' + '\n'.join('- ' + item for item in items[0]['items']), timeline)
         for key, limits in {
@@ -3153,11 +3180,11 @@ class RunTests(FinalizeCase):
                                          'even if the writer removed the key', 'applies only to the earlier relation',
                                          'You have no bibliography, so leave source verification to the source reader.'),
         }.items():
-            for prompt in told[key]:
+            for call in attempts[key]:
                 for limit in limits:
-                    self.assertIn(limit, prompt, key)
+                    self.assertIn(limit, call['prompt'], key)
         # What the reader of the package found in the prose went to a correcting session, with the prose as it was.
-        correction = next(call for call in self.calls('readme-write') if call['section'] == 'correction')
+        correction = attempts['readme-write:correction'][0]
         self.assertLessEqual({'findings.json', 'previous/outline.md', 'previous/obtained.md', 'facts.json'}, set(correction['given']))
         readme = (self.solved / 'README.md').read_text(encoding='utf-8')
         self.assertIn('The proof is by induction on n.', readme)
@@ -3991,9 +4018,12 @@ class RunTests(FinalizeCase):
             plan['sources:6-search'][0]]
         self.halted_after_the_freeze(plan)
         first, second = [call for call in self.calls('sources') if call['section'] == '5']
-        # The session is given every work that a record cites, with how each record cites it.
-        self.assertEqual([(item['key'], [(r['declaration'], r['header'], r['citations']) for r in item['records']])
-                          for item in self.session_file(first, 'cited.json')], [('gauss1801', [('Small.sq_step', True, [])])])
+        cited = self.session_file(first, 'cited.json')
+        self.assertEqual(cited, [{'key': 'gauss1801', 'records': [
+            {'declaration': 'Small.sq_step', 'path': 'records/Small/sq_step.md', 'header': True, 'citations': []}]}])
+        relative = cited[0]['records'][0]['path']
+        supplied = self.work / 'sessions' / first['folder'] / relative
+        self.assertEqual(supplied.read_bytes(), (self.work / 'lib/4-arranged' / relative).read_bytes())
         self.assert_independent_retry(second, 'sources.json: missing attribution for gauss1801 in the record for '
                                       'Small.sq_step. Check the source named in the header.')
         search = [call for call in self.calls('sources') if call['section'] == '6-search']
@@ -4184,7 +4214,7 @@ class RunTests(FinalizeCase):
         self.assertNotIn('2.6-sources', read_json(self.work / 'state.json')['steps'])
 
     def test_source_access_disclosure_follows_the_retained_check(self):
-        self.from_the_records()
+        # Start before step 5 so the full reading below actually precedes the abstract-only recheck.
         plan = script()
         first, = json.loads(plan['sources'][0]['output/sources.json'])
         first['opened'] = 'full'
@@ -4375,11 +4405,12 @@ class RunTests(FinalizeCase):
                  ('history-read', 'verdicts', 'event', {'verdict': 'corrected', 'text': 'A correction.'}),
                  ('records-compare:5-01', 'verdicts', 'declaration',
                   {'verdict': 'corrected', 'difference': 'I could not check this step.'}),
+                 ('sources', 'sources', 'key', {'opened': 'none', 'attributions': []}),
                  ('draft-compare', 'verdicts', 'id', {'verdict': 'cut'})]
         for key, file, field, earlier in cases:
             path = f'output/{file}.json'
             rows = json.loads(plan[key][0][path])
-            plan[key].insert(0, {path: json.dumps([{**rows[0], **earlier}, *rows])})
+            plan[key].insert(0, {**plan[key][0], path: json.dumps([{**rows[0], **earlier}, *rows])})
         self.assertEqual(self.run_command(plan, config=self.config()), 0, self.said)
         for key, file, field, _ in cases:
             kind, _, section = key.partition(':')

@@ -212,7 +212,7 @@ A question account explains what researchers have learned so far and what remain
 
 If you’re the peer for an exploration, check which question the explorer held. If the explorer held none, there’s no account to update for that exploration. If you’re handling a part submitted during the exploration, leave the account to the peer responsible for the whole task.
 
-Use `question <id>` to find the current wording and the ID that survived any merge. Read the reasons for the merge and use `question <id> --history` to find earlier accounts.
+Use `question <id> --history` to read the current question and earlier accounts together. Check the surviving ID, the wording and the reasons for any merges.
 
 * For a **narrower question**, the peer handling the whole exploration writes the updated account in `questions/<id>.md` even if the question stays open. If two questions you’re writing about have merged, combine the accounts in one file under the surviving ID. Check any proposed resolution against that question and the combined account.
 * For **`q0`**, that peer puts the findings in the change description so the next explorer can find them in the log. Only the organizer writes the [account of the whole problem](q0-account.md).

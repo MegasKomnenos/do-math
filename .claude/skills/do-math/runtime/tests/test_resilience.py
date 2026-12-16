@@ -732,8 +732,7 @@ class MemoryReserveTests(InstanceCase):
             write(path, state)
 
         with patch('runner.write_json_compact', side_effect=save), patch('runtime_support.os.write'), \
-                patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = engine.identity['pid']
+                self.mock_launch(engine):
             with self.assertRaises(MemoryError):
                 engine.dispatch(key)
         self.assertIsNone(engine.reserve.buffer)
@@ -769,8 +768,7 @@ class LaunchFailureTests(InstanceCase):
         engine = runtime.Runner(self.instance, self.skill)
         engine.settings['cli']['codex'] = str(self.root / 'missing' / 'codex.exe')
         key = engine.enqueue('organizer', {})
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = engine.identity['pid']
+        with self.mock_launch(engine):
             self.assertTrue(engine.dispatch(key))
         sid = engine.state['jobs'][key]['session']
         session = engine.state['sessions'][sid]
@@ -831,8 +829,7 @@ class LaunchFailureTests(InstanceCase):
         # launch never took place, so its retry is that of a cancellation and blocks no model.
         engine = runtime.Runner(self.instance, self.skill)
         key = engine.producer('attempt')
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = engine.identity['pid']
+        with self.mock_launch(engine):
             self.assertTrue(engine.dispatch(key))
         sid = engine.state['jobs'][key]['session']
         folder = engine.session_dir(sid)
@@ -860,8 +857,7 @@ class LaunchFailureTests(InstanceCase):
         # go on, and the runner collects it once they have ended.
         engine = runtime.Runner(self.instance, self.skill)
         key = engine.producer('attempt')
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = engine.identity['pid']
+        with self.mock_launch(engine):
             self.assertTrue(engine.dispatch(key))
         sid = engine.state['jobs'][key]['session']
         session, folder = engine.state['sessions'][sid], engine.session_dir(sid)
@@ -884,8 +880,7 @@ class LaunchFailureTests(InstanceCase):
         # organizer whose host ends there.
         engine = runtime.Runner(self.instance, self.skill)
         key = engine.producer('attempt')
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = engine.identity['pid']
+        with self.mock_launch(engine):
             self.assertTrue(engine.dispatch(key))
         sid = engine.state['jobs'][key]['session']
         session, folder = engine.state['sessions'][sid], engine.session_dir(sid)
@@ -907,8 +902,7 @@ class LaunchFailureTests(InstanceCase):
         # is told only that the session before it was cut off.
         engine = runtime.Runner(self.instance, self.skill)
         key = engine.enqueue('organizer', {})
-        with patch('runner.subprocess.Popen') as host:
-            host.return_value.pid = engine.identity['pid']
+        with self.mock_launch(engine):
             self.assertTrue(engine.dispatch(key))
         sid = engine.state['jobs'][key]['session']
         session = engine.state['sessions'][sid]
