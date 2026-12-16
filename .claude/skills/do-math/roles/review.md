@@ -221,7 +221,7 @@ Consider all the replacements together, using the verdicts you’ve actually rea
 
 Follow [the replacement requirements](../reference/change-format.md#replacing-a-proof) for settlement and existing formal guarantees. If the replacements together would displace every proof that settles a statement or every proof that settles it formally, check the new theorems those replacements rely on, even indirectly. A held or unconfirmed helper can prevent replacement even when you accept the deduction itself.
 
-For each replacement you select for publication, check `task.concern_targets`. Read the evidence in `commands.updates` for each concern listed against that declaration. Check the proposed argument and give a finding about `"candidate"` even if the answer is still uncertain.
+For each replacement you select for publication, check `task.concern_targets`. For each listed concern, [read the evidence](../reference/tools.md#following-an-objection) in `commands.updates` and check whether the objection still applies to the proposed proof. Give a finding about `"candidate"` for each outstanding objection to the argument. Use `undetermined` if necessary. An objection to the statement itself remains separate even when it shares the same concern ID.
 
 Report defects in the earlier proof whether or not the replacement can enter the canon. Identify the exact argument each finding would affect.
 

@@ -20,7 +20,7 @@ from canon import (supporting_files, BESIDE_CANDIDATE, EXTRACTION, PREPARED, Can
                    required_pairs, REVIEW_SECTION, sha256_text, start_build, text_bases, tree_hash, update_index,
                    wait_build, with_importers, with_review, written_base)
 from coordination import board
-from knowledge import (REMAINS, canonical_question, event_names, frontier_lines, frontier_notes, is_statement,
+from knowledge import (REMAINS, canonical_question, concern_targets, event_names, frontier_lines, frontier_notes, is_statement,
                        library_counts, line_standing, proof_premises, proof_version, question_aliases, question_lines, question_outcome,
                        question_proposal_lines, replay, resolved_question_lines, root_words, status_parts)
 from runtime_support import LEAN_DEFAULTS, read_json, require_current_instance, write_json
@@ -345,9 +345,14 @@ def view(instance, model, name, part=None, full=False, loaded_index=None, approa
                      'judgment. A concern ID identifies the issue.')
     for cid in element['concerns']:
         concern = model['concerns'][cid]
-        scope = (', about the statement' if name in concern['statements'] else
-                 ', raised about an earlier proof' if name in concern['earlier'] else '')
-        lines.append(f"concern       {cid} ({concern['by_target'][name]}{scope}): {concern['reason']}")
+        targets = [(key, claim) for key, current, claim in concern_targets(concern) if current == name]
+        for key, statement_target in targets:
+            scope = (', about the statement' if statement_target else
+                     ', raised about an earlier proof' if key in concern['earlier'] else
+                     ', about the proof' if len(targets) > 1 else '')
+            if key != name:
+                scope += f', originally {key}'
+            lines.append(f"concern       {cid} ({concern['by_target'][key]}{scope}): {concern['reason']}")
     for number in element['findings']:
         finding = model['findings'][number]
         if name in finding['statements']:

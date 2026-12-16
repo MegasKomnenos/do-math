@@ -193,9 +193,9 @@ In a comprehensive review, report what you found about published work. Include `
 
 In your feedback, explain which uses you traced, what each application still needs and what you found in any checks the operator requested. Identify unresolved conflicts.
 
-For each concern in `task.concern_targets`, answer for every listed declaration that still needs investigation. Use the full published concern ID. If you can’t resolve the doubt, explain why and use `undetermined`. When you have no findings to record, use `"findings": []`.
+For each concern in `task.concern_targets`, check the [current status of each target](tools.md#following-an-objection). Answer each outstanding objection under the full published concern ID. If you can’t resolve a doubt, explain why and use `undetermined`. If there are no findings, use `"findings": []`.
 
-In this example, the reviewer clears a concern without changing any proof verdict.
+Suppose one concern asks whether the statement of `Small.lastTerm` and the proof under `Small.lastTermByCases` cover the empty sum. At revision 17 an organizer moved the proof to `Small.lastTerm`. The assignment now lists that name once. After verifying the move and the current proof version, the reviewer gives two findings under the same concern ID. The first addresses the statement. The second addresses version 17 of the proof.
 
 ```json
 {
@@ -203,9 +203,15 @@ In this example, the reviewer clears a concern without changing any proof verdic
   "findings": [
     {
       "concerns": ["c123/boundary"],
-      "proof_versions": {"Small.bound": 12},
+      "proof_versions": {"Small.lastTerm": "statement"},
+      "status": "confirmed",
+      "reason": "The proposed application includes the empty sum. The lemma requires a last term, so that application needs a separate case at zero."
+    },
+    {
+      "concerns": ["c123/boundary"],
+      "proof_versions": {"Small.lastTerm": 17},
       "status": "cleared",
-      "reason": "The induction starts at one. The separate base case proves the claim at zero."
+      "reason": "The proof correctly uses the positive length assumed in the lemma."
     }
   ]
 }
@@ -235,7 +241,7 @@ At publication, the concern’s full ID becomes `<publication ID>/<id>`. You can
 
 Give each finding a nonempty `reason`, a `status` and a `concerns` array. List the published IDs of the concerns the finding addresses, or use `[]` if none apply.
 
-In `findings`, `status: "confirmed"` means you confirmed **the defect**. In `elements`, `correct: "confirmed"` means you confirmed **the proof**. Use `cleared` for a finding that resolves the doubt in the proof’s favor and `undetermined` if you couldn’t complete the check.
+In `findings`, `status: "confirmed"` means you confirmed **the defect**. In `elements`, `correct: "confirmed"` means you confirmed **the proof**. Use `cleared` when you rule out the suspected defect and `undetermined` if you couldn’t complete the check.
 
 The status applies separately to each concern and each of its targets you identify in `proof_versions`. Use separate findings when the answers differ. To change a proof verdict or withdraw a resolution, specify the action separately.
 
@@ -254,7 +260,7 @@ When you validate a proof, always give `accepted` explicitly. Explain why the pr
 
 After a withdrawal, you may still see `accepted: true` in the saved verdict. The proof can’t settle its statement while confirmation is withdrawn.
 
-When reading earlier assessments, check whether the reviewer specified `accepted` when restoring confirmation. The file check allows an omission. In that case the previous acceptance decision stands, so a proof can regain acceptance or remain on hold. The earlier reason may reappear too.
+When reading earlier assessments, check whether the reviewer specified `accepted` when restoring confirmation. If the field was omitted, the runner keeps the previous value. With `true`, the proof counts as accepted again. With `false`, it stays on hold. The earlier reason may reappear too.
 
 You may be asked to check a published proof without anyone suggesting a defect. To record the first confirmation of a sound proof in that case, use `status: "cleared"` and `concerns: []`. Name the proof in `validates`, give its version in `proof_versions` and state your acceptance decision in `accepted`.
 
@@ -279,7 +285,7 @@ For example, if you examined version 12 of a published proof, you could withdraw
 
 Check the version again after reading the Lean source or other evidence separately and before submitting the review. If `view` reports a publication in progress, retry after it finishes.
 
-If the version changed, use `view <element> --part history` to distinguish the arguments. Keep the original number with any action on the earlier proof. Judge the current proof on its own evidence. If a correction removed the defect, explain that outcome without withdrawing confirmation of the new proof.
+If the version changed, use `view <element> --part history` to distinguish the arguments. Keep the original number with any action on the earlier proof. A finding on that version can’t clear an objection to its replacement. Check the current proof on its own evidence. If a correction removed the defect, explain that outcome without withdrawing confirmation of the new proof.
 
 If an organizer retired an alternative, follow the old name to the surviving declaration. Check the proof there before acting on it and use the version shown under that name. An action that arrives under the old name after retirement stays in the published assessment and leaves the verdict under the surviving name unchanged.
 
@@ -291,8 +297,6 @@ While a review waits in the queue, another publication can change the proof. For
 * An action marked `"candidate"` applies only if this publication installs that proposed proof. If the runner publishes the account but defers the proof, the finding concerns an uninstalled proposal. It can’t change the old proof’s verdict.
 
 If a finding in a candidate review withdraws confirmation without naming a concern, the runner creates a concern for comprehensive review. If the runner skips the withdrawal, it creates no concern. A finding in a comprehensive review doesn’t automatically trigger another review.
-
-In `commands.updates`, look under `concerns` for the original evidence and the status of each target in `by_target`. A name under `earlier` means the proof has changed since the concern was raised. A finding on an earlier proof stays in the history. It can’t clear a doubt about the replacement.
 
 After a verdict changes, the runner recomputes settlement. Another proof can still settle the statement. A deduction that relies on that statement keeps its own verdict unless a finding changes it separately. Trace the actual uses and explain which conclusions still follow.
 

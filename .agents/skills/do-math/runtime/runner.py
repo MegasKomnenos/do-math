@@ -33,8 +33,8 @@ from coordination import (ACTIVE_STATUSES, board, claims_lock, copy_submission, 
                           question_entry, repair_round, submission_folder, unseen_requests, work_entry)
 from availability import (NO_NONDUPLICATIVE_WORK, availability_view, no_research_outcome, opening_since,
                           reported_availability)
-from knowledge import (ROOT_QUESTION, canonical_question, carry_events, instance_metadata, proof_premises, proof_version,
-                       library_counts, merge_question, question_aliases,
+from knowledge import (ROOT_QUESTION, canonical_question, carry_events, concern_targets, instance_metadata,
+                       library_counts, merge_question, proof_premises, proof_version, question_aliases,
                        record_summary, render, replay, replay_stamp, root_settlement,
                        root_solved, statement_now)
 from retention import capture, model_blocked, refusal, usage
@@ -768,10 +768,11 @@ class Runner:
             for cid, concern in self.model['concerns'].items():
                 if replacements is None and cid not in task['concerns']:
                     continue
-                names = [n for n, status in concern['by_target'].items() if status != 'cleared'
-                         and (replacements is None or n in replacements and n not in concern['statements'])]
+                names = [name for key, name, statement in concern_targets(concern)
+                         if concern['by_target'][key] != 'cleared'
+                         and (replacements is None or name in replacements and not statement)]
                 if names:
-                    assigned[cid] = names
+                    assigned[cid] = list(dict.fromkeys(names))
             task['concern_targets'] = assigned
         return assemble(self.skill, self.instance, self.session_dir(sid), job['role'],
                         job['task'], job['pipeline'], self.model['sequence'], self.settings)

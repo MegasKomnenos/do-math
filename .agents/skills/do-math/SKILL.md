@@ -66,7 +66,7 @@ You can also use [`submit` or `intake`](operator/contributions.md#submit-mathema
 
 The **organizer** writes the account of the whole problem, makes results easier to find and reuse, and puts researchers in touch when one investigation could benefit another. The organizer’s proposals receive an advisory examination and go to the runner without official review.
 
-If a published argument comes into question, a reviewer can investigate it and trace its effects on other results in a **comprehensive review**. Reporting a concern leaves the existing verdict in force. A finding that changes the verdict applies only to the version of the proof the reviewer examined.
+A **comprehensive review** can investigate a published statement or its proof and trace the effects on other results. Reporting a concern leaves the existing verdict in force. A finding that changes the verdict applies only to the version of the proof the reviewer examined.
 
 ## What you can tell the user
 

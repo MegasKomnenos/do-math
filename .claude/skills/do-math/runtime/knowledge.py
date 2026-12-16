@@ -108,6 +108,16 @@ def concern_status(item):
     item['status'] = next(iter(states)) if len(states) == 1 else 'mixed'
 
 
+def concern_targets(item):
+    """Yield the original target, its current name and whether it concerns the statement.
+
+    A transfer can put two targets of one concern under one name. Keep the answers
+    keyed as in the original proof_versions and follow moves only for lookup.
+    """
+    for key, version in item['proof_versions'].items():
+        yield key, item['current_names'][key], version == 'statement'
+
+
 def add_concerns(model, values, source, installed=()):
     for item in values:
         cid = source + '/' + item['id']
@@ -118,20 +128,20 @@ def add_concerns(model, values, source, installed=()):
         # outstanding question to the surviving declaration without judging its proof.
         if not versions:
             continue
-        targets, earlier, statements = [], [], []
+        current, earlier, statements = {}, [], []
         for name, version in versions.items():
             target = name
             if proof_version(model, name) is None:
                 target = next((n for n, old in model['retired'].items() if name in old), name)
-            if target not in targets:
-                targets.append(target)
+            current[name] = target
             if version == 'statement':
-                statements.append(target)
-            elif version != proof_version(model, name) and target not in earlier:
-                earlier.append(target)
-        model['concerns'][cid] = {**deepcopy(item), 'proof_versions': versions, 'targets': targets,
+                statements.append(name)
+            elif version != proof_version(model, name):
+                earlier.append(name)
+        model['concerns'][cid] = {**deepcopy(item), 'proof_versions': versions, 'current_names': current,
+                                  'targets': list(dict.fromkeys(current.values())),
                                   'id': cid, 'source': source, 'status': 'pending', 'earlier': earlier,
-                                  'statements': statements, 'by_target': dict.fromkeys(targets, 'pending'),
+                                  'statements': statements, 'by_target': dict.fromkeys(versions, 'pending'),
                                   'answers': {}}
 
 
@@ -170,31 +180,32 @@ def proof_version(model, name):
 def proof_changed(model, name, moved_from=None):
     """Carry a moved proof's reviews with it. Keep unresolved doubts about a displaced proof
     visible for investigation without treating them as findings against its successor."""
-    for item, key in ([(concern, 'targets') for concern in model['concerns'].values()]
-                      + [(finding, 'elements') for finding in model['findings']]):
-        named = item[key]
-        if key == 'targets' and moved_from in item['answers']:
-            item['answers'][name] = item['answers'].pop(moved_from)
+    for item in model['concerns'].values():
+        if name not in item['targets'] and moved_from not in item['targets']:
+            continue
+        for key, current, statement in concern_targets(item):
+            if current == moved_from:
+                item['current_names'][key] = name
+            elif current == name and not statement:
+                if key not in item['earlier']:
+                    item['earlier'].append(key)
+                if item['by_target'][key] != 'cleared':
+                    item['by_target'][key] = 'pending'
+        item['targets'] = list(dict.fromkeys(item['current_names'].values()))
+        concern_status(item)
+
+    for item in model['findings']:
+        named = item['elements']
         if name in item['statements'] or moved_from in item['statements']:
             if moved_from in named:
-                item[key] = list(dict.fromkeys(name if n == moved_from else n for n in named))
+                item['elements'] = list(dict.fromkeys(name if n == moved_from else n for n in named))
                 item['statements'] = list(dict.fromkeys(name if n == moved_from else n for n in item['statements']))
-                if key == 'targets':
-                    item['by_target'][name] = item['by_target'].pop(moved_from)
             continue
         if name not in named and moved_from not in named:
             continue
-        unapplied = item['unapplied'] if key == 'elements' else []
+        unapplied = item['unapplied']
         follows = moved_from in named and moved_from not in item['earlier'] and moved_from not in unapplied
-        item[key] = list(dict.fromkeys(name if target == moved_from else target for target in named))
-        if key == 'targets':
-            states = item['by_target']
-            incoming = states.pop(moved_from, None)
-            if name in states and states[name] != 'cleared':
-                states[name] = 'pending'
-            if incoming is not None and (incoming != 'cleared' or name not in states):
-                states[name] = incoming
-            concern_status(item)
+        item['elements'] = list(dict.fromkeys(name if target == moved_from else target for target in named))
         # One finding can cover both the moving proof and a declined replacement at its destination.
         # Show the current proof's finding under the shared name. The assessment retains both targets.
         if follows and name in unapplied:
@@ -227,10 +238,15 @@ def apply_findings(model, findings, source, followup=True, installed=()):
                 matched.add(name)
         for cid in finding['concerns']:
             item = model['concerns'][cid]
-            for name in matched.intersection(item['targets']):
-                item['by_target'][name] = finding['status']
-                item['answers'][name] = {'review': source, 'reason': finding['reason'], 'status': finding['status'],
-                                         'version': proof_version(model, name) if versions[name] == 'candidate' else versions[name]}
+            for key, name, statement in concern_targets(item):
+                if name not in matched or statement != (versions[name] == 'statement'):
+                    continue
+                item['by_target'][key] = finding['status']
+                # After another transfer the reviewed name can differ from
+                # both the original target and its current location.
+                version = proof_version(model, name) if versions[name] == 'candidate' else versions[name]
+                item['answers'][key] = {'review': source, 'reason': finding['reason'], 'status': finding['status'],
+                                        'element': name, 'version': version}
             concern_status(item)
         withdrawn = set(finding.get('withdraws', []))
         for ids in finding.get('reopens', {}).values():
@@ -1294,13 +1310,15 @@ def frontier_notes(model, investigation=None):
     pending = []
     for concern in model['concerns'].values():
         groups = {}
-        for name, status in concern['by_target'].items():
+        for key, name, statement in concern_targets(concern):
+            status = concern['by_target'][key]
             if status != 'cleared':
-                if name in concern['statements']:
+                if statement:
                     status += ', about the statement'
-                elif status == 'pending' and name in concern['earlier']:
+                elif status == 'pending' and key in concern['earlier']:
                     status = 'raised about an earlier proof, check the current proof'
-                groups.setdefault(status, []).append(name)
+                if name not in groups.setdefault(status, []):
+                    groups[status].append(name)
         pending.extend((concern, names, status) for status, names in groups.items())
     if pending:
         lines += ['', '## Concerns', '']

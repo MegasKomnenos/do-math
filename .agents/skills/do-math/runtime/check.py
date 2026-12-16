@@ -17,7 +17,7 @@ from canon import (BESIDE_CANDIDATE, PREPARED, CanonError, load_candidate, load_
 from canon_index import check_reports, folders_of
 from coordination import repair_round, submission_folder
 from examine import mandate_fault
-from knowledge import (ROOT_QUESTION, canonical_question, has_proof, instance_metadata, is_statement,
+from knowledge import (ROOT_QUESTION, canonical_question, concern_targets, has_proof, instance_metadata, is_statement,
                        proof_premises, proof_version, replay, settle)
 # Loaded with this module and not inside audit_formal: a session host checks a review's output when the session
 # ends, possibly hours after it started, and a module it first loaded then would come from the installation as it
@@ -498,7 +498,7 @@ def concerns_check(values, model, proposed=()):
         text(concern.get('evidence'), 'concern.evidence')
         versions = concern.get('proof_versions')
         need(isinstance(versions, dict) and bool(versions),
-             'a concern names the elements whose proof it questions in proof_versions')
+             'concern.proof_versions must identify each statement or proof you question')
         for name in versions:
             need(name in model['elements'] or name in proposed or name in model['proof_versions'],
                  'concern targets an unknown element: ' + str(name))
@@ -512,7 +512,7 @@ def findings_check(values, model, proposed=()):
     for finding in array(values, 'findings'):
         need(finding.get('status') in ('cleared', 'confirmed', 'undetermined'),
              'finding.status is one of cleared, confirmed, undetermined. Use confirmed when you establish a defect '
-             'and cleared when you resolve the doubt in favor of the proof. Use undetermined if you could not '
+             'and cleared when you rule out the suspected defect. Use undetermined if you could not '
              'complete the check. Specify any change to the verdict separately')
         text(finding.get('reason'), 'finding.reason')
         for cid in array(finding.get('concerns'), 'finding.concerns'):
@@ -535,12 +535,14 @@ def findings_check(values, model, proposed=()):
         need(isinstance(versions, dict) and targets <= versions.keys() <= targets.union(*related)
              and all(versions.keys() & names for names in related),
              'finding.proof_versions must give one version for each proof you act on and identify at least '
-             'one proof for each concern answered. Use separate findings for different versions under one name')
+             'one target for each concern answered. Use separate findings for a statement and its proof '
+             'or for different proof versions under one name')
         versions_check(versions, 'finding', model, proposed, targets)
         for cid in finding['concerns']:
             concern = model['concerns'][cid]
+            scopes = {(name, statement) for _, name, statement in concern_targets(concern)}
             for name in versions.keys() & set(concern['targets']):
-                need((versions[name] == 'statement') == (name in concern['statements']),
+                need((name, versions[name] == 'statement') in scopes,
                      f'Answer {cid} for {name} at the same scope as the concern. '
                      'Use "statement" for the claim itself and a proof version for an argument.')
         reopens = finding.get('reopens', {})
@@ -566,12 +568,14 @@ def answers_check(assessment, task, model):
         return
     declined = {row['element'] for row in assessment.get('elements', []) if row.get('replaces') is False}
     for cid, targets in task.get('concern_targets', {}).items():
-        for name in targets:
-            if candidate and name in declined:
+        concern = model['concerns'][cid]
+        for key, name, statement in concern_targets(concern):
+            if name not in targets or concern['by_target'][key] == 'cleared':
                 continue
-            version = ('statement' if name in model['concerns'][cid]['statements'] else
-                       'candidate' if candidate else proof_version(model, name))
-            if version is None or model['concerns'][cid]['by_target'].get(name, 'cleared') == 'cleared':
+            if candidate and (statement or name in declined):
+                continue
+            version = 'statement' if statement else 'candidate' if candidate else proof_version(model, name)
+            if version is None:
                 continue
             need(any(cid in f['concerns'] and f.get('proof_versions', {}).get(name) == version
                      for f in assessment.get('findings', [])),

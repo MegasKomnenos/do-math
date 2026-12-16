@@ -90,9 +90,17 @@ Compare the `revision` in the update with the last one you saw. Use `log` in `co
 Check the evidence for the results you rely on. A written argument can change under the same name even if the Lean text stays the same. Check the board and messages even between publications, since researchers can change plans, revise unpublished work or send corrections at any time.
 
 * **For the root**, check `root_state` to see whether the root or its negation is settled. Use `frontier` in `commands.canon` to see what the proposed proofs still need.
-* **For challenges to published work**, check `by_target` in each entry under `concerns`. Names under `earlier` identify proofs that have changed since the objection. A concern alone leaves the verdict in force. Look in `comprehensive_reviews` for pending and running investigations of published work. These reviews have no board entry.
+* **For challenges to published work**, check `concerns` for [the status of each objection](#following-an-objection). Look in `comprehensive_reviews` for pending and running investigations. These reviews have no board entry.
 * **For work in progress**, each row of `board` identifies an unfinished `pipeline`, its original `role` and its current `stage`. If your `input.json` names a pipeline, use that ID to find your row. The latest description under `work`, if present, gives the objective, current investigation and relevant elements. For a formalization, the `elements` list also includes the assigned statement.
 * **For messages**, check the `messages` list. It includes earlier entries as well as new ones. A researcher’s message gives `from` and `text`. A publication notice gives `event`, `kind` and `revision`. The operator can publish module or folder descriptions without a notice. Use `index <name>` in `commands.canon` to check the current description.
+
+### Following an objection
+
+In each concern, use the original names in `proof_versions` to look up each target.
+
+* `by_target` gives the current status of the objection. Use `current_names` to find the declaration to inspect.
+* `answers` gives the latest reply for each target that has one. Its `element` and `version` identify what the reviewer examined. The proof may have moved since then.
+* If the original name appears in `earlier`, check whether the objection still applies to the current proof.
 
 ### Who holds a question?
 

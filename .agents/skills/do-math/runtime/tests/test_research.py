@@ -159,11 +159,23 @@ class ReviewHistoryTests(unittest.TestCase):
 
     def test_two_transfers_keep_both_prior_names(self):
         import knowledge
+        import check
+        knowledge.add_concerns(self.model, [concern('zero', 'Small.a')], 'v1')
         for i, (old, new) in enumerate([('Small.a', 'Small.b'), ('Small.b', 'Small.root')], 13):
             knowledge.organization_event(self.model, {'id': str(i), 'sequence': i}, {
                 'organization.json': {'batch': []}, 'applied.json': {'added': [], 'retired': [
                     {'alternative': old, 'into': new}]}})
+            if new == 'Small.b':
+                answer = finding('The first term is covered.', 'cleared', ['v1/zero'],
+                                 proof_versions={'Small.b': 13})
+                check.findings_check([answer], self.model)
+                knowledge.apply_findings(self.model, [answer], 'v2')
         self.assertEqual(self.model['retired'], {'Small.root': ['Small.a', 'Small.b']})
+        item = self.model['concerns']['v1/zero']
+        self.assertEqual(item['current_names'], {'Small.a': 'Small.root'})
+        answer = item['answers']['Small.a']
+        self.assertEqual((answer['element'], answer['version']), ('Small.b', 13))
+        self.assertEqual(item['by_target'], {'Small.a': 'cleared'})
 
 
 class KnowledgeTests(ScenarioCase):
@@ -516,7 +528,8 @@ class KnowledgeTests(ScenarioCase):
         self.assertEqual([model['findings'][number]['source'] for number in element['findings']], ['v2'])
         self.assertEqual(model['concerns']['v1/boundary']['status'], 'confirmed')
         self.assertEqual(model['concerns']['v1/boundary']['answers']['Small.sumZero'],
-                         {'review': 'v2', 'reason': 'The boundary case fails.', 'version': 2, 'status': 'confirmed'})
+                         {'review': 'v2', 'reason': 'The boundary case fails.', 'element': 'Small.sumZero',
+                          'version': 2, 'status': 'confirmed'})
         self.assertEqual((model['formalizable'], model['remaining']), ([], ['Small.sumSucc', 'Small.sumZero']))
         # A finding that clears the concern and restores the confirmation closes it.
         self.event('v3', 'review', comprehensive([finding('The boundary case holds on a second reading.', status='cleared',

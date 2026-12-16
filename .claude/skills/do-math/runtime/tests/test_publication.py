@@ -2638,6 +2638,60 @@ theorem twice (n : Nat) : oddSum n + oddSum n = 2 * (n * n) := by
         self.assertEqual(replay(self.instance)['elements']['Small.root']['standing'], 'accepted')
         self.assertEqual(self.leftovers(), [])
 
+    def test_retirement_preserves_separate_answers_about_a_statement_and_its_proof(self):
+        import check
+        from canon_tool import proof_inventory
+
+        cid, engine = self.alternative_proof()
+        original, other = 'Small.root', 'Small.root_alt'
+        concern = {'id': 'range', 'proof_versions': {original: 'statement', other: 1},
+                   'reason': 'Check the domain and the first case.', 'evidence': 'The empty sum.'}
+        self.event('v1', 'review', comprehensive(concerns=[concern]))
+        boundary = 'The proposed application needs a wider domain.'
+        self.event('v2', 'review', comprehensive([
+            finding(boundary, 'confirmed', ['v1/range'], proof_versions={original: 'statement'}),
+            finding('The proof covers the stated domain.', 'cleared', ['v1/range'], proof_versions={other: 1})]))
+        engine = runtime.Runner(self.instance, self.skill)
+        self.assertIn(f'{other} into {original}', proof_inventory(self.instance, self.canon().load_index(), engine.model))
+        sid, output = self.retirement(engine, cid)
+        self.prepare(output, role='organizer')
+        self.assertEqual(self.finish(engine, sid)['status'], 'done')
+        model = replay(self.instance)
+        item = model['concerns']['v1/range']
+        self.assertEqual(item['by_target'], {original: 'confirmed', other: 'cleared'})
+        self.assertEqual(item['current_names'], {original: original, other: original})
+        self.assertEqual(item['answers'][original]['reason'], boundary)
+        self.assertEqual(item['status'], 'mixed')
+        self.assertIn('confirmed, about the statement', ' '.join(knowledge.frontier_notes(model)))
+        shown = view(self.instance, model, original)
+        self.assertIn('v1/range (confirmed, about the statement)', shown)
+        self.assertIn('v1/range (cleared, about the proof, originally Small.root_alt)', shown)
+        self.assertNotIn(other, model['elements'])
+
+        proof = finding('Revisit the argument.', 'undetermined', ['v1/range'],
+                        proof_versions={original: knowledge.proof_version(model, original)})
+        claim = finding('The narrower domain suffices.', 'cleared', ['v1/range'],
+                        proof_versions={original: 'statement'})
+        self.event('v3', 'review', comprehensive([proof]))
+        model = replay(self.instance)
+        task = {'kind': 'comprehensive', 'concern_targets': {'v1/range': [original]}}
+        with self.assertRaises(check.Invalid):
+            check.answers_check(comprehensive([claim]), task, model)
+        with self.assertRaises(check.Invalid):
+            check.answers_check(comprehensive([proof]), task, model)
+        check.answers_check(comprehensive([claim, proof]), task, model)
+        candidate = {'kind': 'candidate', 'replacements': [original]}
+        with patch('context.assemble'):
+            runtime.Runner(self.instance, self.skill).make_pack(
+                'sreview', {'role': 'review', 'pipeline': 'p', 'task': candidate})
+        self.assertEqual(candidate['concern_targets'], {'v1/range': [original]})
+        answer = finding('The new proof covers the same range.', 'cleared', ['v1/range'],
+                         proof_versions={original: 'candidate'})
+        check.answers_check({'publish': True, 'findings': [answer]}, candidate, model)
+        self.event('v4', 'review', comprehensive([claim]))
+        self.assertEqual(replay(self.instance)['concerns']['v1/range']['by_target'],
+                         {original: 'cleared', other: 'undetermined'})
+
     def test_a_concern_goes_with_the_proof_it_was_raised_about_when_a_retirement_moves_that_proof(self):
         # The root has a proof of its own, held back, beside the accepted alternative, and a review publishes a concern
         # and a finding about each of the two proofs. The retirement puts the alternative's proof under the root's own
@@ -3886,7 +3940,7 @@ theorem lead (n : Nat) : evenSum n = oddSum n + n := by
         verdict = good['questions'][0]
         cases = (
             ('concern targets an unknown element: Small.ghost', {'concerns': [{**concern, 'proof_versions': {'Small.ghost': 0}}]}),
-            ('a concern names the elements whose proof it questions', {'concerns': [{**concern, 'proof_versions': {}}]}),
+            ('concern.proof_versions must identify each statement or proof', {'concerns': [{**concern, 'proof_versions': {}}]}),
             ('concern.reason', {'concerns': [{**concern, 'reason': ''}]}),
             ('concern.evidence', {'concerns': [{k: v for k, v in concern.items() if k != 'evidence'}]}),
             ('duplicate id: gap', {'concerns': [concern, concern]}),

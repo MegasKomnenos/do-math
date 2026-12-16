@@ -312,9 +312,9 @@ A finding marked `about an earlier proof` refers to an argument that has since b
 
 To check which proof a reviewer asked to confirm or invalidate, find the review in `knowledge/changes/<id>/` for a published candidate or `knowledge/reviews/<id>/` for a comprehensive review. Read the finding in `assessment.json`.
 
-Under `proof_versions`, a number identifies the version examined under that name. The value `"candidate"` refers to the proposed proof. Check `applied.json` in the change folder to see whether the runner installed it in that publication. A finding that requests no change of verdict needs no proof version.
+Even when the verdict stands, a finding that answers a concern identifies its target in `proof_versions`. The value `"statement"` refers to the claim itself. A number identifies the proof examined under that name. The value `"candidate"` refers to the proposed proof. Check `applied.json` in the change folder to see whether the runner installed it in that publication.
 
-When the organizer moves an alternative proof under the statement’s own name, the proof keeps its current verdict and gets a new version at the destination. A finding published later under the retired name stays in the assessment. Follow the pointer from the retired name to check the proof version, history and verdict under the surviving name.
+When the organizer moves an alternative proof under the statement’s own name, the proof keeps its verdict and gets a new version. Follow the pointer from the retired name to the surviving declaration. Its view can show two lines for one concern. Read the status of the statement separately from the status of the proof. A later finding under the retired name stays in the assessment and leaves the current verdict unchanged.
 
 ### Applying the result
 

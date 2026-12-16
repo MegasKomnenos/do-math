@@ -211,7 +211,7 @@ The runner makes this comparison without recompiling the proof or changing its v
 
 ### When an argument changes
 
-A **concern** records a doubt about a proof and leaves the verdict in force. In a **comprehensive review**, a reviewer investigates the challenged argument and traces its uses in later proofs. A **finding** records what the reviewer established. Even if the reviewer confirms a defect, the verdict stands unless the reviewer explicitly changes it.
+A **concern** records a doubt about a statement or its proof. In a **comprehensive review**, a reviewer investigates the objection and traces its effects on later arguments. A **finding** records what the reviewer established. Even if the reviewer confirms a defect, the verdict stands unless the reviewer explicitly changes it.
 
 A reviewer can withdraw or restore confirmation of a proof. After a withdrawal, the runner recalculates which statements are settled. Check whether another proof still settles the statement and what follows for arguments that depend on it.
 

@@ -139,20 +139,20 @@ Read `assessment.json` and follow its `feedback` path. For a comprehensive revie
 
 Identify the argument the reviewer examined. In `proof_versions`, look up each name listed in `invalidates` or `validates`. When the runner applies the finding, it considers the proofs in place after any additions and replacements in that publication. It changes a verdict only if the proof under that name matches the version the reviewer identified.
 
-* For a number greater than zero, find the publication with that `sequence` number. It installed the proof under the name you’re checking. Version 0 denotes the declaration at initialization. Compare the number with `proof version` in the declaration’s `view`. Replacing a written argument changes the version even if the unfinished Lean body stays the same. A finding about the earlier argument can’t change the replacement’s verdict.
+* A positive number is the research revision that installed the proof under that name. Find it in the publication’s `sequence` field. Version 0 denotes the declaration at initialization. Compare the number with `proof version` in the declaration’s `view`. Replacing a written argument changes the version even if the unfinished Lean body stays the same. A finding about the earlier argument can’t change the replacement’s verdict.
 * `"candidate"` identifies the proof proposed in this change. Check `added` and `replaced` in `applied.json`. If that proof didn’t enter the canon, the action has no effect on the proof already there. A later reconciliation has its own review.
 
 The current view alone can’t tell you whether a finding took effect before a replacement. Follow the `sequence` numbers in `knowledge/events/<id>.json`. Each event’s `folder` identifies the directory under `knowledge/` where you can check what entered the canon.
 
 An organizer can move an alternative proof under the original declaration’s name. Look for the move in `retired` in `applied.json`. The proof keeps its verdict and gets a new version at the destination. A later finding under the retired name stays in the assessment and leaves the surviving proof’s verdict unchanged.
 
-Compare the records and Lean sources for the versions in question. When a matching finding restores confirmation without deciding acceptance, the previous acceptance decision stands. A proof held for improvement can therefore remain on hold.
+Compare the records and Lean sources for the versions in question. Reviewers restoring confirmation should state whether they accept the proof. If a saved finding restores confirmation but omits `accepted`, the previous acceptance decision stands. A proof held for improvement can therefore remain on hold.
 
 Report the current verdict and trace its effects on deductions that use the proof. Another proof may still settle the statement.
 
-The runner normally commissions one comprehensive investigation per concern. Replacing a proof leaves unanswered objections visible. Check the finding on the new argument, the status for each target and whether the investigation has already run. If further work is warranted, [request a review](../reference/operations.md#follow-a-request-to-its-effect).
+After a move, `view` can list the same concern ID twice. One line may question the statement’s scope and the other the proof. Clearing the proof for positive integers can still leave a question about whether the statement needs to cover zero.
 
-If the objection still applies, or a review left a concern or conflict unresolved, check [existing reviews](../reference/operations.md#find-the-current-session) and decide whether the evidence warrants [another review](../reference/operations.md#follow-a-request-to-its-effect). The runner won’t automatically assign the same case again.
+Replacing a proof leaves unresolved objections visible. Check what the reviewer found about the new argument. The runner normally commissions one comprehensive investigation per concern. If a concern or conflict remains unresolved, check [existing reviews](../reference/operations.md#find-the-current-session) and decide whether the evidence warrants [another review](../reference/operations.md#follow-a-request-to-its-effect).
 
 ## Report a formal settlement
 
