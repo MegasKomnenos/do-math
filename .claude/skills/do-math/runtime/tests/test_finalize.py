@@ -3042,7 +3042,7 @@ class RunTests(FinalizeCase):
                       'unsupported claims or attributions.', report)
         # A statement that a repair of the typesetting changed and that then differs stays as it is, and so does a
         # line that is still too wide. The decisions have each, and the report lists both as not verified.
-        self.assertIn('- A typesetting repair changed Theorem 1.2 (`thm:main`). The final text differs '
+        self.assertIn('- In the final manuscript, Theorem 1.2 (`thm:main`) differs '
                       'from `Small.root`. The sum starts at 1.', decisions)
         self.assertIn('- A line of the typeset paper is wider than the text block: paper.tex, line 40: TeX set a line '
                       '12pt wider than the text block', decisions)

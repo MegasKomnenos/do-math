@@ -2146,7 +2146,7 @@ def closed_lines(closed):
                          f"{sentence(entry['difference'])} Revised wording: \"{said(entry['after'])}\" The comparison after the "
                          f'restatement {after}')
         elif entry['kind'] == 'differs':
-            lines.append(f"- A typesetting repair changed {entry['number']} (`{entry['label']}`). The final text differs "
+            lines.append(f"- In the final manuscript, {entry['number']} (`{entry['label']}`) differs "
                          f"from `{entry['element']}`. {said(entry['difference'])}")
         else:
             lines.append(f"- A line of the typeset paper is wider than the text block: {said(entry.get('problem', ''))}")

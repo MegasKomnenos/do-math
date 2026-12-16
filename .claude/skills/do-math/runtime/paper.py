@@ -5696,9 +5696,9 @@ class Paper(Sessions):
                       that comparison is recorded, and nothing follows it.
           text        remove checks each finding about an unsupported claim or attribution. A quoted
                       display can stay in its proof if all references from outside that proof go.
-                      Deletion alone does not trigger another comparison.
-          last        a numbered statement that a repair of the LaTeX changed after this is compared,
-                      once, and a line that is still wider than the text block is recorded. The
+                      Deletion alone does not trigger a new reading of the running text.
+          last        compare any numbered statements without a current verdict after edits to
+                      the manuscript. Record remaining differences and wide lines. The
                       running text of every section that a repair of the LaTeX changed during the
                       pass is compared with the elements, once (cover_repaired). Findings from that
                       comparison are recorded without another repair.
@@ -5726,17 +5726,6 @@ class Paper(Sessions):
         differing = [row for row in rows if row['comparison']['verdict'] == 'differs' and row['label'] not in before]
         if differing and not self.restate(differing):
             return False
-        # A restatement is recorded before its text is in place (restate). Here it receives the text and the verdict
-        # that its statement has now, also when the pass that made it was stopped before the comparison.
-        now = {row['label']: row for row in self.assemble()[2]}
-        with self.lock:
-            for entry in self.closed:
-                if entry['kind'] == 'restated' and entry['verdict'] == 'not compared' and entry['label'] in now:
-                    row = now[entry['label']]
-                    entry.update(after=row['paper_statement'], verdict=row['comparison']['verdict'],
-                                 difference_after=row['comparison'].get('difference', ''))
-            self.open = [item for item in self.open if item['check'] not in (COMPARISON, UNCOMPARED)]
-            self.save()
         item = next((item for item in self.open if item['check'] == COVERAGE), None)
         if item:
             removed = self.remove(item['problems'])
@@ -5748,23 +5737,29 @@ class Paper(Sessions):
                 self.save()
         tex, spans, rows = self.assemble()
         # One whose comparison was not made in this pass (session) is recorded as such and is not tried once more.
-        late = {row['label']: row for row in rows
-                if row['comparison']['verdict'] == 'not compared' and 'not_done' not in row['comparison']}
+        late = [row for row in rows
+                if row['comparison']['verdict'] == 'not compared' and 'not_done' not in row['comparison']]
         if late:
-            def record_late(rows, verdicts):
-                for verdict in verdicts:
-                    if verdict['verdict'] == 'differs':
-                        row = late[verdict['label']]
-                        self.closed.append({'kind': 'differs', 'label': row['label'], 'number': row['number'],
-                                            'element': row['element'], 'difference': verdict['difference']})
-
-            self.compare_rows(list(late.values()), tex, spans, record=record_late)
+            self.compare_rows(late, tex, spans, record=self.record_differences)
+            _, _, rows = self.assemble()
+        # A corrected definition can change an untouched theorem. Use the same final
+        # comparisons as correspondence.json, including those saved before a restart.
+        self.closed = [entry for entry in self.closed if entry['kind'] != 'differs']
+        restated = {entry['label']: entry for entry in self.closed if entry['kind'] == 'restated'}
+        for row in rows:
+            label, comparison = row['label'], row['comparison']
+            if label in restated:
+                restated[label].update(after=row['paper_statement'], verdict=comparison['verdict'],
+                                       difference_after=comparison.get('difference', ''))
+            elif comparison['verdict'] == 'differs':
+                self.closed.append({'kind': 'differs', 'label': label, 'number': row['number'],
+                                    'element': row['element'], 'difference': comparison['difference']})
         wide = next((item for item in self.open if item['check'] == WIDE), None)
         # The lines that are too wide now take the place of those that the list already holds: a pass that was stopped
         # after it had recorded them, in the check of the places, is made again on a manuscript that was settled anew.
         self.closed = [entry for entry in self.closed if entry['kind'] != 'wide'] \
             + [{'kind': 'wide', 'problem': problem} for problem in (wide['problems'] if wide else [])]
-        self.open = [item for item in self.open if item['check'] != WIDE]
+        self.open = [item for item in self.open if item['check'] not in (COMPARISON, UNCOMPARED, WIDE)]
         self.save()
         self.cover_repaired()  # what a repair of the LaTeX wrote during this pass, compared with the elements once
         self.place()  # where the elements without a number stand, for the text as this pass left it

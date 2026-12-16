@@ -461,7 +461,9 @@ Find the label of each numbered statement under `statements`. Use the definition
 
 Under `comparison`, `same` means the reader judged that the statement agrees with the declaration and includes any required direct citation. For `differs`, the reader explains where the claims or citation details diverge. With `not compared`, the command has no verdict for this text under this label. An earlier comparison may have concerned a different version.
 
-A `record_disagreement` concerns the record and can coexist with `same`. A statement can keep its verdict after a move or a change to the surrounding explanation. Check that the definitions still give the statement the same meaning and that the proof establishes it in full.
+A `record_disagreement` describes a difference between the written record and the Lean declaration. The paper can agree with Lean even when the record differs.
+
+Even if a statement’s wording stays the same, a change to a definition elsewhere can alter its meaning. The command keeps a comparison verdict only while the manuscript parts, plan and element records still match the versions the reader saw.
 
 The `cited` field names the source the plan uses in place of a proof. For a numbered result the writers plan to prove by specialisation, look for `instance_of`.
 
@@ -475,7 +477,7 @@ For a standalone run, consult `plan.json` and trace the events in `log.json`. St
 
 In that final event, `kept` gives the reasons for retaining text and `open` lists outstanding problems. Check `not_done` even after success. If a provider’s safeguard stops every attempt at a reading or comparison, the command records the missed check and continues. Other repeated failures to return usable output can stop the run.
 
-If a statement has no verdict, look for `not_done` inside its `comparison`. Without a skip notice there, the missing verdict itself counts as an open finding. An unchanged statement can keep an earlier verdict even if a repeat comparison was skipped.
+If a statement has no verdict, look for `not_done` inside its `comparison`. Without a skip notice there, the missing verdict itself counts as an open finding. If a repeat comparison was skipped, an earlier verdict can still stand for the same manuscript, plan and records.
 
 A later check of the same item can clear a notice in `not_done`. To find earlier skips, look for `not done` events throughout `log.json`. Check the draft log separately for skipped sketch comparisons.
 
@@ -487,7 +489,11 @@ If a package run passes machine checks and typesetting but still has open findin
 
 Cleanup normally removes the paper and draft logs. Once they’re gone, you may have no way to reconstruct earlier skips that no longer appear in the current notices.
 
-During the closing pass, an editor restates numbered claims that still differ from their declarations. Check the verdict on each revised statement. A further comparison can still find a difference, and it doesn’t cover any changes to the proof. For unsupported claims in the running text, the command requests deletions. Check what actually disappeared before relying on the result.
+During the closing pass, an editor restates numbered claims that still differ from their declarations. The command checks the numbered statements again after a revision. This comparison can reveal a difference even in a statement the editor left alone. It doesn’t cover changes to the proofs.
+
+Check `correspondence.json` for the final verdicts. In the last `end` event, `closed` records the outcome for each `restated` statement and lists other remaining differences under `differs`. The closing pass can finish with these differences still present.
+
+For unsupported claims in the running text, the command requests deletions. Check what actually disappeared before relying on the result.
 
 For a removal, the command looks for the quoted words throughout the abstract, the text outside statements and proofs, and displays referred to from outside their proofs. It ignores differences in whitespace.
 

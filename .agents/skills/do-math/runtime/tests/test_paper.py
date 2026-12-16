@@ -5926,6 +5926,39 @@ class CoverageTests(PaperCase):
         self.assertIn('k^2 + 2k', end['closed'][0]['before'])
         self.assertIn('k^2 + (2k + 1)', end['closed'][0]['after'])
 
+    def test_rechecking_a_definition_reports_a_new_difference_in_the_main_theorem(self):
+        plan = copy.deepcopy(PLAN)
+        plan['others'] = [item for item in plan['others'] if item['element'] != 'Small.oddSum']
+        plan['statements'].insert(0, {'kind': 'definition', 'label': 'def:sum', 'element': 'Small.oddSum',
+                                      'section': 'intro', 'reason': 'Used in every section.'})
+        intro = (r"""\begin{definition}\label{def:sum}
+For each natural number $n$, let $S_n$ be one plus the sum of the first $n$ positive odd numbers.
+\end{definition}
+
+""" + INTRO[INTRO.index(r'\begin{theorem}'):].replace('n^2', 'n^2+1'))
+        definition = {'label': 'def:sum', 'verdict': 'differs', 'difference': 'The definition adds one.'}
+        script = good()
+        script['plan'] = [{'output/plan.json': json.dumps(plan), 'output/study.md': STUDY}]
+        script['write:intro'] = [{'output/intro.tex': intro, 'output/abstract.tex': ABSTRACT}]
+        script['compare:intro'] = [{'output/comparison.json': json.dumps([definition, SAME[0]])}]
+        script['repair:comparison'] = [{'output/response.json': answered('The equation includes the offset.', 'kept')}]
+        script['place'] = found_at(('oddSum_succ', 'thm:main'), ('expand', 'sec:tools'))
+        self.assertEqual(self.run_paper(script), 2)
+
+        # The closing editor must leave the unlisted theorem alone.
+        script['restate'] = [{'output/intro.tex': intro.replace('one plus the sum', 'the sum')}]
+        difference = 'With the new definition, the empty sum is zero but the formula gives one.'
+        revised = [dict(definition, verdict='same', difference=''),
+                   dict(SAME[0], verdict='differs', difference=difference)]
+        script['compare:intro'] = [{'output/comparison.json': json.dumps(revised)}]
+        self.assertEqual(self.close(script), 0)
+        end = self.events('end')[-1]
+        self.assertEqual(end['open'], [])
+        self.assertEqual([(e['kind'], e['label']) for e in end['closed']],
+                         [('restated', 'def:sum'), ('differs', 'thm:main')])
+        self.assertEqual(end['closed'][1]['difference'], difference)
+        self.assertEqual(read_json(self.out / 'state.json')['closed'], end['closed'])
+
     def test_a_restatement_changes_a_display_used_by_another_proof(self):
         script = good()
         display = r'\begin{equation}\label{eq:tools-gain}S_{n+1}-S_n=2n+1.\end{equation}'
