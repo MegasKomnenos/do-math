@@ -938,7 +938,7 @@ def main(argv=None):
                        description='Use the required model and your launch effort. The command tries no other model. '
                                    'Repeat with the same folder and briefing to recover an interrupted call.')
     p.add_argument('session', type=Path)
-    p.add_argument('--model', required=True, help='the required model, codex/gpt-6.2-sol or claude/claude-opus-5-5')
+    p.add_argument('--model', required=True, help='the required model, claude/claude-opus-5-5')
     p.add_argument('--folder', required=True, type=Path, help='a separate folder under work/ for this sub-review. Reuse it to resume.')
     p.add_argument('--brief', type=Path, help='the complete briefing, required for a new sub-review')
     p.add_argument('--effort', help='keep the default from end_check.effort in launch.json')

@@ -90,7 +90,7 @@ If you hand the task over, preserve relevant evidence in `work/report.md`. Your 
 
 ## Obtain both independent reports
 
-Obtain one report from Claude Opus and one from GPT-6.2-Sol, even for a repair that changes only the wording. You need both reports in addition to your own examination. A peer’s advisory report can’t substitute for either.
+Obtain two reports from Claude Opus, each from its own fresh conversation, even for a repair that changes only the wording. You need both reports in addition to your own examination. A peer’s advisory report can’t substitute for either.
 
 If you’re taking over or retrying a review, look for completed reports in the handover, earlier conversations and folders used for `commands.subreview`. Verify each reader’s model and effort. Check that each report covers your assignment and the proof versions you’re judging. Keep the reports that qualify and commission any that are missing.
 

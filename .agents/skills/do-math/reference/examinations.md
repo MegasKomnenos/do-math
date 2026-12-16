@@ -8,7 +8,7 @@ An **official review** judges a frozen candidate or investigates work already in
 |---|---|---|
 | Peer | [An advisory examination](examinations.md#before-submitting-a-peer-or-organizer-proposal) of the candidate | `commands.examine` with a mathematical briefing |
 | Organizer | An independent study of the research followed by an examination of the entire proposal | `commands.examine` with an optional briefing for the second stage |
-| Lead reviewer | [Two official sub-reviews](examinations.md#official-sub-reviews) | For each model, use your CLI’s delegation tool if it can start a fresh conversation at the required effort. Otherwise, use `commands.subreview`. |
+| Lead reviewer | [Two official sub-reviews](examinations.md#official-sub-reviews) | For each report, use your CLI’s delegation tool if it can start a fresh conversation at the required effort. Otherwise, use `commands.subreview`. |
 
 Both commands wait for a report. If the wait ends early, see [Waiting, interruptions and retries](#waiting-interruptions-and-retries).
 
@@ -75,7 +75,7 @@ The examiner has no veto. A separate reviewer will judge a peer’s candidate. A
 
 ## Official sub-reviews
 
-As lead reviewer, obtain one report from `claude/claude-opus-5-5` and one from `codex/gpt-6.2-sol`. For both, use the effort recorded in `end_check.effort` in your `launch.json`. Every candidate review and every comprehensive review requires both reports in addition to your own examination, even if you use one of those models yourself.
+As lead reviewer, obtain two reports from `claude/claude-opus-5-5`, each from its own fresh conversation. For both, use the effort recorded in `end_check.effort` in your `launch.json`. Every candidate review and every comprehensive review requires both reports in addition to your own examination, even if you use that model yourself.
 
 ### Brief both readers on the whole assignment
 
@@ -110,12 +110,12 @@ Pass on the guidance in [Tools and working files](tools.md) on weighing computat
 
 If your CLI’s native tool can start a fresh conversation with the required model and effort, give the reader the briefing and the path to their working folder. The reader’s final message serves as the report. Save it under your `work/` so a successor can read it even if the transcript is incomplete.
 
-Otherwise, use `commands.subreview` from `input.json` for that model. Replace the three placeholders as shown below.
+Otherwise, use `commands.subreview` from `input.json` for that report. Replace the three placeholders as shown below.
 
 | Argument | Value |
 |---|---|
 | `--model <model>` | The full identifier above |
-| `--folder <folder>` | A new or empty folder under `work/`, such as `work/sol` when running from your session folder |
+| `--folder <folder>` | A new or empty folder under `work/`, such as `work/opus-1` when running from your session folder |
 | `--brief <file>` | The file containing the briefing, outside both sub-reviewers’ folders |
 
 Keep the default effort from `end_check.effort` in `launch.json`. The command runs only the model you name.
