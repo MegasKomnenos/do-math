@@ -78,7 +78,9 @@ If a confirmation took effect, look for `accepted` in the finding. With `true`, 
 
 Check `withdraws` and `reopens` in each finding in `assessment.json` even when proof verdicts stayed the same. Keep the question and resolution IDs. A reviewer can withdraw one answer while another still stands, and more answers can arrive after review. Report a reopening only when the question went from resolved to open.
 
-After a merge, follow the old ID to the surviving question. Include inherited resolutions when checking which answers remained in force. Only the IDs listed in the finding can be withdrawn.
+An answer or a merge can reach the library while the review waits for publication. Use `resolution_effects` on the event row to see what happened, even if those earlier events are outside your batch. Each key names the surviving question. For that question, `withdrawn` lists the answers this publication actually removed and `remaining` lists the answers still in force.
+
+If `withdrawn` is nonempty and `remaining` is empty, the question reopened. If another answer remains, the question stayed resolved. An empty `resolution_effects` object means the request removed no active answer. If the field is missing and the files don’t establish the outcome, describe only the request.
 
 For `q0`, check whether a formal proof still settles the root or its negation. The question reopens only if it loses that support.
 

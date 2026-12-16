@@ -1371,6 +1371,56 @@ class ArchiveTests(FinalizeCase):
                 self.assertRaisesRegex(InterruptedError, 'captured reader inputs'):
             run.history()
 
+    def test_history_reports_the_answers_left_after_a_queued_review_and_a_merge(self):
+        members = {}
+
+        def publish(number, kind, key, **files):
+            folder = f'{kind}s/{key}'
+            event = {'id': key, 'sequence': number, 'folder': folder, 'kind': kind}
+            members[f'knowledge/events/{key}.json'] = json.dumps(event).encode()
+            for name, data in files.items():
+                members[f'knowledge/{folder}/{name}.json'] = json.dumps(data).encode()
+
+        applied = {'added': [], 'replaced': []}
+        publish(1, 'change', 'c1', applied=applied,
+                change={'resolutions': [{'id': 'a', 'question': 'qa'}, {'id': 'b', 'question': 'qb'}]},
+                assessment={'resolutions': [{'proposal': 'a', 'resolved': True}, {'proposal': 'b', 'resolved': True},
+                                            {'proposal': 'deferred', 'resolved': True}]})
+        publish(2, 'organization', 'o2', applied=applied,
+                organization={'title': 'One question', 'description': 'The two questions coincide.',
+                              'merge_questions': [{'from': 'qa', 'into': 'qb'}]})
+        publish(3, 'review', 'v3', assessment={'findings': [{'reopens': {'qa': ['c1/a']}}]})
+        publish(4, 'change', 'c4', applied=applied, change={},
+                assessment={'findings': [{'withdraws': ['c1/a', 'c1/b']}]})
+        rows = package.ledger(members)
+        self.assertEqual(rows[2]['resolution_effects'], {'qb': {'withdrawn': ['c1/a'], 'remaining': ['c1/b']}})
+        self.assertEqual(rows[3]['resolution_effects'], {'qb': {'withdrawn': ['c1/b'], 'remaining': []}})
+        with patch('finalize.REPOSITORY', self.repository):
+            run = finalize.Run(self.instance, 'odd', finalize.default_config())
+        run.sessions = finalize.Sessions(self.instance, run.work, parallel=1)
+        package.write_json(run.work / 'history/archive.json', {'archive': 'demo.tar.xz'})
+        package.write_json(run.work / 'history/ledger.json', rows)
+        seen = []
+
+        def task(kind, files, *args, **kwargs):
+            writing = kind == 'history-write'
+            group = json.loads(files['ledger.json' if writing else 'entries.json'])
+            if group[0]['event'] == 3:
+                seen.append(kind)
+                self.assertNotIn('archive/knowledge/organizations/o2/organization.json', files)
+                self.assertEqual([item['resolution_effects'] for item in group],
+                                 [item['resolution_effects'] for item in rows[2:]])
+                if not writing:
+                    raise InterruptedError('captured reader inputs')
+            if writing:
+                return [dict(row, text='An event.', list=[]) for row in group]
+            return None
+
+        with patch.object(package, 'HISTORY_BATCH', 2), patch.object(package, 'archive_members', return_value=members), \
+                patch.object(run, 'task', side_effect=task), self.assertRaisesRegex(InterruptedError, 'captured reader'):
+            run.history()
+        self.assertCountEqual(seen, ['history-write', 'history-read'])
+
     def test_the_ledger_points_into_the_archive_and_the_timeline_has_a_heading_for_each_of_its_lines(self):
         # The ledger is made from the members of the archive. This archive is of the research as its last commit
         # has it, and it is made under an account whose name stands in none of its files.

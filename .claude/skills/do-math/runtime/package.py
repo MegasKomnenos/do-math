@@ -1632,6 +1632,7 @@ def ledger(members):
     events = sorted((json.loads(data.decode('utf-8-sig')) for name, data in members.items()
                      if re.fullmatch(r'knowledge/events/[^/]+\.json', name)), key=lambda event: event['sequence'])
     rows, versions = [], {'proof_versions': {}}
+    aliases, active = {'question_aliases': {}}, {}
     for event in events:
         folder = 'knowledge/' + event['folder']
         # A batch may omit the publication that installed the proof under review. Track the same
@@ -1655,6 +1656,12 @@ def ledger(members):
             # question (knowledge.apply_findings), as a finding of a comprehensive review does below.
             admitted = {q.get('proposal') for q in assessment.get('questions', []) if q.get('verdict') == 'admitted'}
             resolved = {r.get('proposal') for r in assessment.get('resolutions', []) if r.get('resolved')}
+            # Published change.json excludes deferred resolutions. As in change_event,
+            # install accepted answers before applying this publication's findings.
+            cid = event.get('id') or folder.rsplit('/', 1)[-1]
+            for answer in change.get('resolutions', []):
+                if answer['id'] in resolved:
+                    active[cid + '/' + answer['id']] = answer['question']
             row.update(title=change.get('title', ''), description=change.get('description', ''),
                        elements=applied.get('added', []) + applied.get('replaced', []),
                        review=assessment.get('reason', ''), contribution=assessment.get('contribution', ''),
@@ -1682,6 +1689,8 @@ def ledger(members):
                        'by the operator', description=data.get('reason', ''), record=folder + '/descriptions.json')
         elif event['kind'] == 'organization':
             data = load(folder + '/organization.json')
+            for merge in data.get('merge_questions', []):
+                knowledge.merge_question(aliases, merge)
             row.update(title=data['title'], description=data['description'], elements=applied.get('added', []),
                        questions=[f"merges {m['from']} into {m['into']}" for m in data.get('merge_questions', [])],
                        record=folder + '/organization.json')
@@ -1690,6 +1699,20 @@ def ledger(members):
             row.update(title='Questions placed by the operator', description=data.get('reason', ''),
                        questions=[f"{q['id']}: {q.get('statement', '')}" for q in data.get('questions', [])],
                        record=folder + '/questions.json')
+        if event['kind'] in ('change', 'review'):
+            # A merge or a second answer can precede this batch. Give both readers
+            # the actual withdrawals and the answers left on each surviving question.
+            withdrawn = {rid for f in assessment.get('findings', []) for rid in knowledge.withdrawal_ids(f)}
+            if withdrawn:
+                effects = {}
+                for rid in sorted(withdrawn.intersection(active)):
+                    qid = knowledge.canonical_question(aliases, active.pop(rid))
+                    effects.setdefault(qid, {'withdrawn': [], 'remaining': []})['withdrawn'].append(rid)
+                for rid, original in active.items():
+                    qid = knowledge.canonical_question(aliases, original)
+                    if qid in effects:
+                        effects[qid]['remaining'].append(rid)
+                row['resolution_effects'] = effects
         if versions is not None and event['kind'] in ('change', 'review'):
             # A candidate's installation can be checked directly in this change's applied.json.
             numbered = {name: knowledge.proof_version(versions, name) for finding in assessment.get('findings', [])

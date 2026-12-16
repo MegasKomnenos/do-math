@@ -2451,14 +2451,14 @@ class Run:
         written = self.sessions.side_by_side([lambda n=n, g=g: write(n, g) for n, g in groups])
 
         def check(number, group, entries):
-            # Supply the producer role and proof versions independently of the writer's account.
-            # Earlier publications needed to identify a version may be outside this batch.
+            # Supply the evidence from earlier batches independently of the writer's account.
             assigned = []
             for row, entry in zip(group, entries):
                 item = {key: entry[key] for key in ('event', 'date', 'text', 'list', 'record')}
                 item['by'] = row['by']
-                if 'versions_at_publication' in row:
-                    item['versions_at_publication'] = row['versions_at_publication']
+                for key in ('versions_at_publication', 'resolution_effects'):
+                    if key in row:
+                        item[key] = row[key]
                 assigned.append(item)
             given = {'entries.json': as_json(assigned), **given_members(group)}
 

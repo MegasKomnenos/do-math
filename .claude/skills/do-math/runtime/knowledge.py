@@ -216,6 +216,14 @@ def proof_changed(model, name, moved_from=None):
                            + ([] if follows or name in unapplied else [name]))
 
 
+def withdrawal_ids(finding):
+    """A request to reopen covers only the answers the reviewer saw."""
+    withdrawn = set(finding.get('withdraws', []))
+    for ids in finding.get('reopens', {}).values():
+        withdrawn.update(ids)
+    return withdrawn
+
+
 def apply_findings(model, findings, source, followup=True, installed=()):
     """A finding is the only thing that changes a judgment already published.
 
@@ -248,10 +256,7 @@ def apply_findings(model, findings, source, followup=True, installed=()):
                 item['answers'][key] = {'review': source, 'reason': finding['reason'], 'status': finding['status'],
                                         'element': name, 'version': version}
             concern_status(item)
-        withdrawn = set(finding.get('withdraws', []))
-        for ids in finding.get('reopens', {}).values():
-            # Another answer can arrive after the last check, including through a merge.
-            withdrawn.update(ids)
+        withdrawn = withdrawal_ids(finding)
         removed = {}
         if withdrawn:
             for qid, question in model['questions'].items():
