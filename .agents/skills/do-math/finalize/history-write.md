@@ -32,7 +32,7 @@ A publication’s heading gives its number (`event`), its `date` when available 
 
 Start with `title` and `description`. The program supplies titles for reviews and operator actions. A change can keep the title and description of the entire proposal even when the program published only part of it.
 
-For a reviewed change, read the verdict on each proof in `assessment.json` even if `review` and `contribution` in the ledger are empty. In the ledger’s `questions` field, `withdraws` names an individual answer and `reopens` records a request to withdraw all the answers the reviewer examined.
+For a reviewed change, read the verdict on each proof in `assessment.json` even if `review` and `contribution` in the ledger are empty.
 
 For `descriptions`, look in `descriptions.json` under `modules` and `folders` for the descriptions the operator published. The names under `skipped` no longer matched the library. The publication supplied no new descriptions for those names.
 
@@ -54,7 +54,7 @@ Visitors may know the mathematics without knowing how the research was organized
 
 Name a method when it helps readers recognize an argument. For a proof by induction, for instance, mention the induction and leave the calculations, axiom list and detailed review comments in the record.
 
-Omit local machine paths and identifiers for sessions, builds and changes. Keep question IDs in full even if they start with a session identifier. Mention a connection with earlier work only if the record makes it. Other writers may be working on earlier or later entries, so make each entry stand on its own. Leave out references to other entries and to the packaging process.
+Omit local machine paths and identifiers for sessions, builds, changes and individual answers. Keep question IDs in full even if they start with a session identifier. Mention a connection with earlier work only if the record makes it. Other writers may be working on earlier or later entries, so make each entry stand on its own. Leave out references to other entries and to the packaging process.
 
 ### Publications
 
@@ -64,9 +64,9 @@ For a submission, identify who did the work and who submitted it. Mention any re
 
 #### Which questions to name
 
-Name each question a reviewer admitted, the operator added or the organizer merged. Include any question for which a reviewer accepted a resolution or requested reopening. Put each ID in backticks, say what happened and describe the subject if known. For a merge, give both IDs and show which one survived.
+Name each question a reviewer admitted, the operator added or the organizer merged. Include questions for which a reviewer accepted an answer or requested a withdrawal. Put each known question ID in backticks, say what happened and describe the subject if known. For a merge, give both IDs and show which one survived.
 
-In the ledger, `proposed` identifies an admitted question and `resolves` an accepted resolution. You can’t infer the question’s status at the end of the investigation from either label.
+In the ledger, `proposed` identifies an admitted question and `resolves` an accepted resolution. The labels `withdraws` and `reopens` describe requests. Report the effect at publication where the evidence permits. A later event can change the question’s status again.
 
 #### Which elements to name
 

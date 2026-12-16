@@ -1422,6 +1422,8 @@ class ArchiveTests(FinalizeCase):
         rows = package.ledger(members)
         self.assertEqual(rows[2]['resolution_effects'], {'qb': {'withdrawn': ['c1/a'], 'remaining': ['c1/b']}})
         self.assertEqual(rows[3]['resolution_effects'], {'qb': {'withdrawn': ['c1/b'], 'remaining': []}})
+        publish(5, 'review', 'v5', assessment={'findings': [{'withdraws': ['c1/a']}]})
+        self.assertEqual(package.ledger(members)[-1]['resolution_effects'], {})
         with patch('finalize.REPOSITORY', self.repository):
             run = finalize.Run(self.instance, 'odd', finalize.default_config())
         run.sessions = finalize.Sessions(self.instance, run.work, parallel=1)
@@ -2490,6 +2492,9 @@ class PromptTests(FinalizeCase):
             if guide in text:
                 rows = 'ledger.json' if name == 'history-write' else 'entries.json'
                 self.assertLess(text.index(rows), text.index(guide), name)
+                self.assertIn('`resolution_effects`', text)
+                self.assertIn('`withdrawn`', text)
+                self.assertIn('`remaining`', text)
             given = name not in ('history-write', 'history-read', 'readme-write', 'package-read')
             self.assertEqual(reading in text, given, name)
             compiles = name in ('selection', 'restore', 'simplify', 'arrange', 'foldback')
@@ -2964,6 +2969,8 @@ class RunTests(FinalizeCase):
         self.assertIn('A change gave the root its proof.\n\nRecord: `knowledge/changes/', timeline)
         self.assertIn('[the archive instructions](../knowledge/MANIFEST.md)', timeline)
         self.assertIn('This timeline follows the investigation, including work outside the proof presented in `lean/`.', timeline)
+        self.assertIn('`withdraws` lists individual answer IDs', timeline)
+        self.assertIn('In `reopens`, look under each question ID', timeline)
 
         # What the run leaves: the entry in the repository's README, and three files in the work folder.
         listing = (self.repository / 'README.md').read_text(encoding='utf-8')

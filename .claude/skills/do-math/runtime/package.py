@@ -1696,8 +1696,9 @@ def ledger(members):
     `members` are the archive's files under `knowledge/`, `canon/approaches/` and `canon/questions/`.
     Publications come first, in sequence. Each row identifies the source, the work published and
     the review and question decisions. For findings that name numbered proofs, the row also gives
-    the versions in place when those findings were applied. Undated snapshots of approaches and
-    question accounts follow the publications."""
+    the versions in place when those findings were applied. For withdrawal requests, it gives the
+    answers removed and those still in force after any merges. Undated snapshots of approaches
+    and question accounts follow the publications."""
     import knowledge
     load = lambda name: json.loads(members[name].decode('utf-8-sig')) if name in members else {}
     events = sorted((json.loads(data.decode('utf-8-sig')) for name, data in members.items()
@@ -1882,8 +1883,7 @@ def timeline(entries, title):
              '### Checking the effect of a review', '',
              'Only part of a proposal may have entered the library. For a reviewed change, compare '
              '`assessment.json` with `applied.json` to see what the reviewer approved and what the '
-             'program installed or deferred. A request to reopen a question may concern one that was '
-             'already open.', '',
+             'program installed or deferred.', '',
              'A reviewer can report a defect without withdrawing confirmation of a proof. A change of verdict '
              'applies only to the proof examined. A later proof under the same name keeps its own verdict.', '',
              'To check a request to change a verdict, look up the declaration in the finding’s '
@@ -1894,7 +1894,17 @@ def timeline(entries, title):
              'the initial proof. The request applied only if that version remained in place after any '
              'replacements in the same publication.',
              '* For `candidate`, the request applied only if this change installed the proposed proof. '
-             'Look for the name under `added` or `replaced` in `applied.json`.', '']
+             'Look for the name under `added` or `replaced` in `applied.json`.', '',
+             'For a question, follow its answers in publication order. Match each resolution’s `id` in '
+             '`change.json` to `proposal` in the resolutions in `assessment.json`. Count the answer if '
+             '`resolved` is true. After a merge in `organization.json`, answers to either question count '
+             'for the one that survived.', '',
+             'In each finding in `assessment.json`, `withdraws` lists individual answer IDs. In `reopens`, '
+             'look under each question ID for the list of answer IDs the reviewer asked to withdraw. '
+             'Each answer ID has the form `<change ID>/<resolution ID>`. Remove only the listed answers '
+             'still in force. A question reopens when it loses its last active answer. The question about '
+             'the whole problem, `q0`, depends instead on whether a formal proof settles the original '
+             'proposition or its negation.', '']
     parts = ((tuple(PUBLICATION), 'Publications'), (('approach',), 'Approaches to individual statements'),
              (('question',), 'What the researchers learned about each question'))
     for kinds, heading in parts:

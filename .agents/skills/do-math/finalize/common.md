@@ -76,13 +76,14 @@ If a confirmation took effect, look for `accepted` in the finding. With `true`, 
 
 ### Did a question reopen?
 
-Check `withdraws` and `reopens` in each finding in `assessment.json` even when proof verdicts stayed the same. Keep the question and resolution IDs. A reviewer can withdraw one answer while another still stands, and more answers can arrive after review. Report a reopening only when the question went from resolved to open.
+Check the findings in `assessment.json` even when proof verdicts stayed the same. A reviewer can request withdrawal of individual answers in `withdraws`. In `reopens`, each question ID points to the list of all the answers the reviewer examined and asked to withdraw.
 
-An answer or a merge can reach the library while the review waits for publication. Use `resolution_effects` on the event row to see what happened, even if those earlier events are outside your batch. Each key names the surviving question. For that question, `withdrawn` lists the answers this publication actually removed and `remaining` lists the answers still in force.
+Another answer or a merge can reach the library while the review waits for publication. To see what took effect, check `resolution_effects` on the event row. It accounts for earlier publications even outside your batch.
 
-If `withdrawn` is nonempty and `remaining` is empty, the question reopened. If another answer remains, the question stayed resolved. An empty `resolution_effects` object means the request removed no active answer. If the field is missing and the files don’t establish the outcome, describe only the request.
+* Each key gives the question ID to use when reporting the outcome, even if the request names an earlier ID. Match the full answer IDs (`<change ID>/<resolution ID>`) in `withdrawn` to the requests. These are the answers the publication removed. If `remaining` lists any answers, including ones inherited through a merge, the question stayed resolved. An empty list means it reopened.
+* An empty object means the requests removed no active answers. If the field is missing and the files don’t establish the outcome, describe only the request.
 
-For `q0`, check whether a formal proof still settles the root or its negation. The question reopens only if it loses that support.
+Only formal settlement of the root or its negation resolves `q0`. Report a reopening of `q0` only if the evidence shows that settlement lapsed.
 
 ## Reading the imported library
 

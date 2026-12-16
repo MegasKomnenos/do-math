@@ -40,7 +40,7 @@ Each entry should explain what happened in two to four sentences. Can a visitor 
 - **Names.** For a reviewed change, include the additions and replacements the program actually published. Mention any deferral without listing deferred elements as published. For an organizer’s work, count only additions. A proof edited solely to update a reference after a removal doesn’t count. For a separate review, include each distinct name in `validates` or `invalidates`, even if the request had no effect.
 - **Descriptions.** Give the exact Lean name in backticks and a short clause describing what the declaration defines or asserts. Use a formula only if words alone would also fit a neighboring statement. If the files don’t say what a declaration means, keep its name and use the clause to report the action and the limit of the evidence. A reviewer might confirm a proof without restating the bound it proves. The name alone can’t tell you what the bound was.
 - **Review.** If the record gives a judgment, attribute it to the reviewer in one sentence. Include the conclusions about correctness, acceptance and the contribution, along with the number and kind of reservations recorded. For a separate review, summarize the findings and describe their documented effects in the text or list. Leave detailed reasons in the archive. Omit the review sentence when there’s no judgment.
-- **Questions.** Check each question a reviewer admitted, the operator added or the organizer merged. Include any question for which a reviewer accepted a resolution or requested reopening. Look for the ID in backticks, the action and the subject if known. For a merge, check both IDs and which one survived.
+- **Questions.** Check each question a reviewer admitted, the operator added or the organizer merged. Include questions for which a reviewer accepted an answer or requested a withdrawal. Look for each known question ID in backticks, the action and the subject if known. For a merge, check both IDs and which one survived.
 
 ### Where to put the names
 
@@ -60,7 +60,7 @@ The program supplies the heading and the path to the record. A publication headi
 
 Check each sentence and list item against the evidence, then read the entry as a whole. Could a visitor mistake a delay in publication for a negative verdict or an abandoned approach for a refuted one? Correct any such impression.
 
-Remove local machine paths and identifiers for sessions, changes and builds. Keep each required question ID in full, even if it starts with a session identifier. Omit references to other timeline entries and commentary about this package.
+Remove local machine paths and identifiers for sessions, changes, builds and individual answers. Keep each required question ID in full, even if it starts with a session identifier. Omit references to other timeline entries and commentary about this package.
 
 Keep the writer’s wording wherever it serves. If little of the entry survives your checks, reconstruct it from the record. Check your replacement as carefully as you checked the original. Finish the entire batch even after you find an error.
 

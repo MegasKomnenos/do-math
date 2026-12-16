@@ -187,6 +187,8 @@ While the editors work on the library, the command archives `canon/` and `knowle
 
 For a change of verdict, [match the finding to the proof](results.md#check-which-proof-a-finding-affects) by following the archived publications in order. Distinguish the judgment at the time of the event from the one at the saved commit. Later research may have changed it again.
 
+For a request to withdraw an answer or reopen a question, use the guide at the start of the timeline to check which answers still stood when the review appeared. Include any answers inherited through a merge.
+
 ### Exposition and independent checks
 
 The map follows the frozen library. The paper uses the revised draft and the MSC 2020 subject codes the selector chose for the registry (`registry.msc2020` in the selection decision).

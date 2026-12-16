@@ -668,7 +668,7 @@ The question `q0` concerns the whole problem. The `question` command shows what 
 
 Only a formal proof that settles the root or its negation resolves `q0`. If the problem reopens, so does `q0`.
 
-An explorer can finish with a clearer understanding of the subject while the question remains open. For a narrower question marked resolved, read the answer the reviewer accepted. A later finding can reopen the question. Changing the verdict on a proof alone leaves the resolution in place, so check whether the evidence still supports the answer.
+An explorer can finish with a clearer understanding of the subject while the question remains open. For a narrower question, [check the accepted answers](../../.claude/skills/do-math/operator/results.md#check-the-answer-to-a-question), including any inherited through a merge. The question reopens when a review withdraws the last answer. Changing a proof’s verdict alone leaves the answer in force, so check whether the evidence still supports it.
 
 ### Find a statement and its proofs
 
